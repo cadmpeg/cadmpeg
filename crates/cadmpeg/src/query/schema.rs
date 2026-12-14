@@ -25,7 +25,7 @@ pub(crate) struct SchemaArgs {
     /// Schema source; omit to list the neutral arenas.
     #[command(subcommand)]
     target: Option<SchemaTarget>,
-    /// Print the schema projection as a JSON command report.
+    /// Write the JSON command report to standard output.
     #[arg(long, global = true)]
     json: bool,
     /// Print the compiled JSON Schema document, with no report envelope.

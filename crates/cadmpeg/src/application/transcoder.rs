@@ -136,9 +136,7 @@ impl TargetSelection {
             .map(|id| id.as_str().to_owned());
         Ok(match to {
             None => Self::new(
-                inferred.ok_or_else(|| {
-                    anyhow!("cannot infer format from the output path; pass --to FORMAT")
-                })?,
+                inferred.ok_or_else(|| uninferred_format(out))?,
                 extension_dialect,
             ),
             Some(value) => Self::resolve_value(value, inferred, extension_dialect)?,
@@ -209,6 +207,24 @@ impl TargetSelection {
 fn extension(path: Option<&Path>) -> Option<&str> {
     path.and_then(Path::extension)
         .and_then(|extension| extension.to_str())
+}
+
+/// The refusal of an output path whose extension names no format this build
+/// writes.
+fn uninferred_format(out: Option<&Path>) -> anyhow::Error {
+    let Some((extension, format)) = extension(out)
+        .and_then(|extension| Some((extension, Format::read_only_extension(extension)?)))
+    else {
+        return anyhow!("cannot infer format from the output path; pass --to FORMAT");
+    };
+    anyhow!(
+        "cannot infer format from the output path: this build reads .{extension} as {} and \
+         writes {} only as .{}; name the output with that extension, or pass --to {}",
+        format.name().as_str(),
+        format.name().as_str(),
+        format.output_extensions().join(", ."),
+        format.name().as_str()
+    )
 }
 
 fn format_from_path(path: Option<&Path>) -> Option<Format> {

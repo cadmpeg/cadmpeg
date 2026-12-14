@@ -85,7 +85,7 @@ fn report_files_retain_resource_refusals_without_writing_artifacts() {
         let mut process = Command::cargo_bin("cadmpeg").unwrap();
         process.args([command, input.to_str().unwrap()]);
         if command == "diff" {
-            process.arg(&input).args(["--input-format-a", "cadir"]);
+            process.arg(&input).args(["--from-a", "cadir"]);
         } else {
             let format = if command == "inspect" {
                 native_format.unwrap()
@@ -171,14 +171,14 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
                     process.args([
                         valid.to_str().unwrap(),
                         malformed.to_str().unwrap(),
-                        "--input-format-b",
+                        "--from-b",
                         "iges",
                     ]);
                 } else {
                     process.args([
                         malformed.to_str().unwrap(),
                         valid.to_str().unwrap(),
-                        "--input-format-a",
+                        "--from-a",
                         "iges",
                     ]);
                 }
@@ -292,9 +292,9 @@ fn diff_refusal_report_cannot_replace_either_input() {
                     "diff",
                     left.to_str().unwrap(),
                     right.to_str().unwrap(),
-                    "--input-format-a",
+                    "--from-a",
                     "cadir",
-                    "--input-format-b",
+                    "--from-b",
                     "cadir",
                     "--max-input-bytes",
                     &limit,

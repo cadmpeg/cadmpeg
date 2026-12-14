@@ -25,7 +25,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::application::artifact_store::OptionalFileDestination;
+use crate::application::artifact_store::{OptionalFileDestination, ReportFile};
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
 use clap::{Args, Subcommand, ValueEnum};
@@ -45,15 +45,14 @@ pub(crate) enum InspectArgs {
 
 /// Arguments for a codec-aware container summary.
 #[derive(Debug, Args)]
-#[command(mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")))]
 pub(crate) struct SummaryArgs {
     #[command(flatten)]
     pub(crate) file: FileArg,
-    /// Write JSON to standard output.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(crate) json: bool,
     #[command(flatten)]
-    pub(crate) report: OptionalFileDestination,
+    pub(crate) report: ReportFile,
     /// Resource-limit profile applied during inspection.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     pub(crate) limits: LimitProfile,
@@ -63,6 +62,17 @@ pub(crate) struct SummaryArgs {
     /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
+}
+
+impl InspectArgs {
+    /// The single-file input of the summary or of a byte tool that reads one.
+    pub(crate) fn file_mut(&mut self) -> Option<&mut FileArg> {
+        match self {
+            Self::Summary(args) => Some(&mut args.file),
+            Self::Bytes(ByteCommand::Tool(tool) | ByteCommand::Bytes { tool }) => tool.file_mut(),
+            Self::Bytes(ByteCommand::Features(args)) => Some(&mut args.file),
+        }
+    }
 }
 
 impl clap::Args for InspectArgs {
@@ -107,12 +117,12 @@ pub(crate) enum ByteCommand {
     /// and names `query features`. `--limits` sets the input, expansion,
     /// retention, feature-count, and nesting ceilings of the scan.
     ///
-    /// `query features` reads the decoded design: timeline order, configuration
-    /// state, and dependencies.
+    /// `query features` reads the decoded design: the timeline order,
+    /// operation, suppression, and state status of each feature.
     #[command(after_help = "Examples:\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
-        cadmpeg query features corpus/alibre/box.stp")]
+        cadmpeg query features corpus/f3d/timeline_suppressed_rolled.f3d")]
     Features(features::FeaturesArgs),
     /// One byte tool named directly under `inspect`.
     #[command(flatten)]
@@ -158,6 +168,20 @@ pub(crate) enum ByteTool {
     Cmp(CmpArgs),
 }
 
+impl ByteTool {
+    /// The single-file input of a tool that reads one.
+    fn file_mut(&mut self) -> Option<&mut FileArg> {
+        match self {
+            Self::Hex(args) => Some(&mut args.file),
+            Self::Read(args) => Some(&mut args.file),
+            Self::Strings(args) => Some(&mut args.file),
+            Self::Struct(args) => Some(&mut args.file),
+            Self::Container(args) => Some(&mut args.file),
+            Self::Find(_) | Self::Extract(_) | Self::Cmp(_) => None,
+        }
+    }
+}
+
 /// One resolved input file.
 #[derive(Debug)]
 pub(crate) struct FileArg {
@@ -168,6 +192,12 @@ impl FileArg {
     /// Returns the resolved input path.
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Copies standard input to a file when the path is `-`. The returned
+    /// directory holds the file until it is dropped.
+    pub(crate) fn spool_standard_input(&mut self) -> Result<Option<tempfile::TempDir>> {
+        crate::standard_input::spool(&mut self.path)
     }
 }
 
@@ -189,8 +219,8 @@ impl clap::Args for FileArg {
             .arg(
                 clap::Arg::new("file")
                     .value_name(value_name)
-                    .help("File to read")
-                    .required_unless_present("input_flag")
+                    .help("File to read, or - for standard input")
+                    .required(true)
                     .value_parser(clap::value_parser!(PathBuf)),
             )
             .arg(input)
@@ -289,7 +319,7 @@ pub(crate) struct FindArgs {
     /// Bytes of context dumped before and after each hit; 0 prints none.
     #[arg(long, default_value = "0", value_parser = parse_offset)]
     context: u64,
-    /// Print the hits as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long, conflicts_with = "context")]
     json: bool,
 }
@@ -427,7 +457,7 @@ pub(crate) struct StructArgs {
 pub(crate) struct ContainerArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Print the entries as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Resource-limit profile applied while reading the central directory.
@@ -447,49 +477,12 @@ pub(crate) struct ExtractArgs {
     member: String,
     /// Extracted-byte destination.
     #[command(flatten)]
-    output: ExtractDestination,
+    output: OptionalFileDestination,
     /// Resource-limit profile applied while reading the archive.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
-}
-
-/// Extracted-byte destination and its file overwrite policy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ExtractDestination {
-    /// Write bytes to standard output.
-    Stdout,
-    /// Write bytes with the file overwrite policy.
-    File(crate::application::artifact_store::FileDestination),
-}
-
-impl clap::Args for ExtractDestination {
-    fn augment_args(command: clap::Command) -> clap::Command {
-        OptionalFileDestination::augment_args(command).mut_arg("output", |arg| {
-            arg.help("Output file; omit it or pass - for standard output")
-        })
-    }
-
-    fn augment_args_for_update(command: clap::Command) -> clap::Command {
-        Self::augment_args(command)
-    }
-}
-
-impl clap::FromArgMatches for ExtractDestination {
-    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
-        Ok(
-            match OptionalFileDestination::from_arg_matches(matches)?.0 {
-                Some(file) if file.path != Path::new("-") => Self::File(file),
-                Some(_) | None => Self::Stdout,
-            },
-        )
-    }
-
-    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
-        *self = Self::from_arg_matches(matches)?;
-        Ok(())
-    }
 }
 
 /// Arguments for `cadmpeg inspect cmp`.
@@ -511,7 +504,7 @@ pub(crate) struct CmpArgs {
     /// Bytes of context dumped around the first difference, per member for containers.
     #[arg(long, default_value = "32", value_parser = parse_offset)]
     context: u64,
-    /// Print the comparison as a JSON command report.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Resource-limit profile applied while reading both files.
@@ -825,9 +818,9 @@ fn extract_entry(args: &ExtractArgs) -> Result<()> {
     let bytes = read_whole(&args.file)?;
     let payload = container::extract(&bytes, args.limits.limits(None), &args.member)
         .with_context(|| format!("extracting from {}", args.file.display()))?;
-    match &args.output {
-        ExtractDestination::Stdout => write_payload_to_stdout(&payload),
-        ExtractDestination::File(destination) => destination.write(&args.file, &payload),
+    match &args.output.0 {
+        None => write_payload_to_stdout(&payload),
+        Some(destination) => destination.write(&args.file, &payload),
     }
 }
 

@@ -697,7 +697,7 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     cadmpeg()
         .arg("check")
         .arg(&model)
-        .arg("-o")
+        .arg("--report")
         .arg(&report)
         .assert()
         .success()
@@ -742,7 +742,7 @@ fn query_projects_a_real_check_report_end_to_end() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
@@ -785,7 +785,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     fs::write(&model, ir.to_canonical_json().unwrap()).unwrap();
     let report = dir.path().join("cube.measure.json");
     cadmpeg()
-        .args(["measure", model.to_str().unwrap(), "-o"])
+        .args(["measure", model.to_str().unwrap(), "--report"])
         .arg(&report)
         .assert()
         .success();
@@ -849,7 +849,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let ir = unit_cube().expect("unit cube fixture is admitted");
     fs::write(&cube, ir.to_canonical_json().unwrap()).unwrap();
     cadmpeg()
-        .args(["measure", cube.to_str().unwrap(), "-o"])
+        .args(["measure", cube.to_str().unwrap(), "--report"])
         .arg(&measured_cube)
         .assert()
         .success();
@@ -1654,7 +1654,7 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()

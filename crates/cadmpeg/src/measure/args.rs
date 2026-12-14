@@ -95,13 +95,13 @@ pub(crate) struct HistoryArgs {
     /// Measure the stored evaluation ID: an exact id or a unique id suffix.
     #[arg(long, value_name = "ID", conflicts_with = "config")]
     pub(crate) evaluation: Option<String>,
-    /// Measure the configuration CONFIG: an exact id, a unique name, or a
-    /// unique id suffix.
-    #[arg(long, value_name = "CONFIG")]
+    /// Measure this configuration: an exact id, a unique name, or a unique
+    /// id suffix.
+    #[arg(long, value_name = "ID")]
     pub(crate) config: Option<String>,
     /// Scope of `--config`: an exact product-definition id, a unique name,
     /// or a unique id suffix.
-    #[arg(long, value_name = "SCOPE", requires = "config")]
+    #[arg(long, value_name = "ID", requires = "config")]
     pub(crate) scope: Option<String>,
     /// Exit 1 when the measured state is not current. Without `--evaluation`
     /// or `--config`, exit 1 when any current state is not current.

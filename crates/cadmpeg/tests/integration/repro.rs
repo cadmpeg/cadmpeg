@@ -75,7 +75,7 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -102,7 +102,7 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -110,7 +110,36 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
             output.to_str().unwrap(),
         ])
         .assert()
-        .code(2);
+        .code(2)
+        .stderr(predicate::str::contains("pass --force to overwrite"));
+    assert_eq!(fs::read(&output).unwrap(), before);
+
+    let replaced = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "repro",
+            "--report",
+            report.to_str().unwrap(),
+            "--finding",
+            "0",
+            "-o",
+            output.to_str().unwrap(),
+            "--force",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let envelope: serde_json::Value = json::from_slice(&replaced.stdout).unwrap();
+    assert_eq!(envelope["command"], "repro");
+    assert_eq!(envelope["status"], "ok");
+    assert_eq!(envelope["bundle"], output.to_str().unwrap());
+    assert!(envelope["incomplete_reason"].is_null());
+    assert!(envelope["shrink"].is_null());
     assert_eq!(fs::read(&output).unwrap(), before);
 }
 
@@ -124,7 +153,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -141,7 +170,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -204,7 +233,7 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -252,7 +281,7 @@ fn repro_shrink_budget_without_shrink_exits_2() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             "report.json",
             "--finding",
             "0",
@@ -273,7 +302,7 @@ fn repro_shrink_budget_rejects_invalid_values() {
             .unwrap()
             .args([
                 "repro",
-                "--from",
+                "--report",
                 "report.json",
                 "--finding",
                 "0",
@@ -338,7 +367,7 @@ fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
         let bundle = dir.path().join(format!("bundle{index}.json"));
         let output = Command::cargo_bin("cadmpeg")
             .unwrap()
-            .args(["repro", "--from", report.to_str().unwrap(), "--finding"])
+            .args(["repro", "--report", report.to_str().unwrap(), "--finding"])
             .arg(index.to_string())
             .arg("-o")
             .arg(&bundle)

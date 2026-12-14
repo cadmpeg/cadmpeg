@@ -448,6 +448,13 @@ fn write_export_notes(
             report.format()
         )?;
     }
+    if !listing::verbose() {
+        return listing::write_summary(
+            writer,
+            &format!("{} export losses", report.format()),
+            report.losses.iter().map(|loss| loss.severity),
+        );
+    }
     if !report.losses.is_empty() {
         writeln!(writer, "{} export losses:", report.format())?;
         if write_losses(writer, &report.losses)? {
@@ -586,6 +593,7 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     };
     let mut report = CommandReport::new(command, payload);
     if command == "check"
+        && !crate::standard_input::is_spooled(input)
         && match payload {
             Payload::Ok(_) => true,
             Payload::Refused(_, refusal) => refusal.evidence().reports.check.is_some(),
@@ -613,19 +621,17 @@ fn write_report_text<P: ReportBody>(
     )
     .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
     bytes.push(b'\n');
-    let label = match output {
+    match output {
         ReportDestination::Stdout => {
             let mut stdout = io::stdout().lock();
             stdout.write_all(&bytes)?;
             stdout.flush()?;
-            Path::new("-")
         }
         ReportDestination::File(file) => {
             file.write_with(input, |writer| Ok(writer.write_all(&bytes)?))?;
-            file.path.as_path()
+            eprintln!("wrote report {}", file.path.display());
         }
-    };
-    eprintln!("wrote report {}", label.display());
+    }
     Ok(())
 }
 
@@ -668,6 +674,21 @@ pub(crate) fn print_decode_report(
     for line in listing::collapse_repeats(dialects) {
         writeln!(writer, "{line}")?;
     }
+    if !listing::verbose() {
+        listing::write_summary(
+            &mut writer,
+            "losses",
+            report.losses.iter().map(|loss| loss.severity),
+        )?;
+        if !report.notes.is_empty() {
+            writeln!(
+                writer,
+                "notes: {}; --verbose lists them",
+                report.notes.len()
+            )?;
+        }
+        return writer.flush();
+    }
     let mut shortened = false;
     if !report.losses.is_empty() {
         writeln!(writer, "losses:")?;
@@ -688,7 +709,12 @@ fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool
         writer,
         losses.iter().map(|loss| Entry {
             severity: loss.severity,
-            label: format!("[{}/{}] {}", loss.severity, loss.code.category(), loss.code),
+            label: format!(
+                "[{}/{}] {}",
+                loss.severity,
+                loss.code.category(),
+                cadmpeg_ir::report::strictness::code_name(&loss.code)
+            ),
             message: &loss.message,
             entity: None,
         }),
@@ -730,10 +756,20 @@ pub(crate) fn print_check_report(
         report.error_count(),
         report.warning_count()
     )?;
-    for (kind, count) in &report.entity_counts {
-        if *count > 0 {
-            writeln!(writer, "  {kind}: {count}")?;
+    if listing::verbose() {
+        for (kind, count) in &report.entity_counts {
+            if *count > 0 {
+                writeln!(writer, "  {kind}: {count}")?;
+            }
         }
+    } else {
+        let kinds = report
+            .entity_counts
+            .values()
+            .filter(|count| **count > 0)
+            .count();
+        let total: usize = report.entity_counts.values().sum();
+        writeln!(writer, "  entities: {total} in {kinds} kind(s)")?;
     }
     let shortened = listing::write_entries(
         &mut writer,

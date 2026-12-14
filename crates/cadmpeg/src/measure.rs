@@ -116,9 +116,14 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        crate::commands::admit_report_destination(command.report, true)?;
+        crate::commands::admit_report_destination(
+            command.report,
+            Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+        )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
-            report.check(command.path)?;
+            report
+                .check(command.path)
+                .map_err(|error| crate::commands::report_destination_refused(&error))?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(

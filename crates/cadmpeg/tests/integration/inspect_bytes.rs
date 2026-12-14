@@ -362,7 +362,7 @@ fn the_bytes_group_prefix_reaches_the_tool_and_its_help() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("inspect bytes hex [OPTIONS] [FILE]")
+            predicate::str::contains("inspect bytes hex [OPTIONS] <FILE>")
                 .and(predicate::str::contains("--width <WIDTH>")),
         );
 

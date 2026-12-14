@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Command wrappers for the reproduction library.
 use crate::application::{
-    artifact_store::ReportDestination,
+    artifact_store::{FileDestination, ReportDestination},
     refusal::{ApplicationError, ConversionRefusal},
 };
 use crate::commands::reporting::{
@@ -26,16 +26,19 @@ const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 /// Select a finding from a persisted command report.
 #[derive(Debug, Args)]
 pub(crate) struct ReproArgs {
-    /// Command report written by check.
-    #[arg(long)]
-    from: PathBuf,
+    /// Command report written by `check --report`.
+    #[arg(long, value_name = "FILE")]
+    report: PathBuf,
     /// Zero-based finding index: the `index` column of
     /// `cadmpeg query findings REPORT`.
-    #[arg(long)]
+    #[arg(long, value_name = "INDEX")]
     finding: usize,
     /// Bundle destination.
-    #[arg(short, long)]
+    #[arg(short, long, value_name = "FILE")]
     output: PathBuf,
+    /// Replace an existing bundle file.
+    #[arg(long)]
+    force: bool,
     /// Return an error after writing a bundle that needs more context.
     #[arg(long)]
     require_reproduction: bool,
@@ -56,8 +59,8 @@ pub(crate) struct ReproArgs {
         allow_negative_numbers = true
     )]
     shrink_budget: f64,
-    /// Write the shrink summary as JSON on standard output.
-    #[arg(long, requires = "shrink")]
+    /// Write the JSON command report to standard output.
+    #[arg(long)]
     json: bool,
 }
 
@@ -78,15 +81,11 @@ fn parse_shrink_budget(text: &str) -> Result<f64, String> {
 }
 
 pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
-    if std::fs::symlink_metadata(&args.output).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("output {} already exists", args.output.display()),
-        )
-        .into());
-    }
+    let destination = FileDestination::new(args.output.clone(), args.force);
+    destination.check(&args.report)?;
     let text =
-        crate::application::artifact_store::read_bounded_text(&args.from, MAX_REPRO_INPUT_BYTES)?;
+        crate::application::artifact_store::read_bounded_text(&args.report, MAX_REPRO_INPUT_BYTES)
+            .map_err(|error| crate::application::artifact_store::read_error(&args.report, error))?;
     let report: serde_json::Value = serde_json::from_str(&text)?;
     let finding: Finding = json::from_value(
         report["check_report"]["findings"]
@@ -94,9 +93,9 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
             .context("finding index is outside the report")?
             .clone(),
     )?;
-    let input = report["input_path"]
-        .as_str()
-        .context("report needs input_path; run check --report with the current build")?;
+    let input = report["input_path"].as_str().context(
+        "the report has no input_path; run check --report on a file with the current build",
+    )?;
     let document = crate::loader::load_artifact(
         inputs,
         Path::new(input),
@@ -109,17 +108,22 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     } else {
         None
     };
-    let bytes = bundle_bytes(&bundle)?;
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&args.output)?;
-    output.write_all(&bytes)?;
+    destination.write(&args.report, &bundle_bytes(&bundle)?)?;
     if let Some(reason) = &bundle.incomplete_reason {
         eprintln!("bundle written; incomplete: {reason}");
     }
-    if let Some(summary) = &summary {
-        write_shrink_summary(summary, args.json)?;
+    if args.json {
+        let text = command_report_json(
+            "repro",
+            &ReproReport {
+                bundle: args.output.display().to_string(),
+                incomplete_reason: bundle.incomplete_reason.as_deref(),
+                shrink: summary.as_ref(),
+            },
+        )?;
+        writeln!(std::io::stdout().lock(), "{text}")?;
+    } else if let Some(summary) = &summary {
+        write_shrink_summary(summary)?;
     }
     if args.require_reproduction {
         if bundle.incomplete_reason.is_some() {
@@ -132,12 +136,18 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     Ok(())
 }
 
+/// The `repro` body of a command report.
 #[derive(serde::Serialize)]
-struct ShrinkReport<'a> {
-    shrink: &'a ShrinkSummary,
+struct ReproReport<'a> {
+    /// The bundle file the command wrote.
+    bundle: String,
+    /// Why the bundle needs more context to reproduce its finding.
+    incomplete_reason: Option<&'a str>,
+    /// The `--shrink` summary; absent without `--shrink`.
+    shrink: Option<&'a ShrinkSummary>,
 }
 
-impl ReportBody for ShrinkReport<'_> {}
+impl ReportBody for ReproReport<'_> {}
 
 #[derive(serde::Serialize)]
 struct ShrinkSummary {
@@ -224,13 +234,8 @@ fn shrink_bundle(
     Ok(summary)
 }
 
-fn write_shrink_summary(summary: &ShrinkSummary, json: bool) -> Result<()> {
+fn write_shrink_summary(summary: &ShrinkSummary) -> Result<()> {
     let mut stdout = std::io::stdout().lock();
-    if json {
-        let text = command_report_json("repro", &ShrinkReport { shrink: summary })?;
-        writeln!(stdout, "{text}")?;
-        return Ok(());
-    }
     let yes_no = |value: bool| if value { "yes" } else { "no" };
     let entity = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
     writeln!(stdout, "original_bytes: {}", summary.original_bytes)?;
@@ -273,8 +278,12 @@ pub(crate) fn check_fragment(
     json: bool,
     output: Option<&ReportDestination>,
 ) -> Result<(), ApplicationError> {
-    crate::commands::admit_report_destination(output, true)?;
-    let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)?;
+    crate::commands::admit_report_destination(
+        output,
+        Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+    )?;
+    let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)
+        .map_err(|error| crate::application::artifact_store::read_error(path, error))?;
     let bundle: Bundle = serde_json::from_str(&text).map_err(anyhow::Error::from)?;
     if !bundle.document.fragment {
         return Err(anyhow::anyhow!("bundle document must carry fragment=true").into());

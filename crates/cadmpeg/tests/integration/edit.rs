@@ -431,7 +431,7 @@ fn a_bare_number_on_a_length_is_a_kind_mismatch() {
     )
     .code(1)
     .stderr(predicate::str::contains(
-        "--set w=30: w is a length; pass a number with a unit of that quantity, such as 30mm",
+        "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm",
     ));
     let report = report_on_stdout(&asserted);
     assert_eq!(report["refusal"]["code"], "edit_rejected");
@@ -1312,7 +1312,7 @@ fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
     )
     .code(1)
     .stderr(predicate::str::contains(
-        "--set d9=4: d9 is a length; pass a number with a unit of that quantity, such as 4mm",
+        "--set d9=4: d9 has the kind length; pass a number with a unit of that quantity, such as 4mm",
     ));
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
     assert!(!stderr.contains("Quantity {"), "{stderr}");
@@ -1408,4 +1408,20 @@ fn step_refusal_names_the_target_and_the_parameter() {
         "step writes evaluated geometry only and cannot keep the edit of d9",
     ));
     assert!(!dir.path().join("out.step").exists());
+}
+
+#[test]
+fn edit_without_a_change_names_one_missing_choice() {
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["edit", "input.cadir.json", "--scope", "cfg2"])
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--set <PARAM=VALUE>|--config <ID>"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("<FILE>"), "{stderr}");
 }

@@ -39,6 +39,10 @@ pub(super) struct QueryDecodeArgs {
         value_parser = crate::input_format::input_format_parser()
     )]
     pub(super) input_format: Option<ForcedInput>,
+    /// Fail a native decode if required content cannot be decoded. Salvage
+    /// is off.
+    #[arg(long)]
+    pub(super) no_salvage: bool,
     /// Resource-limit profile for a native decode: `desktop` (generous, the
     /// default) or `service` (tight ceilings for unattended use).
     #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
@@ -53,13 +57,14 @@ impl QueryDecodeArgs {
     /// The desktop profile with no forced format.
     pub(super) const DESKTOP: Self = Self {
         input_format: None,
+        no_salvage: false,
         limits: crate::LimitProfile::Desktop,
         max_input_bytes: None,
     };
 
     fn options(self) -> DecodeOptions {
         crate::DecodePolicyArgs {
-            no_salvage: false,
+            no_salvage: self.no_salvage,
             limits: self.limits,
             max_input_bytes: self.max_input_bytes,
         }
@@ -299,6 +304,22 @@ mod tests {
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::InputCatalog;
     use std::path::Path;
+
+    #[test]
+    fn no_salvage_pins_the_native_decode() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Probe {
+            #[command(flatten)]
+            decode: QueryDecodeArgs,
+        }
+        let salvaged = Probe::try_parse_from(["query"]).unwrap().decode;
+        assert!(!salvaged.options().strictness.pinned);
+        let pinned = Probe::try_parse_from(["query", "--no-salvage"])
+            .unwrap()
+            .decode;
+        assert!(pinned.options().strictness.pinned);
+    }
 
     #[test]
     fn whitespace_before_an_object_is_an_artifact() {

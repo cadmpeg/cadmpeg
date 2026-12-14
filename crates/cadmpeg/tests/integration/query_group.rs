@@ -70,7 +70,7 @@ value\tkind\tcount
 plane\tstring\t2
 <missing>\tmissing\t1
 null\tnull\t1
-true\tbool\t1
+true\tboolean\t1
 2\tstring\t1
 a\\tb\tstring\t1
 <array>\tarray\t1
@@ -295,7 +295,7 @@ fn group_tsv_json_where_and_summary_round_trip() {
             {"value": "plane", "kind": "string", "count": 2},
             {"value": null, "kind": "missing", "count": 1},
             {"value": null, "kind": "null", "count": 1},
-            {"value": true, "kind": "bool", "count": 1},
+            {"value": true, "kind": "boolean", "count": 1},
             {"value": "2", "kind": "string", "count": 1},
             {"value": "a\tb", "kind": "string", "count": 1},
             {"value": null, "kind": "array", "count": 1},
@@ -544,7 +544,7 @@ fn group_reads_a_native_step_file() {
     for group in grouped["payload"]["groups"].as_array().unwrap() {
         assert!(matches!(
             group["kind"].as_str(),
-            Some("string" | "number" | "bool" | "null" | "missing" | "array" | "object")
+            Some("string" | "number" | "boolean" | "null" | "missing" | "array" | "object")
         ));
     }
 

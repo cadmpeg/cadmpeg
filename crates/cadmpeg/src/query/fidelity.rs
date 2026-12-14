@@ -37,7 +37,8 @@ pub(crate) struct FidelityArgs {
     /// Stream the extracted bytes to stdout even though they are binary.
     #[arg(long, requires = "stream")]
     binary_stdout: bool,
-    /// Print the projected table as JSON (record metadata, not the bytes).
+    /// Write the JSON command report to standard output.
+    /// The report holds the record metadata, not the bytes.
     #[arg(long, conflicts_with = "stream")]
     json: bool,
 }
@@ -110,7 +111,11 @@ pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) ->
     let (sidecar, notes) = cadmpeg_ir::DecodeSidecar::read(text)
         .with_context(|| format!("validating the decode sidecar {}", file.display()))?;
     for note in notes {
-        eprintln!("{}: {}", note.code, note.message);
+        eprintln!(
+            "{}: {}",
+            cadmpeg_ir::report::strictness::code_name(&note.code),
+            note.message
+        );
     }
     let Some(payload) = &sidecar.fidelity else {
         if matches!(mode, FidelityMode::Extract { .. }) {

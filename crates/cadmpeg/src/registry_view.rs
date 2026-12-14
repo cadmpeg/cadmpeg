@@ -20,10 +20,10 @@ use crate::commands::reporting::{command_report_json, ReportBody};
 
 /// Prints the formats this build reads and writes.
 ///
-/// Two columns, because reading and writing differ per format: Inventor,
-/// CATIA, Creo, NX, and SAT are read-only, and one column would have to
-/// misstate one half of each of them. `--json` writes the versioned command
-/// report instead of this table.
+/// READ and WRITE are separate columns because Inventor, CATIA, Creo, NX,
+/// and SAT are read-only. EDIT is the encoder's edit support, or `no` for a
+/// format without an encoder. `--json` writes the versioned command report
+/// instead of this table.
 pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result<()> {
     if json {
         println!(
@@ -32,13 +32,17 @@ pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result
         );
         return Ok(());
     }
-    println!("FORMAT     READ   WRITE  EXTENSIONS");
+    println!("FORMAT     READ   WRITE  EDIT                EXTENSIONS");
     for row in format_rows(inputs) {
+        let edit = Format::from_name(row.id.as_str())?.map_or("no", |format| {
+            edit_support_name(build_encoder(format).edit_support())
+        });
         println!(
-            "{:<10} {:<6} {:<6} {}",
-            row.id,
+            "{:<10} {:<6} {:<6} {:<19} {}",
+            row.id.as_str(),
             "yes",
             yes_no(row.write()?),
+            edit,
             row.extensions.join(", ")
         );
     }
@@ -95,7 +99,7 @@ pub(crate) fn print_dialects(
             println!(
                 "  {:<34} {:<24} {:<24} {}",
                 row.id.as_str(),
-                row.disposition.read,
+                row.disposition.read.to_string(),
                 if is_target {
                     format!("{} (target)", row.disposition.write)
                 } else {
@@ -127,13 +131,13 @@ impl ReportBody for FormatsPayload {}
 
 #[derive(Debug, Serialize)]
 struct FormatEntry {
-    id: String,
+    format: String,
     compiled_reader: bool,
     compiled_writer: bool,
     edit_support: Option<&'static str>,
     extensions: &'static [&'static str],
-    write_dialects: Vec<String>,
-    default_write_dialect: Option<String>,
+    write_targets: Vec<String>,
+    default_write_target: Option<String>,
     declared_dialect_count: usize,
 }
 
@@ -146,7 +150,7 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
         seen.insert(id.clone());
         let writable = Format::from_name(&id)?;
         let compiled_writer = writable.is_some();
-        let (edit_support, write_dialects, default_write_dialect) = writable.map_or_else(
+        let (edit_support, write_targets, default_write_target) = writable.map_or_else(
             || (None, Vec::new(), None),
             |format| {
                 let encoder = build_encoder(format);
@@ -168,13 +172,13 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
                 .iter()
                 .find(|section| section.format == id)
                 .map_or(0, |section| section.rows.len()),
-            id,
+            format: id,
             compiled_reader: true,
             compiled_writer,
             edit_support,
             extensions: row.extensions,
-            write_dialects,
-            default_write_dialect,
+            write_targets,
+            default_write_target,
         });
     }
     for section in declared {
@@ -183,13 +187,13 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
         }
         formats.push(FormatEntry {
             declared_dialect_count: section.rows.len(),
-            id: section.format,
+            format: section.format,
             compiled_reader: false,
             compiled_writer: false,
             edit_support: None,
             extensions: NO_EXTENSIONS,
-            write_dialects: Vec::new(),
-            default_write_dialect: None,
+            write_targets: Vec::new(),
+            default_write_target: None,
         });
     }
     Ok(FormatsPayload { formats })

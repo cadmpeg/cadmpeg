@@ -49,7 +49,7 @@ fn format_row<'a>(report: &'a serde_json::Value, id: &str) -> &'a serde_json::Va
         .as_array()
         .expect("formats")
         .iter()
-        .find(|row| row["id"] == id || row["format"] == id)
+        .find(|row| row["format"] == id)
         .unwrap_or_else(|| panic!("missing {id}"))
 }
 
@@ -58,11 +58,11 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
     let text = success(&["formats"]);
     let table = String::from_utf8(text.stdout).expect("formats table");
     assert!(
-        table.starts_with("FORMAT     READ   WRITE  EXTENSIONS\n"),
+        table.starts_with("FORMAT     READ   WRITE  EDIT                EXTENSIONS\n"),
         "{table}"
     );
     assert!(
-        table.contains("cadir      yes    yes    cadir, json"),
+        table.contains("cadir      yes    yes    verified_history    cadir, json"),
         "{table}"
     );
     assert!(
@@ -100,7 +100,7 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
         .all(|row| row["compiled_reader"] == false && row["compiled_writer"] == false));
 
     for row in formats {
-        let id = &row["id"];
+        let id = &row["format"];
         assert_eq!(
             row["compiled_writer"],
             !row["edit_support"].is_null(),
@@ -114,8 +114,8 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
         );
         if row["compiled_reader"] == false {
             assert_eq!(row["extensions"], cadmpeg_core::json!([]), "{id}");
-            assert_eq!(row["write_dialects"], cadmpeg_core::json!([]), "{id}");
-            assert!(row["default_write_dialect"].is_null(), "{id}");
+            assert_eq!(row["write_targets"], cadmpeg_core::json!([]), "{id}");
+            assert!(row["default_write_target"].is_null(), "{id}");
             assert!(row["declared_dialect_count"].as_u64() > Some(0), "{id}");
         }
     }
@@ -124,8 +124,8 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
     assert_eq!(cadir["compiled_writer"], true);
     assert_eq!(cadir["edit_support"], "verified_history");
     assert_eq!(cadir["declared_dialect_count"], 0);
-    assert!(cadir["default_write_dialect"].is_null());
-    assert_eq!(cadir["write_dialects"], cadmpeg_core::json!([]));
+    assert!(cadir["default_write_target"].is_null());
+    assert_eq!(cadir["write_targets"], cadmpeg_core::json!([]));
 
     let acis = format_row(&report, "acis");
     assert_eq!(acis["compiled_reader"], false);
@@ -140,8 +140,8 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
         assert_eq!(step["compiled_reader"], true);
         assert_eq!(step["compiled_writer"], true);
         assert_eq!(step["edit_support"], "evaluated_only");
-        assert_eq!(step["default_write_dialect"], "step:ap214");
-        let dialects = step["write_dialects"].as_array().expect("step dialects");
+        assert_eq!(step["default_write_target"], "step:ap214");
+        let dialects = step["write_targets"].as_array().expect("step dialects");
         assert!(dialects.iter().any(|id| id == "step:ap214"));
         assert!(dialects.iter().all(|id| id != "step:unknown"));
         assert!(
@@ -282,4 +282,28 @@ fn query_schema_raw_refuses_json_arena_and_file() {
         stderr.contains("compiled schemas") && stderr.contains("not `file`"),
         "{stderr}"
     );
+}
+
+#[test]
+fn dialects_table_pads_every_column() {
+    let output = success(&["dialects", "acis"]);
+    let table = String::from_utf8(output.stdout).expect("dialects table");
+    let header = table
+        .lines()
+        .find(|line| line.trim_start().starts_with("DIALECT"))
+        .expect("dialects header");
+    let write = header.find("WRITE").expect("WRITE column");
+    let title = header.find("TITLE").expect("TITLE column");
+    let rows: Vec<&str> = table
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with("DIALECT"))
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    assert!(!rows.is_empty(), "{table}");
+    for row in rows {
+        assert_eq!(&row[write - 1..write], " ", "{row}");
+        assert_eq!(&row[title - 1..title], " ", "{row}");
+        assert_ne!(&row[write..=write], " ", "{row}");
+    }
 }

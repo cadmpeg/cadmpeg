@@ -41,7 +41,7 @@ pub(crate) struct GroupArgs {
     /// Keep records where PATH equals VALUE. Same predicates as `query item`.
     #[arg(long = "where", value_name = "PATH=VALUE")]
     where_clauses: Vec<WhereClause>,
-    /// Wrap the result in the JSON envelope.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.
@@ -230,7 +230,7 @@ fn kind_name(key: &ScalarKey) -> &'static str {
     match key {
         ScalarKey::Missing => "missing",
         ScalarKey::Null => "null",
-        ScalarKey::Bool(_) => "bool",
+        ScalarKey::Bool(_) => "boolean",
         ScalarKey::Int(_) | ScalarKey::Float(_) => "number",
         ScalarKey::String(_) => "string",
         ScalarKey::Array => "array",
@@ -353,7 +353,7 @@ mod tests {
                 ("<missing>", "missing", 2, serde_json::Value::Null),
                 ("1", "number", 2, cadmpeg_core::json!(1)),
                 ("null", "null", 1, serde_json::Value::Null),
-                ("true", "bool", 1, cadmpeg_core::json!(true)),
+                ("true", "boolean", 1, cadmpeg_core::json!(true)),
                 ("1", "string", 1, cadmpeg_core::json!("1")),
                 ("a\tb", "string", 1, cadmpeg_core::json!("a\tb")),
                 ("null", "string", 1, cadmpeg_core::json!("null")),

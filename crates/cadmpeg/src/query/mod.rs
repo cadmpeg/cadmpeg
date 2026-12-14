@@ -63,7 +63,7 @@ pub(crate) enum QueryView {
     /// Aggregate artifact projections with common input and output arguments.
     #[command(flatten)]
     Aggregate(AggregateView),
-    /// One record by id.
+    /// Records of one arena, by id or by field value.
     ///
     /// Arena names are the dotted keys from `query counts --json`
     /// (`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means
@@ -99,7 +99,7 @@ pub(crate) enum QueryView {
     /// that key of each element; a record counts once in each distinct value
     /// it reaches. A path that reaches no value in any record is an error that
     /// lists the fields. Rows sort by count descending, then by kind
-    /// (`missing`, `null`, `bool`, `number`, `string`, `array`, `object`),
+    /// (`missing`, `null`, `boolean`, `number`, `string`, `array`, `object`),
     /// then by the value text. `--where` uses the same predicates as
     /// `query item`. TSV columns are `value`, `kind`, and `count`, escaped as
     /// in `query item --fields`. No match prints the header and
@@ -164,32 +164,35 @@ pub(crate) enum QueryView {
     ///
     /// `--scope` matches an exact product-definition id, a unique definition
     /// name, or a unique id suffix. `--config` matches an exact configuration
-    /// id, a unique configuration name, or a unique id suffix. Values come from
-    /// `configured_parameters` when a configuration is in force. With none, an
-    /// arrangement in force supplies a stated value or expression and the base
-    /// `parameter_cache` supplies the rest. `driver` is `expression`, `driven`,
+    /// id, a unique configuration name, or a unique id suffix. A configuration
+    /// in force supplies the values it states. With none, an arrangement in
+    /// force supplies a stated value or expression, and the base parameter
+    /// values supply the rest. `driver` is `expression`, `driven`,
     /// `assigned`, or `unset`. `overridden` is `yes` when the selected
     /// configuration or an arrangement in force states the parameter.
     Params(ParamsArgs),
     /// Timeline features in timeline order.
     ///
-    /// A feature that no container places is omitted. `suppressed` is `yes` or
-    /// `no` under a configuration, and `yes`, `no`, or `unknown` on the base.
-    /// `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
+    /// A feature that no container places is omitted. `suppressed` is `yes`,
+    /// `no`, or `unknown`. `status` is `current`, `stale`, `failed`,
+    /// `stateless`, or `none`.
     Features(FeaturesArgs),
     /// Current states and stored evaluations.
     ///
-    /// Rows follow scope order, then timeline position. `kind` is `current` or
-    /// `evaluation`. JSON rows add `base_depth` and `name`. `base_depth` is the
-    /// length of an evaluation's base chain, `0` for a current state or an
-    /// evaluation with no content, and `null` on a cycle or a missing evaluation.
+    /// Rows follow scope order, then timeline position. `kind` is
+    /// `current_state` or `evaluation`. `name` is the name of the feature the
+    /// row's position follows. `base_depth` is the length of an evaluation's
+    /// base chain, `0` for a current state or an evaluation with no content,
+    /// and empty (`null` in JSON) on a cycle or a missing evaluation.
     History(HistoryArgs),
     /// Placed occurrences, or a bill of materials with `--bom`.
     ///
-    /// The walk starts at each root product definition. `--config` resolves one
-    /// configuration and applies to occurrences whose owner scope holds it.
-    /// `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`.
-    /// `--bom` prints `count` and `active_count`.
+    /// The walk starts at each root product definition, or at the `--scope`
+    /// definition. `--config` resolves one configuration and applies to
+    /// occurrences whose owner scope holds it. `path` joins the occurrences of
+    /// a path with ` > `. `name` is the occurrence name. `transform_kind` is
+    /// `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count`
+    /// and `active_count`.
     Assembly(AssemblyArgs),
     /// What reads a parameter or a feature, or what that seed reads.
     ///
@@ -266,7 +269,7 @@ pub(crate) enum AggregateView {
 pub(crate) struct QueryArgs {
     /// JSON file, or `-` for standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
@@ -276,7 +279,7 @@ pub(crate) struct QueryArgs {
 pub(crate) struct CadirQueryArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.
@@ -649,22 +652,36 @@ struct LossProbe {
     count: Option<u64>,
 }
 
-/// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
-/// kind is not projected.
+/// Wire loss code: `{ kind: "namespaced", value: { namespace, code, kind } }`
+/// or `{ kind: "shared", value: { kind } }`; the loss taxonomy is not
+/// projected.
 #[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
-    value: NamespacedLossCodeProbe,
+    value: LossCodeValueProbe,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
-struct NamespacedLossCodeProbe {
-    namespace: String,
-    code: String,
+struct LossCodeValueProbe {
+    #[serde(default)]
+    namespace: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 impl LossCodeProbe {
+    /// The code as `--reject-*` refusals and the terminal listing name it.
     fn display(&self) -> String {
-        format!("{}/{}", self.value.namespace, self.value.code)
+        match (&self.value.namespace, &self.value.code) {
+            (Some(namespace), Some(code)) => {
+                cadmpeg_ir::report::strictness::code_name_in(namespace, code)
+            }
+            _ => cadmpeg_ir::report::strictness::code_name_in(
+                "shared",
+                self.value.kind.as_deref().unwrap_or_default(),
+            ),
+        }
     }
 }
 
@@ -1762,12 +1779,12 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
     let report = match artifact {
         Artifact::Report(report) => report,
         Artifact::Cadir(_) => bail!(
-            "a CADIR document has no findings; run: cadmpeg check FILE -o report.json \
+            "a CADIR document has no findings; run: cadmpeg check FILE --report report.json \
              && cadmpeg query findings report.json"
         ),
         Artifact::Sidecar(_) => bail!(
             "a decode sidecar has no check findings; run: cadmpeg check FILE \
-             -o report.json && cadmpeg query findings report.json \
+             --report report.json && cadmpeg query findings report.json \
              (a sidecar carries `coverage` and `losses`)"
         ),
     };
