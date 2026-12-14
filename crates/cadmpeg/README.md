@@ -152,7 +152,9 @@ Common input admission flags:
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
-Without `-o`, artifact-producing commands write the artifact to stdout and diagnostics to stderr.
+Without `-o`, or with `-o -`, artifact-producing commands write the artifact to stdout and diagnostics to stderr. An input path `-` reads stdin on every command that takes one input file. Formats that detection names only by their extension need `--input-format` on stdin.
+
+The terminal shows one summary line each for decode losses, decode notes, export losses, and check entity counts. `-v` (`--verbose`) on `convert`, `edit`, `dump`, `check`, and `measure` prints the full listings.
 
 ### Check models
 
@@ -173,23 +175,24 @@ cadmpeg check bracket.f3d --json
 
 ```sh
 cadmpeg check model.cadir.json --report report.json
-cadmpeg repro --from report.json --finding 0 -o bundle.json
+cadmpeg repro --report report.json --finding 0 -o bundle.json
 cadmpeg check --fragment bundle.json
 ```
 
 Add `--shrink` to reduce the fragment while keeping the finding signature reproducible:
 
 ```sh
-cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
-cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
-cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --json
+cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink
+cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
+cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --json
 ```
 
 - `--shrink-budget SECS` (requires `--shrink`): sets a finite positive time limit in seconds (default `10`). The shrunk fragment is not guaranteed to be minimal and is not anonymized.
 - Standard output reports `original_bytes`, `shrunk_bytes`, `original_records`, `shrunk_records`, `reproduced`, `finding_entity`, `reproduced_entity`, `new_findings` (with one line per finding), `budget_seconds`, and `budget_exhausted`. `--json` writes that summary under `shrink`.
 - `reproduced` is `yes` when the shrunk fragment reports a finding with the rule and signature of the selected finding. `reproduced_entity` names the entity of that finding, which can differ from `finding_entity`. `new_findings` lists the findings of the shrunk fragment whose signature the unshrunk fragment does not report. `budget_exhausted` is `yes` when reduction stopped because the time budget ended.
 - `--require-reproduction` exits with an error after it writes the bundle and the summary when the bundle needs more context, or when the shrunk fragment does not reproduce the finding.
-- The bundle is always written to `-o`, and any existing output file is left untouched.
+- `--json` writes the summary as JSON on stdout, with or without `--shrink`: `bundle`, `incomplete_reason`, and `shrink` (`null` without `--shrink`).
+- The bundle is written to `-o`. An existing output file is kept unless `--force` is passed.
 
 ## Raw byte tools
 
@@ -339,7 +342,7 @@ cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --evaluation after-260
 
 - **Face rows:** carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation.
 - **Body rows:** area, closed volume, centroid, second moments of volume about the centroid (`mm^5`) with principal moments and axes, and with `--density VALUE` (`kg/m^3`), mass (`kg`) and inertia tensor about the centroid (`kg*mm^2`). Every value carries unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
-- **Formats and flags:** `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one row level: faces (`--face`, `--faces`, `--kind`, `--radius`), edges (`--edge`, `--edges`), or surfaces (`--surface`). With `--mesh`, `--tsv` prints the mesh table in place of the measure table. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
+- **Formats and flags:** `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one row level: faces (`--face`, `--faces`, `--kind`, `--radius`), edges (`--edge`, `--edges`), or surfaces (`--surface`). With `--mesh`, `--tsv` prints the mesh table in place of the measure table. `--json` writes the versioned envelope to stdout; `--report FILE` writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
 
 ### State status (`--evaluation`, `--config`, `--reject-stale`)
 
@@ -373,7 +376,7 @@ Output formats:
 - `step`, `iges`, `usd`, `xt`: ISO 10303-21 Part 21, IGES Fixed ASCII, OpenUSD layers/packages, and Parasolid binary transmit.
 - `fcstd`, `f3d`, `rhino`, `sldprt`, `solidcraft`: native writers for their supported subsets.
 
-Run `cadmpeg formats` to list compiled readers, compiled writers, and extensions. `cadmpeg formats --json` adds `edit_support` (`verified_history`, `unverified_history`, `evaluated_only`, or `null`), compiled write dialects, and `declared_dialect_count`. Run `cadmpeg dialects [FORMAT] [--json]` to list each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
+Run `cadmpeg formats` to list compiled readers, compiled writers, and extensions. The `EDIT` column and the `edit_support` JSON field state the edit support of the writer: `verified_history`, `unverified_history`, `evaluated_only`, or `no` (`null` in JSON). Each `formats --json` row names its format as `format` and lists `write_targets`, `default_write_target`, and `declared_dialect_count`; `dialects --json` uses the same field names. Run `cadmpeg dialects [FORMAT] [--json]` to list each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
 
 Each output file is written atomically. Multi-file writers (such as SolidWorks) write the root to `-o FILE` and additional definitions to `<stem>-<n>.<ext>` alongside it; they refuse stdout and write files individually. Existing outputs and inputs are preserved unless `--force` is passed, and an explicit `--to` overrides a conflicting output extension with a warning.
 
@@ -386,7 +389,7 @@ cadmpeg convert bracket.f3d -o bracket.step --report bracket.conversion.json
 cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 ```
 
-- `inspect`, `check`, `diff`, and `measure` produce no separate CAD artifact and accept `--json` (stdout) or `-o`/`--output` (file); `--report -` is refused because stdout already carries their primary result.
+- `inspect`, `check`, `diff`, and `measure` produce no separate CAD artifact and accept `--json` (stdout) or `--report FILE`; `--report -` is refused because stdout already carries their primary result.
 - When loading CADIR JSON with a matching decode sidecar, `read_report` contains the current read's losses, `decode_report` contains the original decode report, and stale sidecars populate `sidecar_stale`. In `diff` reports, per-input reports appear in `inputs` in argument order.
 - A `--dry-run` report of `convert` or `edit` sets `dry_run` to `true`, lists `planned_outputs` (the decode sidecar of a CADIR output included), and includes the planned `export` report. A report of a real run lists `written_outputs`: each file's `path`, `kind` (`cad` or `decode_sidecar`), and, for a CAD file, `sha256` and `entities`.
 - `status` is `ok` (exit `0`), `refused` (exit `1`), or `failed` (exit `2`). A `failed` report of a typed failure, such as `decode_failed`, `encode_failed`, or `resource_limit`, holds the `refusal` object. `dump`, `convert`, and `edit` also write a `failed` report for any other failure, with `error` set to its message, except when the report destination itself is refused.
@@ -408,7 +411,7 @@ Report guarantees:
 Inspect reports, findings, losses, coverage, and lowering plans:
 
 ```sh
-cadmpeg check bracket.f3d -o report.json
+cadmpeg check bracket.f3d --report report.json
 cadmpeg query summary report.json
 cadmpeg query findings report.json
 cadmpeg query losses report.json
@@ -507,7 +510,7 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 | --- | --- | --- |
 | `string` | String text | Distinct from special spellings like `<missing>` or `null`. |
 | `number` | Numeric text | `1` and `1.0` share a group. |
-| `bool` | `true` or `false` | Boolean scalar. |
+| `boolean` | `true` or `false` | Boolean scalar. |
 | `null` | `null` | Explicit JSON `null`. |
 | `missing` | `<missing>` | Field absent from record. |
 | `array` | `<array>` | JSON array value. |
