@@ -296,11 +296,11 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-07. Other PmDc segment versions
 
-**Question.** Which content-header, stamp, list, and record forms do PmDc segments of major versions 24, 26, and 27 use, what do content-header stamps encode, and what roles do the scalar pair and the operand references of a state-2 point have?
+**Question.** Which content-header, stamp, list, and record forms do PmDc segments of major version 24 use, what do content-header stamps encode, and what roles do the scalar pair and the operand references of a state-2 point have?
 
-**Known.** Segment major versions 23, 25, and 28 through 31 use the header and record forms of the specification. A stamp is −1 or a nonnegative value; nonnegative stamps include values whose hundreds equal the segment major version. PmDc record decode admits segment major versions 15 through 23, 25, and 28 through 31; the records of other versions stay native. The content-header stamp rule reads one stamp in versions 23 and 24 and two stamps from version 25. The 24, 26, and 27 forms have neither admitted-band exercise nor real-carrier evidence. A state-2 point has two finite scalars and two entity references. The point position gives its solved coordinates.
+**Known.** Segment major versions 23 and 25 through 31 use the header and record forms of the specification. A stamp is −1 or a nonnegative value; nonnegative stamps include values whose hundreds equal the segment major version. PmDc record decode admits segment major versions 15 through 23 and 25 through 31. A segment of version 24 keeps its records as stored bytes and reports `rse.pmdc-version-unread`. The content-header stamp rule reads one stamp in versions 23 and 24 and two stamps from version 25. The version-24 form has neither admitted-band exercise nor real-carrier evidence. A state-2 point has two finite scalars and two entity references. The point position gives its solved coordinates.
 
-**Need.** Each other version requires its header and record forms before its PmDc records decode. A stamp requires an exact referent before it can affect transfer. The scalar and operand roles require exact semantics before this association can define a neutral relation.
+**Need.** A part saved at segment major version 24, with a parameter, a planar sketch, and an extrusion, requires comparison of its content headers with the version-23 and version-25 forms before its PmDc records decode. A stamp requires an exact referent before it can affect transfer. The scalar and operand roles require exact semantics before this association can define a neutral relation.
 
 ### DE-08. Sheet-metal construction controls
 
