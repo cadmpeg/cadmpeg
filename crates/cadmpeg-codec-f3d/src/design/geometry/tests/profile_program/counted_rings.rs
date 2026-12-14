@@ -30,7 +30,10 @@ fn counted_selection(
             sketch,
             entities,
             &rings,
-            &std::collections::HashSet::new(),
+            (
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+            ),
             PROFILE_PROGRAM_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,
@@ -374,4 +377,76 @@ fn counted_named_selection_requires_assumption_permission() {
     assert!(selected.unnamed_split_ignored);
     assert!(!selected.permits_named_assumption(false));
     assert!(selected.permits_named_assumption(true));
+}
+
+fn counted_selection_after(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
+    later: &std::collections::HashSet<SketchEntityId>,
+) -> Option<super::super::super::MemberRingRegions> {
+    let rings = rings
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|(entity, reversed, incidence)| {
+                    (
+                        SketchEntityUse {
+                            entity: entity.id().clone(),
+                            reversed: *reversed,
+                        },
+                        *incidence,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_matching_counted_rings(
+            sketch,
+            entities,
+            &rings,
+            (&std::collections::HashSet::new(), later),
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn counted_ring_omits_a_curve_that_the_selection_predates() {
+    let id = SketchId::mint("synthetic:test:id#counted-later").unwrap();
+    let entities = vec![
+        line_entity(&id, "bottom", (0.0, 0.0), (5.0, 0.0)),
+        line_entity(&id, "chamfer", (5.0, 0.0), (6.0, 1.0)),
+        line_entity(&id, "right", (6.0, 1.0), (6.0, 2.0)),
+        line_entity(&id, "top", (6.0, 2.0), (0.0, 2.0)),
+        line_entity(&id, "left", (0.0, 2.0), (0.0, 0.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let ring = || {
+        vec![
+            (&entities[0], false, [1, 1]),
+            (&entities[2], false, [1, 1]),
+            (&entities[3], false, [1, 1]),
+            (&entities[4], false, [1, 1]),
+        ]
+    };
+    assert!(counted_selection(&sketch, &entities, &[ring()]).is_none());
+    let later = std::collections::HashSet::from([entities[1].id().clone()]);
+    let selected = counted_selection_after(&sketch, &entities, &[ring()], &later).unwrap();
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = selected.regions.as_slice()
+    else {
+        panic!("one trimmed region: {:?}", selected.regions);
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(outer_boundary.len(), 5);
+    assert!(outer_boundary
+        .iter()
+        .any(|use_| use_.entity == *entities[1].id()));
 }
