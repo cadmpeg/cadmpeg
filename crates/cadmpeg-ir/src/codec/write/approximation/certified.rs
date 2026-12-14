@@ -12,6 +12,8 @@ use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::{OrthonormalFrame3, UnitVector3};
 
+mod source_bounds;
+
 pub(super) fn fit(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
@@ -30,14 +32,21 @@ pub(super) fn fit(
         .curves(source.as_str(), StandardIndex)?
         .geometry
         .solved()?;
-    let (speed, acceleration, minimum_speed) = match source_geometry {
-        SolvedCurveGeometry::Line(_) => (1.0, 0.0, 1.0),
-        SolvedCurveGeometry::Circle(c) => (c.radius().get(), c.radius().get(), c.radius().get()),
+    let analytic_bounds = match source_geometry {
+        SolvedCurveGeometry::Line(_) => (1.0, 0.0, 0.0, 1.0),
+        SolvedCurveGeometry::Circle(c) => (
+            c.radius().get(),
+            c.radius().get(),
+            c.radius().get(),
+            c.radius().get(),
+        ),
         SolvedCurveGeometry::Ellipse(c) => (
+            c.major_radius().get(),
             c.major_radius().get(),
             c.major_radius().get(),
             c.minor_radius().get(),
         ),
+        SolvedCurveGeometry::Nurbs(_) => (0.0, 0.0, 0.0, 0.0),
         _ => return None,
     };
     let mut evaluate = |curve: &CurveId, t| {
@@ -52,10 +61,53 @@ pub(super) fn fit(
         )
         .map(crate::units::FinitePoint3::get)
     };
-    let mut pending = vec![range];
+    let mut breaks = vec![range[0]];
+    if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {
+        let domain = crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints();
+        if range[0] < domain[0] || range[1] > domain[1] {
+            return None;
+        }
+        if matches!(definition, ProceduralCurveDefinition::Offset(_)) {
+            let degree = usize::try_from(curve.degree()).ok()?;
+            if degree == 0
+                || curve.knots().as_slice().windows(degree).any(|knots| {
+                    knots[0] > range[0] && knots[0] < range[1] && knots[0] == knots[degree - 1]
+                })
+            {
+                return None;
+            }
+        }
+        for &knot in curve.knots().as_slice() {
+            if knot > range[0] && knot < range[1] && breaks.last() != Some(&knot) {
+                breaks.push(knot);
+            }
+        }
+    }
+    breaks.push(range[1]);
+    if breaks.len() > MAX_PATCHES {
+        return None;
+    }
+    let mut pending = Vec::new();
+    for piece in breaks.windows(2).rev() {
+        let range = [piece[0], piece[1]];
+        let bounds = if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {
+            if !evaluation
+                .work
+                .charge_by(curve.pole_count().checked_mul(16)?)
+            {
+                return None;
+            }
+            let [speed, acceleration, jerk] = source_bounds::on_span(curve, range)?;
+            (speed, acceleration, jerk, 0.0)
+        } else {
+            analytic_bounds
+        };
+        pending.push((range, bounds));
+    }
     let mut points = vec![evaluate(owner, range[0])?];
     let mut parameters = vec![range[0]];
-    while let Some([a, b]) = pending.pop() {
+    while let Some(([a, b], bounds)) = pending.pop() {
+        let (speed, acceleration, jerk, minimum_speed) = bounds;
         let h = b - a;
         let middle = f64::midpoint(a, b);
         if h <= 0.0 || middle == a || middle == b {
@@ -69,18 +121,32 @@ pub(super) fn fit(
                 let OffsetSide::PlaneNormal { normal } = p.side() else {
                     return None;
                 };
-                let axis = match source_geometry {
-                    SolvedCurveGeometry::Ellipse(c) => *c.frame().axis().as_raw(),
-                    SolvedCurveGeometry::Circle(c) => *c.frame().axis().as_raw(),
-                    _ => return None,
+                let lower = if let SolvedCurveGeometry::Nurbs(_) = source_geometry {
+                    let first = evaluate(source, a)?;
+                    let last = evaluate(source, b)?;
+                    normal
+                        .get()
+                        .cross(last.vector_from(first).scale(1.0 / h))
+                        .norm()
+                        - acceleration * h * 0.5
+                } else {
+                    let axis = match source_geometry {
+                        SolvedCurveGeometry::Ellipse(c) => *c.frame().axis().as_raw(),
+                        SolvedCurveGeometry::Circle(c) => *c.frame().axis().as_raw(),
+                        _ => return None,
+                    };
+                    if normal.get().cross(axis).norm() > f64::EPSILON {
+                        return None;
+                    }
+                    minimum_speed
                 };
-                if normal.get().cross(axis).norm() > f64::EPSILON {
-                    return None;
+                if lower <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    acceleration
+                        + p.distance().get().abs()
+                            * (jerk / lower + 3.0 * acceleration * acceleration / (lower * lower))
                 }
-                acceleration
-                    + p.distance().get().abs()
-                        * (speed / minimum_speed
-                            + 3.0 * speed * speed / (minimum_speed * minimum_speed))
             }
             ProceduralCurveDefinition::Projection(p) => {
                 let mut supports = p
@@ -158,8 +224,8 @@ pub(super) fn fit(
             if points.len() + pending.len() >= MAX_PATCHES {
                 return None;
             }
-            pending.push([middle, b]);
-            pending.push([a, middle]);
+            pending.push(([middle, b], bounds));
+            pending.push(([a, middle], bounds));
         }
     }
     budget.largest_grid = budget.largest_grid.max(points.len());
