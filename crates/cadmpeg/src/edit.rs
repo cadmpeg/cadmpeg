@@ -188,6 +188,20 @@ fn edit_parameters(
     original: &CadIr,
     edits: &[ParameterEdit],
 ) -> Result<(Option<CadIr>, EditOutcome), ApplicationError> {
+    for edit in edits {
+        if let Some(configuration) = active_override(original, &edit.id) {
+            return Err(ConversionRefusal::EditRejected {
+                message: format!(
+                    "{name} is overridden by the active configuration {configuration}, so --set \
+                     {name}={value} does not change the value the design evaluates; pass \
+                     --config with a configuration that does not override {name}",
+                    name = edit.name,
+                    value = edit.value,
+                ),
+            }
+            .into());
+        }
+    }
     let before = parameter_caches(original, false, true).map_err(|error| rejected(&error))?;
     let mut document = set_parameters(original, edits.iter())?;
     let trial = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
@@ -579,6 +593,39 @@ fn switched_features(
         }
     }
     Ok(features)
+}
+
+/// The name of the active configuration that states its own expression for
+/// `parameter`.
+fn active_override(document: &CadIr, parameter: &ParameterId) -> Option<String> {
+    let scope = &document
+        .design
+        .parameters
+        .iter()
+        .find(|candidate| &candidate.id == parameter)?
+        .scope;
+    let active = document
+        .design
+        .scopes
+        .iter()
+        .find(|candidate| &candidate.definition == scope)?
+        .active_configuration
+        .as_ref()?;
+    let configuration = document
+        .design
+        .configurations
+        .iter()
+        .find(|candidate| &candidate.id == active)?;
+    configuration
+        .overrides
+        .parameters
+        .get(parameter)?
+        .expression
+        .as_ref()?;
+    Some(configuration.name.as_ref().map_or_else(
+        || configuration.id.as_str().to_owned(),
+        |name| name.as_str().to_owned(),
+    ))
 }
 
 /// The parameter overrides of configurations and arrangements that the edit

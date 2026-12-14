@@ -721,6 +721,8 @@ fn convert_dry_run_reports_every_feature_editable() {
             "source.f3d",
             "--to",
             "solidcraft",
+            "-o",
+            "planned.solidcraft",
             "--dry-run",
             "--report",
             "-",
@@ -813,23 +815,14 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
+    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
     assert_cached(&driven["old_value"], 45.0);
-    assert!(
-        driven["new_value"].is_null(),
-        "a Fusion source expression clears its cache: {}",
-        driven["new_value"]
-    );
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
     for id in &feature_ids {
         assert!(
-            affected.iter().any(|item| item.as_str() == Some(id)),
+            affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
         );
     }
@@ -908,6 +901,8 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
             "freeze.cadir.json",
             "--to",
             "solidcraft",
+            "-o",
+            "planned.solidcraft",
             "--dry-run",
             "--report",
             "-",
@@ -1101,23 +1096,14 @@ fn edit_set_rewrites_a_solidcraft_file() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
+    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
     assert_cached(&driven["old_value"], 45.0);
-    assert!(
-        driven["new_value"].is_null(),
-        "the driven source expression clears its cache: {}",
-        driven["new_value"]
-    );
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
     for id in &feature_ids {
         assert!(
-            affected.iter().any(|item| item.as_str() == Some(id)),
+            affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
         );
     }
@@ -1345,11 +1331,11 @@ fn a_same_format_write_reports_each_feature_editable() {
     }
 }
 
-/// The active configuration overrides `w`. A file without configurations
-/// holds the override, so the writer charges the dropped edit of the
-/// definition of `w`, and the edit writes no file.
+/// The active configuration overrides `w` with its own expression, so a set
+/// of `w` does not change the value the design evaluates. The edit refuses
+/// and writes no file.
 #[test]
-fn edit_of_an_overridden_parameter_charges_the_dropped_definition() {
+fn edit_of_an_overridden_parameter_is_refused() {
     let mut ir = multi_config_ir();
     ir.design.scopes[0].active_configuration = Some(configuration_id("wide"));
     let (dir, _) = write_ir("wide.cadir.json", &ir);
@@ -1370,10 +1356,10 @@ fn edit_of_an_overridden_parameter_charges_the_dropped_definition() {
         .assert()
         .code(1);
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
-    assert!(stderr.contains("export:edit.dropped"), "{stderr}");
-    assert_eq!(
-        json_stdout(&asserted)["refusal"]["code"],
-        "strict_export_rejected"
+    assert!(
+        stderr.contains("w is overridden by the active configuration Wide"),
+        "{stderr}"
     );
+    assert_eq!(json_stdout(&asserted)["refusal"]["code"], "edit_rejected");
     assert!(!dir.path().join("edited.sc").exists());
 }
