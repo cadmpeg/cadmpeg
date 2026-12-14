@@ -494,7 +494,8 @@ enum Command {
         /// kg·mm².
         #[arg(long, value_name = "VALUE", value_parser = parse_density)]
         density: Option<cadmpeg_measure::Density>,
-        /// Tessellate every body in scope and report each face's mesh.
+        /// Tessellate every body in scope and report each face's mesh. With
+        /// `--tsv`, the table holds one row per face mesh.
         #[arg(long)]
         mesh: bool,
         /// Chord-deviation tolerance of --mesh, in model length units.

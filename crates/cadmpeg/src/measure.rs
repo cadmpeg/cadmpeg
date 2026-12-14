@@ -187,13 +187,14 @@ pub(crate) fn measure(
         let mut stdout = io::stdout();
         match command.output {
             Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
-            Output::Tsv => {
-                write!(
+            Output::Tsv => match &mesh_report {
+                Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
+                None => write!(
                     stdout,
                     "{}",
                     render::tsv(&report, command.selection.level())
-                )?;
-            }
+                )?,
+            },
             Output::Text => {
                 if let Some(state) = &selected {
                     writeln!(stdout, "{}", state.line())?;
