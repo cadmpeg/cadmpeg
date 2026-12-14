@@ -163,6 +163,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let native = Identity::new("f3d:design:sketch-point#native").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: held.clone(),
         owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
         name: None,

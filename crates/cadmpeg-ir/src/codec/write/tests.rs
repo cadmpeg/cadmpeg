@@ -822,6 +822,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
     let owner = crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap();
     let mut ir = CadIr::empty();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
         owner: owner.clone(),
         name: None,
