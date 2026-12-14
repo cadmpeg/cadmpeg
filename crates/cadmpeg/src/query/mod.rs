@@ -660,13 +660,17 @@ struct LossCodeProbe {
     value: LossCodeValueProbe,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_loss_namespace, String, "namespace");
+cadmpeg_core::named_optional_field!(deserialize_loss_code, String, "code");
+cadmpeg_core::named_optional_field!(deserialize_loss_kind, String, "kind");
+
 #[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeValueProbe {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loss_namespace")]
     namespace: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loss_code")]
     code: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loss_kind")]
     kind: Option<String>,
 }
 
