@@ -2,6 +2,7 @@
 //! Document-borrowing evaluation-state resolver session with indexed lookup,
 //! memoized chain validation, structural sharing, and bounded state caching.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -365,14 +366,14 @@ struct SharedState {
 }
 
 impl SharedState {
-    fn from_state_ref(state: &State) -> Self {
+    fn from_state_ref(resolved: &ResolvedState) -> Self {
         Self {
-            records: SharedTopology::from_topology_ref(&state.records),
-            names: Arc::new(state.names.clone()),
-            owners: Arc::new(state.owners.clone()),
-            members: Arc::new(state.members.clone()),
-            instance_bodies: Arc::new(state.instance_bodies.clone()),
-            poses: Arc::new(state.poses.clone()),
+            records: SharedTopology::from_topology_ref(resolved.records()),
+            names: Arc::new(resolved.state.names.clone()),
+            owners: Arc::new(resolved.state.owners.clone()),
+            members: Arc::new(resolved.state.members.clone()),
+            instance_bodies: Arc::new(resolved.state.instance_bodies.clone()),
+            poses: Arc::new(resolved.state.poses.clone()),
         }
     }
 
@@ -746,7 +747,7 @@ enum Propagate {
 enum StartSource<'b> {
     Cursor(Box<WorkingState>),
     Snapshot(Box<SharedState>),
-    ParentHint(&'b State),
+    ParentHint(&'b ResolvedState),
     Root(ChainRoot),
 }
 
@@ -1035,7 +1036,7 @@ impl<'a> EvaluationResolver<'a> {
             self.eval_by_id
                 .get(pid.as_str())
                 .copied()
-                .map(|idx| (idx, &parent_state.state))
+                .map(|idx| (idx, parent_state))
         });
 
         let mut suffix: Vec<(usize, u64)> = Vec::new();
@@ -1466,9 +1467,10 @@ impl<'a> EvaluationResolver<'a> {
     fn finish_resolved_state(
         &mut self,
         scope: &'a ProductDefinitionId,
-        state: State,
+        mut state: State,
     ) -> ResolvedState {
-        if !state.records.bodies.is_empty() {
+        let records = std::mem::take(&mut state.records);
+        if !records.bodies.is_empty() {
             self.ensure_body_owners();
         }
         self.ensure_spanned_for(scope);
@@ -1482,6 +1484,7 @@ impl<'a> EvaluationResolver<'a> {
         let hashed_body_lookups = std::cell::Cell::new(0_usize);
         let hashed_occ_lookups = std::cell::Cell::new(0_usize);
         let resolved = ResolvedState::new_with(
+            Cow::Owned(records),
             state,
             scope,
             spanned_occurrences,

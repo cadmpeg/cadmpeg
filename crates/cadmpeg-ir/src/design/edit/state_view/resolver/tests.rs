@@ -86,7 +86,9 @@ fn assert_equivalent_to_independent(
     assert_eq!(actual, expected, "mismatch for {eval_id}");
     if let Ok(ref state) = actual {
         if let Some(eval) = ir.design.evaluations.iter().find(|e| &e.id == eval_id) {
-            let direct = ResolvedState::new(ir, &eval.scope, ir.resolved(eval_id).unwrap());
+            let mut raw = ir.resolved(eval_id).unwrap();
+            let records = std::mem::take(&mut raw.records);
+            let direct = ResolvedState::new(ir, &eval.scope, std::borrow::Cow::Owned(records), raw);
             assert_eq!(state, &direct, "direct compositor mismatch for {eval_id}");
         }
     }
@@ -807,10 +809,13 @@ fn empty_current_state_root_and_direct_compositor_equivalence() {
     for i in 1..=15 {
         let eval_id = id("evaluation", i);
         let resolved = resolver.resolve(&eval_id, &limits).unwrap();
+        let mut raw = ir.resolved(&eval_id).unwrap();
+        let records = std::mem::take(&mut raw.records);
         let via_compositor = ResolvedState::new(
             &ir,
             &ir.design.evaluations[usize::try_from(i - 1).unwrap()].scope,
-            ir.resolved(&eval_id).unwrap(),
+            std::borrow::Cow::Owned(records),
+            raw,
         );
         assert_eq!(resolved, via_compositor);
     }
