@@ -20,13 +20,13 @@ pub(crate) struct Owners<'ir> {
     /// Coedges of each edge, in coedge arena order.
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     /// Edges of each body, sorted.
-    body_edges: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
+    body_edges: BTreeMap<&'ir str, Vec<&'ir str>>,
     /// The first body in ID order that owns each edge.
     edge_owner: HashMap<&'ir str, &'ir str, FastBuildHasher>,
     /// Vertices of each body, sorted.
-    body_vertices: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
+    body_vertices: BTreeMap<&'ir str, Vec<&'ir str>>,
     /// Faces of each body, sorted.
-    body_faces: BTreeMap<&'ir str, BTreeSet<&'ir str>>,
+    body_faces: BTreeMap<&'ir str, Vec<&'ir str>>,
 }
 
 impl<'ir> Owners<'ir> {
@@ -36,9 +36,15 @@ impl<'ir> Owners<'ir> {
             ir,
             index: ModelIndex::new_model_only(ir),
             sampled: None,
-            edge_coedges: HashMap::with_hasher(FastBuildHasher::default()),
+            edge_coedges: HashMap::with_capacity_and_hasher(
+                geometry.edges.len(),
+                FastBuildHasher::default(),
+            ),
             body_edges: BTreeMap::new(),
-            edge_owner: HashMap::with_hasher(FastBuildHasher::default()),
+            edge_owner: HashMap::with_capacity_and_hasher(
+                geometry.edges.len(),
+                FastBuildHasher::default(),
+            ),
             body_vertices: BTreeMap::new(),
             body_faces: BTreeMap::new(),
         };
@@ -51,48 +57,61 @@ impl<'ir> Owners<'ir> {
         }
         for body in &geometry.bodies {
             let id = body.id.as_str();
-            owners.body_edges.insert(id, BTreeSet::new());
-            owners.body_vertices.insert(id, BTreeSet::new());
-            owners.body_faces.insert(id, BTreeSet::new());
+            owners.body_edges.insert(id, Vec::new());
+            owners.body_vertices.insert(id, Vec::new());
+            owners.body_faces.insert(id, Vec::new());
         }
         for shell in &geometry.shells {
             let Some(body) = owners.shell_body(shell.id.as_str()) else {
                 continue;
             };
-            let mut faces = BTreeSet::new();
-            let mut edges = BTreeSet::new();
-            let mut vertices = BTreeSet::new();
+            let mut shell_edges = Vec::new();
+            let mut shell_faces = Vec::new();
+            let mut shell_vertices = Vec::new();
             for face in owners.stated_shell_faces(&shell.id) {
-                faces.insert(face.id.as_str());
+                shell_faces.push(face.id.as_str());
                 for loop_id in face.loops.stated() {
                     let Some(face_loop) = owners.loop_(loop_id.as_str()) else {
                         continue;
                     };
-                    vertices.extend(face_loop.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+                    shell_vertices
+                        .extend(face_loop.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
                     for coedge in face_loop.coedges() {
                         let Some(coedge) = owners.coedge(coedge.as_str()) else {
                             continue;
                         };
-                        edges.insert(coedge.edge.as_str());
+                        shell_edges.push(coedge.edge.as_str());
                     }
                 }
             }
-            edges.extend(shell.wire_edges().map(cadmpeg_ir::ids::EdgeId::as_str));
-            vertices.extend(shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-            for edge in &edges {
-                if let Some(edge) = owners.edge(edge) {
-                    vertices.extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+            shell_edges.extend(shell.wire_edges().map(cadmpeg_ir::ids::EdgeId::as_str));
+            shell_vertices.extend(shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+            for &edge_id in &shell_edges {
+                if let Some(edge) = owners.edge(edge_id) {
+                    shell_vertices.extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
                 }
             }
-            if let Some(set) = owners.body_faces.get_mut(body) {
-                set.extend(faces);
+            if let Some(list) = owners.body_faces.get_mut(body) {
+                list.extend(shell_faces);
             }
-            if let Some(set) = owners.body_edges.get_mut(body) {
-                set.extend(edges);
+            if let Some(list) = owners.body_edges.get_mut(body) {
+                list.extend(shell_edges);
             }
-            if let Some(set) = owners.body_vertices.get_mut(body) {
-                set.extend(vertices);
+            if let Some(list) = owners.body_vertices.get_mut(body) {
+                list.extend(shell_vertices);
             }
+        }
+        for list in owners.body_faces.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        for list in owners.body_edges.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        for list in owners.body_vertices.values_mut() {
+            list.sort_unstable();
+            list.dedup();
         }
         for (body, edges) in &owners.body_edges {
             for edge in edges {
@@ -253,7 +272,7 @@ impl<'ir> Owners<'ir> {
     }
 
     pub(crate) fn body_vertex_count(&self, body: &str) -> usize {
-        self.body_vertices.get(body).map_or(0, BTreeSet::len)
+        self.body_vertices.get(body).map_or(0, Vec::len)
     }
 
     /// The largest stored tolerance of a body's vertices.

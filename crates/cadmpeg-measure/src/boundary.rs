@@ -633,7 +633,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
         allowance: f64,
     ) -> Measure<()> {
         let middle = [from[0].midpoint(to[0]), from[1].midpoint(to[1])];
-        let reached = self.chart.partials(eval, middle[0], middle[1])?.point;
+        let reached = self.chart.point(eval, middle[0], middle[1])?;
         if reached.distance(from_point) > allowance || reached.distance(to_point) > allowance {
             return Err(MeasureFailure::unavailable(
                 UnavailableReason::BoundaryNotClosed,
