@@ -6,9 +6,9 @@ use std::f64::consts::FRAC_PI_2;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{
-    AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
-    RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
-    SketchSolve,
+    AngleOperands, BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand,
+    Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
+    SketchRelation, SketchSolve,
 };
 use crate::design::parameter::ParameterValue;
 use crate::design::units::{Quantity, ValueKind};
@@ -16,6 +16,7 @@ use crate::document::CadIr;
 use crate::math::Point2;
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength};
+use crate::transform::Transform2;
 use crate::units::FinitePoint2;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 
@@ -505,4 +506,81 @@ fn a_length_is_the_sum_of_its_lines() {
     };
     assert_eq!(sized(7.0), 0);
     assert_eq!(sized(7.0 + 2.0 * LINEAR), 1);
+}
+
+#[test]
+fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() {
+    let instance = |angle: Option<f64>, scale: Option<f64>, placement: Transform2| SketchEntity {
+        id: id("sketch-entity", "inst"),
+        sketch: id("sketch", "profile"),
+        definition: EntityDefinition::Defined {
+            form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                block: id("sketch", "block"),
+                angle: angle.map(|value| Dimension::Literal(Angle::new(value).unwrap())),
+                scale: scale.map(|value| Dimension::Literal(FiniteReal::new(value).unwrap())),
+                placement: Some(placement),
+            })),
+            solved: None,
+        },
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    };
+    let insertion = |u: f64, v: f64| {
+        entity(
+            "pt",
+            PlanarCurve::Point(point(u, v)),
+            vec![EntityRole {
+                of: id("sketch-entity", "inst"),
+                role: DefiningRole::Insertion,
+            }],
+        )
+    };
+    let (sin, cos) = FRAC_PI_2.sin_cos();
+    let uniform =
+        Transform2::affine([[2.0 * cos, -2.0 * sin, 5.0], [2.0 * sin, 2.0 * cos, -3.0]]).unwrap();
+    let ok = sketched(
+        vec![
+            instance(Some(FRAC_PI_2), Some(2.0), uniform),
+            insertion(5.0, -3.0),
+        ],
+        None,
+    );
+    assert!(warnings(&ok, "Insertion").is_empty());
+    assert!(warnings(&ok, "angle and scale").is_empty());
+
+    let bad_insertion = sketched(
+        vec![
+            instance(Some(FRAC_PI_2), Some(2.0), uniform),
+            insertion(5.0 + 2.0 * LINEAR, -3.0),
+        ],
+        None,
+    );
+    assert_eq!(warnings(&bad_insertion, "Insertion").len(), 1);
+    assert!(warnings(&bad_insertion, "angle and scale").is_empty());
+
+    let bad_linear = sketched(
+        vec![
+            instance(Some(0.0), Some(2.0), uniform),
+            insertion(5.0, -3.0),
+        ],
+        None,
+    );
+    assert_eq!(warnings(&bad_linear, "angle and scale").len(), 1);
+
+    let non_uniform = Transform2::affine([[2.0, 0.5, 5.0], [0.0, -3.0, -3.0]]).unwrap();
+    let absent_operands = sketched(
+        vec![instance(None, None, non_uniform), insertion(5.0, -3.0)],
+        None,
+    );
+    assert!(warnings(&absent_operands, "Insertion").is_empty());
+    assert!(warnings(&absent_operands, "angle and scale").is_empty());
+
+    let mut stale = bad_linear;
+    stale.design.sketches[0].solve.status = EvaluationStatus::Stale;
+    assert!(warnings(&stale, "angle and scale").is_empty());
 }

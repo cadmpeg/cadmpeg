@@ -575,6 +575,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                         block: definition.clone(),
                         angle: Some(Dimension::Literal(angle)),
                         scale: Some(Dimension::Literal(scale)),
+                        placement: None,
                     })),
                     solved: None,
                 };
@@ -805,6 +806,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                     block: block_sketch.clone(),
                     angle,
                     scale,
+                    placement: None,
                 })),
                 solved: None,
             },

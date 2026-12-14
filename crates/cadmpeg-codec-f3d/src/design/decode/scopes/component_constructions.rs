@@ -237,21 +237,7 @@ pub(super) fn exact_component_insert_construction(
                 vec![(role, role_offset, carrier_transform_offset)],
             )
         } else if matches!(frame_length, 272 | 276 | 400 | 404) {
-            if relation_at >= start
-                || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + 58
-                || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
-                || bytes.get(relation_at + 21) != Some(&1)
-                || bytes.get(relation_at + 26..relation_at + 32)? != [0; 6]
-                || bytes.get(relation_at + 32..relation_at + 35)? != [1, 0, 0]
-                || bytes.get(relation_at + 35) != Some(&1)
-                || bytes.get(relation_at + 40..relation_at + 47)? != [0; 7]
-                || bytes.get(relation_at + 47) != Some(&1)
-                || View::u32_le_at(bytes, relation_at + 48)? != scope.record_index
-                || bytes.get(relation_at + 52..relation_at + 58)? != [0; 6]
-            {
-                return None;
-            }
-            let carrier_record_index = View::u32_le_at(bytes, relation_at + 22)?;
+            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
             let mut placements = Vec::new();
             if frame_length != 404 {
                 let carrier_at =
@@ -376,20 +362,7 @@ pub(super) fn exact_component_insert_construction(
                 [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
             )
         } else {
-            if relation_at >= start
-                || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + 57
-                || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
-                || bytes.get(relation_at + 21) != Some(&1)
-                || bytes.get(relation_at + 26..relation_at + 34)? != [0; 8]
-                || bytes.get(relation_at + 34) != Some(&1)
-                || bytes.get(relation_at + 39..relation_at + 46)? != [0; 7]
-                || bytes.get(relation_at + 46) != Some(&1)
-                || View::u32_le_at(bytes, relation_at + 47)? != scope.record_index
-                || bytes.get(relation_at + 51..relation_at + 57)? != [0; 6]
-            {
-                return None;
-            }
-            let carrier_record_index = View::u32_le_at(bytes, relation_at + 22)?;
+            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             if !matches!(frame_length, 271 | 275)
@@ -991,7 +964,54 @@ pub(super) fn unresolved_component_insert_placement(
     Some(assembly_features::DesignComponentInsertPlacement {
         occurrence_identity,
         matrix,
+        carrier_record_index: None,
     })
+}
+
+/// The carrier record that the relation of an unbound `Component Insert`
+/// scope names, when that relation is the exact standard relation of the
+/// scope's frame.
+pub(super) fn unresolved_component_insert_carrier(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Option<u32> {
+    let relation_record_index = *scope.reference_members().values().next()?;
+    let relation_at = records.first_at_or_after(0, relation_record_index)?;
+    standard_relation_carrier(bytes, relation_at, scope)
+}
+
+/// The carrier that a standard `Component Insert` relation names by its first
+/// marked reference. The relation precedes the scope and names it by its last
+/// marked reference. The 272-, 276-, 400- and 404-byte frames have the 58-byte
+/// relation; every other frame has the 57-byte relation.
+fn standard_relation_carrier(
+    bytes: &[u8],
+    relation_at: usize,
+    scope: &DesignParameterScope,
+) -> Option<u32> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let wide = matches!(scope.canonical_name_frame_length()?, 272 | 276 | 400 | 404);
+    let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
+    let middle_prefix: &[u8] = if wide {
+        &[0, 0, 0, 0, 0, 0, 1, 0, 0]
+    } else {
+        &[0; 8]
+    };
+    if relation_at >= start
+        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + length
+        || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
+        || bytes.get(relation_at + 21) != Some(&1)
+        || bytes.get(relation_at + 26..relation_at + middle)? != middle_prefix
+        || bytes.get(relation_at + middle) != Some(&1)
+        || bytes.get(relation_at + middle + 5..relation_at + scope_marker)? != [0; 7]
+        || bytes.get(relation_at + scope_marker) != Some(&1)
+        || View::u32_le_at(bytes, relation_at + scope_marker + 1)? != scope.record_index
+        || bytes.get(relation_at + scope_marker + 5..relation_at + length)? != [0; 6]
+    {
+        return None;
+    }
+    View::u32_le_at(bytes, relation_at + 22)
 }
 
 fn exact_matrix_insert_scope(

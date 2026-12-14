@@ -756,15 +756,23 @@ impl<'a> Read<'a> {
         ))
     }
 
-    /// The records of the source shapes that the Face feature `scope` names.
-    pub(super) fn face_sources(&self, scope: &DesignParameterScope) -> Vec<u32> {
+    /// The record of each source shape that the Face feature `scope` names, and
+    /// the sketch-profile operand of its source pair.
+    pub(super) fn face_sources(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Vec<(u32, Option<&'a DesignSketchProfileOperand>)> {
         native_stream(&scope.id)
             .and_then(|stream| *self.index.face_sources.get(&(stream, scope.record_index))?)
             .map_or_else(Vec::new, |group| {
                 group
                     .source_members
                     .iter()
-                    .map(|member| member.value.record_index)
+                    .enumerate()
+                    .map(|(ordinal, member)| {
+                        let profile = group.source_profiles.get(ordinal).and_then(Option::as_ref);
+                        (member.value.record_index, profile)
+                    })
                     .collect()
             })
     }
@@ -1783,12 +1791,12 @@ impl<'a> Read<'a> {
 
     /// The profile that `group` selects: the sketch or its regions, where the
     /// member is a sketch profile, else a pick per member.
-    pub(super) fn profile(
+    pub(super) fn profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
         operand: Option<&DesignSketchProfileOperand>,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
             .filter(|profile| {
@@ -1805,11 +1813,11 @@ impl<'a> Read<'a> {
         }
     }
 
-    fn sketch_profile(
+    pub(super) fn sketch_profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let stream = native_stream(&scope.id)?;
         let PickTarget::Native {
             within: Some(within),

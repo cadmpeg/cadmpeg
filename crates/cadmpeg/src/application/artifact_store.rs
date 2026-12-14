@@ -531,7 +531,7 @@ pub(super) fn write_plan_atomic(
         file: &mut temporary,
         hasher: Sha256::new(),
     };
-    let mut writer = BufWriter::new(&mut sink);
+    let mut writer = BufWriter::with_capacity(1 << 20, &mut sink);
     let report = plan
         .write_to(&mut writer)
         .with_context(|| format!("writing temporary output for {}", output.display()))?;
@@ -626,7 +626,7 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     let parent = parent_dir(path);
     let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut writer = BufWriter::new(temporary);
+    let mut writer = BufWriter::with_capacity(1 << 20, temporary);
     DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
         .with_context(|| format!("writing decode sidecar {}", path.display()))?;
     writer
