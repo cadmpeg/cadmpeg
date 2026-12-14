@@ -209,7 +209,7 @@ fn edit_parameters(
                 format!("edit: {} is already {value}; nothing changed", edit.name)
             })
             .collect();
-        return Ok((None, outcome(empty_report(applied), summary, Vec::new())?));
+        return Ok((None, outcome(&empty_report(applied), summary, Vec::new())?));
     }
     if changed.len() < edits.len() {
         document = set_parameters(
@@ -259,7 +259,7 @@ fn edit_parameters(
         None,
     )?;
     let (report, summary, affected) = impact.report(applied, summary);
-    Ok((Some(document), outcome(report, summary, affected)?))
+    Ok((Some(document), outcome(&report, summary, affected)?))
 }
 
 fn set_parameters<'a>(
@@ -308,7 +308,7 @@ fn edit_configuration(
         return Ok((
             None,
             outcome(
-                empty_report(applied),
+                &empty_report(applied),
                 vec![format!(
                     "edit: {} is already the active configuration of {scope_text}; nothing changed",
                     name(configuration)
@@ -349,16 +349,16 @@ fn edit_configuration(
         Some(&switched),
     )?;
     let (report, summary, affected) = impact.report(applied, summary);
-    Ok((Some(document), outcome(report, summary, affected)?))
+    Ok((Some(document), outcome(&report, summary, affected)?))
 }
 
 fn outcome(
-    report: EditReport,
+    report: &EditReport,
     summary: Vec<String>,
     affected: Vec<String>,
 ) -> Result<EditOutcome, ApplicationError> {
     Ok(EditOutcome {
-        report: cadmpeg_core::serde_erase::json::to_value(&report)
+        report: cadmpeg_core::serde_erase::json::to_value(report)
             .map_err(|error| ApplicationError::from(anyhow!(error)))?,
         summary,
         affected,
@@ -729,8 +729,11 @@ fn parameter_caches(
     Ok(caches)
 }
 
-/// Two caches hold one value. Numbers compare to a relative 1e-12, the
-/// rounding of one unit conversion.
+/// The relative difference that one unit conversion's rounding leaves.
+const UNIT_CONVERSION_ROUNDING: f64 = 1e-12;
+
+/// Two caches hold one value. Numbers compare to the rounding of one unit
+/// conversion.
 fn same_value(
     before: Option<&Option<ParameterValue>>,
     after: Option<&Option<ParameterValue>>,
@@ -738,7 +741,8 @@ fn same_value(
     match (before.cloned().flatten(), after.cloned().flatten()) {
         (Some(ParameterValue::Number(before)), Some(ParameterValue::Number(after))) => {
             let (before, after) = (before.get(), after.get());
-            (before - after).abs() <= 1e-12 * before.abs().max(after.abs()).max(1.0)
+            (before - after).abs()
+                <= UNIT_CONVERSION_ROUNDING * before.abs().max(after.abs()).max(1.0)
         }
         (before, after) => before == after,
     }

@@ -98,7 +98,7 @@ impl ByteComparison<'_> {
             self.gap,
             summary.run_count
         )?;
-        push_runs(&mut out, "  ", summary);
+        push_runs(&mut out, "  ", summary)?;
         if self.context > 0 {
             push_context(&mut out, self.a.bytes, self.b.bytes, first, self.context)?;
         }
@@ -135,22 +135,25 @@ fn verdict(identical: bool) -> &'static str {
 
 /// One run per line as `0x<start>..0x<end>  <len> bytes`, then the count of
 /// runs left out.
-fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) {
+fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt::Result {
     for run in summary.runs() {
-        out.push_str(&format!(
-            "{indent}0x{:08x}..0x{:08x}  {} bytes\n",
+        writeln!(
+            out,
+            "{indent}0x{:08x}..0x{:08x}  {} bytes",
             run.start(),
             run.end(),
             run.len()
-        ));
+        )?;
     }
     let shown = summary.runs().len();
     if shown < summary.run_count {
-        out.push_str(&format!(
-            "{indent}… {} more runs (raise --max-runs)\n",
+        writeln!(
+            out,
+            "{indent}… {} more runs (raise --max-runs)",
             summary.run_count - shown
-        ));
+        )?;
     }
+    Ok(())
 }
 
 /// Hex windows of `context` bytes of both inputs around `first`.
@@ -258,7 +261,7 @@ impl Comparison {
     /// Formats the comparison as a text summary.
     ///
     /// Unchanged members are counted and not listed.
-    pub(super) fn render(&self) -> String {
+    pub(super) fn render(&self) -> Result<String> {
         let mut lines = vec![
             format!("container: {}", self.container_kind),
             format!("a: {}", self.a),
@@ -283,12 +286,12 @@ impl Comparison {
         let mut out = lines.join("\n");
         out.push('\n');
         if !self.changed.is_empty() {
-            out.push_str(&format!("changed (gap {}):\n", self.gap));
+            writeln!(out, "changed (gap {}):", self.gap)?;
             for member in &self.changed {
-                push_changed(&mut out, member);
+                push_changed(&mut out, member)?;
             }
         }
-        out
+        Ok(out)
     }
 
     /// Formats the comparison as the JSON command-report envelope.
@@ -345,7 +348,7 @@ fn format_size(size: Option<u64>) -> String {
     size.map_or_else(|| "-".to_owned(), |value| value.to_string())
 }
 
-fn push_changed(out: &mut String, member: &Changed) {
+fn push_changed(out: &mut String, member: &Changed) -> std::fmt::Result {
     let kind = if member.kind_a == member.kind_b {
         member.kind_a.label().to_owned()
     } else {
@@ -355,23 +358,25 @@ fn push_changed(out: &mut String, member: &Changed) {
         Some(offset) => format!("0x{offset:08x}"),
         None => "none".to_owned(),
     };
-    out.push_str(&format!(
-        "  {}  {kind}  size {} -> {}  differ {}  first {first}\n",
+    writeln!(
+        out,
+        "  {}  {kind}  size {} -> {}  differ {}  first {first}",
         shell_quote(&member.path),
         format_size(member.size_a),
         format_size(member.size_b),
         member.summary.differing(),
-    ));
-    push_runs(out, "    ", &member.summary);
+    )?;
+    push_runs(out, "    ", &member.summary)?;
     if let Some(sha256_a) = &member.sha256_a {
-        out.push_str(&format!("    sha256 a {sha256_a}\n"));
+        writeln!(out, "    sha256 a {sha256_a}")?;
     }
     if let Some(sha256_b) = &member.sha256_b {
-        out.push_str(&format!("    sha256 b {sha256_b}\n"));
+        writeln!(out, "    sha256 b {sha256_b}")?;
     }
     if let Some(context) = &member.context {
         out.push_str(context);
     }
+    Ok(())
 }
 
 fn side_json(member: &Side) -> serde_json::Value {
@@ -719,7 +724,7 @@ mod tests {
         assert!(comparison.added.is_empty());
         assert!(comparison.removed.is_empty());
         assert!(comparison.changed.is_empty());
-        let text = comparison.render();
+        let text = comparison.render().unwrap();
         assert!(text.contains("container: zip"));
         assert!(text.contains("unchanged: 3  changed: 0  added: 0  removed: 0"));
         assert!(text.contains("verdict: identical"));
@@ -769,7 +774,7 @@ mod tests {
         assert_eq!(changed.summary.differing(), 2);
         assert_eq!(changed.summary.first(), Some(1));
         assert_eq!(changed.summary.run_count, 1);
-        assert!(changed.summary.runs().len() == changed.summary.run_count);
+        assert_eq!(changed.summary.runs().len(), changed.summary.run_count);
         assert_eq!(changed.summary.runs().len(), 1);
         assert_eq!(
             (
@@ -778,7 +783,7 @@ mod tests {
             ),
             (1, 3)
         );
-        let text = comparison.render();
+        let text = comparison.render().unwrap();
         assert!(text.contains("verdict: differ"));
         assert!(text.contains("  'next.txt'  entry  size 4  sha256"));
         assert!(text.contains("  'gone.txt'  entry  size 4  sha256"));
@@ -799,8 +804,8 @@ mod tests {
         assert_eq!(changed.summary.first(), None);
         assert!(changed.summary.runs().is_empty());
         assert_eq!(changed.summary.run_count, 0);
-        assert!(changed.summary.runs().len() == changed.summary.run_count);
-        let text = comparison.render();
+        assert_eq!(changed.summary.runs().len(), changed.summary.run_count);
+        let text = comparison.render().unwrap();
         assert!(text.contains("size 5 -> 7  differ 0  first none"));
     }
 
@@ -822,7 +827,7 @@ mod tests {
             ),
             (0, 1)
         );
-        let text = comparison.render();
+        let text = comparison.render().unwrap();
         assert!(text.contains("    … 2 more runs (raise --max-runs)"));
         let value: serde_json::Value =
             serde_json::from_str(&comparison.render_json().expect("json")).expect("parse");
@@ -908,7 +913,7 @@ mod tests {
         assert_eq!(comparison.added[0].kind.label(), "storage");
         assert_eq!(comparison.added[0].size, None);
         assert_eq!(comparison.added[0].sha256, None);
-        let text = comparison.render();
+        let text = comparison.render().unwrap();
         assert!(text.contains("  'Notes'  storage\n"), "{text}");
         let json: serde_json::Value =
             serde_json::from_str(&comparison.render_json().expect("json")).expect("parse");
@@ -937,7 +942,7 @@ mod tests {
         assert_eq!(changed.sha256_b.as_deref(), Some(sha256_hex(&[]).as_str()));
         assert_eq!(changed.summary.differing(), 0);
         assert_eq!(changed.summary.first(), None);
-        let text = comparison.render();
+        let text = comparison.render().unwrap();
         assert!(
             text.contains("  'Notes'  storage -> stream  size - -> 0  differ 0  first none"),
             "{text}"

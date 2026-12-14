@@ -29,6 +29,7 @@ mod query_lowering;
 mod query_native;
 mod query_schema_relations;
 mod query_semantic;
+mod query_semantic_corpus;
 mod query_support;
 mod refusals;
 #[cfg(feature = "rhino")]

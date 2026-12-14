@@ -13,6 +13,9 @@
 /// Candidates a message lists at most.
 pub(crate) const SHOWN: usize = 10;
 
+/// A test that one matching step applies to a candidate.
+type CandidateTest<'a> = dyn Fn(&Candidate) -> bool + 'a;
+
 /// One record a token can select.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Candidate {
@@ -94,7 +97,7 @@ pub(crate) fn find(request: &str, candidates: &[Candidate]) -> Match {
     {
         return Match::One(index);
     }
-    let steps: [(&'static str, &dyn Fn(&Candidate) -> bool); 3] = [
+    let steps: [(&'static str, &CandidateTest<'_>); 3] = [
         ("name", &|candidate| {
             candidate.label.as_deref() == Some(request)
         }),
@@ -165,7 +168,7 @@ fn miss(selector: &Selector<'_>, request: &str, candidates: &[Candidate]) -> Str
         listed(&shown)
     );
     if let Some(listing) = listing {
-        message.push_str(&format!("; `{listing}` lists all {}", candidates.len()));
+        message = format!("{message}; `{listing}` lists all {}", candidates.len());
     }
     message
 }

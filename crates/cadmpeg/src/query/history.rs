@@ -173,7 +173,12 @@ fn evaluation_row(
     });
     let row = vec![
         Cell::text(evaluation.scope.as_str()),
-        Cell::optional(evaluation.configuration.as_ref().map(|id| id.as_str())),
+        Cell::optional(
+            evaluation
+                .configuration
+                .as_ref()
+                .map(ConfigurationId::as_str),
+        ),
         Cell::text("evaluation"),
         Cell::text(evaluation.id.as_str()),
         Cell::optional(feature.and_then(|id| feature_name(ir, id))),
@@ -206,7 +211,7 @@ fn current_row(
     let position = position_text(&current.at);
     let row = vec![
         Cell::text(choice.definition.as_str()),
-        Cell::optional(choice.active.as_ref().map(|id| id.as_str())),
+        Cell::optional(choice.active.as_ref().map(ConfigurationId::as_str)),
         Cell::text("current_state"),
         Cell::text(position.clone()),
         Cell::optional(position_feature(&current.at).and_then(|id| feature_name(ir, id))),

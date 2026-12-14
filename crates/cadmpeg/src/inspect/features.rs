@@ -69,7 +69,7 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     let (_ctx, root) = DecodeContext::read_root(&mut file, &arena, &policy, DecodeDepth::Container)
         .map_err(|error| input_error(path, error))?;
     let clock = SystemClock::default();
-    let limits = scan_limits(admission);
+    let limits = scan_limits(admission)?;
     let scan = match args.input_format {
         Some(descriptor) => cadmpeg_registry::scan_design_as(root, limits, &clock, descriptor),
         None => cadmpeg_registry::scan_design(root, limits, &clock),
@@ -96,17 +96,19 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
 /// and recursion ceilings, and the default elapsed-time ceiling. A nested
 /// document is read again from expanded bytes, so the read ceiling is the
 /// input ceiling plus the expansion ceiling.
-fn scan_limits(limits: ResourceLimits) -> ScanLimits {
-    ScanLimits {
-        source_bytes: limits
-            .max_input_bytes
-            .saturating_add(limits.max_decompressed_bytes_total),
+fn scan_limits(limits: ResourceLimits) -> Result<ScanLimits> {
+    let source_bytes = limits
+        .max_input_bytes
+        .checked_add(limits.max_decompressed_bytes_total)
+        .context("the input ceiling plus the expansion ceiling exceeds 2^64 bytes")?;
+    Ok(ScanLimits {
+        source_bytes,
         expanded_bytes: limits.max_decompressed_bytes_total,
         retained_bytes: limits.max_retained_bytes,
         feature_count: limits.max_entities,
         nesting_depth: limits.max_recursion_depth,
         ..ScanLimits::default()
-    }
+    })
 }
 
 /// The format that full detection selects, for a file the scan cannot name.

@@ -41,6 +41,17 @@ pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), Appl
     project(&artifact, &args.file, args).map_err(ApplicationError::from)
 }
 
+cadmpeg_core::named_optional_field!(deserialize_source_feature, String, "source_feature");
+cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");
+cadmpeg_core::named_optional_field!(
+    deserialize_source_operation,
+    OperationProbe,
+    "source_operation"
+);
+cadmpeg_core::named_optional_field!(deserialize_outcome, String, "outcome");
+cadmpeg_core::named_optional_field!(deserialize_operation_value, String, "value");
+cadmpeg_core::named_optional_field!(deserialize_trigger_feature, String, "trigger_feature");
+
 /// Lenient `export.lowering`: absent lists are empty and unknown keys are ignored.
 #[derive(Default, Deserialize)]
 struct LoweringProbe {
@@ -52,13 +63,17 @@ struct LoweringProbe {
 
 #[derive(Deserialize, Serialize)]
 struct FeatureProbe {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_source_feature")]
     source_feature: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_name"
+    )]
     source_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_source_operation")]
     source_operation: Option<OperationProbe>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_outcome")]
     outcome: Option<String>,
     #[serde(default)]
     target_features: Vec<String>,
@@ -69,7 +84,11 @@ struct FeatureProbe {
 #[derive(Deserialize, Serialize)]
 struct OperationProbe {
     kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_operation_value"
+    )]
     value: Option<String>,
 }
 
@@ -82,7 +101,7 @@ impl OperationProbe {
 
 #[derive(Deserialize, Serialize)]
 struct BoundaryProbe {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_trigger_feature")]
     trigger_feature: Option<String>,
     #[serde(default)]
     boundary_targets: Vec<String>,

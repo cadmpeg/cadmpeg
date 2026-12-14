@@ -249,8 +249,10 @@ pub(super) fn exact_integer(number: &serde_json::Number) -> Option<i128> {
         return Some(i128::from(value));
     }
     let float = number.as_f64()?;
-    // 2^127: every integral f64 below it converts to i128 exactly.
-    (float.fract() == 0.0 && float.abs() < 1.701_411_834_604_692_3e38).then(|| float as i128)
+    if float.fract() != 0.0 {
+        return None;
+    }
+    cadmpeg_core::convert::truncate_f64_to_i128(float)
 }
 
 fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {

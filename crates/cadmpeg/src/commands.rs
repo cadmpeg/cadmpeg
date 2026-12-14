@@ -79,7 +79,7 @@ impl std::fmt::Display for ReportDestinationRefused {
 
 impl std::error::Error for ReportDestinationRefused {}
 
-fn report_destination_refused(error: anyhow::Error) -> ApplicationError {
+fn report_destination_refused(error: &anyhow::Error) -> ApplicationError {
     anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
 }
 
@@ -437,7 +437,7 @@ pub(crate) fn admit_report_destination(
     primary_on_stdout: bool,
 ) -> Result<(), ApplicationError> {
     if primary_on_stdout && matches!(report, Some(ReportDestination::Stdout)) {
-        return Err(report_destination_refused(anyhow!(
+        return Err(report_destination_refused(&anyhow!(
             "refusing --report -: standard output already receives this command's primary output; \
              pass -o FILE, or --dry-run on convert"
         )));
@@ -463,7 +463,7 @@ pub(crate) fn dump(
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
             report_file
                 .check(path)
-                .map_err(report_destination_refused)?;
+                .map_err(|error| report_destination_refused(&error))?;
             if let Some(out) = destination.path() {
                 artifact_store::check_distinct_output_paths(
                     out,
@@ -471,7 +471,7 @@ pub(crate) fn dump(
                     &report_file.path,
                     "command report",
                 )
-                .map_err(report_destination_refused)?;
+                .map_err(|error| report_destination_refused(&error))?;
             }
         }
         let spool = destination.path().and_then(PayloadSpool::beside);
@@ -615,7 +615,7 @@ pub(crate) fn convert(
         if let Some(report_file) = conversion.report.as_ref().and_then(ReportDestination::file) {
             report_file
                 .check(path)
-                .map_err(report_destination_refused)?;
+                .map_err(|error| report_destination_refused(&error))?;
             if let DestinationPolicy::File(destination) = &policy.destination {
                 artifact_store::check_distinct_output_paths(
                     &destination.path,
@@ -623,7 +623,7 @@ pub(crate) fn convert(
                     &report_file.path,
                     "command report",
                 )
-                .map_err(report_destination_refused)?;
+                .map_err(|error| report_destination_refused(&error))?;
             }
         }
         if let Some(edit) = edit {

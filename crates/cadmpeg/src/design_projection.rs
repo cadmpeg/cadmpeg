@@ -179,7 +179,7 @@ fn parameter_order<'a>(ir: &'a CadIr, scope: &ProductDefinitionId) -> Vec<&'a De
         records.push((group, index, record));
     }
     records.sort_by_key(|(group, index, record)| {
-        (*group, record.position.unwrap_or(u32::MAX), *index)
+        (*group, record.position.is_none(), record.position, *index)
     });
     records.into_iter().map(|(_, _, record)| record).collect()
 }
@@ -211,7 +211,7 @@ fn parameter_keys(records: &[&DesignParameter], owners: &[Option<String>]) -> Ve
             qualified
                 .as_ref()
                 .filter(|qualified| qualified_counts.get(qualified.as_str()) == Some(&1))
-                .filter(|qualified| bare_counts.get(qualified.as_str()).is_none())
+                .filter(|qualified| !bare_counts.contains_key(qualified.as_str()))
                 .cloned()
         })
         .collect()
@@ -330,7 +330,10 @@ pub(crate) fn number_text(value: f64) -> String {
     }
     let magnitude = value.abs().log10().floor();
     let decimals = (f64::from(SIGNIFICANT_DIGITS) - 1.0 - magnitude).clamp(0.0, 20.0);
-    let text = format!("{value:.*}", decimals as usize);
+    let Some(decimals) = cadmpeg_core::convert::truncate_f64_to_usize(decimals) else {
+        return value.to_string();
+    };
+    let text = format!("{value:.*}", decimals);
     let text = if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
