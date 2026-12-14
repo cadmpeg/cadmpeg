@@ -6,8 +6,9 @@ use crate::scalar;
 use crate::vecmath::{dot, normalize, sub};
 use cadmpeg_core::decode::View;
 
+// resource-cap: MAX_FILLET_SPLINE_POINTS = 2
 const MAX_FILLET_SPLINE_POINTS: usize = 4096;
-const MAX_SPLINE_COUNT_TOLERANCE: f64 = 1.0e-6;
+const EPS_SPLINE_PARAM_MATCH: f64 = 1.0e-6;
 const EPS_FILLET_AXIS: f64 = 1.0e-9;
 const EPS_FILLET_ORTHO: f64 = 1.0e-3;
 const TAN_COND_ENDPOINT: u32 = 0;
@@ -232,7 +233,6 @@ fn read_positional_spline_block(
     cursor = skip_optional_ref(body, next)?;
 
     let tangents = if allow_named_tangents && body.get(cursor) == Some(&psb::token::NAMED_RECORD) {
-        let name_tag = body.get(cursor..);
         let after_name =
             if let Some((_, after)) = read_named_field_prefix(body, cursor, "end_tangts") {
                 after
@@ -241,7 +241,6 @@ fn read_positional_spline_block(
             } else {
                 return None;
             };
-        let _ = name_tag;
         (body.get(after_name) == Some(&0xf9)).then_some(())?;
         let (t_count, after_count) = psb::complete_compact_int(body, after_name + 1)?;
         let t_count = usize::try_from(t_count).ok()?;
@@ -321,8 +320,8 @@ fn validate_and_build_carrier(
         }
     }
     for index in 0..n {
-        if (pnt.params[index] - ctr.params[index]).abs() > MAX_SPLINE_COUNT_TOLERANCE
-            || (pnt.params[index] - tan.params[index]).abs() > MAX_SPLINE_COUNT_TOLERANCE
+        if (pnt.params[index] - ctr.params[index]).abs() > EPS_SPLINE_PARAM_MATCH
+            || (pnt.params[index] - tan.params[index]).abs() > EPS_SPLINE_PARAM_MATCH
         {
             return None;
         }
@@ -418,8 +417,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     }
     let (_, after_flip) = read_signed_or_compact(body, flip_cursor)?;
     let (_, after_tc_name) = read_named_field_prefix(body, after_flip, "tan_cond")?;
-    let (tan_cond, after_tc) = psb::complete_compact_int(body, after_tc_name)?;
-    let _ = tan_cond;
+    let (_, after_tc) = psb::complete_compact_int(body, after_tc_name)?;
 
     let (_, after_ipnts_name) = read_named_field_prefix(body, after_tc, "i_pnts")?;
     (body.get(after_ipnts_name) == Some(&0xf9)).then_some(())?;

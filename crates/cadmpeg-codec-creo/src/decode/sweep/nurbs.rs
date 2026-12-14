@@ -19,6 +19,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
+const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
+const EPS_FILLET_QUADRANT_PAD: f64 = 1.0e-6;
+const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
 /// Dense matrix entries one interpolation spline curve or surface may build.
 /// Interpolating `n` samples solves an `(n + 2) x (n + 2)` system whose
@@ -748,14 +751,14 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
 
     let [u0, u1] = carrier.u_bounds;
     let sweep = u1 - u0;
-    if !u0.is_finite() || !u1.is_finite() || sweep <= 1.0e-9 {
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return Ok(None);
     }
-    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + 1.0e-6 {
+    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
         1
-    } else if sweep <= std::f64::consts::PI + 1.0e-6 {
+    } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
         2
-    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + 1.0e-6 {
+    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
         3
     } else {
         4
@@ -763,7 +766,7 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     let delta = sweep / f64::from(segments);
     let half = 0.5 * delta;
     let w_mid = half.cos();
-    if !w_mid.is_finite() || w_mid <= 1.0e-6 {
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
         return Ok(None);
     }
     let inv_w_mid = 1.0 / w_mid;
@@ -873,7 +876,7 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
                 .map(|[x, y, z]| Point3::new(x, y, z))
                 .collect(),
         );
-        weight_rows.push(vec![weight; v_count]);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
     }
     let Some(v_knots) = v_knots else {
         return Ok(None);
