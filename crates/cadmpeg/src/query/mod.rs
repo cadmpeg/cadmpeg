@@ -649,22 +649,36 @@ struct LossProbe {
     count: Option<u64>,
 }
 
-/// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
-/// kind is not projected.
+/// Wire loss code: `{ kind: "namespaced", value: { namespace, code, kind } }`
+/// or `{ kind: "shared", value: { kind } }`; the loss taxonomy is not
+/// projected.
 #[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
-    value: NamespacedLossCodeProbe,
+    value: LossCodeValueProbe,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
-struct NamespacedLossCodeProbe {
-    namespace: String,
-    code: String,
+struct LossCodeValueProbe {
+    #[serde(default)]
+    namespace: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 impl LossCodeProbe {
+    /// The code as `--reject-*` refusals and the terminal listing name it.
     fn display(&self) -> String {
-        format!("{}/{}", self.value.namespace, self.value.code)
+        match (&self.value.namespace, &self.value.code) {
+            (Some(namespace), Some(code)) => {
+                cadmpeg_ir::report::strictness::code_name_in(namespace, code)
+            }
+            _ => cadmpeg_ir::report::strictness::code_name_in(
+                "shared",
+                self.value.kind.as_deref().unwrap_or_default(),
+            ),
+        }
     }
 }
 

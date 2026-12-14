@@ -85,7 +85,11 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
         .iter()
         .flat_map(|report| &report.losses)
     {
-        eprintln!("warning: {}: {}", entry.code, entry.message);
+        eprintln!(
+            "warning: {}: {}",
+            cadmpeg_ir::report::strictness::code_name(&entry.code),
+            entry.message
+        );
     }
     if let Some(note) = scope_note(document.ir.scope()) {
         eprintln!("note: {}: {note}", path.display());

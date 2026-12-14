@@ -110,7 +110,11 @@ pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) ->
     let (sidecar, notes) = cadmpeg_ir::DecodeSidecar::read(text)
         .with_context(|| format!("validating the decode sidecar {}", file.display()))?;
     for note in notes {
-        eprintln!("{}: {}", note.code, note.message);
+        eprintln!(
+            "{}: {}",
+            cadmpeg_ir::report::strictness::code_name(&note.code),
+            note.message
+        );
     }
     let Some(payload) = &sidecar.fidelity else {
         if matches!(mode, FidelityMode::Extract { .. }) {

@@ -689,7 +689,12 @@ fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool
         writer,
         losses.iter().map(|loss| Entry {
             severity: loss.severity,
-            label: format!("[{}/{}] {}", loss.severity, loss.code.category(), loss.code),
+            label: format!(
+                "[{}/{}] {}",
+                loss.severity,
+                loss.code.category(),
+                cadmpeg_ir::report::strictness::code_name(&loss.code)
+            ),
             message: &loss.message,
             entity: None,
         }),
