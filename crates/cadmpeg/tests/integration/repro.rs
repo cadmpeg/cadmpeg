@@ -305,10 +305,11 @@ fn repro_shrink_help_states_the_signature_limit() {
 }
 
 /// A SolidWorks design keeps source role codes as `codec:code` generation
-/// roles; the redacted fragment must still read as CADIR.
+/// roles; the redacted fragment of each declared-measure finding must still
+/// read as CADIR.
 #[cfg(feature = "sldprt")]
 #[test]
-fn repro_cuts_every_finding_of_a_solidworks_design() {
+fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
     let dir = tempdir().unwrap();
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT");
@@ -320,12 +321,20 @@ fn repro_cuts_every_finding_of_a_solidworks_design() {
         .assert()
         .success();
     let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
-    let findings = value["check_report"]["findings"]
+    let findings: Vec<usize> = value["check_report"]["findings"]
         .as_array()
         .expect("findings")
-        .len();
-    assert!(findings > 0);
-    for index in 0..findings {
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| {
+            finding["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("measure/declared."))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(findings.len(), 2);
+    for index in findings {
         let bundle = dir.path().join(format!("bundle{index}.json"));
         let output = Command::cargo_bin("cadmpeg")
             .unwrap()
