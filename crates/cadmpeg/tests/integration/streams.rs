@@ -112,3 +112,17 @@ fn check_refuses_a_report_on_standard_output_and_names_json() {
     assert!(stderr.contains("pass --json"), "{stderr}");
     assert!(!stderr.contains("--dry-run"), "{stderr}");
 }
+
+#[cfg(feature = "step")]
+#[test]
+fn a_report_on_standard_output_is_not_announced_on_standard_error() {
+    let output = cadmpeg()
+        .args(["convert", "--to", "step", "--dry-run", "--report", "-"])
+        .arg(corpus("alibre/box.stp"))
+        .output()
+        .expect("cadmpeg runs");
+    let report = stdout_json(&output);
+    assert_eq!(report["command"], "convert");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("wrote report"), "{stderr}");
+}

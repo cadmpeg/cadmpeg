@@ -614,19 +614,17 @@ fn write_report_text<P: ReportBody>(
     )
     .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
     bytes.push(b'\n');
-    let label = match output {
+    match output {
         ReportDestination::Stdout => {
             let mut stdout = io::stdout().lock();
             stdout.write_all(&bytes)?;
             stdout.flush()?;
-            Path::new("-")
         }
         ReportDestination::File(file) => {
             file.write_with(input, |writer| Ok(writer.write_all(&bytes)?))?;
-            file.path.as_path()
+            eprintln!("wrote report {}", file.path.display());
         }
-    };
-    eprintln!("wrote report {}", label.display());
+    }
     Ok(())
 }
 
