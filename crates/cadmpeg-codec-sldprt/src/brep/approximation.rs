@@ -45,7 +45,17 @@ impl ApproximationCounts {
         &mut self,
         model: &cadmpeg_ir::document::Topology,
     ) -> Result<(), cadmpeg_core::CodecError> {
+        use std::collections::HashMap;
+
+        use cadmpeg_core::parallelism::Schedule;
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
+        use cadmpeg_ir::index::FastBuildHasher;
+
+        let procedural_curves: HashMap<_, _, FastBuildHasher> =
+            model.procedural_curves.iter().map(|p| (&p.id, p)).collect();
+        let surfaces: HashMap<_, _, FastBuildHasher> =
+            model.surfaces.iter().map(|s| (&s.id, s)).collect();
+        let mut checks = Vec::new();
         for curve in &model.curves {
             let CurveGeometry::Procedural {
                 construction,
@@ -54,31 +64,45 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let Some(procedural) = model
-                .procedural_curves
-                .iter()
-                .find(|p| &p.id == construction)
-            else {
+            let Some(procedural) = procedural_curves.get(construction) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
             else {
                 continue;
             };
+            let [first, second] = context.sides();
+            let sides = [first, second].map(|side| {
+                side.surface
+                    .as_ref()
+                    .and_then(|id| surfaces.get(id).map(|surface| &surface.geometry))
+            });
+            checks.push((&curve.geometry, sides));
+        }
+        if checks.is_empty() {
+            return Ok(());
+        }
+        let check_one = |(curve, sides): (
+            &CurveGeometry,
+            [Option<&cadmpeg_ir::geometry::SurfaceGeometry>; 2],
+        )| {
             let mut maximum: f64 = 0.0;
             let mut complete = true;
-            for side in context.sides() {
-                let measured = match side
-                    .surface
-                    .as_ref()
-                    .and_then(|id| model.surfaces.iter().find(|s| &s.id == id))
-                {
-                    Some(surface) => support_deviation(&curve.geometry, &surface.geometry)?,
-                    None => SupportDeviation::default(),
-                };
+            for surface in sides.into_iter().flatten() {
+                let measured = support_deviation(curve, surface)?;
                 maximum = maximum.max(measured.maximum);
                 complete &= measured.complete;
             }
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>((maximum, complete))
+        };
+        let ordered = Schedule::default().ordered(
+            checks.len(),
+            |index| check_one(checks[index]),
+            || Some(()),
+            |(), index| check_one(checks[index]),
+        );
+        for outcome in ordered.serial.into_iter().chain(ordered.parallel) {
+            let (maximum, complete) = outcome?;
             if maximum > 1.0e-4 {
                 self.support_deviation.add(maximum);
             }

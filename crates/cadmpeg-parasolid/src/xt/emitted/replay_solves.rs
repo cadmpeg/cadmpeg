@@ -47,7 +47,7 @@ use crate::xt::emitted::{fit, support};
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
-const CACHE_ENTRIES: usize = 16384;
+const CACHE_ENTRIES: usize = 4096;
 const KEY_WORDS: usize = 32 * 1024;
 
 /// The exact solves the decodes of one site's saved states share.
@@ -138,10 +138,6 @@ pub(crate) struct StateVersion {
 }
 
 impl StateVersion {
-    pub(crate) const fn step(&self) -> usize {
-        self.step
-    }
-
     pub(crate) fn stamp(&self, key: &mut InputKey, id: &str) -> Option<()> {
         let xmt = id.split_once('#')?.1.parse::<u32>().ok()?;
         let generation = self

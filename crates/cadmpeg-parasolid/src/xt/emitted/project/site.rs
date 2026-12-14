@@ -22,30 +22,6 @@ fn ordered_fits<I: Sync, T: Send>(
     inputs: &[I],
     evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
 ) -> Result<Vec<T>, CodecError> {
-    let rotation = if inputs.len() <= 1 {
-        0
-    } else {
-        let n = inputs.len();
-        solves
-            .and_then(ReplaySolves::version)
-            .and_then(|version| (version.step() % n).checked_mul(17))
-            .map_or(0, |value| value % n)
-    };
-    ordered_fits_rotated(ctx, solves, rotation, inputs, evaluate)
-}
-
-/// [`ordered_fits`] starting speculative worker dispatch from `rotation`
-/// modulo `inputs.len()`, then un-rotating before canonical `commit_fork`.
-fn ordered_fits_rotated<I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    solves: Option<&ReplaySolves>,
-    rotation: usize,
-    inputs: &[I],
-    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
-) -> Result<Vec<T>, CodecError> {
-    if inputs.is_empty() {
-        return Ok(Vec::new());
-    }
     let workers = cadmpeg_core::parallelism()
         .min(MAX_FIT_WORKERS)
         .min(inputs.len());
@@ -55,34 +31,9 @@ fn ordered_fits_rotated<I: Sync, T: Send>(
         let workers = permit.as_ref().map_or(workers, |lease| lease.count);
         if workers > 1 {
             let shared = Projections::current();
-            let rotation = rotation % inputs.len();
-            if rotation == 0 {
-                results = ctx.fork_prefix(workers, inputs, |ctx, input| {
-                    Projections::scoped(shared.as_ref(), || evaluate(ctx, input)).ok()
-                });
-            } else {
-                let rotated: Vec<usize> = (0..inputs.len())
-                    .map(|offset| (offset + rotation) % inputs.len())
-                    .collect();
-                let forks = ctx.fork_each(workers, &rotated, |ctx, &index| {
-                    Projections::scoped(shared.as_ref(), || evaluate(ctx, &inputs[index])).ok()
-                });
-                let mut slots: Vec<Option<_>> = (0..inputs.len()).map(|_| None).collect();
-                for (rotated_index, forked) in forks.into_iter().enumerate() {
-                    let canonical_index = (rotated_index + rotation) % inputs.len();
-                    slots[canonical_index] = Some(forked);
-                }
-                results.reserve(inputs.len());
-                for slot in slots {
-                    let Some(forked) = slot else {
-                        break;
-                    };
-                    if !ctx.commit_fork(&forked) {
-                        break;
-                    }
-                    results.push(forked.value);
-                }
-            }
+            results = ctx.fork_prefix(workers, inputs, |ctx, input| {
+                Projections::scoped(shared.as_ref(), || evaluate(ctx, input)).ok()
+            });
         }
     }
     for input in inputs.iter().skip(results.len()) {
@@ -246,7 +197,7 @@ fn orient_edges_along_fitted_curves(
 
 /// Worker threads for the intersection charts or blend faces of one B-rep.
 // resource-cap: MAX_FIT_WORKERS = N
-const MAX_FIT_WORKERS: usize = 12;
+const MAX_FIT_WORKERS: usize = 8;
 
 /// Refine every degree-one surface-intersection chart onto the exact
 /// intersection of its two supports. A refinement replaces the chart when
@@ -3707,59 +3658,4 @@ fn synthesize_seams(
         spheres,
     )?;
     apply_seam_rewrites(brep, rewrites)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_core::decode::{
-        DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits,
-    };
-
-    #[test]
-    fn ordered_fits_rotated_matches_serial_and_refusal_order() {
-        let inputs: Vec<usize> = (0..12).collect();
-        let run_eval = |ctx: &DecodeContext<'_>, &item: &usize| -> Result<usize, CodecError> {
-            ctx.charge_entities(1, "rotated fit item")?;
-            Ok(item * 3 + 1)
-        };
-        for max_entities in [20_u64, 5_u64, 0_u64] {
-            let arena = DecodeArena::new();
-            let policy = DecodePolicy {
-                limits: ResourceLimits {
-                    max_entities,
-                    ..ResourceLimits::default()
-                },
-            };
-            let serial_ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-            let serial_res = inputs
-                .iter()
-                .map(|item| run_eval(&serial_ctx, item))
-                .collect::<Result<Vec<_>, _>>();
-            let serial_refusal = serial_ctx.resource_refusal();
-            let serial_checkpoint = format!("{:?}", serial_ctx.checkpoint());
-
-            for rotation in [0_usize, 1, 3, 7, 11] {
-                let parallel_ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-                let parallel_res =
-                    ordered_fits_rotated(&parallel_ctx, None, rotation, &inputs, run_eval);
-                match (&serial_res, &parallel_res) {
-                    (Ok(expected), Ok(actual)) => assert_eq!(actual, expected),
-                    (
-                        Err(CodecError::ResourceLimit(expected)),
-                        Err(CodecError::ResourceLimit(actual)),
-                    ) => assert_eq!(actual, expected),
-                    _ => panic!(
-                        "mismatch for max_entities={max_entities}, rotation={rotation}: \
-                         serial={serial_res:?}, parallel={parallel_res:?}"
-                    ),
-                }
-                assert_eq!(parallel_ctx.resource_refusal(), serial_refusal);
-                assert_eq!(
-                    format!("{:?}", parallel_ctx.checkpoint()),
-                    serial_checkpoint
-                );
-            }
-        }
-    }
 }
