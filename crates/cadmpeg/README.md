@@ -279,8 +279,28 @@ cadmpeg diff A B --design --json
 - **Scope matching:** One scope on each side matches regardless of label; multiple scopes match only when all product-definition labels are unique and both label sets match (reported as `scope::name`).
 - **Parameter matching:** A parameter matches by the name that selects it in `edit --set` and `query dependents --parameter`: its name where the scope holds that name once, else `owner.name` where that is unique.
 - **Feature matching:** A feature matches by a name its timeline holds once. A parameter or feature with no such name matches the record of the other side with the same ID. A record that still has no partner makes correspondence `inconclusive`. Each match compares resolved value, parameter kind, operation family, and suppression state. An unknown suppression agrees with any.
+- **Value tolerance:** Two cached numbers agree when they differ by at most `1e-9` in the canonical unit of their kind, or by at most `1e-6` times the larger magnitude. Integers, Booleans, and texts agree only when equal.
 - **Values and expressions:** Values print in the parameter's unit, as `query params` prints them. Two uncached parameters agree when their expression texts are equal and non-empty, or both empty with equal definitions; differing expressions with no cached value yield `inconclusive` (`design.uncached-parameter`). Differing expressions with equal resolved values emit a note without affecting the verdict.
-- **Mismatches and caveats:** A changed feature order produces `inconclusive` (`design.feature-order`). Comparing a parametric feature tree against an import, stored, or native-only tree produces `disagree` even when features are unnamed. Each `inconclusive_reasons` entry has a `code`, the `subjects` it names, and a `next_step`. An `agree` verdict matches only the resolved projection; verify identical rebuild behavior with an edit and rebuild.
+- **Mismatches and caveats:** Comparing a parametric feature tree against an import, stored, or native-only tree produces `disagree` even when features are unnamed. An `agree` verdict matches only the resolved projection; verify identical rebuild behavior with an edit and rebuild.
+
+An `inconclusive` verdict names one or more reason codes:
+
+| Code | Cause | Next step |
+| --- | --- | --- |
+| `design.no-history` | Neither input has parameters or timeline features. | Compare the geometry with `--geometry`. |
+| `design.ambiguous-parameter` | A parameter has no unique name in its scope and no partner with its ID. | Compare the named rows of `query params`. |
+| `design.uncached-parameter` | Both parameters have no cached value, and their expressions or definitions differ. | Compare the named rows of `query params`. |
+| `design.ambiguous-feature` | A feature has no unique name and no partner with its ID, or the feature trees do not align. | Compare the named rows of `query features`. |
+| `design.ambiguous-scope` | The scope counts differ, or more than one scope has no unique label. | Compare the scopes of `query history`. |
+| `design.feature-order` | The same features occur in a different timeline order. | Compare the named rows of `query features`. |
+
+The text output prints the matched and unmatched counts, each parameter and feature that differs, one line per reason with at most ten subjects and the next step, and a last line `verdict: VERDICT` with the reason codes in parentheses when there are any. Beside `--geometry` that line starts with `design verdict:`. The JSON `design` object holds:
+
+- `verdict`: `agree`, `disagree`, or `inconclusive`.
+- `inconclusive_reasons`: one object per reason with `code`, `subjects` (the names it applies to), and `next_step`.
+- `notes`: text notes, such as an expression that differs while the values agree.
+- `parameters`: `matched` rows (`name`, `a_value`, `b_value`, `a_unit`, `b_unit`, `a_expr`, `b_expr`, `expression_differs`, `value_agrees`, `kind_agrees`), and the names `only_in_a` and `only_in_b`. A value is a number in its unit, an integer, a Boolean, a text, or `null`.
+- `features`: `matched` rows (`name`, `a_family`, `b_family`, `family_agrees`, `a_suppressed`, `b_suppressed`, `suppression_agrees`), and `only_in_a` and `only_in_b` rows (`name`, `family`, `suppressed`). An unknown suppression is `null`.
 
 ### Verdicts and combined mode
 
