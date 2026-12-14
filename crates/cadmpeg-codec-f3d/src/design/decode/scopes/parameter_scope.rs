@@ -1445,6 +1445,16 @@ pub(crate) fn design_primary_frame_offsets(
     Ok(out)
 }
 
+/// Whether any stream holds more than one candidate envelope for the same
+/// parameter-scope record index.
+pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool {
+    let mut seen = HashSet::with_capacity(scopes.len());
+    scopes.iter().any(|scope| {
+        let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
+        !seen.insert((stream, scope.record_index))
+    })
+}
+
 /// Admit one envelope for every logical scope identity.
 ///
 /// Some Design streams retain more than one complete envelope for one record

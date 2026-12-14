@@ -225,6 +225,25 @@ pub(super) fn decode_with_mode(
     read(ctx, scan, mode)
 }
 
+fn decode_history_index(
+    scan: &ContainerScan,
+) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
+    let breps = container::history_breps(scan).collect::<Vec<_>>();
+    let headers = crate::history::map_headers(&breps, |brep| {
+        let bytes = scan.entry_bytes(&brep.name)?;
+        Ok::<_, CodecError>(crate::history::decode_header_index(
+            bytes,
+            &brep.name,
+            history_ref_width(brep),
+        ))
+    });
+    let mut history_index = Vec::new();
+    for header in headers {
+        history_index.extend(header?);
+    }
+    Ok(history_index)
+}
+
 fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -234,20 +253,7 @@ fn read(
     let geometry_only = mode == PrereqMode::GeometryOnly;
     let history_index = if full_design {
         // Scope-variant admission reads state identities and chain links only.
-        let breps = container::history_breps(scan).collect::<Vec<_>>();
-        let headers = crate::history::map_headers(&breps, |brep| {
-            let bytes = scan.entry_bytes(&brep.name)?;
-            Ok::<_, CodecError>(crate::history::decode_header_index(
-                bytes,
-                &brep.name,
-                history_ref_width(brep),
-            ))
-        });
-        let mut history_index = Vec::new();
-        for header in headers {
-            history_index.extend(header?);
-        }
-        history_index
+        decode_history_index(scan)?
     } else {
         Vec::new()
     };
@@ -279,10 +285,10 @@ fn read(
         }
         let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
         let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
-        let recipes = scan_on!(3, || if full_design {
-            crate::design::decode::parameters::decode_recipes(scan)
-        } else {
+        let recipes = scan_on!(3, || if geometry_only {
             Ok(Vec::new())
+        } else {
+            crate::design::decode::parameters::decode_recipes(scan)
         });
         let parameters = scan_on!(4, || if geometry_only {
             Ok(crate::design::decode::parameters::DecodedParameters::default())
@@ -410,7 +416,16 @@ fn read(
         },
         mode,
     )?;
-    let design_superseded_scope_envelopes = if full_design {
+    let design_superseded_scope_envelopes = if !geometry_only
+        && (full_design
+            || crate::design::decode::scopes::parameter_scope::has_duplicate_scope_keys(
+                &design_parameter_scopes,
+            )) {
+        let history_index = if full_design {
+            history_index
+        } else {
+            decode_history_index(scan)?
+        };
         let primary_frames =
             crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
         crate::design::decode::scopes::parameter_scope::admit_history_bound_scope_variants(

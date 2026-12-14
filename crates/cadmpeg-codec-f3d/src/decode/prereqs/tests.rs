@@ -180,3 +180,27 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         );
     });
 }
+
+#[test]
+fn non_history_design_deduplicates_duplicate_scope_envelopes() {
+    let mut bytes = Vec::new();
+    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
+    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
+
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
+        .unwrap();
+    zip.write_all(&bytes).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    with_scan(&archive, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let full = super::decode(&ctx, scan).unwrap();
+        let non_history =
+            super::decode_with_mode(&ctx, scan, PrereqMode::NonHistoryDesign).unwrap();
+        assert_eq!(full.design_parameter_scopes.len(), 1);
+        assert_eq!(non_history.design_parameter_scopes.len(), 1);
+    });
+}
