@@ -11032,7 +11032,7 @@ name = "one_run_4"
 offset = 21
 type = "bytes[4]"
 source = "spec"
-anchor = "four bytes of value `1`"
+anchor = "four flag bytes of value `0` or `1`"
 
 [[record.field]]
 name = "operation"

@@ -1044,6 +1044,12 @@ pub(crate) enum F3dLossCode {
     FeatureLoftListsUnresolved,
     /// A `Loft` projects the one role-`0x7` group of its rail list as a centerline.
     FeatureLoftCenterlineAssumed,
+    /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
+    FeatureLoftSectionAmbiguous,
+    /// A `Loft` section stays native because its operand does not resolve in its input state.
+    FeatureLoftSectionUnresolved,
+    /// A `Loft` terminal point section stays native or has no resolved position in its input state.
+    FeatureLoftPointUnresolved,
     /// A `SurfaceExtend` scope projects with an unresolved extension method.
     FeatureSurfaceExtendMethodUnresolved,
     FeatureSplitToolExtensionAssumed,
@@ -2104,6 +2110,9 @@ impl F3dLossCode {
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
             Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
+            Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
+            Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
+            Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
             Self::FeatureSplitBodyFaceToolGroupAssumed => {
                 "feature.split-body-face-tool-group-assumed"
             }
@@ -2851,6 +2860,9 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftSectionAmbiguous
+            | Self::FeatureLoftSectionUnresolved
+            | Self::FeatureLoftPointUnresolved
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
@@ -3461,6 +3473,9 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftSectionAmbiguous
+            | Self::FeatureLoftSectionUnresolved
+            | Self::FeatureLoftPointUnresolved
             | Self::FeatureSurfaceExtendMethodUnresolved
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
@@ -4216,6 +4231,9 @@ mod tests {
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
                 "feature.loft-centerline-assumed",
+                "feature.loft-section-ambiguous",
+                "feature.loft-section-unresolved",
+                "feature.loft-point-unresolved",
                 "feature.surface-extend-method-unresolved",
                 "feature.split-tool-extension-assumed",
                 "feature.split-tool-extension-unresolved",

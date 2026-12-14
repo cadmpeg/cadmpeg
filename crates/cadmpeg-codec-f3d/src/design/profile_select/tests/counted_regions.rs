@@ -169,11 +169,14 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 groups: &[],
                 faces: &[],
                 profiles: &std::collections::HashMap::new(),
+                loft_sections: &std::collections::HashMap::new(),
                 placements: &placements,
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
+                spatial_sketches: &[],
                 entities: &sketch_entities,
                 arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                linear_tolerance: 1.0e-7,
             },
         );
         let [bound] = scopes[0].profile_regions.as_slice() else {
@@ -231,11 +234,14 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             groups: &[],
             faces: &[],
             profiles: &std::collections::HashMap::new(),
+            loft_sections: &std::collections::HashMap::new(),
             placements: &placements,
             curves: &curves,
             sketches: std::slice::from_ref(&source),
+            spatial_sketches: &[],
             entities: &sketch_entities,
             arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+            linear_tolerance: 1.0e-7,
         },
     );
     let [bound] = extrude[0].profile_regions.as_slice() else {
