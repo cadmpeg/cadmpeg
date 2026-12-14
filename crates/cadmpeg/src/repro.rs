@@ -273,7 +273,10 @@ pub(crate) fn check_fragment(
     json: bool,
     output: Option<&ReportDestination>,
 ) -> Result<(), ApplicationError> {
-    crate::commands::admit_report_destination(output, true)?;
+    crate::commands::admit_report_destination(
+        output,
+        Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+    )?;
     let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)?;
     let bundle: Bundle = serde_json::from_str(&text).map_err(anyhow::Error::from)?;
     if !bundle.document.fragment {

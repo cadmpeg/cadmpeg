@@ -79,7 +79,7 @@ impl std::fmt::Display for ReportDestinationRefused {
 
 impl std::error::Error for ReportDestinationRefused {}
 
-fn report_destination_refused(error: anyhow::Error) -> ApplicationError {
+pub(crate) fn report_destination_refused(error: anyhow::Error) -> ApplicationError {
     anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
 }
 
@@ -299,7 +299,7 @@ pub(crate) fn inspect(
 ) -> CommandResult<()> {
     let mut refusal_selection = None;
     let result: CommandResult<()> = (|| {
-        admit_report_destination(report_path, true)?;
+        admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let Inspected {
             selection, summary, ..
@@ -427,19 +427,25 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
-/// Refuses a standard-output report when `primary_on_stdout` is set.
+/// The advice of a `--report -` refusal on a command that prints its result
+/// on standard output.
+pub(crate) const REPORT_ON_STDOUT_ADVICE: &str =
+    "pass --json to write the report to standard output instead of the text";
+
+/// Refuses a standard-output report when the command's primary output goes to
+/// standard output. `stdout_advice` is then the advice of the refusal.
 ///
 /// `-` is the JSON report on standard output. It is admitted only when the
 /// command's primary bytes go somewhere else: a named CAD file, or a convert
 /// dry-run that writes no CAD bytes.
 pub(crate) fn admit_report_destination(
     report: Option<&ReportDestination>,
-    primary_on_stdout: bool,
+    stdout_advice: Option<&str>,
 ) -> Result<(), ApplicationError> {
-    if primary_on_stdout && matches!(report, Some(ReportDestination::Stdout)) {
+    if let (Some(advice), Some(ReportDestination::Stdout)) = (stdout_advice, report) {
         return Err(report_destination_refused(anyhow!(
-            "refusing --report -: standard output already receives this command's primary output; \
-             pass -o FILE, or --dry-run on convert"
+            "refusing --report -: standard output already receives this command's primary \
+             output; {advice}"
         )));
     }
     Ok(())
@@ -457,7 +463,8 @@ pub(crate) fn dump(
     let result = (|| {
         admit_report_destination(
             report_path,
-            matches!(destination, DestinationPolicy::Stdout { .. }),
+            matches!(destination, DestinationPolicy::Stdout { .. })
+                .then_some("pass -o FILE for the CADIR output"),
         )?;
         let destination = destination.resolve(path)?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
@@ -533,7 +540,7 @@ pub(crate) fn check_cmd(
     report_path: Option<&ReportDestination>,
 ) -> CommandResult<()> {
     let result = (|| {
-        admit_report_destination(report_path, true)?;
+        admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         let loaded = loader::load_artifact_spooled(
             inputs,
             path,
@@ -598,8 +605,9 @@ pub(crate) fn convert(
     let result = (|| {
         admit_report_destination(
             conversion.report.as_ref(),
-            matches!(conversion.destination, DestinationPolicy::Stdout { .. })
-                && !conversion.dry_run,
+            (matches!(conversion.destination, DestinationPolicy::Stdout { .. })
+                && !conversion.dry_run)
+                .then_some("pass -o FILE for the CAD output, or --dry-run"),
         )?;
         if conversion.dry_run {
             eprintln!("dry-run: no CAD file or decode sidecar is written");
@@ -789,7 +797,7 @@ pub(crate) fn diff(
         design,
     } = output;
     let result = (|| {
-        admit_report_destination(report_path, true)?;
+        admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
             report_file.check(a.path)?;
             report_file.check(b.path)?;

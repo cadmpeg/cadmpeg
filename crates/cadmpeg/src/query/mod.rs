@@ -1762,12 +1762,12 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
     let report = match artifact {
         Artifact::Report(report) => report,
         Artifact::Cadir(_) => bail!(
-            "a CADIR document has no findings; run: cadmpeg check FILE -o report.json \
+            "a CADIR document has no findings; run: cadmpeg check FILE --report report.json \
              && cadmpeg query findings report.json"
         ),
         Artifact::Sidecar(_) => bail!(
             "a decode sidecar has no check findings; run: cadmpeg check FILE \
-             -o report.json && cadmpeg query findings report.json \
+             --report report.json && cadmpeg query findings report.json \
              (a sidecar carries `coverage` and `losses`)"
         ),
     };

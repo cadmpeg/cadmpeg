@@ -586,6 +586,7 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     };
     let mut report = CommandReport::new(command, payload);
     if command == "check"
+        && !crate::standard_input::is_spooled(input)
         && match payload {
             Payload::Ok(_) => true,
             Payload::Refused(_, refusal) => refusal.evidence().reports.check.is_some(),

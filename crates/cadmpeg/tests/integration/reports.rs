@@ -417,7 +417,7 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
 }
 
 #[test]
-fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
+fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() {
     let dir = tempdir().unwrap();
     let input = fixture(
         dir.path(),
@@ -426,19 +426,25 @@ fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
     );
     let report = dir.path().join("report.json");
 
-    for (command, path_flag) in [
-        (vec!["check"], "-o"),
-        (vec!["check"], "--output"),
-        (vec!["diff"], "-o"),
-    ] {
-        fs::write(&report, b"keep").unwrap();
-        let mut arguments = command.clone();
-        arguments.push(input.to_str().unwrap());
-        if command[0] == "diff" {
+    for command in ["check", "diff", "measure", "inspect"] {
+        let mut arguments = vec![command, input.to_str().unwrap()];
+        if command == "diff" {
             arguments.push(input.to_str().unwrap());
         }
-        arguments.extend([path_flag, report.to_str().unwrap()]);
+        let mut with_o = arguments.clone();
+        with_o.extend(["-o", report.to_str().unwrap()]);
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(&with_o)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("unexpected argument '-o'"));
+        if command == "inspect" {
+            continue;
+        }
 
+        fs::write(&report, b"keep").unwrap();
+        arguments.extend(["--report", report.to_str().unwrap()]);
         Command::cargo_bin("cadmpeg")
             .unwrap()
             .args(&arguments)
@@ -454,7 +460,7 @@ fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
             .assert()
             .success();
         let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
-        assert_eq!(value["command"], command[0]);
+        assert_eq!(value["command"], command);
     }
 }
 

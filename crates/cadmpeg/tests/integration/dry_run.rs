@@ -368,7 +368,7 @@ fn check_refuses_a_report_on_standard_output() {
 }
 
 #[test]
-fn convert_dash_output_refuses_to_overwrite_an_existing_dash_file() {
+fn convert_dash_output_writes_standard_output_and_no_dash_file() {
     let dir = tempdir().expect("temporary directory");
     fixture(
         dir.path(),
@@ -376,15 +376,28 @@ fn convert_dash_output_refuses_to_overwrite_an_existing_dash_file() {
         &unit_cube().expect("unit cube fixture is admitted"),
     );
     let dash = dir.path().join("-");
-    fs::write(&dash, b"kept").expect("pre-create the output named -");
-    Command::cargo_bin("cadmpeg")
+    fs::write(&dash, b"kept").expect("pre-create a file named -");
+    let output = Command::cargo_bin("cadmpeg")
         .unwrap()
         .current_dir(dir.path())
         .args(["convert", "input.cadir.json", "-o", "-", "--to", "cadir"])
-        .assert()
-        .code(2)
-        .stdout(predicate::str::is_empty())
-        .stderr(predicate::str::contains("pass --force"));
+        .output()
+        .expect("cadmpeg runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let written: cadmpeg_ir::CadIr =
+        json::from_slice(&output.stdout).expect("CADIR on standard output");
+    assert_eq!(
+        written.geometry.faces.len(),
+        unit_cube()
+            .expect("unit cube fixture is admitted")
+            .geometry
+            .faces
+            .len()
+    );
     assert_eq!(fs::read(&dash).expect("read the dash file"), b"kept");
 }
 

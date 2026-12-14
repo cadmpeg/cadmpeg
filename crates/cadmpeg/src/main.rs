@@ -21,6 +21,7 @@ mod registry_view;
 mod reject_json;
 mod repro;
 mod selection;
+mod standard_input;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,7 +30,7 @@ use cadmpeg_registry::{ForcedInput, InputCatalog};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use registry_view::{print_dialects, print_formats};
 
-use crate::application::artifact_store::{OptionalFileDestination, OutputDestinations};
+use crate::application::artifact_store::{OutputDestinations, ReportFile};
 use crate::application::transcoder::{
     ConversionDestinations, DestinationPolicy, LossyFloor, LossyScope, StrictnessFlags,
 };
@@ -474,7 +475,6 @@ enum Command {
     /// finding states how many faces and bodies it did not check. These
     /// findings do not change the exit status.
     #[command(
-        mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 4,
         after_help = "Examples:\n  cadmpeg check part.sldprt"
     )]
@@ -488,7 +488,7 @@ enum Command {
         #[arg(long)]
         json: bool,
         #[command(flatten)]
-        report: OptionalFileDestination,
+        report: ReportFile,
         #[command(flatten)]
         input_args: InputArgs,
         #[command(flatten)]
@@ -503,7 +503,6 @@ enum Command {
     /// configuration. Both load at design depth, as does `--reject-stale`.
     /// `--mesh` adds one tessellation row per face.
     #[command(
-        mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 5,
         after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
@@ -542,7 +541,7 @@ enum Command {
         #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
         angle: Option<f64>,
         #[command(flatten)]
-        report: OptionalFileDestination,
+        report: ReportFile,
         /// Refuse when the document's scope holds no model class
         /// (`measure:output.empty`).
         #[arg(long)]
@@ -557,7 +556,6 @@ enum Command {
     /// Compares decoded geometry and topology of two files.
     /// Accepts native CAD files or CADIR JSON.
     #[command(
-        mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 3,
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
                       Exit status 1 means the models differ. With --geometry or --design\n\
@@ -603,10 +601,29 @@ enum Command {
         #[arg(long, requires = "geometry", conflicts_with_all = ["json", "design"])]
         tsv: bool,
         #[command(flatten)]
-        report: OptionalFileDestination,
+        report: ReportFile,
         #[command(flatten)]
         decode: DecodeArgs,
     },
+}
+
+impl Command {
+    /// The single-file input of a command that reads one.
+    fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
+        match self {
+            Self::Convert { file, .. }
+            | Self::Edit { file, .. }
+            | Self::Dump { file, .. }
+            | Self::Check { file, .. }
+            | Self::Measure { file, .. } => Some(file),
+            Self::Inspect(args) => args.file_mut(),
+            Self::Formats { .. }
+            | Self::Dialects { .. }
+            | Self::Query { .. }
+            | Self::Repro(_)
+            | Self::Diff { .. } => None,
+        }
+    }
 }
 
 /// Parse a `--mesh` chord or angle: finite and greater than 0.
@@ -660,24 +677,32 @@ fn reset_sigpipe() {
 fn main() -> ExitCode {
     #[cfg(unix)]
     reset_sigpipe();
-    let command = Cli::parse().command;
+    let mut command = Cli::parse().command;
+    let _standard_input = match command
+        .file_mut()
+        .map(inspect::FileArg::spool_standard_input)
+    {
+        Some(Ok(spooled)) => spooled,
+        Some(Err(error)) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::from(2);
+        }
+        None => None,
+    };
     let inputs = InputCatalog::with_builtins();
     let result: Result<ExitCode, application::refusal::ApplicationError> = match command {
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }
-        Command::Inspect(inspect::InspectArgs::Summary(args)) => {
-            let report = args.report.into_report();
-            commands::inspect(
-                &inputs,
-                args.file.path(),
-                args.input_format,
-                args.json,
-                report.as_ref(),
-                args.limits.limits(args.max_input_bytes),
-            )
-            .map(|()| ExitCode::SUCCESS)
-        }
+        Command::Inspect(inspect::InspectArgs::Summary(args)) => commands::inspect(
+            &inputs,
+            args.file.path(),
+            args.input_format,
+            args.json,
+            args.report.0.as_ref(),
+            args.limits.limits(args.max_input_bytes),
+        )
+        .map(|()| ExitCode::SUCCESS),
         Command::Dump {
             file,
             _reject_json: _,
@@ -710,7 +735,7 @@ fn main() -> ExitCode {
             input_args,
             decode,
         } => {
-            let report = report.into_report();
+            let report = report.0;
             if fragment {
                 repro::check_fragment(file.path(), json, report.as_ref())
             } else {
@@ -738,7 +763,7 @@ fn main() -> ExitCode {
             report,
             decode,
         } => {
-            let report = report.into_report();
+            let report = report.0;
             commands::diff(
                 &inputs,
                 commands::DiffInput {
@@ -834,7 +859,7 @@ fn main() -> ExitCode {
             input_args,
             decode,
         } => {
-            let report = report.into_report();
+            let report = report.0;
             let depth = if history.needs_design() {
                 cadmpeg_core::decode::DecodeDepth::Design
             } else {
