@@ -2354,15 +2354,7 @@ impl<'a> Binder<'a> {
             Some("saved-edge-ownership")
         } else if tangled {
             Some("shared-loop-chain")
-        } else if input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                matches!(
-                    record.head(),
-                    "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-                )
-            })
-        }) || self.ambient_dependency(&input)
-        {
+        } else if self.global_dependency(&input) {
             Some("global-dependency")
         } else if container_input.iter().any(|slot| {
             self.live.table.get(slot).is_some_and(|record| {
@@ -2702,15 +2694,7 @@ impl<'a> Binder<'a> {
             Some("uncovered-change")
         } else if tangled {
             Some("shared-loop-chain")
-        } else if input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                matches!(
-                    record.head(),
-                    "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-                )
-            })
-        }) || self.ambient_dependency(&input)
-        {
+        } else if self.global_dependency(&input) {
             Some("global-dependency")
         } else if container_input.iter().any(|slot| {
             self.live.table.get(slot).is_some_and(|record| {
@@ -2883,35 +2867,45 @@ impl<'a> Binder<'a> {
         Ok(Some((topology, prior)))
     }
 
-    fn ambient_dependency(&self, input: &FastSlots) -> bool {
-        input.iter().any(|slot| {
-            let Some(record) = self.live.table.get(slot) else {
+    /// Whether a record of `input` is a container, or depends on a record
+    /// outside `input` that a partial decode of `input` would not see.
+    fn global_dependency(&self, input: &FastSlots) -> bool {
+        input.iter().any(|&slot| {
+            let Some(record) = self.live.table.get(&slot) else {
+                return false;
+            };
+            if matches!(
+                record.head(),
+                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+            ) {
+                return true;
+            }
+            let Some(owners) = self.live.incoming.get(&slot) else {
                 return false;
             };
             // Shared attributes must retain the global record-order winner.
-            let attribute = record.name.ends_with("-attrib");
-            self.live
-                .incoming
-                .get(slot)
-                .into_iter()
-                .flatten()
-                .any(|owner| {
-                    let outside = !input.contains(owner);
-                    if attribute {
-                        return outside;
+            if record.name.ends_with("-attrib") {
+                return owners.iter().any(|owner| !input.contains(owner));
+            }
+            owners.iter().any(|owner| {
+                let Some(candidate) = self.live.table.get(owner) else {
+                    return false;
+                };
+                match candidate.head() {
+                    // classify_edge_curve_senses also sees saved and wire-only edges.
+                    "edge" | "tedge"
+                        if !self.units.edge_users.contains_key(owner)
+                            && edge_refers_to(candidate, slot) =>
+                    {
+                        return true;
                     }
-                    self.live.table.get(owner).is_some_and(|candidate| {
-                        (outside && candidate.ref_at(0) == Some(*slot))
-                            // classify_edge_curve_senses also sees saved and wire-only edges.
-                            || (matches!(candidate.head(), "edge" | "tedge")
-                                && [3, 5, 8]
-                                    .iter()
-                                    .any(|&field| candidate.ref_at(field) == Some(*slot))
-                                && !self.units.edge_users.contains_key(owner))
-                            || (matches!(candidate.head(), "vertex" | "tvertex")
-                                && !self.units.reverse.contains_key(owner))
-                    })
-                })
+                    "vertex" | "tvertex" if !self.units.reverse.contains_key(owner) => {
+                        return true;
+                    }
+                    _ => {}
+                }
+                !input.contains(owner) && candidate.ref_at(0) == Some(slot)
+            })
         })
     }
 
@@ -2936,6 +2930,14 @@ impl<'a> Binder<'a> {
             stats,
         )
     }
+}
+
+/// Whether field 3, 5 or 8 of an edge record refers to `slot`.
+fn edge_refers_to(edge: &Record, slot: i64) -> bool {
+    edge.chunks().take(9).enumerate().any(|(field, token)| {
+        matches!(field, 3 | 5 | 8)
+            && matches!(token, Token::Ref(target) if *target >= 0 && *target == slot)
+    })
 }
 
 /// Avoid scratch retention by proving that each shell emits a container row.

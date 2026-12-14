@@ -131,7 +131,7 @@ impl Brep {
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $(self.asm.$field.append(&mut asm.$field);)+
+                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
             };
         }
         append_vecs!(
@@ -186,7 +186,7 @@ impl Brep {
         let mut other = Self { asm, ..other };
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
-                $(self.$field.append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_derived!(
@@ -195,6 +195,16 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
         );
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 
