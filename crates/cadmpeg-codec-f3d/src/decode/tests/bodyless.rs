@@ -542,7 +542,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
             &ModelBrepOutcome::NoPhysicalModel,
         )
         .unwrap();
-        let prereqs = session.decode_product_prereqs(&path).unwrap();
+        let prereqs = session.decode_product_prereqs(&path, None).unwrap();
         let SessionPath::Bodyless {
             mesh_projection,
             model_body_maps_empty,

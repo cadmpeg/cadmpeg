@@ -14,11 +14,12 @@ use crate::records::{
 use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
-use crate::resolved_features::hops::selection_hops;
+use crate::resolved_features::hops::selection_hops_with;
 use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
     operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
+use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -32,6 +33,8 @@ pub(in crate::design_v11) struct Hops {
     /// The slot of the active configuration.
     active: Option<usize>,
     by_vector: HashMap<String, Vec<Vec<u32>>>,
+    by_offset: HashMap<(String, u64), Vec<Vec<u32>>>,
+    tag_classes: LaneTagClasses,
 }
 
 impl Hops {
@@ -39,14 +42,23 @@ impl Hops {
     /// whose faces carry the ids `persistent`.
     pub(in crate::design_v11) fn read(
         lanes: &[FeatureInputLane],
+        histories: &[records::FeatureHistory],
+        exact_profiles: &crate::resolved_features::profiles::ExactProfiles,
         scan: Option<&ContainerScan<'_>>,
         persistent: Persistent<'_>,
         active: Option<usize>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut by_vector = HashMap::new();
+        let mut by_offset = HashMap::new();
+        let mut tag_classes = LaneTagClasses::new();
         for lane in lanes {
-            if lane.edge_selections.is_empty() && lane.surface_selections.is_empty() {
+            let known = exact_profiles.known_tags(&lane.id);
+            let extra_markers = collect_lane_sketch_plane_markers(lane, histories, known);
+            if lane.edge_selections.is_empty()
+                && lane.surface_selections.is_empty()
+                && extra_markers.is_empty()
+            {
                 continue;
             }
             let slot = slot(lane);
@@ -65,7 +77,15 @@ impl Hops {
                 .faces
                 .iter()
                 .map(|identity| identity.values.as_slice());
-            let (mut hops, contradicted) = selection_hops(lane, declared, faces);
+            let read = selection_hops_with(lane, declared, faces, &extra_markers);
+            let (mut hops, contradicted) = (read.hops, read.contradicted);
+            tag_classes.insert(
+                lane.id.clone(),
+                read.classes
+                    .into_iter()
+                    .map(|(tag, class)| (tag, class.to_owned()))
+                    .collect(),
+            );
             if !contradicted.is_empty() {
                 losses.push(SldprtLossCode::DesignHopClassJoinContradicted.note(format!(
                     "Lane {} uses declaration-order classes for tags {contradicted:?} that contradict the face-list join.", lane.id
@@ -81,8 +101,23 @@ impl Hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
+            for offset in extra_markers {
+                if let Some(hops) = hops.remove(&offset) {
+                    by_offset.insert((lane.id.clone(), offset), hops);
+                }
+            }
         }
-        Self { active, by_vector }
+        Self {
+            active,
+            by_vector,
+            by_offset,
+            tag_classes,
+        }
+    }
+
+    /// The class each identity-hop tag of a lane names, by lane id.
+    pub(in crate::design_v11) fn tag_classes(&self) -> &LaneTagClasses {
+        &self.tag_classes
     }
 }
 
@@ -258,6 +293,281 @@ impl Read<'_> {
             .map(|vector| self.stored(vector))
             .collect()
     }
+
+    pub(in crate::design_v11) fn hole_start_on_sketch(
+        &self,
+        position: &records::Feature,
+    ) -> Option<HoleStartCandidate> {
+        let lane = self.lane(|lane| {
+            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
+                .of(position)
+                .is_some()
+        })?;
+        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
+        let name = names.of(position)?;
+        let start = usize::try_from(name.offset).ok()?;
+        let starts =
+            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
+        let end = starts.end(name.offset, lane.native_payload.len());
+        let exact = self.objects.witnessed.exact_profiles;
+
+        if let Some(plane) =
+            crate::resolved_features::holes::pointed_plane(exact.planes(&lane.id), start, end)
+        {
+            let face_refs = exact.face_refs(&lane.id);
+            let mut refs = exact
+                .plane_face_refs(&lane.id, plane.start)
+                .map(|indices| {
+                    indices
+                        .iter()
+                        .filter_map(|&idx| face_refs.get(idx))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for fr in face_refs {
+                if fr.start >= plane.start
+                    && fr.end <= plane.end
+                    && !refs.iter().any(|existing| existing.marker == fr.marker)
+                {
+                    refs.push(fr);
+                }
+            }
+            if !refs.is_empty() {
+                return unique_walked_face_candidate(self.histories, &refs);
+            }
+            let fid = plane.feature?;
+            let datum = self.record_of_source(fid)?;
+            return is_datum_plane_record(datum)
+                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
+        }
+
+        let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
+            || position.xml_tag == "3DSketch";
+        let walked_in_range = exact
+            .face_refs(&lane.id)
+            .iter()
+            .filter(|fr| fr.start >= start && fr.end <= end)
+            .collect::<Vec<_>>();
+        if !walked_in_range.is_empty() {
+            return unique_walked_face_candidate(self.histories, &walked_in_range);
+        }
+        if is_3d_sketch {
+            return None;
+        }
+
+        let markers = post_stop_plane_face_markers(lane, start, end, exact.known_tags(&lane.id));
+        if !markers.is_empty() {
+            let [marker] = markers.as_slice() else {
+                return None;
+            };
+            let offset = u64::try_from(*marker).ok()?;
+            let hops = self.hops.by_offset.get(&(lane.id.clone(), offset))?.clone();
+            let first = hops.first()?.clone();
+            let owner = first
+                .get(1)
+                .and_then(|&fid| self.record_of_source(fid))
+                .map(|record| record.id.clone());
+            return Some(HoleStartCandidate::Face {
+                hops: vec![first],
+                owner,
+            });
+        }
+        if let Some(fid) =
+            crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
+                &lane.native_payload,
+            )
+            .profile_declared_source(start, start, end)
+        {
+            let datum = self.record_of_source(fid)?;
+            return is_datum_plane_record(datum)
+                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
+        }
+        None
+    }
+}
+
+pub(in crate::design_v11) enum HoleStartCandidate {
+    Face {
+        hops: Vec<Vec<u32>>,
+        owner: Option<String>,
+    },
+    Datum(String),
+}
+
+fn is_datum_plane_record(record: &records::Feature) -> bool {
+    record.input_class.as_deref() == Some("moRefPlane_c") || record.xml_tag == "RefPlane"
+}
+
+fn unique_walked_face_candidate(
+    histories: &[records::FeatureHistory],
+    refs: &[&crate::carchive::reader::WalkedFaceReference],
+) -> Option<HoleStartCandidate> {
+    let mut unique: Option<Vec<u32>> = None;
+    for fr in refs {
+        let first = fr.hops.first().and_then(|hop| {
+            crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
+        })?;
+        match &unique {
+            Some(prev) if prev != &first => return None,
+            Some(_) => {}
+            None => unique = Some(first),
+        }
+    }
+    let list = unique?;
+    let owner = list.get(1).and_then(|&fid| {
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|record| record.source_value() == Some(fid))
+            .map(|record| record.id.clone())
+    });
+    Some(HoleStartCandidate::Face {
+        hops: vec![list],
+        owner,
+    })
+}
+
+fn collect_lane_sketch_plane_markers(
+    lane: &FeatureInputLane,
+    histories: &[records::FeatureHistory],
+    known: Option<&HashMap<u16, String>>,
+) -> Vec<u64> {
+    let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
+    let starts = crate::resolved_features::scalars::FeatureObjectStarts::new(histories, &names);
+    let mut markers = Vec::new();
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        if feature.xml_tag != "Sketch" {
+            continue;
+        }
+        if lane
+            .surface_selections
+            .iter()
+            .any(|s| s.feature_ref == feature.id)
+        {
+            continue;
+        }
+        let Some(name) = names.of(feature) else {
+            continue;
+        };
+        let Ok(start) = usize::try_from(name.offset) else {
+            continue;
+        };
+        let end = starts.end(name.offset, lane.native_payload.len());
+        for marker in post_stop_plane_face_markers(lane, start, end, known) {
+            if let Ok(offset) = u64::try_from(marker) {
+                markers.push(offset);
+            }
+        }
+    }
+    markers.sort_unstable();
+    markers.dedup();
+    markers
+}
+
+fn face_ref_header_at(payload: &[u8], h: usize) -> bool {
+    payload.get(h..h + 12).is_some_and(|head| {
+        head[..8] == [1, 0, 0, 0, 0, 0, 0, 0]
+            && cadmpeg_core::decode::View::u32_le_at(head, 8)
+                .is_some_and(|count| (1..=64).contains(&count))
+    })
+}
+
+fn post_stop_plane_face_markers(
+    lane: &FeatureInputLane,
+    start: usize,
+    end: usize,
+    classes: Option<&HashMap<u16, String>>,
+) -> Vec<usize> {
+    const MARKER: &[u8; 16] = &crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
+    const PLANE_LOOKBACK: usize = 450;
+    const INLINE_FACE_REF: &[u8] = b"\xff\xff\x01\x00\x0b\x00moFaceRef_c";
+    const REFPLN_TRAILER: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0];
+    let payload = &lane.native_payload;
+    let slice_end = end.min(payload.len());
+    if start >= slice_end || slice_end - start < MARKER.len() {
+        return Vec::new();
+    }
+    let mut markers = Vec::new();
+    let mut at = start;
+    while at + MARKER.len() <= slice_end {
+        let Some(rel) = payload[at..slice_end]
+            .windows(MARKER.len())
+            .position(|window| window == MARKER.as_slice())
+        else {
+            break;
+        };
+        let marker = at + rel;
+        at = marker + 1;
+        let Some(h) = marker.checked_sub(20) else {
+            continue;
+        };
+        if h < start || !face_ref_header_at(payload, h) {
+            continue;
+        }
+        let inline_face_ref = h >= start + INLINE_FACE_REF.len()
+            && &payload[h - INLINE_FACE_REF.len()..h] == INLINE_FACE_REF;
+        let tag_before = (h >= start + 2)
+            .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
+            .flatten()
+            .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0);
+        if !inline_face_ref && tag_before.is_none() {
+            continue;
+        }
+        if let (Some(classes), Some(tag)) = (classes, tag_before) {
+            if let Some(known_name) = classes.get(&(tag & 0x7fff)) {
+                if known_name != "moFaceRef_c" {
+                    continue;
+                }
+            }
+        }
+        let lookback_start = marker
+            .checked_sub(PLANE_LOOKBACK)
+            .map_or(start, |lb| lb.max(start));
+        let tag_end = h.checked_sub(1).unwrap_or(lookback_start);
+        let has_known_plane_context = lane.classes.iter().any(|c| {
+            usize::try_from(c.offset).is_ok_and(|off| (lookback_start..h).contains(&off))
+                && matches!(
+                    c.name.as_str(),
+                    "moCompRefPlane_c" | "moFaceRefPlnData_c" | "moCompFace_c"
+                )
+        }) || classes.is_some_and(|classes| {
+            (lookback_start..tag_end).any(|pos| {
+                cadmpeg_core::decode::View::u16_le_at(payload, pos)
+                    .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0)
+                    .and_then(|tag| classes.get(&(tag & 0x7fff)))
+                    .is_some_and(|name| {
+                        matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
+                    })
+            })
+        });
+        let body_before_tag = if inline_face_ref {
+            h.checked_sub(INLINE_FACE_REF.len()).unwrap_or(h)
+        } else {
+            h.checked_sub(2).unwrap_or(h)
+        };
+        let compface_in_refplane = body_before_tag >= start + 24 && {
+            let win_start = body_before_tag
+                .checked_sub(96)
+                .map_or(start, |w| w.max(start));
+            let window = &payload[win_start..body_before_tag];
+            window.ends_with(&[0; 16])
+                && window
+                    .windows(REFPLN_TRAILER.len())
+                    .any(|w| w == REFPLN_TRAILER)
+                && window.windows(4).any(|w| w == [2, 0, 0, 0])
+        };
+        let trailer_in_planetrailer = body_before_tag >= start + 24 && {
+            let win_start = body_before_tag
+                .checked_sub(72)
+                .map_or(start, |w| w.max(start));
+            let window = &payload[win_start..body_before_tag];
+            window.ends_with(&[0; 16]) && window.windows(12).any(|w| w == [0xff; 12])
+        };
+        if has_known_plane_context || compface_in_refplane || trailer_in_planetrailer {
+            markers.push(marker);
+        }
+    }
+    markers
 }
 
 fn matching_path_hops<'a>(

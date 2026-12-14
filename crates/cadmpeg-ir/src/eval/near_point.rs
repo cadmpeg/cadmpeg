@@ -331,7 +331,7 @@ impl PaidPoint {
 /// with the steps it charged a counting work slice.
 pub(super) struct KeptLocal<'a> {
     paid: PaidPoint,
-    local: Box<NurbsSurfaceLocal<'a>>,
+    local: NurbsSurfaceLocal<'a>,
 }
 
 impl<'a> KeptLocal<'a> {
@@ -341,7 +341,7 @@ impl<'a> KeptLocal<'a> {
         at: FinitePoint2,
     ) -> Result<Self, EvaluationFailure<Point3>> {
         let before = scratch.admission.counted_work();
-        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
+        let local = nurbs_surface_local(scratch, surface, at.u, at.v)?;
         let work = before
             .zip(scratch.admission.counted_work())
             .map(|(before, after)| after - before);

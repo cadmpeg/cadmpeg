@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::topology::{Body, Face};
 
 use crate::body::closure;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
@@ -98,10 +98,15 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
                 return None;
             }
             let item_used = local_pass.used();
-            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(item_used).filter(|total| *total <= spare)
-            })
-            .ok()?;
+            let mut total = used.load(Ordering::Relaxed);
+            loop {
+                let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
+                match used.compare_exchange_weak(total, next, Ordering::Relaxed, Ordering::Relaxed)
+                {
+                    Ok(_) => break,
+                    Err(actual) => total = actual,
+                }
+            }
             ahead.finish(position, marker.mark(item, &result));
             Some((result, slice_exhausted, item_used))
         });
@@ -186,9 +191,9 @@ impl<C, M: Copy> Ahead<C, M> {
 pub(crate) struct BodyReads {
     /// The body's area.
     pub(crate) area: bool,
-    /// The body's volume.
+    /// The body's volume or solid centroid.
     pub(crate) volume: bool,
-    /// Every other quantity, which needs every face.
+    /// The sheet centroid needs the area moments of every face.
     pub(crate) every: bool,
 }
 
@@ -203,16 +208,18 @@ impl BodyReads {
     }
 }
 
-/// How far a quantity of a body row needs the body's faces, taken in ID
-/// order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Need {
-    /// No further face.
-    Met,
-    /// Faces up to the first that decides it.
-    Pending,
-    /// Every face.
-    Every,
+/// What the declared volume and solid centroid can still read.
+#[derive(Debug, Clone)]
+enum VolumeNeed<'ir> {
+    Decided,
+    /// The first missing flux in shell order decides the failure.
+    Flux {
+        positions: Arc<FastMap<&'ir str, usize>>,
+        available: Vec<Option<bool>>,
+        next: usize,
+    },
+    /// A missing flux decides the sum, but an open shell takes precedence.
+    Closure,
 }
 
 /// The faces of one body, in ID order, that its area and volume read.
@@ -221,55 +228,80 @@ enum Need {
 /// whose area is unavailable. The first such face that awaits no witness
 /// decides it, together with the verdicts of the faces before it that
 /// await one, which their witnesses settle
-/// ([`measure_witness_neighbourhood`]) once their shells are known open.
+/// ([`measure_witness_neighbourhood`]) over the shells they need.
 /// The volume of a body whose shells are complete is unavailable as soon as
 /// one shell is open; a shell that every edge closes is open when one of
 /// its faces reaches a natural domain edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
-    area: Need,
+    area: bool,
     /// The faces read before the area's decision that await a witness.
     witnessed: Vec<&'ir str>,
-    /// The shells of the faces in `witnessed`.
-    witnessed_shells: BTreeSet<&'ir str>,
     /// The shells known open: by an edge, or by a face read whose region
     /// reaches a natural domain edge.
     open: BTreeSet<&'ir str>,
-    /// The shells whose closure a natural face decides, while the volume
-    /// awaits one.
-    volume: Option<BTreeSet<&'ir str>>,
+    volume: VolumeNeed<'ir>,
 }
 
 impl<'ir> FaceCut<'ir> {
-    /// The cut of a body whose rows read `reads`, where `open_shells` gives
-    /// the shells a natural face would open, `None` where the volume is
-    /// decided whatever the faces measure, and `open_by_edges` the shells an
-    /// edge leaves open.
     pub(super) fn new(
         reads: BodyReads,
-        open_shells: impl FnOnce() -> Option<BTreeSet<&'ir str>>,
-        open_by_edges: impl FnOnce() -> BTreeSet<&'ir str>,
+        owners: &Owners<'ir>,
+        edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+        body: &Body,
+        faces: &[(&'ir str, &'ir Face)],
     ) -> Self {
-        let area = if reads.every {
-            Need::Every
-        } else if reads.area {
-            Need::Pending
+        let shells = owners.complete_body_shells(&body.id);
+        let complete = shells.is_some();
+        let mut open = BTreeSet::new();
+        let no_faces = crate::fast_map();
+        let shells = shells
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|id| owners.shell(id.as_str()));
+        for shell in shells.clone() {
+            if owners.stated_shell_faces(&shell.id).is_empty()
+                || !closure(owners, &no_faces, edges, shell).closed()
+            {
+                open.insert(shell.id.as_str());
+            }
+        }
+        let volume = if reads.volume && complete && open.is_empty() {
+            // Keep small batches together instead of splitting off a
+            // second pass to check for natural edges.
+            let mut positions = crate::fast_map();
+            let mut available = Vec::new();
+            if faces.len() >= MIN_PARALLEL_ITEMS {
+                for face in shells.flat_map(|shell| owners.stated_shell_faces(&shell.id)) {
+                    positions.entry(face.id.as_str()).or_insert(available.len());
+                    available.push(None);
+                }
+            }
+            VolumeNeed::Flux {
+                positions: Arc::new(positions),
+                available,
+                next: 0,
+            }
         } else {
-            Need::Met
-        };
-        let volume = (reads.volume && !reads.every).then(open_shells).flatten();
-        let open = if area == Need::Pending {
-            open_by_edges()
-        } else {
-            BTreeSet::new()
+            VolumeNeed::Decided
         };
         Self {
-            area,
+            area: reads.area,
             witnessed: Vec::new(),
-            witnessed_shells: BTreeSet::new(),
             open,
             volume,
         }
+    }
+
+    pub(super) fn needs_flux(&self, face: &Face) -> bool {
+        !self.open.contains(face.shell.as_str())
+    }
+
+    /// After the first missing flux, a natural edge can still change the
+    /// volume failure to an open shell.
+    pub(super) fn needs_closure(&self) -> bool {
+        matches!(self.volume, VolumeNeed::Closure)
     }
 
     /// The cut after reading `faces`, measured in order.
@@ -297,7 +329,8 @@ impl<'ir> FaceCut<'ir> {
 pub(super) struct FaceMark<'ir> {
     face: &'ir str,
     unavailable_area: bool,
-    unconfirmed: bool,
+    missing_flux: bool,
+    verdict: Verdict,
     shell: &'ir str,
     /// Whether the face's region reaches a natural domain edge.
     natural: bool,
@@ -309,40 +342,47 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     fn mark(&self, &(id, face): &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
         FaceMark {
             face: id,
+            missing_flux: matches!(result.flux, Some(Err(_))),
             unavailable_area: matches!(result.row.measures.area, Quantity::Unavailable(_)),
-            unconfirmed: result.verdict == Verdict::Unconfirmed,
+            verdict: result.verdict,
             shell: face.shell.as_str(),
             natural: result.natural,
         }
     }
 
     fn read(&mut self, mark: FaceMark<'ir>) {
-        if self.area == Need::Pending {
-            if mark.unconfirmed {
+        if self.area {
+            if mark.verdict == Verdict::Unconfirmed {
                 self.witnessed.push(mark.face);
-                self.witnessed_shells.insert(mark.shell);
             } else if mark.unavailable_area {
-                self.area = Need::Met;
+                self.area = false;
             }
         }
         if mark.natural {
             self.open.insert(mark.shell);
-            if self
-                .volume
-                .as_ref()
-                .is_some_and(|shells| shells.contains(mark.shell))
-            {
-                self.volume = None;
+            self.volume = VolumeNeed::Decided;
+        } else if let VolumeNeed::Flux {
+            positions,
+            available,
+            next,
+        } = &mut self.volume
+        {
+            if let Some(&at) = positions.get(mark.face) {
+                available[at] = Some(!mark.missing_flux);
+                while available.get(*next) == Some(&Some(true)) {
+                    *next += 1;
+                }
+                if available.get(*next) == Some(&Some(false)) {
+                    self.volume = VolumeNeed::Closure;
+                }
             }
         }
     }
 
-    /// The area waits on no shell sign once the shells of the faces that
-    /// await a witness are open.
+    /// A witness that needs a shell sign reads that whole shell in the
+    /// neighbourhood pass. It need not keep unrelated shells in this pass.
     fn ended(&self) -> bool {
-        self.area == Need::Met
-            && self.volume.is_none()
-            && self.witnessed_shells.is_subset(&self.open)
+        !self.area && !matches!(self.volume, VolumeNeed::Flux { .. })
     }
 }
 
@@ -371,7 +411,14 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 continue;
             };
             let shell = face.shell.as_str();
+            // A shell sign needs every member's flux. A missing flux
+            // leaves only edge-neighbour votes for this shell.
             if checked.insert(shell)
+                && !owners.stated_shell_faces(&face.shell).iter().any(|member| {
+                    faces
+                        .get(member.id.as_str())
+                        .is_some_and(|r| !matches!(r.flux, Some(Ok(_))))
+                })
                 && owners
                     .shell(shell)
                     .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
@@ -431,6 +478,42 @@ mod tests {
     use crate::budget::{ItemKind, PassAllowance};
     use crate::test_support::builders::service_context;
     use crate::MIN_PARALLEL_ITEMS;
+
+    #[test]
+    fn interleaved_shells_wait_for_the_first_missing_flux_in_shell_order() {
+        use super::{FaceCut, FaceMark, Verdict, VolumeNeed};
+        let positions = [("a", 0), ("c", 1), ("b", 2), ("d", 3)]
+            .into_iter()
+            .collect();
+        let mut cut = FaceCut {
+            area: false,
+            open: std::collections::BTreeSet::new(),
+            witnessed: Vec::new(),
+            volume: VolumeNeed::Flux {
+                positions: std::sync::Arc::new(positions),
+                available: vec![None; 4],
+                next: 0,
+            },
+        };
+        let mark = |face, missing_flux| FaceMark {
+            face,
+            missing_flux,
+            unavailable_area: false,
+            verdict: Verdict::Settled,
+            shell: if matches!(face, "a" | "c") {
+                "first"
+            } else {
+                "second"
+            },
+            natural: false,
+        };
+        cut.read(mark("a", false));
+        cut.read(mark("b", true));
+        assert!(!cut.ended());
+        cut.read(mark("c", false));
+        assert!(cut.ended());
+        assert!(cut.needs_closure());
+    }
 
     /// A decision that needs only the first item.
     #[derive(Clone, Copy)]

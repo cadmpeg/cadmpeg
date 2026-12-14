@@ -1533,19 +1533,28 @@ pub(super) fn validate_parameter_scopes(
             }
             let transform = origin.joint_origin_transform;
             let transform_offset = origin.joint_origin_transform_offset;
-            let inline = match (scope.frame_length(), &origin.reference) {
-                (385, None) => Some(transform_offset) == scope.byte_offset().checked_add(49),
-                (336 | 347, Some(reference)) => {
-                    Some(transform_offset) == scope.byte_offset().checked_add(60)
-                        && Some(reference.joint_origin_reference_offset)
-                            == scope.byte_offset().checked_add(46)
-                        && scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &reference.joint_origin_reference)
-                }
-                _ => false,
+            let member_frame = |matrix: usize, reference_at: Option<usize>| {
+                scope.reference_members().values().any(|member| {
+                    records_by_index
+                        .get(&(native_stream, *member))
+                        .is_some_and(|header| {
+                            let at = |offset: usize| {
+                                header.byte_offset.checked_add(u64_from_index(offset))
+                            };
+                            at(matrix) == Some(transform_offset)
+                                && match (reference_at, &origin.reference) {
+                                    (None, None) => true,
+                                    (Some(offset), Some(reference)) => {
+                                        at(offset) == Some(reference.joint_origin_reference_offset)
+                                            && member.checked_add(1)
+                                                == Some(reference.joint_origin_reference)
+                                    }
+                                    _ => false,
+                                }
+                        })
+                })
             };
+            let inline = member_frame(49, None) || member_frame(60, Some(46));
             let assembly_operand = origin.reference.is_none()
                 && native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream

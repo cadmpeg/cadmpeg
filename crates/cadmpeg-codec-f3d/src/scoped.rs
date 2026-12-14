@@ -6,6 +6,37 @@
 //! is spawned and `join` returns its result, so the same code gives the same answer on one
 //! thread.
 
+pub(crate) fn ordered<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let result = cadmpeg_core::parallelism::Schedule {
+        serial_span: std::time::Duration::ZERO,
+        ..Default::default()
+    }
+    .ordered(count, &f, || Some(()), |(), i| f(i));
+    let mut values = result.serial;
+    values.extend(result.parallel);
+    values
+}
+
+pub(crate) fn join<A: Send, B>(
+    parallel: bool,
+    left: impl FnOnce() -> A + Send,
+    right: impl FnOnce() -> B,
+) -> (A, B) {
+    if !parallel {
+        return (left(), right());
+    }
+    scope(|scope| {
+        let first = scope.spawn(left);
+        let second = right();
+        (
+            first
+                .join()
+                .unwrap_or_else(|error| std::panic::resume_unwind(error)),
+            second,
+        )
+    })
+}
+
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use std::thread::scope;
 

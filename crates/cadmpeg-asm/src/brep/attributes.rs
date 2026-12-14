@@ -8,20 +8,20 @@ use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, Identity, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
-use std::collections::{hash_map::RandomState, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// Follow `entity`'s attribute chain, emitting each record not yet in
 /// `emitted` as a [`SourceAttribute`] bound to `target`.
 pub fn collect_attributes(
     entity: &Record,
     target: &AttributeTarget,
-    by_index: &HashMap<i64, &Record, RandomState>,
-    emitted: &mut HashSet<i64, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
+    emitted: &mut HashSet<i64, impl std::hash::BuildHasher>,
     out: &mut Vec<SourceAttribute>,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut current = entity.ref_at(0);
-    let mut chain = HashSet::new();
+    let mut chain = super::FastSet::default();
     while let Some(index) = current {
         if !chain.insert(index) {
             break;
@@ -394,7 +394,7 @@ pub fn attribute_chain_color_carrier<'a>(
 /// The first well-formed exact direct color on `entity`'s attribute chain.
 pub fn attribute_chain_color(
     entity: &Record,
-    by_index: &HashMap<i64, &Record, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
 ) -> Option<Color> {
     attribute_chain_color_carrier(entity, by_index.len(), |index| {
         by_index.get(&index).copied()
@@ -405,7 +405,7 @@ pub fn attribute_chain_color(
 /// The first non-empty name attribute on `entity`'s attribute chain.
 pub fn attribute_chain_name(
     entity: &Record,
-    by_index: &HashMap<i64, &Record, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
 ) -> Option<String> {
     attribute_chain_name_text(entity, by_index).map(str::to_owned)
 }
@@ -414,7 +414,7 @@ pub fn attribute_chain_name(
 /// from the record that holds it.
 pub(crate) fn attribute_chain_name_text<'a>(
     entity: &Record,
-    by_index: &HashMap<i64, &'a Record, RandomState>,
+    by_index: &HashMap<i64, &'a Record, impl std::hash::BuildHasher>,
 ) -> Option<&'a str> {
     let mut current = entity.ref_at(0)?;
     for _ in 0..by_index.len() {

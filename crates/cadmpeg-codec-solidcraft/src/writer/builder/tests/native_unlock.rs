@@ -55,6 +55,7 @@ fn symmetric_plate(depth: f64, measure: SymmetricMeasure) -> CadIr {
     extrude.span = Some(Span::Symmetric {
         amount: Some(distance),
         measure: Some(measure),
+        limit: None,
     });
     ir
 }

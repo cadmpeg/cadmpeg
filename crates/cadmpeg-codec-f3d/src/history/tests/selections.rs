@@ -25,7 +25,7 @@ use crate::history::insert_only_active_record_count;
 use crate::history::materialize_record_table;
 use crate::history::profile_face_groups::profile_face_group_cardinality_candidates;
 use crate::history::selection::bind_edge_identity_history;
-use crate::history::selection::bind_hole_selection_history;
+use crate::history::selection::bind_selection_history;
 use crate::history::selection::complete_compact_edge_treatment_deletions;
 use crate::history::selection::entity_selection_face_candidates;
 use crate::history::selection::per_history_identities;
@@ -285,7 +285,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         slot.point = Some(construction);
     }
 
-    bind_hole_selection_history(std::slice::from_mut(&mut scope), &[history]);
+    bind_selection_history(&mut [], std::slice::from_mut(&mut scope), &[history]);
 
     assert_eq!(
         scope
@@ -1274,7 +1274,7 @@ fn qualified_history_marker_remains_an_archived_record() {
         HashMap::from([(2, framed)]),
     )
     .expect("qualified history marker is an archived record");
-    let record = archive.get(&2).expect("marker revision is retained");
+    let record = archive.get(2).expect("marker revision is retained");
     assert_eq!(record.name, "body");
     assert_eq!(record.index, 1);
     assert!(record.tokens.contains(&cadmpeg_asm::sab::Token::Ref(1)));

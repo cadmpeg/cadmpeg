@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use super::{ceil_count, exceeds_limit, floor_count, SPLIT_RATIO};
+use super::{ceil_count, exceeds_limit, SPLIT_RATIO};
 
 /// A whole number of eighth-turns must not gain a seed from last-place noise.
 /// A full circle is eight seeds, a semicircle four, a quarter two.
@@ -43,7 +43,7 @@ fn a_seed_grid_ratio_near_an_integer_is_stable() {
         let expected = cadmpeg_core::convert::truncate_f64_to_usize(count).expect("fixture");
         for bits in [count.to_bits() - 1, count.to_bits(), count.to_bits() + 1] {
             assert_eq!(
-                floor_count(f64::from_bits(bits)),
+                ceil_count(f64::from_bits(bits)),
                 Some(expected),
                 "{count} intervals at bits {bits:#x}"
             );
@@ -51,19 +51,17 @@ fn a_seed_grid_ratio_near_an_integer_is_stable() {
     }
 }
 
-/// A ratio well inside an interval still floors, so a 26.3-step span stays 26.
 #[test]
-fn a_partial_seed_grid_interval_stays_on_the_lower_side() {
-    assert_eq!(floor_count(26.3), Some(26));
-    assert_eq!(floor_count(0.9), Some(0));
+fn a_partial_seed_grid_interval_adds_a_span() {
+    assert_eq!(ceil_count(26.3), Some(27));
+    assert_eq!(ceil_count(0.9), Some(1));
 }
 
 #[test]
 fn nonfinite_counts_are_absent() {
     assert_eq!(ceil_count(f64::NAN), None);
     assert_eq!(ceil_count(f64::INFINITY), None);
-    assert_eq!(floor_count(f64::NAN), None);
-    assert_eq!(floor_count(f64::NEG_INFINITY), None);
+    assert_eq!(ceil_count(f64::NEG_INFINITY), None);
 }
 
 /// One unit in the last place above a chord or angle limit is not a split.

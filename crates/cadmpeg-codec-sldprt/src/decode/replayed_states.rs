@@ -40,7 +40,7 @@ pub(crate) fn decode_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     qualifier: Option<&str>,
-    records: &PrimaryRecords<'_>,
+    records: PrimaryRecords<'_>,
     solves: &ReplaySolves,
 ) -> Result<Result<DecodedState, String>, CodecError> {
     solves.next_state();

@@ -177,10 +177,7 @@ fn stamp_native(ir: &mut CadIr, feature_name: &str, record: i64) {
 fn region(sketch: &str, outer: &[&str], holes: &[&[&str]]) -> PickTarget {
     let ring = |keys: &[&str]| {
         keys.iter()
-            .map(|key| BoundaryUse {
-                entity: design::entity_id(key),
-                fragment: None,
-            })
+            .map(|key| BoundaryUse::whole(design::entity_id(key)))
             .collect()
     };
     PickTarget::SketchRegion {
@@ -205,8 +202,8 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
                 edges
                     .iter()
                     .map(|edge| BoundaryUse {
-                        entity: edge.entity.clone(),
                         fragment: edge.fragment,
+                        ..BoundaryUse::whole(edge.entity.clone())
                     })
                     .collect()
             };

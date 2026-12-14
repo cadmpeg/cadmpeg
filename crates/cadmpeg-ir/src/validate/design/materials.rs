@@ -150,6 +150,7 @@ fn picks_bodies(pick: &Picked) -> bool {
         | PickTarget::SketchEntity(_)
         | PickTarget::SpatialSketchEntity(_)
         | PickTarget::SketchRegion { .. }
+        | PickTarget::SketchLoopRegion { .. }
         | PickTarget::SketchFrame { .. }
         | PickTarget::Datum { .. }
         | PickTarget::Principal { .. }

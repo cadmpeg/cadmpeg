@@ -60,6 +60,38 @@ impl FileDestination {
     }
 }
 
+/// Where a command writes its JSON report.
+///
+/// A path of `-` is standard output. Every other path is a file, and the
+/// file checks apply only to that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReportDestination {
+    /// Write the report to standard output.
+    Stdout,
+    /// Write the report to a file.
+    File(FileDestination),
+}
+
+impl ReportDestination {
+    /// `-` is standard output. Every other path is a file.
+    pub(crate) fn from_file(file: FileDestination) -> Self {
+        if file.path == Path::new("-") {
+            Self::Stdout
+        } else {
+            Self::File(file)
+        }
+    }
+
+    /// The file when this destination writes one.
+    #[must_use]
+    pub(crate) const fn file(&self) -> Option<&FileDestination> {
+        match self {
+            Self::Stdout => None,
+            Self::File(file) => Some(file),
+        }
+    }
+}
+
 /// An optional file output admitted with its overwrite policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionalFileDestination(pub Option<FileDestination>);
@@ -105,13 +137,21 @@ impl clap::FromArgMatches for OptionalFileDestination {
     }
 }
 
+impl OptionalFileDestination {
+    /// `--report -` is standard output. Every other report path is a file.
+    #[must_use]
+    pub(crate) fn into_report(self) -> Option<ReportDestination> {
+        self.0.map(ReportDestination::from_file)
+    }
+}
+
 /// Primary and report files admitted under one overwrite policy.
 #[derive(Debug)]
 pub(crate) struct OutputDestinations {
     /// Optional primary file output.
     pub(crate) output: OptionalFileDestination,
-    /// Optional command report file.
-    pub(crate) report: Option<FileDestination>,
+    /// Optional command report destination.
+    pub(crate) report: Option<ReportDestination>,
 }
 
 impl clap::Args for OutputDestinations {
@@ -119,7 +159,7 @@ impl clap::Args for OutputDestinations {
         OptionalFileDestination::augment_args(command).arg(
             clap::Arg::new("report")
                 .long("report")
-                .help("Write a JSON report to this file")
+                .help("Write a JSON report to this file. Pass - for standard output when the command's primary output is not standard output")
                 .value_parser(clap::value_parser!(PathBuf)),
         )
     }
@@ -133,7 +173,7 @@ impl clap::FromArgMatches for OutputDestinations {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
         Ok(Self {
             output: OptionalFileDestination::from_arg_matches(matches)?,
-            report: file_from_matches(matches, "report"),
+            report: file_from_matches(matches, "report").map(ReportDestination::from_file),
         })
     }
 
@@ -646,11 +686,12 @@ mod tests {
     use std::fs::File;
     #[cfg(feature = "nx")]
     use std::io::Cursor;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{
-        check_output_path, check_plan_outputs, load_matching_sidecar, read_bounded_text,
-        FileDestination, OptionalFileDestination, OutputDestinations, SidecarLoad,
+        check_distinct_output_paths, check_output_path, check_plan_outputs, load_matching_sidecar,
+        read_bounded_text, FileDestination, OptionalFileDestination, OutputDestinations,
+        ReportDestination, SidecarLoad,
     };
     #[cfg(feature = "nx")]
     use cadmpeg_core::decode::InspectOptions;
@@ -779,6 +820,64 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_path_is_one_file_path() {
+        let error = check_distinct_output_paths(
+            Path::new("-"),
+            "CAD output",
+            Path::new("-"),
+            "command report",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("resolve to the same path"),
+            "{error}"
+        );
+        check_distinct_output_paths(
+            Path::new("out.cadir.json"),
+            "CAD output",
+            Path::new("report.json"),
+            "command report",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_dash_is_standard_output_and_an_output_dash_is_a_file() {
+        use clap::Parser;
+        let crate::Command::Convert { destinations, .. } = crate::Cli::try_parse_from([
+            "cadmpeg",
+            "convert",
+            "input.step",
+            "-o",
+            "-",
+            "--report",
+            "-",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("expected convert");
+        };
+        assert_eq!(
+            destinations.destination,
+            crate::application::transcoder::DestinationPolicy::File(FileDestination {
+                path: PathBuf::from("-"),
+                overwrite: false,
+            })
+        );
+        assert_eq!(destinations.report, Some(ReportDestination::Stdout));
+
+        let crate::Command::Check { report, .. } =
+            crate::Cli::try_parse_from(["cadmpeg", "check", "input.step", "--report", "-"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected check");
+        };
+        assert_eq!(report.into_report(), Some(ReportDestination::Stdout));
+    }
+
+    #[test]
     fn clap_pairs_each_output_with_the_shared_force_flag() {
         use clap::Parser;
         for command in ["inspect", "check", "diff"] {
@@ -843,10 +942,10 @@ mod tests {
             );
             assert_eq!(
                 destinations.report,
-                Some(FileDestination {
+                Some(ReportDestination::File(FileDestination {
                     path: "report.json".into(),
                     overwrite: true
-                })
+                }))
             );
         }
     }
@@ -893,6 +992,41 @@ mod tests {
 
         let error = check_output_path(&source, &source, true).unwrap_err();
         assert!(error.to_string().contains("refusing to overwrite input"));
+    }
+
+    #[test]
+    fn sidecar_streams_a_large_retained_image_as_one_padded_string() {
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::UnknownId;
+        use cadmpeg_ir::RetainedSourceRecord;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("part.cadir.json");
+        let path = decode_sidecar_path(&cadir).unwrap();
+        let data: Vec<_> = (0..=255u8).cycle().take((3 << 20) + 1).collect();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&data));
+        let id = UnknownId::mint("test:source:image#0").unwrap();
+        fidelity
+            .insert_retained_record(id.clone(), RetainedSourceRecord::whole("", data))
+            .unwrap();
+        let digest = Sha256Digest::digest(b"document");
+        super::write_decode_sidecar(
+            &cadir,
+            &path,
+            &digest,
+            &cadmpeg_core::json!({}),
+            &fidelity,
+            Some(&cadmpeg_ir::Annotations::default()),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.ends_with("}\n"));
+        let (read, _) = DecodeSidecar::read(&text).unwrap();
+        assert_eq!(read.ir_sha256, digest);
+        assert_eq!(
+            read.fidelity.unwrap().retained_record(id.as_str()),
+            fidelity.retained_record(id.as_str())
+        );
     }
 
     #[test]
