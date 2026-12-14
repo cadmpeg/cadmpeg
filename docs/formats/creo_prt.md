@@ -1784,6 +1784,29 @@ Frame slots using cache-indexed scalar forms resolve against the scalar cache of
 the containing geometry section; the resolved values remain part of the
 surface parameter record.
 
+A `geom_type = 2a` positional body takes one of two forms after any leading
+surface envelope and its `e3` close:
+
+1. **Linear extrusion (`tab_cyl` / directrix frame):** A sweep-direction frame
+   followed by `00 0c 9a` and the six-scalar directrix frame, closed by an
+   optional `f7` entity reference and `e3`.
+2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
+   followed by a finite scalar `height` (with optional `e3` separator) and two
+   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
+   separators after the first curve and at the record boundary.
+
+Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
+`gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
+(`01` or `f6`, optionally prefixed by `f1`), `center` (3 scalars), positive
+`radius` (1 scalar), `end1` (3 scalars), `end2` (3 scalars), strictly increasing
+parameter bounds `t0` and `t1`, and unit normal `z_vec` (3 direction slots or
+scalars), with optional `f8 03` vector prefixes. In local curve space, both
+endpoints lie on the circle of the stored radius about `center`, perpendicular
+to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
+When `flip` is negative (`f6`), curve traversal starts at `end2` around
+`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
+the two circular rails.
+
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
 ```text
