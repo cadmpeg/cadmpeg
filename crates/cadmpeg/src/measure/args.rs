@@ -8,7 +8,7 @@ use cadmpeg_measure::{FaceFilter, RadiusRange, Selection, SurfaceKind};
 use clap::{Args, ValueEnum};
 
 use crate::application::refusal::ApplicationError;
-use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
+use crate::selection::{select, Candidate, Selector};
 
 /// A canonical surface kind on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -214,35 +214,55 @@ impl SelectionArgs {
         let mut errors = Vec::new();
         let bodies = resolve_all(
             &self.bodies,
-            "geometry.bodies",
+            Arena {
+                kind: "body",
+                flag: "--body",
+                path: "geometry.bodies",
+            },
             &ir.geometry.bodies.iter().map(|body| &body.id),
             cadmpeg_ir::ids::BodyId::as_str,
             &mut errors,
         );
         let faces = resolve_all(
             &self.faces,
-            "geometry.faces",
+            Arena {
+                kind: "face",
+                flag: "--face",
+                path: "geometry.faces",
+            },
             &ir.geometry.faces.iter().map(|face| &face.id),
             cadmpeg_ir::ids::FaceId::as_str,
             &mut errors,
         );
         let edges = resolve_all(
             &self.edges,
-            "geometry.edges",
+            Arena {
+                kind: "edge",
+                flag: "--edge",
+                path: "geometry.edges",
+            },
             &ir.geometry.edges.iter().map(|edge| &edge.id),
             cadmpeg_ir::ids::EdgeId::as_str,
             &mut errors,
         );
         let surfaces = resolve_all(
             &self.surfaces,
-            "geometry.surfaces",
+            Arena {
+                kind: "surface",
+                flag: "--surface",
+                path: "geometry.surfaces",
+            },
             &ir.geometry.surfaces.iter().map(|surface| &surface.id),
             cadmpeg_ir::ids::SurfaceId::as_str,
             &mut errors,
         );
         let mut occurrence_above = resolve_each(
             self.occurrence.as_slice(),
-            "model.occurrences",
+            Arena {
+                kind: "occurrence",
+                flag: "--occurrence",
+                path: "model.occurrences",
+            },
             &ir.model.occurrences.iter().map(|occurrence| &occurrence.id),
             cadmpeg_ir::ids::OccurrenceId::as_str,
             &mut errors,
@@ -296,11 +316,19 @@ impl SelectionArgs {
     }
 }
 
+/// The arena a selector reads, for messages.
+#[derive(Clone, Copy)]
+struct Arena {
+    kind: &'static str,
+    flag: &'static str,
+    path: &'static str,
+}
+
 /// Resolve each request against the arena's IDs, once per distinct ID,
 /// recording each failure.
 fn resolve_all<'a, T: Clone + 'a>(
     requests: &[String],
-    arena: &str,
+    arena: Arena,
     ids: &(impl Iterator<Item = &'a T> + Clone),
     name: fn(&T) -> &str,
     errors: &mut Vec<String>,
@@ -315,39 +343,39 @@ fn resolve_all<'a, T: Clone + 'a>(
 }
 
 /// Resolve each request against the arena's IDs in request order, one ID
-/// per request, recording each failure.
+/// per request, by [`crate::selection`], recording each failure.
 fn resolve_each<'a, T: Clone + 'a>(
     requests: &[String],
-    arena: &str,
+    arena: Arena,
     ids: &(impl Iterator<Item = &'a T> + Clone),
     name: fn(&T) -> &str,
     errors: &mut Vec<String>,
 ) -> Vec<T> {
-    let mut resolved = Vec::new();
-    let mut all = None;
-    for request in requests {
-        let indexed = ids.clone().map(|id| (Some(name(id)), id));
-        match resolve_one(request, indexed) {
-            Ok(id) => resolved.push(id.clone()),
-            Err(ResolveError::Ambiguous(matches)) => {
-                errors.push(ambiguous_message(request, arena, &matches));
-            }
-            Err(ResolveError::Missing) => {
-                let all = all.get_or_insert_with(|| {
-                    ids.clone()
-                        .map(|id| name(id).to_owned())
-                        .collect::<Vec<_>>()
-                });
-                errors.push(miss_id_message(
-                    arena,
-                    request,
-                    cadmpeg_core::decode::u64_from_index(all.len()),
-                    all,
-                ));
-            }
-        }
+    if requests.is_empty() {
+        return Vec::new();
     }
-    resolved
+    let records: Vec<&T> = ids.clone().collect();
+    let candidates: Vec<Candidate> = records.iter().map(|id| Candidate::id(name(id))).collect();
+    let listing = format!(
+        "cadmpeg query item FILE {} --head {} --fields id",
+        arena.path,
+        records.len()
+    );
+    let selector = Selector {
+        kind: arena.kind,
+        flag: arena.flag,
+        listing: Some(&listing),
+    };
+    requests
+        .iter()
+        .filter_map(|request| match select(&selector, request, &candidates) {
+            Ok(index) => Some(records[index].clone()),
+            Err(message) => {
+                errors.push(message);
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

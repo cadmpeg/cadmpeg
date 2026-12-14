@@ -474,7 +474,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             if let Some(definition) = &state.definition {
                 feature.definition = definition.clone();
             }
-            state.suppressed
+            state.suppressed.unwrap_or(false)
         } else {
             match &feature.suppressed {
                 None => false,

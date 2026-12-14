@@ -1,30 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query assembly`: occurrence paths, or a bill of materials.
+//!
+//! Each occurrence resolves through [`CadIr::resolved_occurrences`]. An
+//! instance is suppressed where an occurrence of its path is suppressed or
+//! a definition it uses is inactive; it is visible where every occurrence
+//! of its path is visible. A value no record states is unknown.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use cadmpeg_ir::design::edit::ConfiguredOccurrence;
+use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::refs::ConfigurationRef;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{NestedOverride, Occurrence};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Storage};
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
+use serde_json::Value;
 
-use super::semantic::{
-    self, cells, count_json, count_text, definition_label, edit, json_text, object,
-    resolve_configuration, yes_no, Table,
-};
+use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::{definition_label, select_configuration, select_scope};
 
 const INSTANCE_HEADER: &[&str] = &[
     "path",
-    "occurrence_id",
+    "id",
+    "name",
     "parent",
     "prototype",
     "prototype_name",
@@ -42,8 +45,12 @@ const BOM_HEADER: &[&str] = &[
     "active_count",
 ];
 
-/// Matches the epsilon of [`Transform::is_proper_rigid`].
-const SIMILARITY_EPSILON: f64 = 1.0e-9;
+/// Separates the occurrences of a path in TSV, as `measure --instances` does.
+const PATH_SEPARATOR: &str = " > ";
+
+/// Relative tolerance of a transform that the source stores in single
+/// precision.
+const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
 /// Arguments for `query assembly`.
 #[derive(Debug, Args)]
@@ -54,7 +61,11 @@ pub(crate) struct AssemblyArgs {
     /// Print the query envelope instead of the table.
     #[arg(long)]
     json: bool,
-    /// Configuration: exact id, unique name, or unique id suffix.
+    /// Product definition: exact id, label, source name, or unique id suffix.
+    /// The walk starts at this definition.
+    #[arg(long, value_name = "ID")]
+    scope: Option<String>,
+    /// Configuration: exact id, name, or unique id suffix.
     ///
     /// The configuration applies to occurrences whose owner scope holds it.
     /// Other scopes keep their active configuration.
@@ -75,90 +86,85 @@ pub(super) fn run(inputs: &InputCatalog, args: &AssemblyArgs) -> Result<(), Appl
 }
 
 fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
-    let requested = match args.config.as_deref() {
-        Some(request) => Some(resolve_configuration(ir, request, None)?),
-        None => None,
+    let scope = args
+        .scope
+        .as_deref()
+        .map(|request| select_scope(ir, "--scope", request))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let requested = args
+        .config
+        .as_deref()
+        .map(|request| select_configuration(ir, "--config", request, scope.as_ref()))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let roots = match scope {
+        Some(scope) => vec![scope],
+        None => roots(ir),
     };
-    let instances = walk(ir, requested)?;
+    let mut walk = Walk {
+        ir,
+        requested: requested.map(|record| &record.id),
+        rows: Vec::new(),
+    };
+    for root in &roots {
+        walk.definition(root, &[], &mut BTreeSet::new())?;
+    }
     let table = if args.bom {
-        bom_table(&instances)?
+        bom_table(&walk.rows)?
     } else {
-        instance_table(&instances)
+        instance_table(walk.rows)
     };
     semantic::emit(args.json, &table)
 }
 
 struct Instance {
-    path: String,
-    occurrence_id: String,
-    parent: String,
+    path: Vec<String>,
+    id: String,
+    name: Option<String>,
+    parent: Option<String>,
     prototype: String,
-    prototype_name: String,
-    external_doc: String,
-    suppressed: String,
-    visible: String,
-    transform_kind: String,
+    prototype_name: Option<String>,
+    external_doc: Option<String>,
+    suppressed: Option<bool>,
+    visible: Option<bool>,
+    transform_kind: Option<&'static str>,
 }
 
 struct Walk<'a> {
     ir: &'a CadIr,
-    requested: Option<ConfigurationId>,
+    requested: Option<&'a ConfigurationId>,
     rows: Vec<Instance>,
-    states: StateCache,
 }
 
-fn walk(ir: &CadIr, requested: Option<ConfigurationId>) -> Result<Vec<Instance>> {
-    let mut states = StateCache::default();
-    let roots = roots(ir, requested.as_ref(), &mut states)?;
-    let mut walk = Walk {
-        ir,
-        requested,
-        rows: Vec::new(),
-        states,
-    };
-    let mut seen = BTreeSet::new();
-    for root in roots {
-        walk.definition(&root, &root, &[], &mut seen)?;
+/// The product definitions no occurrence places in any configuration or
+/// arrangement, else the first definition that owns occurrences.
+fn roots(ir: &CadIr) -> Vec<ProductDefinitionId> {
+    let mut used: BTreeSet<&ProductDefinitionId> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let overrides = ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        );
+    for overrides in overrides {
+        used.extend(
+            overrides
+                .occurrences
+                .values()
+                .filter_map(|entry| entry.prototype.as_ref()),
+        );
     }
-    Ok(walk.rows)
-}
-
-fn roots(
-    ir: &CadIr,
-    requested: Option<&ConfigurationId>,
-    states: &mut StateCache,
-) -> Result<Vec<ProductDefinitionId>> {
-    let mut used = BTreeSet::new();
-    for occurrence in &ir.model.occurrences {
-        used.insert(occurrence.prototype.clone());
-    }
-    for configuration in &ir.design.configurations {
-        for entry in configuration.overrides.occurrences.values() {
-            if let Some(prototype) = &entry.prototype {
-                used.insert(prototype.clone());
-            }
-        }
-    }
-    for arrangement in &ir.design.arrangements {
-        for entry in arrangement.overrides.occurrences.values() {
-            if let Some(prototype) = &entry.prototype {
-                used.insert(prototype.clone());
-            }
-        }
-    }
-    for scope in &ir.design.scopes {
-        let Some(configuration) = scope_configuration(ir, &scope.definition, requested) else {
-            continue;
-        };
-        let resolved = ir
-            .configured_occurrence_states(&scope.definition, &configuration)
-            .map_err(edit)?;
-        for state in resolved.values() {
-            used.insert(state.prototype.clone());
-        }
-        states.insert(scope.definition.clone(), configuration, resolved);
-    }
-    let used: BTreeSet<&ProductDefinitionId> = used.iter().collect();
     let mut ids: Vec<_> = ir
         .model
         .product_definitions
@@ -168,7 +174,7 @@ fn roots(
         .collect();
     ids.sort();
     if !ids.is_empty() {
-        return Ok(ids);
+        return ids;
     }
     let mut owners: Vec<_> = ir
         .model
@@ -179,14 +185,13 @@ fn roots(
         .collect();
     owners.sort();
     owners.truncate(1);
-    Ok(owners)
+    owners
 }
 
 impl Walk<'_> {
     fn definition(
         &mut self,
         id: &ProductDefinitionId,
-        root: &ProductDefinitionId,
         ancestors: &[OccurrenceId],
         seen: &mut BTreeSet<ProductDefinitionId>,
     ) -> Result<()> {
@@ -201,508 +206,114 @@ impl Walk<'_> {
             .find(|definition| &definition.id == id)
             .map(|definition| definition.occurrences.clone())
             .unwrap_or_default();
-        for occurrence_id in listed {
-            let prototype = self.visit(root, ancestors, &occurrence_id)?;
+        for occurrence in listed {
             let mut path = ancestors.to_vec();
-            path.push(occurrence_id);
-            self.definition(&prototype, root, &path, seen)?;
+            path.push(occurrence);
+            let prototype = self.visit(&path)?;
+            self.definition(&prototype, &path, seen)?;
         }
         seen.remove(id);
         Ok(())
     }
 
-    fn visit(
-        &mut self,
-        root: &ProductDefinitionId,
-        ancestors: &[OccurrenceId],
-        occurrence_id: &OccurrenceId,
-    ) -> Result<ProductDefinitionId> {
-        let record = self
-            .ir
+    fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
+        let ir = self.ir;
+        let id = path.last().context("an occurrence path is empty")?;
+        let steps = OccurrencePath(
+            path.iter()
+                .map(|occurrence| PathStep {
+                    occurrence: StepRef::Occurrence(occurrence.clone()),
+                    configuration: None,
+                })
+                .collect(),
+        );
+        let levels = ir
+            .resolved_occurrences(&steps, self.requested)?
+            .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
+        let last = levels.last().context("an occurrence path is empty")?;
+        let record = ir
             .model
             .occurrences
             .iter()
-            .find(|occurrence| &occurrence.id == occurrence_id)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "occurrence {} is not in the document",
-                    occurrence_id.as_str()
-                )
-            })?;
-        let mut path = ancestors.to_vec();
-        path.push(record.id.clone());
-        let resolved = resolve_instance(
-            self.ir,
-            root,
-            &path,
-            self.requested.as_ref(),
-            &mut self.states,
-        )?;
-        let (prototype_name, external_doc) = prototype_fields(self.ir, &resolved.prototype);
-        let parent = ancestors
-            .last()
-            .map(|id| id.as_str().to_owned())
-            .unwrap_or_default();
-        let prototype = resolved.prototype.clone();
+            .find(|occurrence| &occurrence.id == id);
+        let owner = cadmpeg_ir::products::owner(&ir.model.product_definitions, &path[0])
+            .map(|definition| &definition.id);
+        let definition = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.id == last.prototype);
         self.rows.push(Instance {
-            path: path
-                .iter()
-                .map(OccurrenceId::as_str)
-                .collect::<Vec<_>>()
-                .join("/"),
-            occurrence_id: record.id.as_str().to_owned(),
-            parent,
-            prototype: prototype.as_str().to_owned(),
-            prototype_name,
-            external_doc,
-            suppressed: yes_no(resolved.suppressed).to_owned(),
-            visible: yes_no(resolved.visible).to_owned(),
-            transform_kind: transform_kind(resolved.transform),
+            path: path.iter().map(|id| id.as_str().to_owned()).collect(),
+            id: id.as_str().to_owned(),
+            name: record
+                .and_then(|record| record.name.clone())
+                .filter(|name| !name.is_empty()),
+            parent: path
+                .len()
+                .checked_sub(2)
+                .map(|at| path[at].as_str().to_owned()),
+            prototype: last.prototype.as_str().to_owned(),
+            prototype_name: definition_label(ir, &last.prototype),
+            external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
+            suppressed: suppressed(ir, owner, &levels),
+            visible: visible(&levels),
+            transform_kind: composed(&levels).map(transform_kind),
         });
-        Ok(prototype)
+        Ok(last.prototype.clone())
     }
 }
 
-#[derive(Default)]
-struct StateCache {
-    by_scope: BTreeMap<
-        (ProductDefinitionId, ConfigurationId),
-        BTreeMap<OccurrenceId, ConfiguredOccurrence>,
-    >,
-}
-
-impl StateCache {
-    fn insert(
-        &mut self,
-        scope: ProductDefinitionId,
-        configuration: ConfigurationId,
-        states: BTreeMap<OccurrenceId, ConfiguredOccurrence>,
-    ) {
-        self.by_scope.insert((scope, configuration), states);
-    }
-
-    fn occurrence(
-        &mut self,
-        ir: &CadIr,
-        scope: &ProductDefinitionId,
-        configuration: &ConfigurationId,
-        id: &OccurrenceId,
-    ) -> Result<Option<ConfiguredOccurrence>> {
-        let key = (scope.clone(), configuration.clone());
-        if !self.by_scope.contains_key(&key) {
-            let resolved = ir
-                .configured_occurrence_states(scope, configuration)
-                .map_err(edit)?;
-            self.by_scope.insert(key.clone(), resolved);
-        }
-        Ok(self
-            .by_scope
-            .get(&key)
-            .and_then(|states| states.get(id))
-            .cloned())
-    }
-}
-
-struct Resolved {
-    prototype: ProductDefinitionId,
-    suppressed: bool,
-    visible: bool,
-    transform: Option<Transform>,
-}
-
-struct Step {
-    prototype: ProductDefinitionId,
-    suppressed: Option<bool>,
-    visible: Option<bool>,
-    transform: Option<Transform>,
-    nested: Vec<NestedOverride>,
-    applied: Option<ConfigurationId>,
-    selects: Option<ConfigurationRef>,
-    scope: Option<ProductDefinitionId>,
-}
-
-struct Parent {
-    prototype: ProductDefinitionId,
-    applied: Option<ConfigurationId>,
-    selects: Option<ConfigurationRef>,
-    scope: Option<ProductDefinitionId>,
-}
-
-fn resolve_instance(
+/// `Some(true)` where an occurrence is suppressed or a definition it uses
+/// is inactive, `Some(false)` where every occurrence states that it is not
+/// suppressed, else unknown.
+fn suppressed(
     ir: &CadIr,
-    root: &ProductDefinitionId,
-    path: &[OccurrenceId],
-    requested: Option<&ConfigurationId>,
-    states: &mut StateCache,
-) -> Result<Resolved> {
-    let steps = resolve_steps(ir, path, requested, states)?;
-    let prototype = steps
-        .last()
-        .map(|step| step.prototype.clone())
-        .context("an occurrence path is empty")?;
-    Ok(Resolved {
-        suppressed: definition_inactive(ir, root)
-            || steps.iter().any(|step| {
-                step.suppressed == Some(true) || definition_inactive(ir, &step.prototype)
-            }),
-        visible: steps.iter().all(|step| step.visible != Some(false)),
-        transform: composed_transform(&steps),
-        prototype,
-    })
-}
-
-fn resolve_steps(
-    ir: &CadIr,
-    path: &[OccurrenceId],
-    requested: Option<&ConfigurationId>,
-    states: &mut StateCache,
-) -> Result<Vec<Step>> {
-    let mut steps: Vec<Step> = Vec::new();
-    for id in path {
-        let parent = steps.last().map(|step| Parent {
-            prototype: step.prototype.clone(),
-            applied: step.applied.clone(),
-            selects: step.selects.clone(),
-            scope: step.scope.clone(),
-        });
-        let scope = owning_scope(
-            ir,
-            id,
-            parent.as_ref().and_then(|parent| parent.scope.as_ref()),
-        );
-        let applied = configuration_for(ir, scope.as_ref(), parent.as_ref(), requested);
-        steps.push(load_step(ir, id, scope, applied, states)?);
-    }
-    overlay_nested(&mut steps, path);
-    for at in 0..steps.len() {
-        if let Some(pose) = current_pose(ir, &steps, path, at) {
-            steps[at].transform = Some(pose);
-        }
-    }
-    Ok(steps)
-}
-
-fn configuration_for(
-    ir: &CadIr,
-    scope: Option<&ProductDefinitionId>,
-    parent: Option<&Parent>,
-    requested: Option<&ConfigurationId>,
-) -> Option<ConfigurationId> {
-    let Some(scope) = scope else {
-        return parent.and_then(|parent| parent.applied.clone());
-    };
-    if let Some(requested) = requested {
-        if configuration_scope(ir, requested) == Some(scope) {
-            return Some(requested.clone());
-        }
-    }
-    if let Some(parent) = parent {
-        if &parent.prototype == scope {
-            if let Some(ConfigurationRef::Local(selected)) = &parent.selects {
-                if configuration_scope(ir, selected) == Some(scope) {
-                    return Some(selected.clone());
-                }
-            }
-            return scope_configuration(ir, scope, requested);
-        }
-        return parent.applied.clone();
-    }
-    scope_configuration(ir, scope, requested)
-}
-
-fn scope_configuration(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-    requested: Option<&ConfigurationId>,
-) -> Option<ConfigurationId> {
-    if let Some(requested) = requested {
-        if configuration_scope(ir, requested) == Some(scope) {
-            return Some(requested.clone());
-        }
-    }
-    active_configuration(ir, scope)
-}
-
-fn owning_scope(
-    ir: &CadIr,
-    occurrence: &OccurrenceId,
-    above: Option<&ProductDefinitionId>,
-) -> Option<ProductDefinitionId> {
-    let owned = cadmpeg_ir::products::owner(&ir.model.product_definitions, occurrence)
-        .map(|definition| definition.id.clone());
-    if owned
-        .as_ref()
-        .is_some_and(|definition| scope_defined(ir, definition))
-    {
-        return owned;
-    }
-    above.cloned()
-}
-
-fn scope_defined(ir: &CadIr, definition: &ProductDefinitionId) -> bool {
-    ir.design
-        .scopes
-        .iter()
-        .any(|scope| &scope.definition == definition)
-}
-
-fn load_step(
-    ir: &CadIr,
-    id: &OccurrenceId,
-    scope: Option<ProductDefinitionId>,
-    applied: Option<ConfigurationId>,
-    states: &mut StateCache,
-) -> Result<Step> {
-    let configured = if let (Some(scope_id), Some(applied_id)) = (scope.as_ref(), applied.as_ref())
-    {
-        states.occurrence(ir, scope_id, applied_id, id)?
-    } else {
-        None
-    };
-    if let Some(state) = configured {
-        return Ok(Step {
-            prototype: state.prototype,
-            suppressed: state.suppressed,
-            visible: state.visible,
-            transform: state.transform,
-            nested: state.nested,
-            applied,
-            selects: state.configuration,
-            scope,
-        });
-    }
-    let record = occurrence_record(ir, id)?;
-    let arranged = applied.is_none();
-    let merged = merge_record(ir, record, scope.as_ref(), id, arranged);
-    Ok(Step {
-        prototype: merged.prototype,
-        suppressed: merged.suppressed,
-        visible: merged.visible,
-        transform: merged.transform,
-        nested: merged.nested,
-        applied,
-        selects: merged.selects,
-        scope,
-    })
-}
-
-struct Merged {
-    prototype: ProductDefinitionId,
-    suppressed: Option<bool>,
-    visible: Option<bool>,
-    transform: Option<Transform>,
-    nested: Vec<NestedOverride>,
-    selects: Option<ConfigurationRef>,
-}
-
-fn merge_record(
-    ir: &CadIr,
-    record: &Occurrence,
-    scope: Option<&ProductDefinitionId>,
-    id: &OccurrenceId,
-    arranged: bool,
-) -> Merged {
-    let design = scope.and_then(|scope| design_configuration(ir, scope, id));
-    let Some(scope) = scope.filter(|_| arranged) else {
-        return Merged {
-            prototype: record.prototype.clone(),
-            suppressed: record.suppressed,
-            visible: record.visible,
-            transform: record.transform,
-            nested: record.overrides.clone(),
-            selects: design,
-        };
-    };
-    let mut suppressed = None;
-    let mut visible = None;
-    let mut transform = None;
-    let mut selects = None;
-    let mut nested = Vec::new();
-    for arrangement in semantic::arrangements_in_force(ir, scope, &[]) {
-        let Some(entry) = arrangement.overrides.occurrences.get(id) else {
-            continue;
-        };
-        suppressed = suppressed.or(entry.suppressed);
-        visible = visible.or(entry.visible);
-        transform = transform.or(entry.transform);
-        if selects.is_none() {
-            selects.clone_from(&entry.configuration);
-        }
-        for item in &entry.nested {
-            merge_nested(&mut nested, item);
-        }
-    }
-    for item in &record.overrides {
-        merge_nested(&mut nested, item);
-    }
-    Merged {
-        prototype: record.prototype.clone(),
-        suppressed: suppressed.or(record.suppressed),
-        visible: visible.or(record.visible),
-        transform: transform.or(record.transform),
-        nested,
-        selects: selects.or(design),
-    }
-}
-
-fn merge_nested(merged: &mut Vec<NestedOverride>, entry: &NestedOverride) {
-    let Some(held) = merged.iter_mut().find(|held| held.path == entry.path) else {
-        merged.push(entry.clone());
-        return;
-    };
-    held.transform = held.transform.or(entry.transform);
-    held.suppressed = held.suppressed.or(entry.suppressed);
-    held.visible = held.visible.or(entry.visible);
-    if held.representation.is_none() {
-        held.representation.clone_from(&entry.representation);
-    }
-}
-
-fn design_configuration(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-    id: &OccurrenceId,
-) -> Option<ConfigurationRef> {
-    ir.design
-        .scopes
-        .iter()
-        .find(|record| &record.definition == scope)
-        .and_then(|record| record.occurrences.get(id))
-        .and_then(|design| design.configuration.clone())
-}
-
-fn occurrence_record<'a>(ir: &'a CadIr, id: &OccurrenceId) -> Result<&'a Occurrence> {
-    ir.model
-        .occurrences
-        .iter()
-        .find(|occurrence| &occurrence.id == id)
-        .ok_or_else(|| anyhow::anyhow!("occurrence {} is not in the document", id.as_str()))
-}
-
-fn overlay_nested(steps: &mut [Step], path: &[OccurrenceId]) {
-    for at in 0..steps.len() {
-        let mut transform = None;
-        let mut suppressed = None;
-        let mut visible = None;
-        for above in 0..at {
-            let below = &path[above + 1..=at];
-            for entry in &steps[above].nested {
-                if !names_path(entry, below) {
-                    continue;
-                }
-                transform = transform.or(entry.transform);
-                suppressed = suppressed.or(entry.suppressed);
-                visible = visible.or(entry.visible);
-            }
-        }
-        if let Some(value) = transform {
-            steps[at].transform = Some(value);
-        }
-        if let Some(value) = suppressed {
-            steps[at].suppressed = Some(value);
-        }
-        if let Some(value) = visible {
-            steps[at].visible = Some(value);
-        }
-    }
-}
-
-fn names_path(entry: &NestedOverride, below: &[OccurrenceId]) -> bool {
-    entry.path.0.len() == below.len()
-        && entry
-            .path
-            .0
+    owner: Option<&ProductDefinitionId>,
+    levels: &[ResolvedOccurrence],
+) -> Option<bool> {
+    let inactive = |id: &ProductDefinitionId| {
+        ir.model
+            .product_definitions
             .iter()
-            .zip(below)
-            .all(|(step, id)| matches!(&step.occurrence, StepRef::Occurrence(found) if found == id))
-}
-
-fn current_pose(ir: &CadIr, steps: &[Step], path: &[OccurrenceId], at: usize) -> Option<Transform> {
-    let step = &steps[at];
-    let scope_id = step.scope.as_ref()?;
-    let record = ir
-        .design
-        .scopes
-        .iter()
-        .find(|record| &record.definition == scope_id)?;
-    if step.applied != record.active_configuration {
-        return None;
-    }
-    let from = (0..=at)
-        .rev()
-        .find(|&start| owned_by(ir, &path[start], scope_id))?;
-    let key = &path[from..=at];
-    record
-        .current
-        .iter()
-        .flat_map(|current| current.poses.iter())
-        .find(|(pose_path, _)| names_ids(pose_path, key))
-        .map(|(_, pose)| *pose)
-}
-
-fn names_ids(path: &OccurrencePath, key: &[OccurrenceId]) -> bool {
-    path.0.len() == key.len()
-        && path
-            .0
+            .any(|definition| &definition.id == id && definition.active == Some(false))
+    };
+    if owner.is_some_and(inactive)
+        || levels
             .iter()
-            .zip(key)
-            .all(|(step, id)| matches!(&step.occurrence, StepRef::Occurrence(found) if found == id))
+            .any(|level| level.suppressed == Some(true) || inactive(&level.prototype))
+    {
+        return Some(true);
+    }
+    levels
+        .iter()
+        .all(|level| level.suppressed == Some(false))
+        .then_some(false)
 }
 
-fn owned_by(ir: &CadIr, occurrence: &OccurrenceId, definition: &ProductDefinitionId) -> bool {
-    cadmpeg_ir::products::owner(&ir.model.product_definitions, occurrence)
-        .is_some_and(|owner| &owner.id == definition)
+/// `Some(false)` where an occurrence is hidden, `Some(true)` where every
+/// occurrence states that it is visible, else unknown.
+fn visible(levels: &[ResolvedOccurrence]) -> Option<bool> {
+    if levels.iter().any(|level| level.visible == Some(false)) {
+        return Some(false);
+    }
+    levels
+        .iter()
+        .all(|level| level.visible == Some(true))
+        .then_some(true)
 }
 
-fn composed_transform(steps: &[Step]) -> Option<Transform> {
+fn composed(levels: &[ResolvedOccurrence]) -> Option<Transform> {
     let mut world = Transform::identity();
-    for step in steps {
-        world = world.compose(step.transform?).ok()?;
+    for level in levels {
+        world = world.compose(level.transform?).ok()?;
     }
     Some(world)
 }
 
-fn active_configuration(ir: &CadIr, scope: &ProductDefinitionId) -> Option<ConfigurationId> {
-    ir.design
-        .scopes
-        .iter()
-        .find(|record| &record.definition == scope)
-        .and_then(|record| record.active_configuration.clone())
-}
-
-fn configuration_scope<'a>(ir: &'a CadIr, id: &ConfigurationId) -> Option<&'a ProductDefinitionId> {
-    ir.design
-        .configurations
-        .iter()
-        .find(|record| &record.id == id)
-        .map(|record| &record.scope)
-}
-
-fn definition_inactive(ir: &CadIr, id: &ProductDefinitionId) -> bool {
-    ir.model
-        .product_definitions
-        .iter()
-        .any(|definition| &definition.id == id && definition.active == Some(false))
-}
-
-fn prototype_fields(ir: &CadIr, id: &ProductDefinitionId) -> (String, String) {
-    let Some(definition) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| &definition.id == id)
-    else {
-        return (String::new(), String::new());
-    };
-    (
-        definition_label(ir, id).unwrap_or_default(),
-        external_doc(&definition.storage),
-    )
-}
-
-fn external_doc(storage: &Storage) -> String {
+fn external_doc(storage: &Storage) -> Option<String> {
     let document = match storage {
-        Storage::Embedded => return String::new(),
+        Storage::Embedded => return None,
         Storage::External(document) | Storage::File { document, .. } => document,
     };
     document
@@ -715,152 +326,130 @@ fn external_doc(storage: &Storage) -> String {
                 .as_ref()
                 .map(|id| id.as_str().to_owned())
         })
-        .unwrap_or_default()
 }
 
-fn transform_kind(transform: Option<Transform>) -> String {
-    let Some(transform) = transform else {
-        return String::new();
-    };
+/// `identity`, `rigid`, `similarity`, or `affine`, within the tolerance of
+/// a single-precision source.
+fn transform_kind(transform: Transform) -> &'static str {
     if transform == Transform::identity() {
-        return "identity".to_owned();
+        return "identity";
     }
-    if transform.is_proper_rigid() {
-        return "rigid".to_owned();
-    }
-    if is_similarity(transform) {
-        return "similarity".to_owned();
-    }
-    "affine".to_owned()
-}
-
-fn is_similarity(transform: Transform) -> bool {
     let rows = transform.affine_rows();
     let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
     let columns = [column(0), column(1), column(2)];
     let dot = |left: [f64; 3], right: [f64; 3]| {
         left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
     };
-    let length_sq = |axis: [f64; 3]| dot(axis, axis);
-    let first = length_sq(columns[0]);
-    let minimum = SIMILARITY_EPSILON * SIMILARITY_EPSILON;
+    let first = dot(columns[0], columns[0]);
+    let minimum = SINGLE_PRECISION_TOLERANCE * SINGLE_PRECISION_TOLERANCE;
     if !(first.is_finite() && first > minimum) {
-        return false;
+        return "affine";
     }
-    let close =
-        |length: f64| length.is_finite() && (length - first).abs() <= SIMILARITY_EPSILON * first;
+    let close = |axis: [f64; 3]| {
+        let length = dot(axis, axis);
+        length.is_finite() && (length - first).abs() <= SINGLE_PRECISION_TOLERANCE * first
+    };
     let orthogonal = |left: [f64; 3], right: [f64; 3]| {
         let product = dot(left, right);
-        product.is_finite() && product.abs() <= SIMILARITY_EPSILON * first
+        product.is_finite() && product.abs() <= SINGLE_PRECISION_TOLERANCE * first
     };
-    columns.iter().all(|axis| close(length_sq(*axis)))
+    let similar = columns.iter().all(|axis| close(*axis))
         && orthogonal(columns[0], columns[1])
         && orthogonal(columns[0], columns[2])
-        && orthogonal(columns[1], columns[2])
+        && orthogonal(columns[1], columns[2]);
+    if !similar {
+        return "affine";
+    }
+    let cross = [
+        columns[0][1] * columns[1][2] - columns[0][2] * columns[1][1],
+        columns[0][2] * columns[1][0] - columns[0][0] * columns[1][2],
+        columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0],
+    ];
+    let proper = dot(cross, columns[2]) > 0.0;
+    if proper && (first - 1.0).abs() <= SINGLE_PRECISION_TOLERANCE {
+        "rigid"
+    } else {
+        "similarity"
+    }
 }
 
-fn instance_table(instances: &[Instance]) -> Table {
-    let mut rows = Vec::new();
-    let mut json_rows = Vec::new();
-    for instance in instances {
-        rows.push(cells(&[
-            &instance.path,
-            &instance.occurrence_id,
-            &instance.parent,
-            &instance.prototype,
-            &instance.prototype_name,
-            &instance.external_doc,
-            &instance.suppressed,
-            &instance.visible,
-            &instance.transform_kind,
-        ]));
-        json_rows.push(object(vec![
-            ("path", json_text(&instance.path)),
-            ("occurrence_id", json_text(&instance.occurrence_id)),
-            ("parent", json_text(&instance.parent)),
-            ("prototype", json_text(&instance.prototype)),
-            ("prototype_name", json_text(&instance.prototype_name)),
-            ("external_doc", json_text(&instance.external_doc)),
-            ("suppressed", json_text(&instance.suppressed)),
-            ("visible", json_text(&instance.visible)),
-            ("transform_kind", json_text(&instance.transform_kind)),
-        ]));
-    }
+fn instance_table(instances: Vec<Instance>) -> Table {
+    let rows = instances
+        .into_iter()
+        .map(|instance| {
+            let path = instance.path.join(PATH_SEPARATOR);
+            vec![
+                Cell::shown(
+                    path,
+                    Value::Array(instance.path.into_iter().map(Value::String).collect()),
+                ),
+                Cell::text(instance.id),
+                Cell::optional(instance.name),
+                Cell::optional(instance.parent),
+                Cell::text(instance.prototype),
+                Cell::optional(instance.prototype_name),
+                Cell::optional(instance.external_doc),
+                Cell::tristate(instance.suppressed),
+                Cell::tristate(instance.visible),
+                Cell::optional(instance.transform_kind),
+            ]
+        })
+        .collect();
     Table {
         view: "assembly",
         header: INSTANCE_HEADER,
+        json_only: &[],
         rows,
-        json_rows,
         empty_note: "(no occurrences)",
     }
 }
 
+/// One row per prototype. `active_count` counts the instances not known to
+/// be suppressed.
 fn bom_table(instances: &[Instance]) -> Result<Table> {
-    let mut totals: BTreeMap<String, Bom> = BTreeMap::new();
+    let mut totals: BTreeMap<&str, (&Instance, usize, usize)> = BTreeMap::new();
     for instance in instances {
         let entry = totals
-            .entry(instance.prototype.clone())
-            .or_insert_with(|| Bom {
-                prototype: instance.prototype.clone(),
-                prototype_name: instance.prototype_name.clone(),
-                external_doc: instance.external_doc.clone(),
-                count: 0,
-                active_count: 0,
-            });
-        entry.count = entry
-            .count
+            .entry(instance.prototype.as_str())
+            .or_insert((instance, 0, 0));
+        entry.1 = entry
+            .1
             .checked_add(1)
             .context("an occurrence count overflowed")?;
-        if instance.suppressed == "no" {
-            entry.active_count = entry
-                .active_count
+        if instance.suppressed != Some(true) {
+            entry.2 = entry
+                .2
                 .checked_add(1)
                 .context("an occurrence count overflowed")?;
         }
     }
-    let mut rows = Vec::new();
-    let mut json_rows = Vec::new();
-    for bom in totals.values() {
-        let count = count_text(bom.count)?;
-        let active = count_text(bom.active_count)?;
-        rows.push(cells(&[
-            &bom.prototype,
-            &bom.prototype_name,
-            &bom.external_doc,
-            &count,
-            &active,
-        ]));
-        json_rows.push(object(vec![
-            ("prototype", json_text(&bom.prototype)),
-            ("prototype_name", json_text(&bom.prototype_name)),
-            ("external_doc", json_text(&bom.external_doc)),
-            ("count", count_json(bom.count)?),
-            ("active_count", count_json(bom.active_count)?),
-        ]));
-    }
+    let rows = totals
+        .into_values()
+        .map(|(instance, count, active)| {
+            vec![
+                Cell::text(instance.prototype.clone()),
+                Cell::optional(instance.prototype_name.clone()),
+                Cell::optional(instance.external_doc.clone()),
+                Cell::count(count),
+                Cell::count(active),
+            ]
+        })
+        .collect();
     Ok(Table {
         view: "assembly",
         header: BOM_HEADER,
+        json_only: &[],
         rows,
-        json_rows,
         empty_note: "(no occurrences)",
     })
-}
-
-struct Bom {
-    prototype: String,
-    prototype_name: String,
-    external_doc: String,
-    count: usize,
-    active_count: usize,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn kind(rows: [[f64; 4]; 3]) -> String {
-        transform_kind(Transform::affine(rows))
+    fn kind(rows: [[f64; 4]; 3]) -> &'static str {
+        Transform::affine(rows).map_or("invalid", transform_kind)
     }
 
     #[test]
@@ -886,6 +475,37 @@ mod tests {
                 [1.0e-6, 0.0, 0.0, 0.0],
                 [0.0, 1.0e-6, 0.0, 0.0],
                 [0.0, 0.0, 1.0e-6, 0.0],
+            ]),
+            "similarity"
+        );
+    }
+
+    #[test]
+    fn a_single_precision_rotation_is_rigid() {
+        let cos = f64::from(0.866_025_4_f32);
+        let sin = f64::from(0.5_f32);
+        let scale = 1.000_001_9;
+        assert_eq!(
+            kind([
+                [cos * scale, -sin * scale, 0.0, 1.0],
+                [sin * scale, cos * scale, 0.0, 2.0],
+                [0.0, 0.0, scale, 3.0],
+            ]),
+            "rigid"
+        );
+        assert_eq!(
+            kind([
+                [2.0 * cos, -2.0 * sin, 0.0, 0.0],
+                [2.0 * sin, 2.0 * cos, 0.0, 0.0],
+                [0.0, 0.0, 2.0, 0.0],
+            ]),
+            "similarity"
+        );
+        assert_eq!(
+            kind([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
             ]),
             "similarity"
         );

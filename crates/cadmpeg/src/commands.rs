@@ -32,9 +32,9 @@ use crate::application::transcoder::{
     StrictnessFlags, TargetSelection, Validation,
 };
 use crate::application::validators::validate_loaded;
+use crate::design_diff::{combine_verdicts, verdict_name, DesignDiff, DesignReport};
 use crate::edit::EditRequest;
 use crate::loader;
-use crate::measure::design_diff::{combine_verdicts, DesignDiff, DesignReport};
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
 use crate::measure::require_design;
 use crate::DecodeArgs;
@@ -231,25 +231,39 @@ struct DiffReportPayload<'a> {
 }
 
 impl DiffReportPayload<'_> {
+    /// Whether the inputs differ: a comparison disagrees, or, with no
+    /// comparison, the documents or their source fidelity differ. An
+    /// inconclusive comparison does not make the inputs different.
     fn different(&self) -> bool {
         match self.verdict {
-            Some(verdict) => verdict != Verdict::Agree,
+            Some(verdict) => verdict == Verdict::Disagree,
             None => !self.diff.is_empty() || fidelity_differs(self.source_fidelity),
         }
+    }
+
+    /// The verdict: the comparison's, or, with no comparison, `agree`
+    /// where the inputs do not differ and `disagree` where they do.
+    fn verdict(&self) -> Verdict {
+        self.verdict.unwrap_or(if self.different() {
+            Verdict::Disagree
+        } else {
+            Verdict::Agree
+        })
     }
 }
 
 impl Serialize for DiffReportPayload<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let mut fields = 4;
+        let mut fields = 5;
         if self.geometry.is_some() {
             fields += 1;
         }
         if self.design.is_some() {
-            fields += 2;
+            fields += 1;
         }
         let mut state = serializer.serialize_struct("DiffReportPayload", fields)?;
         state.serialize_field("different", &self.different())?;
+        state.serialize_field("verdict", &self.verdict())?;
         state.serialize_field("diff", self.diff)?;
         state.serialize_field("source_fidelity", self.source_fidelity)?;
         state.serialize_field("inputs", &self.inputs)?;
@@ -258,7 +272,6 @@ impl Serialize for DiffReportPayload<'_> {
         }
         if let Some(design) = self.design {
             state.serialize_field("design", design)?;
-            state.serialize_field("verdict", &self.verdict)?;
         }
         state.end()
     }
@@ -789,12 +802,13 @@ pub(crate) fn diff(
                 &right,
                 &args.options(),
                 geometry,
+                [a.path, b.path],
             )?),
             None => None,
         };
         let designed = if design {
-            require_design(&left)?;
-            require_design(&right)?;
+            require_design(&left, a.path)?;
+            require_design(&right, b.path)?;
             Some(DesignDiff::compare(&left.ir, &right.ir)?)
         } else {
             None
@@ -808,13 +822,23 @@ pub(crate) fn diff(
             (None, None) => None,
         };
         let compared = measured.is_some() || designed.is_some();
-        if !json && report_path.is_none() && compared {
+        let print_compared = || -> io::Result<()> {
+            let both = measured.is_some() && designed.is_some();
             if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
-                measured.print(geometry, [a.path, b.path])?;
+                let label = if both { "geometry verdict" } else { "verdict" };
+                measured.print(geometry, [a.path, b.path], label)?;
             }
             if let Some(designed) = &designed {
-                designed.print([a.path, b.path])?;
+                let label = if both { "design verdict" } else { "verdict" };
+                designed.print([a.path, b.path], label)?;
             }
+            if let (true, Some(verdict)) = (both, verdict) {
+                println!("verdict: {}", verdict_name(verdict));
+            }
+            Ok(())
+        };
+        if !json && report_path.is_none() && compared {
+            print_compared()?;
             return Ok(ExitCode::from(u8::from(
                 verdict.is_some_and(|verdict| verdict != Verdict::Agree),
             )));
@@ -832,22 +856,17 @@ pub(crate) fn diff(
             inputs: [left.load_reports(), right.load_reports()],
         };
         write_json_report(a.path, report_path, "diff", &payload)?;
-        let status = if payload.different() {
-            ExitCode::from(1)
-        } else {
+        let status = if payload.verdict() == Verdict::Agree {
             ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
         };
         if json {
             println!("{}", command_report_json("diff", &payload)?);
             return Ok(status);
         }
-        if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
-            measured.print(geometry, [a.path, b.path])?;
-        }
-        if let Some(designed) = &designed {
-            designed.print([a.path, b.path])?;
-        }
         if compared {
+            print_compared()?;
             return Ok(status);
         }
         println!("diff {} vs {}", a.path.display(), b.path.display());

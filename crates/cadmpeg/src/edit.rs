@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
+use crate::design_projection;
 
 /// The power of the unit that `--set` states.
 const UNIT_POWER: NonZeroI8 = match NonZeroI8::new(1) {
@@ -76,29 +77,6 @@ struct ParameterEdit {
     name: String,
     value: String,
     literal: Literal,
-}
-
-enum Hit<T> {
-    One(T),
-    None,
-    Many {
-        kind: &'static str,
-        ids: Vec<String>,
-    },
-}
-
-enum TokenMatch<'a, T> {
-    Empty,
-    One(&'a T),
-    None,
-    AmbiguousName(Vec<String>),
-    AmbiguousSuffix(Vec<String>),
-}
-
-struct ScopeRow {
-    id: ProductDefinitionId,
-    source_name: Option<String>,
-    label: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -593,7 +571,9 @@ fn switched_features(
                 }
                 None => false,
             };
-            if before_suppressed != after_state.suppressed || after_state.definition.is_some() {
+            if before_suppressed != after_state.suppressed.unwrap_or(false)
+                || after_state.definition.is_some()
+            {
                 features.insert(id.clone());
             }
         }
@@ -1007,62 +987,18 @@ fn select_scope(
     requested: Option<&str>,
     config: &str,
 ) -> Result<ProductDefinitionId, ApplicationError> {
-    let rows = scope_rows(document);
-    if rows.is_empty() {
+    if document.design.scopes.is_empty() {
         return Err(operational("the document has no design scope for --config"));
     }
     if let Some(token) = requested {
-        return resolve_scope_token(token, &rows);
+        return design_projection::select_scope(document, "--scope", token).map_err(operational);
     }
-    if let [row] = rows.as_slice() {
-        return Ok(row.id.clone());
+    if let [scope] = document.design.scopes.as_slice() {
+        return Ok(scope.definition.clone());
     }
-    match configuration_hit(document, None, config)? {
-        Hit::One(id) => document
-            .design
-            .configurations
-            .iter()
-            .find(|configuration| configuration.id == id)
-            .map(|configuration| configuration.scope.clone())
-            .ok_or_else(|| operational("the matched configuration is not in the document")),
-        Hit::None => Err(operational(format!(
-            "--config {config:?} matches no configuration id, name, or id suffix and the \
-             document has more than one design scope; pass --scope; configurations: {}",
-            configuration_list(document, None)
-        ))),
-        Hit::Many { kind, ids } => Err(operational(format!(
-            "--config {config:?} matches more than one configuration {kind}; pass --scope: {}",
-            ids.join(", ")
-        ))),
-    }
-}
-
-fn resolve_scope_token(
-    token: &str,
-    rows: &[ScopeRow],
-) -> Result<ProductDefinitionId, ApplicationError> {
-    match token_match(
-        token,
-        rows,
-        |row| row.id.as_str(),
-        |row| row.source_name.as_deref() == Some(token) || row.label.as_deref() == Some(token),
-    ) {
-        TokenMatch::Empty => Err(operational(format!("--scope {token:?} is empty"))),
-        TokenMatch::One(row) => Ok(row.id.clone()),
-        TokenMatch::None => Err(operational(format!(
-            "--scope {token:?} matches no product definition id, source name, label, or id \
-             suffix; scopes: {}",
-            scope_list(rows)
-        ))),
-        TokenMatch::AmbiguousName(ids) => Err(operational(format!(
-            "--scope {token:?} matches more than one product definition source name or label: {}",
-            ids.join(", ")
-        ))),
-        TokenMatch::AmbiguousSuffix(ids) => Err(operational(format!(
-            "--scope {token:?} matches more than one product definition id suffix: {}",
-            ids.join(", ")
-        ))),
-    }
+    design_projection::select_configuration(document, "--config", config, None)
+        .map(|record| record.scope.clone())
+        .map_err(operational)
 }
 
 fn select_configuration(
@@ -1070,55 +1006,9 @@ fn select_configuration(
     scope: &ProductDefinitionId,
     token: &str,
 ) -> Result<ConfigurationId, ApplicationError> {
-    match configuration_hit(document, Some(scope), token)? {
-        Hit::One(id) => Ok(id),
-        Hit::None => Err(operational(format!(
-            "--config {token:?} matches no configuration id, name, or id suffix; \
-             configurations: {}",
-            configuration_list(document, Some(scope))
-        ))),
-        Hit::Many { kind, ids } => Err(operational(format!(
-            "--config {token:?} matches more than one configuration {kind}: {}",
-            ids.join(", ")
-        ))),
-    }
-}
-
-fn configuration_hit(
-    document: &CadIr,
-    scope: Option<&ProductDefinitionId>,
-    token: &str,
-) -> Result<Hit<ConfigurationId>, ApplicationError> {
-    let rows: Vec<_> = document
-        .design
-        .configurations
-        .iter()
-        .filter(|configuration| scope.is_none_or(|scope| &configuration.scope == scope))
-        .collect();
-    Ok(
-        match token_match(
-            token,
-            &rows,
-            |configuration| configuration.id.as_str(),
-            |configuration| {
-                configuration
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == token)
-            },
-        ) {
-            TokenMatch::Empty => {
-                return Err(operational(format!("--config {token:?} is empty")));
-            }
-            TokenMatch::One(configuration) => Hit::One(configuration.id.clone()),
-            TokenMatch::None => Hit::None,
-            TokenMatch::AmbiguousName(ids) => Hit::Many { kind: "name", ids },
-            TokenMatch::AmbiguousSuffix(ids) => Hit::Many {
-                kind: "id suffix",
-                ids,
-            },
-        },
-    )
+    design_projection::select_configuration(document, "--config", token, Some(scope))
+        .map(|record| record.id.clone())
+        .map_err(operational)
 }
 
 fn resolve_parameters(
@@ -1146,34 +1036,7 @@ fn resolve_parameters(
 }
 
 fn resolve_parameter(document: &CadIr, token: &str) -> Result<ParameterId, ApplicationError> {
-    match token_match(
-        token,
-        &document.design.parameters,
-        |parameter| parameter.id.as_str(),
-        |parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str() == token)
-        },
-    ) {
-        TokenMatch::Empty => Err(operational(format!("--set parameter {token:?} is empty"))),
-        TokenMatch::One(parameter) => Ok(parameter.id.clone()),
-        TokenMatch::None => Err(operational(format!(
-            "--set parameter {token:?} matches no parameter id, name, or id suffix; \
-             parameters: {}",
-            parameter_list(document)
-        ))),
-        TokenMatch::AmbiguousName(ids) => Err(operational(format!(
-            "--set parameter {token:?} matches more than one parameter name: {}",
-            ids.join(", ")
-        ))),
-        TokenMatch::AmbiguousSuffix(ids) => Err(operational(format!(
-            "--set parameter {token:?} matches more than one parameter id suffix: {}; pass a \
-             longer suffix or the full id",
-            ids.join(", ")
-        ))),
-    }
+    design_projection::select_parameter(document, "--set", token, None).map_err(operational)
 }
 
 fn split_set(token: &str) -> Result<(&str, &str), ApplicationError> {
@@ -1288,112 +1151,6 @@ fn value_syntax(name: &str, text: &str, unit: Option<&str>) -> ApplicationError 
         "--set {name}={text}: {what}. VALUE is true, false, a JSON string, or a number with an \
          optional unit, such as 30mm or -3.5 deg; --set takes no expression. Units: {units}"
     ))
-}
-
-fn scope_rows(document: &CadIr) -> Vec<ScopeRow> {
-    document
-        .design
-        .scopes
-        .iter()
-        .map(|scope| {
-            let definition = document
-                .model
-                .product_definitions
-                .iter()
-                .find(|definition| definition.id == scope.definition);
-            ScopeRow {
-                id: scope.definition.clone(),
-                source_name: definition.and_then(|definition| definition.source_name.clone()),
-                label: definition.and_then(|definition| definition.label.clone()),
-            }
-        })
-        .collect()
-}
-
-fn parameter_list(document: &CadIr) -> String {
-    if document.design.parameters.is_empty() {
-        return "the document has no parameters".to_owned();
-    }
-    document
-        .design
-        .parameters
-        .iter()
-        .map(|parameter| match &parameter.name {
-            Some(name) => format!("{} ({})", parameter.id.as_str(), name.as_str()),
-            None => parameter.id.as_str().to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn configuration_list(document: &CadIr, scope: Option<&ProductDefinitionId>) -> String {
-    let rows = document
-        .design
-        .configurations
-        .iter()
-        .filter(|configuration| scope.is_none_or(|scope| &configuration.scope == scope))
-        .map(|configuration| match &configuration.name {
-            Some(name) => format!("{} ({})", configuration.id.as_str(), name.as_str()),
-            None => configuration.id.as_str().to_owned(),
-        })
-        .collect::<Vec<_>>();
-    if rows.is_empty() {
-        "the document has no configurations".to_owned()
-    } else {
-        rows.join(", ")
-    }
-}
-
-fn scope_list(rows: &[ScopeRow]) -> String {
-    rows.iter()
-        .map(
-            |row| match (row.source_name.as_deref(), row.label.as_deref()) {
-                (Some(source), Some(label)) if source != label => {
-                    format!("{} ({source}, {label})", row.id.as_str())
-                }
-                (Some(name), _) | (_, Some(name)) => format!("{} ({name})", row.id.as_str()),
-                (None, None) => row.id.as_str().to_owned(),
-            },
-        )
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn sorted_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut ids = ids.map(ToOwned::to_owned).collect::<Vec<_>>();
-    ids.sort();
-    ids
-}
-
-fn token_match<'a, T>(
-    token: &str,
-    rows: &'a [T],
-    id_of: impl Fn(&T) -> &str,
-    name_matches: impl Fn(&T) -> bool,
-) -> TokenMatch<'a, T> {
-    if token.is_empty() {
-        return TokenMatch::Empty;
-    }
-    if let Some(row) = rows.iter().find(|row| id_of(row) == token) {
-        return TokenMatch::One(row);
-    }
-    let named: Vec<&T> = rows.iter().filter(|row| name_matches(row)).collect();
-    match named.as_slice() {
-        [row] => return TokenMatch::One(row),
-        [] => {}
-        many => {
-            return TokenMatch::AmbiguousName(sorted_ids(many.iter().map(|row| id_of(row))));
-        }
-    }
-    let suffix: Vec<&T> = rows
-        .iter()
-        .filter(|row| id_of(row).ends_with(token))
-        .collect();
-    match suffix.as_slice() {
-        [row] => TokenMatch::One(row),
-        [] => TokenMatch::None,
-        many => TokenMatch::AmbiguousSuffix(sorted_ids(many.iter().map(|row| id_of(row)))),
-    }
 }
 
 fn json_of(value: &impl Serialize) -> Result<serde_json::Value, ApplicationError> {
