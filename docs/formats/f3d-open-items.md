@@ -3979,7 +3979,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Need.** Controlled assemblies with independently varied source occurrences, containing components, and placement matrices, including a retained relation with an unresolved source document.
 
-**Note.** Each authored insertion scope with a decoded placement that binds no carrier can produce one unresolved-prototype occurrence at the document root. The per-scope membership reading is assumed. `assembly.component-insert-container-assumed` records that container-frame reading. A feature with unresolved source membership uses its native selection in a neutral component insertion and reports `feature.component-insert-membership-assumed`. The native scope retains the relation reference, occurrence identity, and decoded placement.
+**Note.** A scope whose exact relation names the placement carrier of one external reference joins the occurrence of that reference (`f3d.md` §3.1) and incurs neither loss below. Each other authored insertion scope with a decoded placement that binds no carrier can produce one unresolved-prototype occurrence at the document root. The per-scope membership reading is assumed. `assembly.component-insert-container-assumed` records that container-frame reading. A feature with unresolved source membership uses its native selection in a neutral component insertion and reports `feature.component-insert-membership-assumed`. The native scope retains the relation reference, occurrence identity, and decoded placement.
 
 ### DR-506. Motion roles of additional Assemble owners
 
