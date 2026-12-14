@@ -647,9 +647,7 @@ fn scope_selects_one_configuration_among_two_scopes() {
     let empty_config = run(&[&path, "--config", ""]);
     assert_eq!(empty_config.code, 2, "{}", empty_config.stderr);
     assert!(
-        empty_config
-            .stderr
-            .contains("no configuration matches \"\""),
+        empty_config.stderr.contains("--config is empty"),
         "{}",
         empty_config.stderr
     );
