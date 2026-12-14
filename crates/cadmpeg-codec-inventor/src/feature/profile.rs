@@ -919,10 +919,34 @@ impl<'a> ProfileIndex<'a> {
         }
         let mut pieces = named
             .into_iter()
-            .map(|(entity, edge)| Piece::new(frame, entity, edge))
+            .map(|(entity, edge)| {
+                Piece::new(frame, entity, edge)
+                    .or_else(|| self.unique_sketch_piece(sketch, frame, edge))
+            })
             .collect::<Option<Vec<_>>>()?;
         orient(&mut pieces)?;
         Some(pieces)
+    }
+
+    fn unique_sketch_piece(
+        &self,
+        sketch: &ReadSketch,
+        frame: &SketchFrame,
+        edge: &ProfileEdge,
+    ) -> Option<Piece<'a>> {
+        let mut matched = None;
+        for &entity in self.by_id.values() {
+            if entity.sketch != sketch.id || entity.construction {
+                continue;
+            }
+            if let Some(piece) = Piece::new(frame, entity, edge) {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(piece);
+            }
+        }
+        matched
     }
 
     fn loop_curves(&self, profile: &[CurveUse]) -> Option<Vec<LoopCurve>> {
