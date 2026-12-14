@@ -363,6 +363,7 @@ fn sections<'r>(
 /// mark to the initial mark, and the delta between each adjacent pair.
 #[derive(Debug, Clone)]
 pub struct MainLine<'r> {
+    source: &'r [u8],
     marks: Vec<PmarkState>,
     deltas: Vec<Delta<'r>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -495,11 +496,18 @@ impl<'r> MainLine<'r> {
             })
             .collect();
         Ok(Self {
+            source: records.source(),
             #[cfg(any(test, feature = "test-support"))]
             off_line: total - marks.len(),
             marks,
             deltas,
         })
+    }
+
+    /// The bytes of the Deltas stream this main line reads.
+    #[must_use]
+    pub const fn source(&self) -> &'r [u8] {
+        self.source
     }
 
     /// The deltas in application order; delta `k` runs from mark `k` to
@@ -625,8 +633,10 @@ impl<'r> TransmitOrder<'r> {
     fn insert(&mut self, node: &StateNode<'r>) {
         match node {
             StateNode::Partition(node) => {
-                self.partition
-                    .insert(node.range().start, (*node, Arc::default()));
+                self.partition.insert(
+                    node.range().start,
+                    (*node, Arc::new(OnceLock::from(node.field_layout()))),
+                );
             }
             StateNode::Delta(node) => {
                 self.images.insert(
@@ -859,6 +869,23 @@ impl<'r> Replay<'_, 'r> {
         Ok(Some(self.mark()))
     }
 
+    fn transmit_order(&self) -> &TransmitOrder<'r> {
+        self.state.order.get_or_init(|| {
+            let mut order = TransmitOrder::default();
+            for node in self.state.nodes() {
+                order.insert(node);
+            }
+            order
+        })
+    }
+
+    /// Pre-build the transmit order index for this state so clones share its
+    /// pre-populated partition field layouts without rebuilding the index.
+    pub fn prepare_order(&self) {
+        // discarded-value: pre-populates the OnceLock transmit order before cloning.
+        let _ = self.transmit_order();
+    }
+
     /// The state at [`Replay::mark`] written as `Replay::transmit` writes
     /// it, before the check that it frames back to the state.
     ///
@@ -867,13 +894,7 @@ impl<'r> Replay<'_, 'r> {
     /// Returns [`TransmitError`] when two nodes of one type have different
     /// field lists, or when a node has no bytes to write.
     pub fn write(&self) -> Result<Written, TransmitError> {
-        let order = self.state.order.get_or_init(|| {
-            let mut order = TransmitOrder::default();
-            for node in self.state.nodes() {
-                order.insert(node);
-            }
-            order
-        });
+        let order = self.transmit_order();
         let mut out = self.frame.header.to_vec();
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
         let mut expected = Vec::with_capacity(self.state.nodes.len());

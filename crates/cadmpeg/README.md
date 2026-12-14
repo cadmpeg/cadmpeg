@@ -2,7 +2,7 @@
 
 Command-line tool for inspecting native CAD containers, dumping models to CADIR JSON, validating and measuring geometry, comparing models, converting across formats, and editing parameters and configurations.
 
-Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`, and `.3dm`.
+Supported export formats include CADIR JSON, STEP Part 21 (AP203, AP214, AP242), IGES Fixed ASCII (4.0 through 5.3), OpenUSD (USDA, USDC, USDZ), Parasolid binary transmit (`.x_b`), and supported native subsets of `.FCStd`, `.f3d`, `.sldprt`/`.sldasm`, `.3dm`, and `.solidcraft`/`.sc`.
 
 Each codec transfers a specific subset of geometry, topology, design intent, presentation, and metadata. Consult [format support][support] before relying on a conversion path.
 
@@ -43,15 +43,13 @@ cadmpeg convert bracket.f3d -o bracket.3dm --to rhino:archive-80
 
 `--to` (aliases `-f`, `--format`) selects the output format and optional dialect:
 
-- `--to rhino:archive-80` names both format and dialect. Format aliases work too (`--to 3dm:archive-80`).
-- `--to step` names the format only. Same-format conversions preserve the input dialect.
+- `--to rhino:archive-80` names both format and dialect. Format aliases also work (`--to 3dm:archive-80`).
+- `--to step` names only the format. Same-format conversions preserve the input dialect.
 - `--to 5.1` names a dialect for the format implied by the output path (`5.1` for IGES, `60` for Rhino, `ap242e3` for STEP). Bare values resolve as format names first.
 
-Output extensions that imply a dialect select it when `--to` omits one (for example, `-o assembly.usdz` selects `usd:usdz`). An explicit dialect overrides the extension.
+Output extensions that imply a dialect select it automatically when `--to` omits one (for example, `-o assembly.usdz` selects `usd:usdz`); an explicit dialect overrides the extension. When `--to` is omitted, same-format conversions preserve the input dialect and cross-format conversions use the target format's default dialect. Run `cadmpeg dialects FORMAT` to list all dialect IDs, and `cadmpeg inspect FILE` to print a file's dialect ID.
 
-When `--to` is omitted, same-format conversion keeps the input dialect and cross-format conversion uses the target format's default dialect. Run `cadmpeg dialects FORMAT` to list all dialect IDs, and `cadmpeg inspect FILE` to print the dialect ID of a file.
-
-Unwritable dialects are refused by name along with the writer's supported catalog. For IGES Compressed ASCII and Binary inputs, converting back to IGES replays the original bytes; requesting a different dialect performs semantic synthesis.
+Unwritable dialects are refused by name along with the writer's supported catalog. For IGES Compressed ASCII and Binary inputs, converting back to IGES replays the original bytes; requesting another dialect performs semantic synthesis.
 
 Pass `--to` when the output path has no recognized extension or when writing a text format (`cadir`, `step`) to standard output:
 
@@ -59,9 +57,9 @@ Pass `--to` when the output path has no recognized extension or when writing a t
 cadmpeg convert bracket.f3d --to step > bracket.step
 ```
 
-Binary outputs (`fcstd`, `f3d`, `sldprt`, `rhino`) require `-o FILE` by default to prevent accidental terminal output; pass `--binary-stdout` for a binary pipe.
+Binary outputs (`fcstd`, `f3d`, `sldprt`, `rhino`, `solidcraft`, `xt`) require `-o FILE` by default to prevent corrupting a terminal; pass `--binary-stdout` to stream binary bytes to stdout.
 
-`--dry-run` runs that same plan and the same strictness refusals, then writes no CAD file, temporary file, or decode sidecar. `-o FILE` names the planned output paths. Without `-o`, pass `--to FORMAT`.
+`--dry-run` (on `convert` and `edit`) runs planning, validation, and strictness checks without writing any CAD file, temporary file, or decode sidecar. On `convert`, pass `-o FILE` to specify planned output paths, or `--to FORMAT` without `-o`:
 
 ```sh
 cadmpeg convert bracket.f3d -o bracket.step --dry-run --report -
@@ -69,24 +67,24 @@ cadmpeg convert bracket.f3d -o bracket.step --dry-run --report -
 
 ### Strictness and decode depth
 
-By default, `convert` writes output even when validation finds errors, leaves model data untouched, and records each written error as `export:record.invalid` in the export report. Errors in domains the target format omits (such as feature history during STEP export) stay in the check report. If a resource cap halts validation, a note prints to stderr and the write proceeds.
+By default, `convert` writes output even when validation finds errors, leaves model data untouched, and records each written error as `export:record.invalid` in the export report. Errors in domains omitted by the target format (such as feature history during STEP export) remain in the check report. If a resource cap halts validation, a note prints to stderr and the write proceeds.
 
-Strictness flags refuse writes without creating output and report the refusing loss:
+| Flag | Behavior | Refusal code and stage |
+| --- | --- | --- |
+| `--reject-errors` | Refuses `export:record.invalid`, or halted validation checks. | `strict_export_rejected` (`export`), or `resource_limit` (`check`) |
+| `--reject-empty` | Refuses exports with no geometry (`export:output.empty`). | `strict_export_rejected` (`export`) |
+| `--reject-lossy[=SCOPE]` | Refuses losses at or above `--reject-lossy-floor=info\|warning\|error\|blocking` (default `info`). `SCOPE` is `decode`, `export`, or `any` (default `any`). Restored sidecar decode reports do not trigger refusal. | `strict_decode_rejected` (`decode`) or `strict_export_rejected` (`export`) |
+| `--no-salvage` | Refuses decode losses that reach their strict floor. | `strict_decode_rejected` (`decode`) |
 
-- `--reject-errors`: refuse `export:record.invalid`, and refuse halted checks with `resource_limit` at stage `check`.
-- `--reject-empty`: refuse `export:output.empty`.
-- `--reject-lossy[=decode|export|any]`: refuse any loss at or above `--reject-lossy-floor=info|warning|error|blocking` (default `info`) in the selected stage. Bare `--reject-lossy` defaults to `any`. A restored sidecar's decode report does not trigger refusal.
-- `--no-salvage`: refuse decode losses that reach their strict floor.
+Additional decode and export flags:
 
-Decode refusals report `strict_decode_rejected` at stage `decode`; write refusals report `strict_export_rejected` at stage `export`. `--missing-states=geometry-true|history-true` (default `geometry-true`) controls how writers represent features whose state the document omits.
-
-`convert` decodes only as deeply as the output requires: STEP, IGES, and Rhino outputs decode geometry and skip design intent. Pass `--full-decode` (or any `--reject-lossy` flag) to decode the full source.
-
-`convert` checks the document before it writes, but runs only the measurement findings that can be errors (declared-quantity comparisons). Pass `--geometry-findings` to add the orientation, order and closure findings that `cadmpeg check` reports; they are warnings and change neither the output nor the exit status.
+- `--missing-states=geometry-true|history-true` (default `geometry-true`): controls how writers represent features whose state is absent from the document.
+- `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
+- `--geometry-findings`: includes the orientation, loop-winding, and order warnings from `cadmpeg check`; these warnings change neither the output nor the exit status.
 
 ## Edit
 
-`edit` changes parameters or the active configuration, checks the document, and writes the target:
+`edit` modifies parameters or the active configuration, checks the document, and writes the target:
 
 ```sh
 cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --report -
@@ -94,19 +92,23 @@ cadmpeg edit bracket.cadir.json --config Machined --scope Bracket -o bracket.edi
 cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --dry-run --report -
 ```
 
-`--set PARAM=VALUE` may repeat. `PARAM` is a parameter id, one unique id suffix, or one unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`). `--config CONFIG` selects a configuration by id, unique id suffix, or unique name. `--scope SCOPE` selects the product definition by id, unique id suffix, source name, or label. One design scope selects that scope. `--set` and `--config` cannot be combined.
+- `--set PARAM=VALUE` (repeatable): `PARAM` matches a parameter ID, unique ID suffix, or unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`).
+- `--config CONFIG`: selects a configuration by ID, unique ID suffix, or unique name. Cannot be combined with `--set`.
+- `--scope SCOPE`: selects a product definition by ID, unique ID suffix, source name, or label (optional when the document has only one design scope).
 
-The target encoder's edit support decides which edits it can persist:
+Target edit support depends on the output format:
 
-| Support | Formats | `--set` | `--config` |
+| Support tier | Formats | `--set` | `--config` |
 | --- | --- | --- | --- |
-| Verified history | CADIR, `solidcraft` | admitted | admitted |
-| Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | refused (`edit_requires_history`) | admitted when the switched configuration leaves no exported state stale |
-| Unverified history | `f3d`, `sldprt`, `fcstd` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
+| Verified history | `cadir`, `solidcraft` | Admitted | Admitted |
+| Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | Refused (`edit_requires_history`) | Admitted when switching configurations leaves no exported state stale |
+| Unverified history | `f3d`, `sldprt`, `fcstd` | Refused (`edit_target_unverified`) | Refused (`edit_target_unverified`) |
 
-A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. `--dry-run` runs the edit, the check, and the export plan, and writes no CAD file or decode sidecar. The report's `edit` object lists `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
+Refused edits write no CAD file, and exports also refuse `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. The report's `edit` object records `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
 
 ## Inspect, dump, and check
+
+### Inspect containers and native features
 
 Inspect a container without decoding its model:
 
@@ -115,27 +117,32 @@ cadmpeg inspect bracket.f3d
 cadmpeg inspect bracket.f3d --json
 ```
 
-`inspect` uses `cadmpeg_registry::resolve_and_inspect_with` and refuses equal-confidence format candidates by name.
+`inspect` probes container and format signatures and refuses equal-confidence format candidates by name.
 
-`inspect features FILE` lists native features under the scan budget. It reads the format's feature listing and writes the detected format, the scanned count, and one row per admitted feature (`ordinal`, `kind`, `suppressed`, `operands`). Operand state `unknown` means the listing did not resolve the operands. When the scan stops on a source, expansion, retention, time, feature-count, or nesting ceiling, or on a partial record, the command exits 0 and writes the admitted rows and the stop reason. A format with no feature scan, and a file whose format is not recognized, exit 2. The message names the detected format when detection selected one.
-
-`query features` reads the decoded design. Its rows carry feature ids, names, the resolved operation, configuration suppression, and dependencies.
+`inspect features FILE` reads a native format's feature table under bounded scan ceilings (source bytes, expansion, retention, time, feature count, and nesting depth). It prints the detected format, scanned count, and one row per admitted feature (`ordinal`, `kind`, `suppressed`, `operands`, where `unknown` means unresolved operands):
 
 ```sh
 cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT
 cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json
-cadmpeg query features corpus/alibre/box.stp
 ```
 
-`--input-format` (`--from`) selects the reader and skips detection. `--limits desktop|service` selects the input-admission profile (`desktop` is the default). `--max-input-bytes N` overrides that profile's physical input cap. The scan uses the `ScanLimits` ceilings. A smaller input cap also lowers the scan's source-byte ceiling.
+If the scan hits a budget ceiling or partial record, `inspect features` exits `0` with the admitted rows and stop reason. Formats without a feature scanner and unrecognized files exit `2` (naming the detected format when detection succeeded).
 
-Dump a native file to canonical CADIR JSON:
+Common input admission flags:
+
+- `--input-format` (`--from`): forces the reader and skips detection.
+- `--limits desktop|service` (default `desktop`): selects the input-admission and work-budget profile.
+- `--max-input-bytes N`: overrides the profile's physical input cap and proportionally lowers the native feature scan's source-byte ceiling.
+
+### Dump to CADIR JSON
 
 ```sh
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
 Without `-o`, artifact-producing commands write the artifact to stdout and diagnostics to stderr.
+
+### Check models
 
 Validate a CADIR or native file:
 
@@ -144,15 +151,13 @@ cadmpeg check bracket.cadir.json
 cadmpeg check bracket.f3d --json
 ```
 
-`check` runs a bounded measurement pass and reports four warning classes: non-traversal coedge rings (`ring_order`), reversed pcurve lists (`pcurve_order`), face sense vs. loop winding mismatches, and conflicting closed-body volumes (`orientation`). When the pass exhausts its work allowance (narrower under `--limits service`), it emits one `info` finding (`measurement_incomplete`) with unchecked counts. These findings leave the exit status unchanged ([measurement contract][measurement]).
-
-Stored geometric validation properties (imported from STEP and preserved in CADIR) are checked against measured values. Discrepancies beyond numeric error plus model uncertainty emit a `declared_measure` error and fail the check; unresolved targets or unavailable quantities emit warnings.
-
-`--container-only` stops native decoding before geometry and records a `scope` with `model`, `design`, and `process` set to `false`. `convert` still runs on such documents and charges an empty-output loss if the writer has nothing to emit.
+- **Bounded geometry checks:** `check` runs a bounded measurement pass and reports four warning classes: non-traversal coedge rings (`ring_order`), reversed pcurve lists (`pcurve_order`), face sense versus loop winding mismatches, and conflicting closed-body volumes (`orientation`). If the pass exhausts its work allowance (narrower under `--limits service`), it emits an `info` finding (`measurement_incomplete`) with unchecked counts. These warnings leave the exit status unchanged ([measurement contract][measurement]).
+- **Declared validation properties:** Stored geometric validation properties (imported from STEP and preserved in CADIR) are compared against measured values. Discrepancies beyond numeric error plus model uncertainty emit a `declared_measure` error and fail the check; unresolved targets or unavailable quantities emit warnings.
+- **Container-only decode:** `--container-only` stops native decoding before geometry and records a `scope` with `model`, `design`, and `process` set to `false`. `convert` still runs on these documents and charges an empty-output loss if the writer has nothing to emit.
 
 ## Reproduce a finding
 
-`check --report` records `input_path`. `repro` reads one finding from that report and writes a fragment bundle to a new file:
+`check --report` records `input_path`, allowing `repro` to extract a self-contained fragment bundle for a single finding:
 
 ```sh
 cadmpeg check model.cadir.json --report report.json
@@ -160,7 +165,7 @@ cadmpeg repro --from report.json --finding 0 -o bundle.json
 cadmpeg check --fragment bundle.json
 ```
 
-`--shrink` reduces that fragment while its check still reproduces the finding signature. It stops when the time budget ends. The default budget is 10 seconds. `--shrink-budget SECS` sets the budget. The value is a finite number of seconds greater than 0, and the flag requires `--shrink`. The result is not guaranteed to be minimal. Shrinking does not make the fragment anonymous.
+Add `--shrink` to reduce the fragment while keeping the finding signature reproducible:
 
 ```sh
 cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
@@ -168,11 +173,13 @@ cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-bu
 cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --json
 ```
 
-Standard output then reports the original and shrunk byte and record sizes, the reduction, whether the finding signature reproduced, and the budget. `--json` writes that summary as JSON. The fragment is still written to `-o`. An existing output file is left in place.
+- `--shrink-budget SECS` (requires `--shrink`): sets a finite positive time limit in seconds (default `10`). The shrunk fragment is not guaranteed to be minimal and is not anonymized.
+- Standard output reports original and shrunk byte and record sizes, reduction percentage, reproduction status, and budget; `--json` writes that summary as JSON.
+- The bundle is always written to `-o`, and any existing output file is left untouched.
 
 ## Raw byte tools
 
-`cadmpeg inspect` includes byte inspection subcommands that work on any file. Offsets and lengths accept decimal or `0x` hex with optional `_` separators.
+`cadmpeg inspect` provides raw byte and container subcommands that work on any file. Offsets and lengths accept decimal or `0x` hex with optional `_` separators:
 
 ```sh
 cadmpeg inspect hex part.prt --offset 0x40 --len 0x80
@@ -196,6 +203,8 @@ Key options and aliases:
 - Common aliases: `--length` for `--len`, `--min-len` / `--min-length` for `--min`, `--start` for `--offset`, `--input FILE` for single-file inputs. `cadmpeg inspect bytes <tool>` is equivalent to `cadmpeg inspect <tool>`.
 - Pass `./hex` (or another relative path) if a filename collides with a subcommand name.
 
+### Struct layout syntax (`--layout`)
+
 `--layout` takes a comma-separated field list with no implicit alignment:
 
 | Field | Meaning |
@@ -205,13 +214,18 @@ Key options and aliases:
 | `bytesN` | `N` raw bytes printed in hex. |
 | `padN` | `N` skipped bytes (unnamed). |
 
-Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `struct --count N` fails with an error if the run passes end of file.
+Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `struct --count N` fails if the run passes end of file.
 
-`inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain safe in shells. `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching. Other container formats are listed by `cadmpeg inspect FILE`.
+### Containers and byte comparison
 
-`inspect cmp` performs positional byte comparison, reporting the first differing offset, total differing bytes, and differing spans (`--gap` merges nearby spans). It exits `1` on any byte or length difference.
-
-`inspect cmp-container A B` compares decompressed members of two ZIP files or two CFB files. Members are ZIP entries, CFB streams, and non-root CFB storages, matched by exact name. A storage has no bytes. The root storage is not a member. Stored and deflated copies of the same bytes match. Entry order, ZIP timestamps, header offsets, and CFB sector layout do not affect the result. `--gap N` joins differing spans separated by at most N equal bytes (default 8). `--max-runs N` prints at most N spans for each changed member (`0` prints every span). The text reports unchanged, changed, added, and removed counts and lists only the members that differ. `--json` prints the versioned `inspect` report. `cadmpeg query summary -` reads that report. Exit status `0` means the member names, kinds, and bytes match. Exit status `1` means a member was added, removed, or changed. Exit status `2` means an operational error. A ZIP file and a CFB file cannot be compared.
+- `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`.
+- `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching.
+- `inspect cmp A B` performs positional byte comparison, reporting the first differing offset, total differing bytes, and differing spans (`--gap` merges nearby spans). Exits `1` on any byte or length difference.
+- `inspect cmp-container A B` compares decompressed members of two ZIP files or two CFB files:
+  - Matches ZIP entries, CFB streams, and non-root CFB storages by exact name (storages have no bytes; root storage is excluded). Stored and deflated copies with identical decompressed bytes match, ignoring entry order, ZIP timestamps, header offsets, and CFB sector layout.
+  - `--gap N` joins differing spans separated by at most `N` equal bytes (default `8`); `--max-runs N` prints at most `N` spans per changed member (`0` prints all spans).
+  - Text output reports unchanged, changed, added, and removed counts and lists only differing members; `--json` prints the versioned `inspect` report (readable via `cadmpeg query summary -`).
+  - Exits `0` when member names, kinds, and bytes match; `1` when any member is added, removed, or changed; `2` on operational errors (including comparing a ZIP file with a CFB file).
 
 ## Compare models
 
@@ -222,6 +236,8 @@ cadmpeg diff before.cadir.json after.cadir.json
 cadmpeg diff before.f3d after.f3d --json
 ```
 
+### Geometry comparison (`--geometry`)
+
 `diff --geometry` measures all bodies in model space and matches them without entity IDs:
 
 ```sh
@@ -230,18 +246,36 @@ cadmpeg diff part.step part_rt.step --geometry
 cadmpeg diff part.step part_rt.step --geometry --tsv
 ```
 
-Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. A paired body whose face the tessellator refuses or whose refinement stops early is named in the text and in `geometry.surface_diagnostics`, with the face ID and the reason. The cause remains `compare.surface-unverified`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+- Compares area, volume, centroid, bounding box, shell closure, and orientation within combined value errors plus a relative floor (`--geometry-tolerance REL`, default `1e-9`), within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+- Bodies without a geometric match fall back to signature pairing (kind, counts, and faces per surface kind), marked `(signature)` in text, `signature_pair` in `--tsv`, and `pairing: "signature"` in `--json`.
+- If a paired body has a face refused by the tessellator or whose refinement stops early, text output and `geometry.surface_diagnostics` list the face ID and reason, with cause `compare.surface-unverified`.
+- `--tsv` prints one row per value; `--json` attaches a `geometry` section.
 
-`diff --design` compares resolved parameters and features without entity IDs. The decode reads design depth. A document whose recorded scope excludes design is refused (`insufficient_depth`, exit `1`). One scope on each side matches regardless of its label. Several scopes match only when every product-definition label is unique and the two label sets are equal. Reported names are then `scope::name`. A parameter with no owner matches by its name. A parameter owned by a feature, a container, or an attribute matches as `owner.parameter` when that owner name is unique in the scope. An owner with a blank name, or a name another owner in the scope uses, makes parameter correspondence `inconclusive`. Features match by exact name. A uniquely named feature still matches when other features are unnamed or repeated. A match compares the resolved value, the parameter kind, the operation family, and the suppression state. Suppression follows the active configuration, else an active arrangement (including an arrangement value of a suppression parameter), else the parameter cache. Caches stay in canonical millimetres and radians. Two parameters with no cached value agree when their expression text is equal and non-empty, or when both expressions are empty and the definitions are equal. Different expressions with no cached value are `inconclusive` (`uncached_parameter_mismatch`). Expression text that differs while both resolved values are present and equal is a note and does not change the verdict. Duplicate names, blank names, renamed feature trees, and a change of feature order are `inconclusive`. A parametric feature tree against a tree that is only import, stored, or native is `disagree`, including when a feature has no name. The verdict is `agree`, `disagree`, or `inconclusive`. Exit status `0` means `agree`. Exit status `1` means `disagree` or `inconclusive`. An `agree` verdict matches the resolved projection. It does not prove that a parameter edit rebuilds both files the same way. Verify that with an edit and a rebuild.
+### Design comparison (`--design`)
+
+`diff --design` compares resolved parameters and features without entity IDs at design depth:
 
 ```sh
 cadmpeg diff A B --design
 cadmpeg diff A B --design --json
 ```
 
-`diff A B --geometry --design` runs both comparisons. The combined verdict is `agree` only when both agree, `disagree` when either disagrees, and `inconclusive` otherwise. Exit status follows that verdict. `--json` and `--report FILE` add a `design` object. They also add a top-level `verdict` when `--design` is set. `--tsv` stays the geometry table and conflicts with `--design`.
+- **Depth requirement:** A document whose recorded scope excludes design is refused (`insufficient_depth`, exit `1`).
+- **Scope matching:** One scope on each side matches regardless of label; multiple scopes match only when all product-definition labels are unique and both label sets match (reported as `scope::name`).
+- **Parameter matching:** Unowned parameters match by name; parameters owned by a feature, container, or attribute match as `owner.parameter` when the owner name is unique in its scope. A blank or duplicate owner name makes correspondence `inconclusive`.
+- **Feature matching:** Features match by exact name; uniquely named features still match when other features are unnamed or repeated. Each match compares resolved value, parameter kind, operation family, and suppression state.
+- **Suppression and expressions:** Suppression resolves from the active configuration, else an active arrangement (including an arrangement value on a suppression parameter), else the parameter cache (stored in canonical millimetres and radians). Two uncached parameters agree when their expression texts are equal and non-empty, or both empty with equal definitions; differing expressions with no cached value yield `inconclusive` (`uncached_parameter_mismatch`). Differing expressions with equal resolved values emit a note without affecting the verdict.
+- **Mismatches and caveats:** Duplicate names, blank names, renamed feature trees, and changed feature order produce `inconclusive`. Comparing a parametric feature tree against an import, stored, or native-only tree produces `disagree` even when features are unnamed. An `agree` verdict matches only the resolved projection; verify identical rebuild behavior with an edit and rebuild.
 
-Structural `diff` uses entity IDs and arena fields. `--geometry` compares measured bodies. `--design` compares the resolved design projection. An edit and a rebuild are still required to show that both files behave the same way.
+### Verdicts and combined mode
+
+`diff A B --geometry --design` runs both comparisons (`--tsv` stays geometry-only and conflicts with `--design`; `--json` and `--report FILE` add a `design` object and top-level `verdict` when `--design` is set):
+
+| Verdict | Meaning | Combined (`--geometry --design`) rule | Exit code |
+| --- | --- | --- | --- |
+| `agree` | Compared projections match within tolerances. | Returned only when both `--geometry` and `--design` agree. | `0` |
+| `disagree` | Compared projections differ. | Returned if either `--geometry` or `--design` disagrees. | `1` |
+| `inconclusive` | Correspondence cannot be established or verified. | Returned when neither disagrees and at least one is inconclusive. | `1` |
 
 ## Measure models
 
@@ -254,135 +288,188 @@ cadmpeg measure part.step --face face#46 --json
 cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25
 ```
 
-Selection and filtering:
+### Selection and filtering
 
-- Default (no entity selector): one row per body plus document totals.
-- `--face ID`, `--edge ID`, `--faces`, `--edges`, `--surface ID` (carrier parameters and referencing faces/bodies).
-- `--body ID` narrows the scope; `--kind KIND[,KIND...]` and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows. IDs accept exact strings or unique suffixes.
-- `--occurrence ID` measures a prototype subtree in assembly occurrence space. Repeat `--occurrence` outermost-first when a subassembly appears multiple times (`--occurrence SUB --occurrence PART`). Unplaceable spaces omit rows and report unavailable totals with a reason.
-- `--instances` enumerates every active, non-suppressed instance from the root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and own transform, emits one row per placed instance, and totals area, closed volume, and bounding box across all instances. Mutually exclusive with `--occurrence`.
-- `--evaluation ID` measures a stored evaluation (exact id or unique id suffix). `--config CONFIG` measures that configuration (exact id, unique name, or unique id suffix). `--scope SCOPE` selects the product definition when more than one scope matches `CONFIG`. `--evaluation` and `--config` conflict. These options, and `--reject-stale`, load at design depth. The default measure loads at geometry depth.
+- **Default (no entity selector):** one row per body plus document totals.
+- **Entity selectors:** `--face ID`, `--edge ID`, `--faces`, `--edges`, and `--surface ID` (carrier parameters and referencing faces/bodies). IDs accept exact strings or unique suffixes.
+- **Scope filters:** `--body ID`, `--kind KIND[,KIND...]`, and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows.
+- **Assemblies:** `--occurrence ID` measures a prototype subtree in assembly occurrence space (repeat outermost-first when a subassembly appears multiple times, e.g. `--occurrence SUB --occurrence PART`; unplaceable spaces omit rows and report unavailable totals with a reason). `--instances` (mutually exclusive with `--occurrence`) enumerates every active, non-suppressed instance from root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and transform, and totals area, closed volume, and bounding box across all instances.
+- **Historical states and configs:** `--evaluation ID` (exact ID or unique suffix) measures a stored evaluation; `--config CONFIG` (exact ID, unique name, or unique ID suffix, with `--scope SCOPE` when multiple scopes match) measures a configuration. Both options and `--reject-stale` load at design depth instead of the default geometry depth (`--evaluation` and `--config` conflict).
 
-Face rows report carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation. Body rows report area, closed volume, centroid, second moments of volume about the centroid (mm^5) with principal moments and axes, and with `--density VALUE` (kg/m^3), mass (kg) and inertia tensor about the centroid (kg*mm^2). Every value includes unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
+### Output quantities and formats
 
-`--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
+- **Face rows:** carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation.
+- **Body rows:** area, closed volume, centroid, second moments of volume about the centroid (`mm^5`) with principal moments and axes, and with `--density VALUE` (`kg/m^3`), mass (`kg`) and inertia tensor about the centroid (`kg*mm^2`). Every value carries unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
+- **Formats and flags:** `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
 
-With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`). TSV keeps its columns. `status` is `current`, `stale`, `failed`, or `none`. A status other than `current` writes a warning to standard error and exits 0. `--reject-stale` exits 1 with `stale_state_rejected`. Passed alone, `--reject-stale` exits 1 when any current state is not `current`.
+### State status (`--evaluation`, `--config`, `--reject-stale`)
 
-`--mesh` tessellates every body in scope and writes `measure.mesh`. `--chord FLOAT` is the chord deviation in model length units (default `0.01`). `--angle FLOAT` is the angular tolerance in radians (default `0.25`). Both require `--mesh`. Each value is finite and greater than 0; any other value exits `2`. Each face row has `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` when the face has a mesh, and `reason` when the tessellator refuses the face or stops refinement early. `mesh.summary` counts faces, the three statuses, triangles, and vertices. `mesh.chord` and `mesh.angle` record the tolerances; `angle` is in radians. `--body`, `--occurrence`, and `--instances` limit the bodies. A face, edge, or surface selector leaves those bodies in the mesh. The command exits `0` when a face is refused. `--tsv` prints the measure table. The mesh section is in the text output and in the JSON report.
+With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`), while TSV keeps its columns:
+
+| Status | Default behavior | With `--reject-stale` |
+| --- | --- | --- |
+| `current` | Exits `0` with no warning. | Exits `0`. |
+| `stale`, `failed`, `none` | Prints a warning to stderr and exits `0`. | Exits `1` with `stale_state_rejected`. |
+
+Passing `--reject-stale` alone exits `1` when any current state is not `current`.
+
+### Surface tessellation (`--mesh`)
+
+`--mesh` tessellates every body in scope and writes `measure.mesh`:
+
+- **Tolerances:** `--chord FLOAT` sets chord deviation in model length units (default `0.01`); `--angle FLOAT` sets angular tolerance in radians (default `0.25`). Both require `--mesh` and must be finite and greater than `0` (invalid values exit `2`).
+- **Face rows and summary:** Each row includes `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` (when meshed), and `reason` (when refused or refinement stops early). `mesh.summary` counts total faces, each status, triangles, and vertices; `mesh.chord` and `mesh.angle` record the tolerances.
+- **Scope and output:** `--body`, `--occurrence`, and `--instances` limit the tessellated bodies, while `--face`, `--edge`, and `--surface` leave those bodies in the mesh. Refused faces still exit `0`. Mesh details appear in text and JSON output (`--tsv` prints only the measure table).
 
 ## Inputs and outputs
 
-Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_SMP`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), and CADIR JSON. Pass `--input-format` (`--from`) to bypass detection. Single-file commands accept `--input FILE` as an alias for the positional argument; two-file commands (`diff`, `inspect cmp`, `inspect cmp-container`, `inspect extract`) take positional arguments only.
+Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
+
+- Pass `--input-format` (`--from`) to bypass format detection.
+- Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect cmp-container`, `inspect extract`) require positional arguments.
 
 Output formats:
 
 - `cadir` (alias `json`): canonical CADIR JSON.
-- `step`, `iges`, `usd`: ISO 10303-21 Part 21, IGES Fixed ASCII, OpenUSD layers/packages.
-- `fcstd`, `f3d`, `rhino`, `sldprt`: native writers for their supported subsets.
+- `step`, `iges`, `usd`, `xt`: ISO 10303-21 Part 21, IGES Fixed ASCII, OpenUSD layers/packages, and Parasolid binary transmit.
+- `fcstd`, `f3d`, `rhino`, `sldprt`, `solidcraft`: native writers for their supported subsets.
 
-Run `cadmpeg formats` to list the readers and writers compiled into this binary. Run `cadmpeg dialects [FORMAT]` to list dialect IDs and their declared read and write dispositions.
+Run `cadmpeg formats [--json]` to inspect compiled readers, compiled writers, `edit_support` (`verified_history`, `unverified_history`, `evaluated_only`, or `null`), compiled write dialects, and `declared_dialect_count`. Run `cadmpeg dialects [FORMAT] [--json]` to list each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
 
-`cadmpeg formats --json` and `cadmpeg dialects [FORMAT] --json` write a versioned command report. `query summary` reads that report. Each format row records `compiled_reader`, `compiled_writer`, `edit_support`, the write dialects compiled into this binary, and `declared_dialect_count`. `edit_support` is `verified_history`, `unverified_history`, or `evaluated_only` when this binary has a writer, and null when it does not. A format that the registry declares and this binary does not compile has `compiled_reader` and `compiled_writer` set to false. `dialects --json` lists each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
-
-Each output file is written atomically. Multi-file writers (such as SolidWorks) write the root to `-o FILE` and additional definitions to `<stem>-<n>.<ext>` alongside it; they refuse stdout and write files individually. Existing outputs and input files are preserved unless `--force` is passed. An explicit `--to` overrides a conflicting output extension with a warning.
+Each output file is written atomically. Multi-file writers (such as SolidWorks) write the root to `-o FILE` and additional definitions to `<stem>-<n>.<ext>` alongside it; they refuse stdout and write files individually. Existing outputs and inputs are preserved unless `--force` is passed, and an explicit `--to` overrides a conflicting output extension with a warning.
 
 ## Reports and contract
 
-Pass `--report FILE` to `dump` or `convert` to save a versioned JSON report covering decode, check, and export stages. `--report -` writes that report to standard output when the CAD output does not go there. Pass `-o FILE`, or `--dry-run` on `convert`. When the CAD output goes to standard output, `--report -` exits `2`.
+Pass `--report FILE` to `dump`, `convert`, or `edit` to save a versioned JSON report covering decode, check, and export stages. `--report -` writes the report to stdout when the CAD output goes to `-o FILE` or during `--dry-run`; when CAD output goes to stdout, `--report -` exits `2`.
 
 ```sh
-cadmpeg convert bracket.f3d -o bracket.step \
-  --report bracket.conversion.json
+cadmpeg convert bracket.f3d -o bracket.step --report bracket.conversion.json
 cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 ```
 
-A convert dry-run report sets `dry_run` to `true` and lists `planned_outputs`. `export` is the planned export report. No CAD file or decode sidecar is written.
-
-`inspect`, `check`, `diff`, and `measure` produce no separate artifact and accept `--json` (stdout) or `-o`/`--output` (file). `--report -` is refused on those commands because standard output already receives their result.
-
-When loading CADIR JSON with a matching decode sidecar, `read_report` holds the current read's losses and `decode_report` holds the original decode report; stale sidecars populate `sidecar_stale`. In `diff` reports, per-input reports appear in `inputs` in argument order.
+- `inspect`, `check`, `diff`, and `measure` produce no separate CAD artifact and accept `--json` (stdout) or `-o`/`--output` (file); `--report -` is refused because stdout already carries their primary result.
+- When loading CADIR JSON with a matching decode sidecar, `read_report` contains the current read's losses, `decode_report` contains the original decode report, and stale sidecars populate `sidecar_stale`. In `diff` reports, per-input reports appear in `inputs` in argument order.
+- A convert `--dry-run` report sets `dry_run` to `true`, lists `planned_outputs`, and includes the planned `export` report.
 
 Report guarantees:
 
 - Every report carries `ir_version`. Within a version, releases only add fields or enum values; consumers ignore unknown keys.
-- Unreached stages are `null` or absent. Refused runs may contain only the header, `status`, and `refusal`.
+- Unreached stages are `null` or absent; refused runs may contain only the header, `status`, and `refusal`.
 - `message` and `notes` are human-readable and may change between releases.
 - `check --report FILE` includes `input_path`; `check --json` omits it.
 - `query` accepts reports matching its own `ir_version`.
 
 ## Query reports and CADIR
 
-`query` projects views from command reports, CADIR documents, or `<stem>.fidelity.json` sidecars without `jq`. Aggregate views and `group` output TSV with headers; `item`, `graph`, and `join` output JSON. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
+`query` projects views from command reports, CADIR documents, `<stem>.fidelity.json` sidecars, or native CAD files (decoded at design depth) without `jq`. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
 
-`summary`, `counts`, `item`, `group`, `graph`, `join`, `schema file`, `params`, `features`, `history`, `assembly`, and `dependents` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `lowering` reads `export.lowering` from a `convert` or `edit` command report, including a dry-run report, and refuses a native CAD file. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
+### Examples by task
+
+Inspect reports, findings, losses, coverage, and lowering plans:
+
+```sh
+cadmpeg check bracket.f3d -o report.json
+cadmpeg query summary report.json
+cadmpeg query findings report.json
+cadmpeg query losses report.json
+cadmpeg query coverage report.json
+cadmpeg convert bracket.f3d --to step --dry-run --report - | cadmpeg query lowering -
+cadmpeg query lowering bracket.conversion.json --json
+```
+
+Inspect arena counts, records, and group aggregations:
 
 ```sh
 cadmpeg query counts corpus/alibre/box.stp
 cadmpeg query summary corpus/alibre/box.stp --from step
-```
-
-```sh
-cadmpeg check bracket.f3d -o report.json
-cadmpeg query findings report.json
-cadmpeg query losses report.json
-cadmpeg query coverage report.json
-cadmpeg convert bracket.f3d --to FORMAT --dry-run --report - | cadmpeg query lowering -
-cadmpeg query lowering bracket.conversion.json --json
-cadmpeg query counts bracket.cadir.json
 cadmpeg query item bracket.cadir.json geometry.faces FACE_ID
 cadmpeg query item corpus/alibre/box.stp geometry.faces --where sense=forward --head 5
 cadmpeg query group corpus/alibre/box.stp geometry.coedges --by sense
 cadmpeg query group corpus/alibre/box.stp geometry.faces --by sense --where sense=forward --json
-cadmpeg query schema types design.features
-cadmpeg query schema --raw
-cadmpeg query schema sidecar --raw
-cadmpeg query schema file part.cadir.json native.nx.class_definitions
-cadmpeg formats --json
-cadmpeg dialects step --json | cadmpeg query summary -
+```
+
+Traverse references, join arenas, and trace parameter/feature dependents:
+
+```sh
 cadmpeg query graph bracket.cadir.json design.features ID --hops 1
 cadmpeg query graph bracket.cadir.json geometry.bodies ID --reverse --hops 3
 cadmpeg query join bracket.cadir.json model.occurrences model.product_definitions \
   --left-key prototype --right-key id
-cadmpeg query summary report.json
-cadmpeg query summary part.measure.json
-cadmpeg query fidelity part.cadir.fidelity.json
-cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
-cadmpeg query params bracket.cadir.json
-cadmpeg query params bracket.cadir.json --scope SCOPE --config CONFIG
-cadmpeg query features corpus/alibre/box.stp
-cadmpeg query history bracket.cadir.json
-cadmpeg query assembly bracket.cadir.json
-cadmpeg query assembly bracket.cadir.json --bom
 cadmpeg query dependents bracket.cadir.json --parameter NAME
 cadmpeg query dependents bracket.cadir.json --feature NAME --upstream
 ```
 
-Subcommand behavior:
+Inspect design parameters, features, history, and assembly BOMs:
 
-- `counts` (alias `arenas`): lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report.
-- `item` (alias `record`): looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). Omits ID to print the first record (`--head N` for the first `N`). `--where PATH=VALUE` keeps records whose field equals VALUE and applies before `--head`. Repeat `--where` to require every predicate. `null`, `true`, `false`, and a finite JSON number are typed (`1` matches `1.0`). Any other unquoted text is a string. A double-quoted value is a JSON string (`"true"`, `"null"`, `"42"`, `""`). A missing field matches nothing, including `null`. An ID that exists and fails `--where` is omitted with an error that names the record. `--fields a,b.c` projects TSV columns.
-- `group`: counts records in one arena by the scalar at `--by PATH`. TSV columns are `value`, `kind`, and `count`. Kinds are `string`, `number`, `bool`, `null`, `missing`, `array`, and `object`. `1` and `1.0` share a number group. A missing field is `<missing>`. JSON `null` is `null`. An array is `<array>`. An object is `<object>`. Those four stay distinct from strings with the same spelling. Rows sort by count descending, then by kind, then by value text. A tab, newline, or carriage return in a value becomes a space. `--where` uses the same predicates as `item`. An empty match prints the header only. `--json` reports `total_records`, `matched_records`, and `groups` (`value`, `kind`, `present`, `count`). `present` is false only for a missing field.
-- `graph`: walks ID references starting from selected records. Options: `--hops N` (default `1`; `0` prints starts only), `--follow PATH,...`, `--reverse` (incoming edges), `--max-paths` (default `10000`, truncates with a stderr note and exits `0`).
-- `join`: matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents.
-- `schema`: `schema` and `schema types [ARENA]` print compile-time neutral IR types and tagged-union variants. `schema sidecar` prints the decode sidecar shape. `schema file FILE [ARENA]` infers field paths, JSON types, sample values, and `relation` (`id`, `ref`, `refs`) from a file. `--json` prints that projection in the versioned command report. `--raw` prints the compiled JSON Schema document for `schema`, `schema types`, and `schema sidecar`, with no report envelope. `--raw` conflicts with `--json`. An arena name and `schema file` refuse `--raw`. Unknown arena names list available arenas.
-- `fidelity`: lists retained source records in a decode sidecar. `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records.
-- `lowering`: lists each source feature as `editable`, `frozen`, or `omitted`, then each freeze boundary when the report has any. `source_operation` is the operation wire name (`extrude`, `sketch`, `native`, `stored`). `--json` returns counts, the feature rows, and the freeze boundaries.
-- `params`: one row per parameter. `--scope` matches an exact product-definition id, a unique definition name, or a unique id suffix. `--config` matches an exact configuration id, a unique configuration name, or a unique id suffix. A configuration in force uses `configured_parameters`. The base uses `parameter_cache` with any active arrangements in force. `driver` is `expression`, `driven`, `assigned`, or `unset`. `overridden` is `yes` when the selected configuration or an arrangement in force states the parameter.
-- `features`: timeline order of the decoded design. A feature that no container places is omitted. `suppressed` is `yes` or `no` under a configuration, and `yes`, `no`, or `unknown` on the base. `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`. `inspect features` lists the native feature table under the scan budget and can stop with a partial census.
-- `history`: scope order, then timeline position. `kind` is `current` or `evaluation`. JSON rows add `name` and `base_depth`. `base_depth` is the length of an evaluation's base chain, `0` for a current state or an evaluation with no content, and `null` on a cycle or a missing evaluation.
-- `assembly`: the walk starts at each root product definition. `--config` resolves one configuration and applies to occurrences whose owner scope holds it. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count` and `active_count` per prototype.
-- `dependents`: `--parameter` or `--feature` names the seed. Exactly one is required. `--upstream` lists what the seed reads. The default lists what reads the seed. `query graph` walks raw JSON ID fields. `query dependents` resolves canonical expression `$i` and `@i` references, `StateRead` anchors, timeline order, owned sketch and sheet rollup, and configuration and occurrence overrides.
+```sh
+cadmpeg query params bracket.cadir.json --scope SCOPE --config CONFIG
+cadmpeg query features corpus/alibre/box.stp
+cadmpeg query history bracket.cadir.json
+cadmpeg query assembly bracket.cadir.json --bom
+```
 
-Empty or unreached sections print the header, log a note to stderr, and exit `0`. An empty lowering table does this. A report with no export section exits `2`. An export that omits `lowering` exits `2` and names the target writer when the report states one. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact.
+Inspect schemas, format catalogs, and retained fidelity streams:
+
+```sh
+cadmpeg query schema types design.features
+cadmpeg query schema --raw
+cadmpeg query schema sidecar --raw
+cadmpeg query schema file part.cadir.json native.nx.class_definitions
+cadmpeg dialects step --json | cadmpeg query summary -
+cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
+```
+
+### Supported views
+
+| View | Accepted inputs | Output | Notes |
+| --- | --- | --- | --- |
+| `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp-container --json`, and `measure --json`. |
+| `counts` (`arenas`) | Report, CADIR, native CAD | TSV | Lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report. |
+| `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). |
+| `group` | CADIR, native CAD | TSV | Counts records in one arena by the scalar at `--by PATH`. |
+| `graph` | CADIR, native CAD | JSON | Walks ID references (`--hops N` default `1`, `0` starts only; `--follow PATH,...`; `--reverse`; `--max-paths` default `10000` truncates with stderr note and exits `0`). |
+| `join` | CADIR, native CAD | JSON | Matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents (`--from-right` / `--input-format-right` forces its format). |
+| `schema` | Compile-time, sidecar, CADIR, native CAD | TSV / JSON Schema | `schema` and `schema types [ARENA]` print neutral IR types; `schema sidecar` prints sidecar shape; `schema file FILE [ARENA]` infers paths, types, samples, and `relation` (`id`, `ref`, `refs`). `--raw` prints compiled JSON Schema without an envelope (conflicts with `--json`; refused with an arena name or `schema file`). |
+| `coverage`, `findings`, `losses` | Report, decode sidecar | TSV | Projects coverage, validation findings, or codec losses. |
+| `fidelity` | Decode sidecar | TSV / raw bytes | Lists retained source records; `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records. |
+| `lowering` | `convert` / `edit` report | TSV | Lists each source feature as `editable`, `frozen`, or `omitted` (`source_operation` wire name), then freeze boundaries. Exits `2` on native CAD files, reports without `export`, or exports omitting `lowering`. |
+| `params` | CADIR, native CAD | TSV | One row per parameter (`--scope`, `--config` by ID, unique suffix, or unique name; `driver` is `expression`, `driven`, `assigned`, or `unset`; `overridden` is `yes` when set by config or active arrangement). |
+| `features` | CADIR, native CAD | TSV | Timeline order of decoded design (omits unplaced features; `suppressed` is `yes`/`no` under config or `yes`/`no`/`unknown` on base; `state_status` is `current`/`stale`/`failed`/`stateless`/`none`). Unlike `inspect features`, reads decoded design rather than running a bounded native scan. |
+| `history` | CADIR, native CAD | TSV | Scope order, then timeline position (`kind` is `current` or `evaluation`; JSON adds `name` and `base_depth`, which is `0` for current or empty evaluations and `null` on a cycle or missing evaluation). |
+| `assembly` | CADIR, native CAD | TSV | Walks from each root product definition (`--config` applies to occurrences whose owner scope contains it; `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`; `--bom` prints `count` and `active_count` per prototype). |
+| `dependents` | CADIR, native CAD | TSV | Resolves canonical expression `$i`/`@i` references, `StateRead` anchors, timeline order, owned sketch/sheet rollup, and config/occurrence overrides from `--parameter` or `--feature` (default downstream; `--upstream` for inputs). |
+
+For native decodes inside `query`, native format detection runs first (override with `--input-format` / `--from`, `--limits desktop|service`, `--max-input-bytes N`). An unrecognized JSON object is parsed as a CADIR document, command report, or decode sidecar, ignoring any leading UTF-8 BOM.
+
+Empty or unreached sections print the header, log a note to stderr, and exit `0`. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact.
+
+### Item filtering (`--where`) and grouping (`--by`)
+
+In `item` and `group`, `--where PATH=VALUE` (repeatable; all predicates must match) filters records before `--head N`:
+
+- Unquoted `null`, `true`, `false`, and finite JSON numbers are typed (`1` matches `1.0`); any other unquoted text is a string.
+- Double-quoted values are always JSON strings (`"true"`, `"null"`, `"42"`, `""`).
+- A missing field matches nothing, including `null`. In `item`, an existing ID that fails `--where` is omitted with an error naming the record; `--fields a,b.c` projects TSV columns.
+
+In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by count descending, then kind, then value text (tabs, newlines, and carriage returns in values become spaces; empty matches print only the header). `--json` outputs `total_records`, `matched_records`, and `groups` (`value`, `kind`, `present`, `count`, where `present` is `false` only for `missing`):
+
+| `kind` | TSV `value` | Notes |
+| --- | --- | --- |
+| `string` | String text | Distinct from special spellings like `<missing>` or `null`. |
+| `number` | Numeric text | `1` and `1.0` share a group. |
+| `bool` | `true` or `false` | Boolean scalar. |
+| `null` | `null` | Explicit JSON `null`. |
+| `missing` | `<missing>` | Field absent from record (`present: false`). |
+| `array` | `<array>` | JSON array value. |
+| `object` | `<object>` | JSON object value. |
 
 ## Exit status
 
-- `0`: operation completed (positive verdict on verdict commands).
-- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), `inspect cmp` (files differ), and `inspect cmp-container` (container members differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`) or `stale_state_rejected` (`--reject-stale`).
-- `2`: operational error (bad arguments, unrecognized input, decode/encode failure, I/O error).
-
-`dump`, `query`, `measure`, and `inspect` (except `inspect cmp` and `inspect cmp-container`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.
+| Exit code | Meaning | Commands and conditions |
+| --- | --- | --- |
+| `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`/`cmp-container`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, `inspect cmp`, and `inspect cmp-container`. |
+| `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` / `inspect cmp-container` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`). |
+| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, or `inspect features` on an unsupported/unrecognized format. |
 
 Run `cadmpeg help <command>` for full command options.
 

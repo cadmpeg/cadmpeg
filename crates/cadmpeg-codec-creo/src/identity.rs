@@ -211,6 +211,10 @@ pub(crate) const VISIBGEOM_TABULATED_DIRECTRIX: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "tabulated_directrix");
 pub(crate) const VISIBGEOM_TABULATED_EXTRUSION: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "tabulated_extrusion");
+pub(crate) const VISIBGEOM_RULED_RAIL: IdentityNamespace =
+    cadmpeg_ir::identity_namespace!("creo", "visibgeom", "ruled_rail");
+pub(crate) const VISIBGEOM_RULED_SURFACE: IdentityNamespace =
+    cadmpeg_ir::identity_namespace!("creo", "visibgeom", "ruled_surface");
 
 #[cfg(test)]
 mod tests {

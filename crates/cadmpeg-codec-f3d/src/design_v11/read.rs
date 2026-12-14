@@ -1791,12 +1791,12 @@ impl<'a> Read<'a> {
 
     /// The profile that `group` selects: the sketch or its regions, where the
     /// member is a sketch profile, else a pick per member.
-    pub(super) fn profile(
+    pub(super) fn profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
         operand: Option<&DesignSketchProfileOperand>,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
             .filter(|profile| {
@@ -1813,11 +1813,11 @@ impl<'a> Read<'a> {
         }
     }
 
-    pub(super) fn sketch_profile(
+    pub(super) fn sketch_profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let stream = native_stream(&scope.id)?;
         let PickTarget::Native {
             within: Some(within),

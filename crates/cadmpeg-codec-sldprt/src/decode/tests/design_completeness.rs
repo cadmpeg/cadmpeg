@@ -230,3 +230,55 @@ fn incomplete_parameter_semantics_are_reported_as_design_losses() {
             == "1 parameter record(s) have empty names; 2 parameter record(s) share owner-local names; 2 parameter record(s) share owner-local ordinals."
     }));
 }
+
+#[test]
+fn direct_native_design_losses_match_append_design_losses() {
+    let mut ir = CadIr::empty();
+    let owner = crate::history::project::neutral_feature_id(RECORD).unwrap();
+    let record: crate::records::Feature = json::from_value(cadmpeg_core::json!({
+        "id": RECORD, "parent": "sldprt:history:feature-history#0", "ordinal": 0,
+        "name": "Boss-Extrude1", "kind": "BossExtrude", "xml_tag": "Extrusion"
+    }))
+    .unwrap();
+    let native = crate::native::SldprtNative {
+        feature_histories: vec![FeatureHistory {
+            id: "sldprt:history:feature-history#0".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![record],
+        }],
+        ..crate::native::SldprtNative::default()
+    };
+    let mut read = DesignRead::default();
+    read.parameters.push(Parameter {
+        id: ParameterId::mint("synthetic:test:id#direct-param").expect("identity grammar"),
+        owner: Some(owner),
+        ordinal: 0,
+        name: "D1".into(),
+        expression: "\"Missing@Sketch1\"".into(),
+        display: None,
+        value: None,
+        dependencies: Vec::new(),
+        properties: BTreeMap::new(),
+        pmi: None,
+        native_ref: None,
+    });
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    native
+        .store(
+            &ctx,
+            ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
+        )
+        .unwrap();
+
+    let mut via_reload = super::empty_report(true);
+    append_design_losses(&ctx, &ir, &read, &mut via_reload).unwrap();
+
+    let mut direct = super::empty_report(true);
+    crate::decode::design_losses(&ctx, &ir, &read, &mut direct, Some(&native)).unwrap();
+
+    assert!(!direct.losses.is_empty());
+    assert_eq!(direct.losses, via_reload.losses);
+}

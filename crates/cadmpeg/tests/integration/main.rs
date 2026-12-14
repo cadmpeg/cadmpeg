@@ -40,4 +40,6 @@ mod resource_refusals;
 mod sldprt_design_synthesis;
 #[cfg(feature = "solidcraft")]
 mod split_face_pattern;
+#[cfg(all(feature = "f3d", feature = "sldprt", feature = "step"))]
+mod step_product_ids;
 mod support;

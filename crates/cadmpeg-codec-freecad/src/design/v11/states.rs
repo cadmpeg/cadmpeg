@@ -1386,27 +1386,25 @@ fn snapshot(
     // the base's record of that id but for `source_object` is shared and
     // keeps the base's `source_object`, every other is in the delta. What
     // remains of the base is removed.
-    let mut identities = IdentityMap::new(|id: &str| Ok(in_state(id)));
     let mut state = Topology::default();
     let mut stated = Topology::default();
-    let mut removed = Vec::new();
     let mut keys = base.keys;
     let base = base.records;
+    let mut restate = Restate {
+        ctx,
+        workers: cadmpeg_core::parallelism::parallelism(),
+        identities: IdentityMap::new(|id: &str| Ok(in_state(id))),
+        in_state: &in_state,
+        owners: &owners,
+        removed: Vec::new(),
+    };
     macro_rules! restate_arenas {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-            (state.$arena, stated.$arena) = restate(
-                ctx,
-                topology.$arena,
-                &base.$arena,
-                &mut identities,
-                &owners,
-                &mut removed,
-            )?;
+            (state.$arena, stated.$arena) = restate.arena(topology.$arena, &base.$arena)?;
         )*};
     }
     with_arenas!(restate_arenas);
-    identities.finish()?;
-    drop(identities);
+    let removed = restate.finish()?;
     drop(owners);
     keys.invalidate(&stated, &removed, &base, &state);
     close(ctx, &state, &mut stated)?;
@@ -1425,41 +1423,112 @@ fn snapshot(
     })
 }
 
-/// The records of one arena of a state and of its delta, each sorted by id:
-/// each of `rows` with its ids mapped by `identities`, shared where it
-/// equals the record of `base` of its id. The records of `base` no row
-/// shares or replaces go to `removed`.
-fn restate<T: Record>(
-    ctx: &DecodeContext<'_>,
-    rows: Vec<T>,
-    base: &[T],
-    identities: &mut IdentityMap<'_>,
-    owners: &[Owners; 2],
-    removed: &mut Vec<RecordRef>,
-) -> Result<(Vec<T>, Vec<T>), CodecError> {
-    let mut kept = vec![false; base.len()];
-    let mut state = Vec::with_capacity(rows.len());
-    let mut stated = Vec::new();
-    for row in rows {
-        let mut row = row.rewrite_identities(ctx, identities)?;
-        let shared = find(base, row.record_identity()).is_some_and(|(index, base)| {
-            kept[index] = true;
-            row.share(base, owners)
-        });
-        if !shared {
-            stated.push(row.clone());
-        }
-        state.push(row);
+/// Rows of one fork of [`Restate::arena`].
+const RESTATE_CHUNK: usize = 256;
+
+/// The rewrite of the rows of one snapshot to the ids of its state.
+struct Restate<'s, 'c> {
+    ctx: &'s DecodeContext<'c>,
+    workers: usize,
+    identities: IdentityMap<'s>,
+    in_state: &'s (dyn Fn(&str) -> String + Sync),
+    owners: &'s [Owners; 2],
+    /// The base records that no row shares or replaces.
+    removed: Vec<RecordRef>,
+}
+
+impl Restate<'_, '_> {
+    /// The base records that no row shares or replaces, or the refusal that
+    /// a field walk intercepted.
+    fn finish(self) -> Result<Vec<RecordRef>, CodecError> {
+        self.identities.finish()?;
+        Ok(self.removed)
     }
-    removed.extend(
-        base.iter()
-            .zip(kept)
-            .filter(|(_, kept)| !kept)
-            .map(|(record, _)| record.reference()),
-    );
-    sort(&mut state);
-    sort(&mut stated);
-    Ok((state, stated))
+
+    /// The records of one arena of a state and of its delta, each sorted by
+    /// id: each of `rows` with its ids mapped by `identities`, shared where
+    /// it equals the record of `base` of its id. Chunks of rows rewrite on
+    /// up to `workers` forks, each with its own cache of `in_state`; from
+    /// the first chunk whose fork fails, does not commit, or whose cache
+    /// collides with `identities`, the rows rewrite on `ctx`.
+    fn arena<T: Record + Send + Sync>(
+        &mut self,
+        rows: Vec<T>,
+        base: &[T],
+    ) -> Result<(Vec<T>, Vec<T>), CodecError> {
+        let Self {
+            ctx,
+            workers,
+            ref mut identities,
+            in_state,
+            owners,
+            ref mut removed,
+        } = *self;
+        let mut kept = vec![false; base.len()];
+        let mut state = Vec::with_capacity(rows.len());
+        let mut stated = Vec::new();
+        let mut push = |row: T, shared: bool| {
+            if !shared {
+                stated.push(row.clone());
+            }
+            state.push(row);
+        };
+        let share = |row: &mut T, kept: &mut [bool]| {
+            find(base, row.record_identity()).is_some_and(|(index, base)| {
+                kept[index] = true;
+                row.share(base, owners)
+            })
+        };
+        let mut done = 0;
+        if workers > 1 && rows.len() > RESTATE_CHUNK {
+            let chunks = rows.chunks(RESTATE_CHUNK).collect::<Vec<_>>();
+            let forks = ctx.fork_each(workers, &chunks, |ctx, chunk| {
+                let mut local = IdentityMap::new(|id: &str| Ok(in_state(id)));
+                let rows = chunk
+                    .iter()
+                    .map(|row| {
+                        let mut row = row.clone().rewrite_identities(ctx, &mut local).ok()?;
+                        let found = find(base, row.record_identity())
+                            .map(|(index, base)| (index, row.share(base, owners)));
+                        Some((row, found))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some((rows, Some(local.into_replacements()?)))
+            });
+            for mut forked in forks {
+                let merged = forked
+                    .value
+                    .1
+                    .take()
+                    .is_some_and(|replacements| identities.merge(replacements));
+                if !merged || !ctx.commit_fork(&forked) {
+                    break;
+                }
+                for (row, found) in forked.value.0 {
+                    let shared = found.is_some_and(|(index, shared)| {
+                        kept[index] = true;
+                        shared
+                    });
+                    push(row, shared);
+                }
+                done += 1;
+            }
+        }
+        for row in rows.into_iter().skip(done * RESTATE_CHUNK) {
+            let mut row = row.rewrite_identities(ctx, identities)?;
+            let shared = share(&mut row, &mut kept);
+            push(row, shared);
+        }
+        removed.extend(
+            base.iter()
+                .zip(kept)
+                .filter(|(_, kept)| !kept)
+                .map(|(record, _)| record.reference()),
+        );
+        sort(&mut state);
+        sort(&mut stated);
+        Ok((state, stated))
+    }
 }
 
 /// Add to the delta `stated` every carrier of `state` that a carrier of it

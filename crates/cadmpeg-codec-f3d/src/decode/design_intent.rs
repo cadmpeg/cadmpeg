@@ -591,7 +591,8 @@ fn decode_histories(
             workers,
             max_inflight_weight: Some(WINDOW),
         }
-        .with_heavy_weight(8 << 20),
+        .with_heavy_weight(8 << 20)
+        .with_concurrent_heavy(),
         &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
@@ -1544,6 +1545,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             ctx,
             &profile_work,
             &design.design_face_source_groups,
+            &sketch_resolution,
+        )?,
+        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
+            ctx,
+            &profile_work,
+            &design.design_parameter_scopes,
+            &design.design_construction_operand_groups,
             &sketch_resolution,
         )?,
     ] {

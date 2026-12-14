@@ -762,6 +762,7 @@ impl WorkBudget {
     }
 
     /// Charges one work unit, returning false after exhaustion.
+    #[inline]
     pub fn charge(&self) -> bool {
         self.charge_by(1)
     }
@@ -770,6 +771,7 @@ impl WorkBudget {
     ///
     /// A charging slice also charges every counter it was drawn from. A
     /// charge that one of them cannot pay exhausts this counter only.
+    #[inline]
     pub fn charge_by(&self, work: usize) -> bool {
         let charged = self.debit(work);
         #[cfg(feature = "test-support")]
@@ -779,10 +781,43 @@ impl WorkBudget {
         charged
     }
 
+    #[inline]
     fn debit(&self, work: usize) -> bool {
         let Some(remaining) = self.account.remaining.get() else {
             return false;
         };
+        if self.account.pool.is_none() {
+            match &self.account.parent {
+                None => {
+                    if work > remaining {
+                        self.exhaust();
+                        return false;
+                    }
+                    self.account.remaining.set(Some(remaining - work));
+                    return true;
+                }
+                Some(parent) if parent.parent.is_none() && parent.pool.is_none() => {
+                    let Some(parent_rem) = parent.remaining.get() else {
+                        self.exhaust();
+                        return false;
+                    };
+                    if work > remaining || work > parent_rem {
+                        self.exhaust();
+                        return false;
+                    }
+                    self.account.remaining.set(Some(remaining - work));
+                    parent.remaining.set(Some(parent_rem - work));
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        self.debit_slow(work, remaining)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn debit_slow(&self, work: usize, remaining: usize) -> bool {
         let affordable = |account: &WorkAccount| {
             account
                 .remaining
@@ -1183,5 +1218,58 @@ mod tests {
                     && limit.used == 2
                     && limit.additional == 0
         ));
+    }
+
+    #[test]
+    fn work_budget_debit_fast_path_matches_general_chain() {
+        // Depth 0: standalone budget.
+        let root = WorkBudget::new(5);
+        assert!(root.charge_by(3));
+        assert_eq!(root.remaining(), 2);
+        assert!(!root.charge_by(3));
+        assert!(root.exhausted());
+        assert!(!root.charge());
+
+        // Depth 1: child charging parent, including parent exhaustion without exhausting parent.
+        let parent = WorkBudget::new(5);
+        let child_a = parent.charging_slice(10);
+        let child_b = parent.charging_slice(4);
+        assert!(child_a.charge_by(2));
+        assert_eq!(parent.remaining(), 3);
+        assert_eq!(child_a.remaining(), 3);
+        assert_eq!(child_b.remaining(), 3);
+        assert!(!child_b.charge_by(4));
+        assert!(child_b.exhausted());
+        assert!(!parent.exhausted());
+        assert_eq!(parent.remaining(), 3);
+        assert!(child_a.charge_by(3));
+        assert_eq!(parent.remaining(), 0);
+        assert!(!parent.charge());
+        assert!(!child_a.charge());
+
+        // Depth 2: grandchild falls back to debit_slow and charges all ancestors.
+        let root2 = WorkBudget::new(7);
+        let mid2 = root2.charging_slice(6);
+        let leaf2 = mid2.charging_slice(5);
+        assert!(leaf2.charge_by(4));
+        assert_eq!(root2.remaining(), 3);
+        assert_eq!(mid2.remaining(), 2);
+        assert_eq!(leaf2.remaining(), 1);
+        assert!(!leaf2.charge_by(2));
+        assert!(leaf2.exhausted());
+        assert!(!mid2.exhausted());
+        assert!(!root2.exhausted());
+
+        // Pool-backed chain: pool cap applies across siblings and depth >= 1.
+        let pool = Arc::new(AtomicWorkPool::new(4, 2));
+        let pooled = WorkBudget::drawing_from(&pool, 10);
+        let pooled_child = pooled.charging_slice(10);
+        assert!(pooled_child.charge_by(3));
+        assert_eq!(pool.remaining(), 1);
+        assert_eq!(pooled.remaining(), 1);
+        assert!(!pooled_child.charge_by(2));
+        assert!(pooled_child.exhausted());
+        assert!(!pooled.exhausted());
+        assert_eq!(pool.remaining(), 1);
     }
 }

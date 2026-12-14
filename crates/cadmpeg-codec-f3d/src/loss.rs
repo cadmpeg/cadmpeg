@@ -387,6 +387,9 @@ pub(crate) enum F3dLossCode {
     ThreadFaceRadiusAboveMajorAssumed,
     /// A Hole-owned Thread retains its specification in native records.
     ThreadHoleNative,
+    /// A Thread scope has no admitted construction and stays an unresolved
+    /// Thread; the note names the refused stage.
+    ThreadConstructionUnresolved,
     FeatureHistoryBodyBounded,
     FeatureHistoryBodyUndecoded,
     /// Later body changes retain a native operation after the linked feature history.
@@ -1688,6 +1691,7 @@ impl F3dLossCode {
                 "feature.thread-face-radius-above-major-assumed"
             }
             Self::ThreadHoleNative => "feature.thread-hole-native",
+            Self::ThreadConstructionUnresolved => "feature.thread-construction-unresolved",
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
             Self::BaseFlangeSideAssumed => "feature.base-flange-side-assumed",
@@ -2596,6 +2600,7 @@ impl F3dLossCode {
             | Self::ThreadDetailNative
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
+            | Self::ThreadConstructionUnresolved
             | Self::HoleStandardSizingAssumed
             | Self::FeatureScopeUnprojected
             | Self::EmbossControlsNative
@@ -3216,6 +3221,7 @@ impl F3dLossCode {
             | Self::ThreadDetailNative
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
+            | Self::ThreadConstructionUnresolved
             | Self::HoleStandardSizingAssumed
             | Self::FeatureScopeUnprojected
             | Self::EmbossControlsNative
@@ -3886,6 +3892,7 @@ mod tests {
                 "feature.thread-detail-native",
                 "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",
+                "feature.thread-construction-unresolved",
                 "feature.history-body-bounded",
                 "feature.history-body-undecoded",
                 "feature.body-history-incomplete",
