@@ -1,6 +1,6 @@
 //! Ordered loft sections and guide curves of `moBlend_c` records.
 
-use super::component_paths::{component_feature_precedes, is_profile_feature_object};
+use super::component_paths::is_profile_feature_object;
 use super::scalars::FeatureObjectNames;
 use super::selections::{component_child_prefix_at, component_profile_record_at};
 use super::sweeps::read::{class_body, wire_contact_end};
@@ -176,8 +176,8 @@ fn consensus(
         .flat_map(|history| &history.features)
         .filter(|candidate| candidate.parent == feature.parent)
         .filter(|candidate| is_profile_feature_object(candidate))
+        .filter(|candidate| candidate.ordinal < feature.ordinal)
         .filter_map(Feature::source_value)
-        .filter(|id| *id < source)
         .collect::<HashSet<_>>();
     let mut votes = Vec::new();
     for lane in lanes {
@@ -198,7 +198,7 @@ fn consensus(
                 .and_then(|name| usize::try_from(name.offset).ok())
                 .and_then(|start| {
                     let bound = next_name(lane, start, |id| {
-                        id.is_none_or(|id| id > source || !held.contains(&id))
+                        id.is_none_or(|id| !held.contains(&id))
                     });
                     read_operands(&lane.native_payload, start, bound, |first| {
                         next_name(lane, first, |_| true)
@@ -257,7 +257,7 @@ fn section_producer(
     if !is_profile_feature_object(producer) {
         return Err(format!("section {source} names no sketch"));
     }
-    if !component_feature_precedes(producer.into(), consumer.into()) {
+    if producer.ordinal >= consumer.ordinal {
         return Err(format!("section {source} names a later feature"));
     }
     Ok(producer.id.clone())

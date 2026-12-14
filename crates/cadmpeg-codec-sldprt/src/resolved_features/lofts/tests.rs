@@ -542,3 +542,20 @@ fn a_counted_run_that_does_not_read_voids_the_loft() {
         Err(UNREADABLE)
     );
 }
+
+#[test]
+fn section_identifiers_do_not_define_history_order() {
+    let mut histories = [history()];
+    histories[0].features[0].source_id = FeatureSource::from_value(51);
+    histories[0].features[1].source_id = FeatureSource::from_value(52);
+    let lanes = [lane(
+        "lane#7",
+        &Record::sections(&[51, 52]),
+        0,
+        &[("a", 51, 20), ("b", 52, 30)],
+    )];
+    assert_eq!(
+        sections(&read_lanes(&histories, &lanes)),
+        Ok(named(&["a", "b"]))
+    );
+}
