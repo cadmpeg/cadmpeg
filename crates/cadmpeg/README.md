@@ -321,6 +321,8 @@ cadmpeg measure part.step
 cadmpeg measure part.step --faces --kind cylinder --tsv
 cadmpeg measure part.step --face face#46 --json
 cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25
+cadmpeg measure part.step --mesh --tsv
+cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --evaluation after-260
 ```
 
 ### Selection and filtering
@@ -329,32 +331,32 @@ cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25
 - **Entity selectors:** `--face ID`, `--edge ID`, `--faces`, `--edges`, and `--surface ID` (carrier parameters and referencing faces/bodies). IDs accept exact strings or unique suffixes.
 - **Scope filters:** `--body ID`, `--kind KIND[,KIND...]`, and `--radius RANGE` (`MIN..MAX`, `MIN..`, `..MAX`, or `R`) filter face rows.
 - **Assemblies:** `--occurrence ID` measures a prototype subtree in assembly occurrence space (repeat outermost-first when a subassembly appears multiple times, e.g. `--occurrence SUB --occurrence PART`; unplaceable spaces omit rows and report unavailable totals with a reason). `--instances` (mutually exclusive with `--occurrence`) enumerates every active, non-suppressed instance from root definitions (plus root-owned and unlisted bodies), places each body by its occurrence chain and transform, and totals area, closed volume, and bounding box across all instances.
-- **Historical states and configs:** `--evaluation ID` (exact ID or unique suffix) measures a stored evaluation; `--config CONFIG` (exact ID, unique name, or unique ID suffix, with `--scope SCOPE` when multiple scopes match) measures a configuration. Both options and `--reject-stale` load at design depth instead of the default geometry depth (`--evaluation` and `--config` conflict).
+- **Historical states and configs:** `--evaluation ID` (exact ID or unique suffix) measures a stored evaluation; `--config CONFIG` (exact ID, unique name, or unique ID suffix, with `--scope SCOPE` when multiple scopes match) measures a configuration. Both options and `--reject-stale` load at design depth instead of the default geometry depth (`--evaluation` and `--config` conflict). A document that records no design depth refuses them (`insufficient_depth`, exit `1`), and the refusal names the input. An evaluation replaces the geometry of the document: when it holds fewer bodies than the document, a note on stderr gives both counts.
 
 ### Output quantities and formats
 
 - **Face rows:** carrier kind and parameters, trimmed area, boundary and seam lengths, bounding box, loop roles, and orientation.
 - **Body rows:** area, closed volume, centroid, second moments of volume about the centroid (`mm^5`) with principal moments and axes, and with `--density VALUE` (`kg/m^3`), mass (`kg`) and inertia tensor about the centroid (`kg*mm^2`). Every value carries unit, method, numeric error, and model uncertainty, or an unavailable reason code ([measurement contract][measurement]).
-- **Formats and flags:** `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one of `--faces`, `--edges`, or `--surfaces`. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
+- **Formats and flags:** `--tsv` prints a single unit-labeled table (`space` and `occurrence` columns; `carrier_placement` on surfaces) and accepts at most one row level: faces (`--face`, `--faces`, `--kind`, `--radius`), edges (`--edge`, `--edges`), or surfaces (`--surface`). With `--mesh`, `--tsv` prints the mesh table in place of the measure table. `--json` writes the versioned envelope to stdout; `--report FILE` (`-o`, `--output`) writes it to a file. `--limits service` applies a smaller work allowance. Documents without model geometry charge `measure:output.empty`, which `--reject-empty` refuses with `strict_measure_rejected`.
 
 ### State status (`--evaluation`, `--config`, `--reject-stale`)
 
-With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `status`), while TSV keeps its columns:
+With `--evaluation` or `--config`, text output prints `state: {kind} {id} at {position} ({status})` and JSON adds `measure.state` (`kind`, `id`, `scope`, `position`, `status`), while TSV keeps its columns. `position` is the timeline position of an evaluation, as `query history` prints it, and is absent from the text and `null` in JSON for a configuration:
 
 | Status | Default behavior | With `--reject-stale` |
 | --- | --- | --- |
 | `current` | Exits `0` with no warning. | Exits `0`. |
 | `stale`, `failed`, `none` | Prints a warning to stderr and exits `0`. | Exits `1` with `stale_state_rejected`. |
 
-Passing `--reject-stale` alone exits `1` when any current state is not `current`.
+Without `--evaluation` or `--config`, `measure` measures the document as loaded. When a scope's current state is not `current`, such as after `edit`, a warning on stderr names the scope and the status, because the stored geometry can lag the design. `--reject-stale` alone then exits `1` with `stale_state_rejected`.
 
 ### Surface tessellation (`--mesh`)
 
 `--mesh` tessellates every body in scope and writes `measure.mesh`:
 
 - **Tolerances:** `--chord FLOAT` sets chord deviation in model length units (default `0.01`); `--angle FLOAT` sets angular tolerance in radians (default `0.25`). Both require `--mesh` and must be finite and greater than `0` (invalid values exit `2`).
-- **Face rows and summary:** Each row includes `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` (when meshed), and `reason` (when refused or refinement stops early). `mesh.summary` counts total faces, each status, triangles, and vertices; `mesh.chord` and `mesh.angle` record the tolerances.
-- **Scope and output:** `--body`, `--occurrence`, and `--instances` limit the tessellated bodies, while `--face`, `--edge`, and `--surface` leave those bodies in the mesh. Refused faces still exit `0`. Mesh details appear in text and JSON output (`--tsv` prints only the measure table).
+- **Face rows and summary:** Each row includes `body`, `face`, `status` (`meshed`, `exhausted`, or `refused`), `triangles`, `vertices`, `max_boundary_deviation` (when meshed), and `reason` (when refused or refinement stops early). An exhausted face's `reason` names the limit that stopped refinement: the vertex limit of one face mesh, or a triangle too small to split or an edge at its sample limit. `mesh.summary` counts total faces, each status, triangles, and vertices; `mesh.chord` and `mesh.angle` record the tolerances.
+- **Scope and output:** `--body`, `--occurrence`, and `--instances` limit the tessellated bodies, while `--face`, `--edge`, and `--surface` leave those bodies in the mesh. Refused faces still exit `0`. Mesh details appear in text and JSON output. `--tsv` prints one row per face with the columns `body`, `face`, `status`, `triangles`, `vertices`, `max_boundary_deviation`, and `reason`.
 
 ## Inputs and outputs
 
@@ -443,7 +445,7 @@ Inspect design parameters, features, history, and assembly BOMs:
 cadmpeg query params corpus/f3d/join_absorbs_new_body.f3d
 cadmpeg query params bracket.cadir.json --scope SCOPE --config CONFIG
 cadmpeg query features corpus/f3d/timeline_group_suppressed.f3d
-cadmpeg query history corpus/f3d/timeline_group_suppressed.f3d
+cadmpeg query history corpus/f3d/timeline_suppressed_rolled.f3d
 cadmpeg query assembly corpus/alibre/asm_nested.AD_ASM
 cadmpeg query assembly corpus/alibre/asm_nested.AD_ASM --bom
 ```
@@ -514,7 +516,7 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 | Exit code | Meaning | Commands and conditions |
 | --- | --- | --- |
 | `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, and `inspect cmp`. |
-| `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`). |
+| `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`, `insufficient_depth`). |
 | `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, or `inspect features` on a format other than Fusion, an unrecognized file, or a scan that stops before it selects a reader. |
 
 Run `cadmpeg help <command>` for full command options.
