@@ -2332,12 +2332,19 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("sketch tail group ids {ids:?}")));
         }
         reader.ptr(None)?;
-        let plane = reader.ptr(None)?;
-        return Ok(V::map([("plane", V::from(plane))]));
+        return sketch_plane(reader);
     }
     reader.expect_bytes(&[0, 0], "sketch tail u16 0")?;
     reader.ptr(None)?;
+    sketch_plane(reader)
+}
+
+/// The object pointer that ends an `sgSketch` tail and names the sketch's
+/// plane (§2.3), recorded with the position it was read at.
+fn sketch_plane(reader: &mut Reader<'_>) -> Res<V> {
+    let site = reader.p;
     let plane = reader.ptr(None)?;
+    reader.note_sketch_plane(site, &plane);
     Ok(V::map([("plane", V::from(plane))]))
 }
 

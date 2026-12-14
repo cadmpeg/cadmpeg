@@ -10,6 +10,7 @@ use tempfile::tempdir;
 use crate::support::minimal_rhino_archive;
 use crate::support::{cube_with_source, fixture};
 
+mod design;
 mod geometry;
 
 #[test]

@@ -140,6 +140,18 @@ fn reload_native_arena<T: serde::de::DeserializeOwned>(
 /// borrows it for the duration of a [`validate_native`] call.
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
+    indexes: std::sync::Arc<Indexes<'a>>,
+}
+
+impl<'a> std::ops::Deref for Ctx<'a, '_> {
+    type Target = Indexes<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.indexes
+    }
+}
+
+struct Indexes<'a> {
+    recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
     /// The loaded native namespace.
@@ -193,6 +205,25 @@ fn push_constant_finding(
         check,
         rule: cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
         severity: Severity::Error,
+        message: message.into(),
+        entity,
+    });
+}
+
+/// Report an operand whose stored frame conforms to its format but whose
+/// members the decoder does not type. The document keeps the operand native,
+/// so the finding does not refuse it.
+fn push_unread_operand_finding(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    message: &'static str,
+    entity: Option<String>,
+) {
+    findings.push(Finding {
+        related: Vec::new(),
+        check,
+        rule: cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+        severity: Severity::Warning,
         message: message.into(),
         entity,
     });
@@ -314,21 +345,26 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .collect::<std::collections::HashMap<_, _>>();
         Ctx {
             decode,
-            ir,
-            native,
-            records_by_index,
-            recipes_by_id,
-            parameters_by_index,
-            owners_by_index,
-            companions_by_index,
-            scopes_by_index,
-            entities_by_suffix,
-            sketch_geometry_indices,
-            placements_by_scope,
-            groups_by_index,
-            operand_groups_by_index,
-            members_by_slot,
-            sketch_owner_ids,
+            indexes: std::sync::Arc::new(Indexes {
+                recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
+                    &native.persistent_subentity_tags,
+                ),
+                ir,
+                native,
+                records_by_index,
+                recipes_by_id,
+                parameters_by_index,
+                owners_by_index,
+                companions_by_index,
+                scopes_by_index,
+                entities_by_suffix,
+                sketch_geometry_indices,
+                placements_by_scope,
+                groups_by_index,
+                operand_groups_by_index,
+                members_by_slot,
+                sketch_owner_ids,
+            }),
         }
     }
 
@@ -385,6 +421,7 @@ fn validate_loaded(
     ir: &CadIr,
     native: &native::F3dNative,
 ) -> Result<Vec<Finding>, CodecError> {
+    type Group<'a> = &'a (dyn Fn(&Ctx, &mut Vec<Finding>) -> Result<(), CodecError> + Sync);
     let ctx = Ctx::new(ir, native, decode);
     let mut findings = crate::scene::validate(&native.display_poses, &ir.model);
     for operation in &native.cam_operations {
@@ -414,7 +451,11 @@ fn validate_loaded(
         }
     }
 
-    let mut expected_face_operands = reload_native_arena(decode, ir, "design_face_operands")?;
+    let mut expected_face_operands = if ir.fragment {
+        reload_native_arena(decode, ir, "design_face_operands")?
+    } else {
+        native.design_face_operands.clone()
+    };
     let scope_histories = history::scope_histories::bind_scope_histories(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
@@ -433,16 +474,100 @@ fn validate_loaded(
         history::binding_histories::BindingHistories::Shared(&native.asm_histories),
         &scope_histories,
     )?;
-    let decoded_profile_face_groups = native
-        .design_face_operands
-        .iter()
-        .filter_map(|operand| Some((design_stream(&operand.id), operand.group_record_index()?)))
-        .collect::<std::collections::HashSet<_>>();
-    let face_group_members = native
-        .design_construction_operand_groups
-        .iter()
-        .filter(|group| {
-            group.extrude_role().is_some_and(|role| {
+    let groups: &[Group<'_>] = &[
+        &|ctx, findings| {
+            validate_act(ctx, findings)?;
+            validate_body_bindings(ctx, findings)?;
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_body_bounds(ctx, findings);
+            images::validate_canvas_images(ctx, findings);
+            images::validate_decal_images(ctx, findings);
+            validate_mesh_features(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_component_occurrences(ctx, findings);
+            validate_joint_activations(ctx, findings);
+            validate_xref_placement_sources(ctx, findings)?;
+            validate_configurations(ctx, findings);
+            validate_design_intent_failures(ctx, findings);
+            validate_feature_timelines(ctx, findings)?;
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_parameter_scopes(ctx, findings)?;
+            Ok(())
+        },
+        &|ctx, findings| {
+            emboss::validate(ctx, findings);
+            sheet_metal_settings::validate(ctx, findings);
+            path_pattern::validate(ctx, findings);
+            validate_extrude_selection_groups(ctx, findings);
+            validate_construction_operand_groups(ctx, findings);
+            validate_path_feature_operand_roles(ctx, findings);
+            extrude_operands::validate_extrude_parameter_operands(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            let mut fillet_radius_group_records = validate_fillet_sets(ctx, findings);
+            chamfer_sets::validate(ctx, findings);
+            fillet_radius_group_records.extend(validate_fillet_radius_groups(ctx, findings));
+            validate_fillet_operand_groups(ctx, findings, &fillet_radius_group_records);
+            Ok(())
+        },
+        &|ctx, findings| {
+            let operand_identity_groups = validate_construction_operand_identities(ctx, findings);
+            let edge_identity_records = validate_edge_identity_operands(
+                ctx,
+                findings,
+                &expected_face_operands,
+                &scope_histories,
+            )?;
+            let body_recipe_operand_records =
+                validate_body_recipe_operands(ctx.decode, ctx, findings)?;
+            let edge_operand_records = validate_edge_operands(ctx, findings, &scope_histories)?;
+            let edge_treatment_vertex_records =
+                validate_edge_treatment_vertex_operands(ctx, findings, &scope_histories)?;
+            validate_operand_group_carriers(
+                ctx,
+                findings,
+                &operand_identity_groups,
+                &edge_identity_records,
+                &body_recipe_operand_records,
+                &edge_operand_records,
+                &edge_treatment_vertex_records,
+            );
+            validate_extrude_selection_members(ctx, findings);
+            validate_entity_selection_operands(ctx, findings);
+            for selection in &native.design_profile_curve_selections {
+                validate_profile_curve_selection(selection, findings);
+            }
+            validate_extrude_selection_group_members(ctx, findings);
+            validate_edge_treatment_groups(
+                ctx,
+                findings,
+                &edge_operand_records,
+                &edge_identity_records,
+                &edge_treatment_vertex_records,
+            );
+            Ok(())
+        },
+        &|ctx, findings| {
+            let decoded_profile_face_groups = native
+                .design_face_operands
+                .iter()
+                .filter_map(|operand| {
+                    Some((design_stream(&operand.id), operand.group_record_index()?))
+                })
+                .collect::<std::collections::HashSet<_>>();
+            let face_group_members =
+                native
+                    .design_construction_operand_groups
+                    .iter()
+                    .filter(|group| {
+                        group.extrude_role().is_some_and(|role| {
                 matches!(
                     role,
                     records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
@@ -451,137 +576,128 @@ fn validate_loaded(
                 == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
                 && decoded_profile_face_groups
                     .contains(&(design_stream(&group.id), group.record_index)))
-        })
-        .flat_map(|group| {
-            let native_stream = design_stream(&group.id);
-            group
-                .members()
+                    })
+                    .flat_map(|group| {
+                        let native_stream = design_stream(&group.id);
+                        group
+                            .members()
+                            .iter()
+                            .map(|member| &member.value)
+                            .map(move |member| (native_stream, group.scope_record_index, *member))
+                    })
+                    .collect::<BTreeSet<_>>();
+            let face_operand_records =
+                validate_face_operands(ctx, findings, &expected_face_operands)?;
+            // A one-member termination group whose member is not a face operand is
+            // resolved by the construction operand identity that the group owns.
+            let identity_group_members = native
+                .design_construction_operand_groups
                 .iter()
-                .map(|member| &member.value)
-                .map(move |member| (native_stream, group.scope_record_index, *member))
-        })
-        .collect::<BTreeSet<_>>();
-    validate_act(&ctx, &mut findings)?;
-    validate_body_bindings(&ctx, &mut findings)?;
-    validate_body_bounds(&ctx, &mut findings);
-    images::validate_canvas_images(&ctx, &mut findings);
-    images::validate_decal_images(&ctx, &mut findings);
-    validate_mesh_features(&ctx, &mut findings);
-    validate_component_occurrences(&ctx, &mut findings);
-    validate_joint_activations(&ctx, &mut findings);
-    validate_xref_placement_sources(&ctx, &mut findings)?;
-    validate_configurations(&ctx, &mut findings);
-    validate_design_intent_failures(&ctx, &mut findings);
-    validate_feature_timelines(&ctx, &mut findings)?;
-    validate_parameter_scopes(&ctx, &mut findings)?;
-    emboss::validate(&ctx, &mut findings);
-    sheet_metal_settings::validate(&ctx, &mut findings);
-    path_pattern::validate(&ctx, &mut findings);
-    validate_extrude_selection_groups(&ctx, &mut findings);
-    validate_construction_operand_groups(&ctx, &mut findings);
-    validate_path_feature_operand_roles(&ctx, &mut findings);
-    extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
-    let mut fillet_radius_group_records = validate_fillet_sets(&ctx, &mut findings);
-    chamfer_sets::validate(&ctx, &mut findings);
-    fillet_radius_group_records.extend(validate_fillet_radius_groups(&ctx, &mut findings));
-    validate_fillet_operand_groups(&ctx, &mut findings, &fillet_radius_group_records);
-    let operand_identity_groups = validate_construction_operand_identities(&ctx, &mut findings);
-    let edge_identity_records = validate_edge_identity_operands(
-        &ctx,
-        &mut findings,
-        &expected_face_operands,
-        &scope_histories,
-    )?;
-    let body_recipe_operand_records = validate_body_recipe_operands(decode, &ctx, &mut findings)?;
-    let edge_operand_records = validate_edge_operands(&ctx, &mut findings, &scope_histories)?;
-    let edge_treatment_vertex_records =
-        validate_edge_treatment_vertex_operands(&ctx, &mut findings, &scope_histories)?;
-    validate_operand_group_carriers(
-        &ctx,
-        &mut findings,
-        &operand_identity_groups,
-        &edge_identity_records,
-        &body_recipe_operand_records,
-        &edge_operand_records,
-        &edge_treatment_vertex_records,
-    );
-    validate_extrude_selection_members(&ctx, &mut findings);
-    validate_entity_selection_operands(&ctx, &mut findings);
-    for selection in &native.design_profile_curve_selections {
-        validate_profile_curve_selection(selection, &mut findings);
-    }
-    validate_extrude_selection_group_members(&ctx, &mut findings);
-    validate_edge_treatment_groups(
-        &ctx,
-        &mut findings,
-        &edge_operand_records,
-        &edge_identity_records,
-        &edge_treatment_vertex_records,
-    );
-    let face_operand_records =
-        validate_face_operands(&ctx, &mut findings, &expected_face_operands)?;
-    // A one-member termination group whose member is not a face operand is
-    // resolved by the construction operand identity that the group owns.
-    let identity_group_members = native
-        .design_construction_operand_groups
-        .iter()
-        .filter(|group| {
-            let stream = design_stream(&group.id);
-            group.members().len() == 1
-                && group.extrude_role().is_some_and(|role| {
-                    matches!(
+                .filter(|group| {
+                    let stream = design_stream(&group.id);
+                    group.members().len() == 1
+                        && group.extrude_role().is_some_and(|role| {
+                            matches!(
                         role,
                         records::topology::extrude_selection::DesignExtrudeOperandRole::Faces(_)
                     )
+                        })
+                        && native
+                            .design_construction_operand_identities
+                            .iter()
+                            .any(|identity| {
+                                design_stream(&identity.id) == stream
+                                    && identity.group_record_index == group.record_index
+                            })
                 })
-                && native
-                    .design_construction_operand_identities
-                    .iter()
-                    .any(|identity| {
-                        design_stream(&identity.id) == stream
-                            && identity.group_record_index == group.record_index
-                    })
-        })
-        .flat_map(|group| {
-            let stream = design_stream(&group.id);
-            group
-                .members()
-                .iter()
-                .map(move |member| (stream, group.scope_record_index, member.value))
-        })
-        .collect::<HashSet<_>>();
-    validate_face_group_member_resolution(
-        &mut findings,
-        face_group_members,
-        &face_operand_records,
-        &identity_group_members,
-        &native.design_entity_selection_operands,
-        &native.design_parameter_scopes,
-    );
-    validate_face_source_groups(&ctx, &mut findings);
-    validate_sketch_placements(&ctx, &mut findings);
-    validate_parameter_owners(&ctx, &mut findings);
-    validate_parameter_companions(&ctx, &mut findings);
-    let dimension_recipe_ids = validate_dimension_recipe_records(&ctx, &mut findings);
-    validate_dimension_companion_recipes(&ctx, &mut findings, &dimension_recipe_ids);
-    let locus_pair_companions = validate_dimension_locus_pairs(&ctx, &mut findings);
-    validate_dimension_annotation_frames(&ctx, &mut findings);
-    validate_dimension_presentation_frames(&ctx, &mut findings);
-    let locus_group_companions = validate_dimension_locus_groups(&ctx, &mut findings);
-    validate_dimension_null_locus_pairs(
-        &ctx,
-        &mut findings,
-        &locus_pair_companions,
-        &locus_group_companions,
-    );
-    validate_parameters(&ctx, &mut findings);
-    validate_entity_headers(&ctx, &mut findings);
-    validate_sketch_relations(&ctx, &mut findings);
-    validate_sketch_geometry_identities(&ctx, &mut findings);
-    validate_sketch_relation_owners(&ctx, &mut findings);
-    validate_body_links(&ctx, &mut findings);
-    validate_subentity_tags(&ctx, &mut findings);
-    validate_history_graphs(&ctx, &mut findings);
+                .flat_map(|group| {
+                    let stream = design_stream(&group.id);
+                    group
+                        .members()
+                        .iter()
+                        .map(move |member| (stream, group.scope_record_index, member.value))
+                })
+                .collect::<HashSet<_>>();
+            validate_face_group_member_resolution(
+                findings,
+                face_group_members,
+                &face_operand_records,
+                &identity_group_members,
+                &native.design_entity_selection_operands,
+                &native.design_parameter_scopes,
+            );
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_face_source_groups(ctx, findings);
+            validate_sketch_placements(ctx, findings);
+            validate_parameter_owners(ctx, findings);
+            validate_parameter_companions(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            let dimension_recipe_ids = validate_dimension_recipe_records(ctx, findings);
+            validate_dimension_companion_recipes(ctx, findings, &dimension_recipe_ids);
+            let locus_pair_companions = validate_dimension_locus_pairs(ctx, findings);
+            validate_dimension_annotation_frames(ctx, findings);
+            validate_dimension_presentation_frames(ctx, findings);
+            let locus_group_companions = validate_dimension_locus_groups(ctx, findings);
+            validate_dimension_null_locus_pairs(
+                ctx,
+                findings,
+                &locus_pair_companions,
+                &locus_group_companions,
+            );
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_parameters(ctx, findings);
+            validate_entity_headers(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_sketch_relations(ctx, findings);
+            validate_sketch_geometry_identities(ctx, findings);
+            validate_sketch_relation_owners(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_body_links(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_subentity_tags(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_history_graphs(ctx, findings);
+            Ok(())
+        },
+    ];
+    let workers = cadmpeg_core::parallelism();
+    let mut done = 0;
+    if !ir.fragment && workers > 1 {
+        let indexes = &ctx.indexes;
+        let results = decode.fork_each(workers, groups, |local, group| {
+            let ctx = Ctx {
+                decode: local,
+                indexes: std::sync::Arc::clone(indexes),
+            };
+            let mut findings = Vec::new();
+            group(&ctx, &mut findings).ok()?;
+            Some(findings)
+        });
+        for result in results {
+            if !decode.commit_fork(&result) {
+                break;
+            }
+            findings.extend(result.value);
+            done += 1;
+        }
+    }
+    for group in &groups[done..] {
+        group(&ctx, &mut findings)?;
+    }
     Ok(findings)
 }
 

@@ -175,7 +175,7 @@ rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, ex
 rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved});
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
-    SketchRegion {sketch, region}, SketchFrame {sketch, entity}, Datum {feature, part},
+    SketchRegion {sketch, region}, SketchLoopRegion {sketch, outer, holes}, SketchFrame {sketch, entity}, Datum {feature, part},
     Principal {entity, container}, Feature(value), FeatureResult(value), ContainerResult(value), TemplateInput {instance, input},
     Component, Publication(value),
 });
@@ -191,7 +191,7 @@ rewrite_record!(RuleTerm<O>, [O: MemberOrder]; {rule, seeds, propagation});
 rewrite_enum!(SelectionRule, []; {Explicit, All {kind}, Of {kind}, LoopEdges, Boundary, Chain {end}, Region {boundary}, Intersection {with}, Affected, Native(literal)});
 rewrite_enum!(Propagation, []; {Off, Minimal, Connected {continuity, angle, gap}, Native(literal)});
 rewrite_record!(SketchRegion, []; {outer, holes});
-rewrite_record!(BoundaryUse, []; {entity, fragment});
+rewrite_record!(BoundaryUse, []; {entity, fragment}; literal {reversed});
 rewrite_scalar!(Ordered);
 rewrite_scalar!(Unordered);
 
@@ -374,7 +374,7 @@ one_zero_wrapper!(super::names::Base64Bytes);
 one_zero_wrapper!(InstanceIndex);
 one_zero_record!(NativeName; {codec, value});
 one_zero_enum!(NativeNameValue; {Text(value), Integers(value), Bytes(value)});
-one_zero_record!(Fragment; {index, count});
+one_zero_record!(Fragment; {index, count, ends});
 one_zero_enum!(DatumPart; {Principal(value), Point(value)});
 one_zero_enum!(Continuity; {G0, G1, G2, G3, Native(value)});
 impl crate::one_zero::OneZero for Ordered {

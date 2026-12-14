@@ -268,10 +268,7 @@ fn region(sketch: &str, entities: &[&str]) -> Picked {
         region: SketchRegion {
             outer: entities
                 .iter()
-                .map(|key| BoundaryUse {
-                    entity: entity_id(key),
-                    fragment: None,
-                })
+                .map(|key| BoundaryUse::whole(entity_id(key)))
                 .collect(),
             holes: Vec::new(),
         },

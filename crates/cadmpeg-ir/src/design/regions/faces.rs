@@ -858,7 +858,7 @@ impl Arrangement {
             }
             let used = match usage.fragment {
                 None => pieces.as_slice(),
-                Some(Fragment { index, count }) => usize::try_from(index)
+                Some(Fragment { index, count, .. }) => usize::try_from(index)
                     .ok()
                     .filter(|_| usize::try_from(count) == Ok(pieces.len()))
                     .and_then(|index| pieces.get(index..=index))

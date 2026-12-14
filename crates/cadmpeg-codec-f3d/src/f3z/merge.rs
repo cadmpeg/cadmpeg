@@ -339,6 +339,14 @@ impl MergeSession<'_, '_> {
                 instance_scopes: &*self.instance_scopes,
             },
         )?;
+        crate::design::assembly::rigid_group_poses::state_member_poses(
+            self.ctx,
+            parent_ir,
+            &self.joints,
+            &self.operation_protected,
+            self.instance_scopes,
+            &mut parent_report.losses,
+        )?;
         crate::design::assembly::release_joint_placed(&mut parent_report.losses, left_identity);
         // A document that a member definition now stands for at every
         // placement was read.

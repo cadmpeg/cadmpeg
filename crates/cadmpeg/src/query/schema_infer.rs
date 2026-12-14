@@ -11,30 +11,40 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use cadmpeg_registry::InputCatalog;
 use serde_json::Value;
 
 use cadmpeg_ir::ids::is_valid_identity;
 
-use super::document::{reject_non_cadir, CadirDocument};
+use super::document::CadirDocument;
 use super::item::{field_cell, ArenaTarget};
 use super::{cell, print_json};
+use crate::application::refusal::ApplicationError;
 
 /// Cap on the example cell so a byte array does not flood the table.
 const EXAMPLE_MAX: usize = 80;
 
-/// Infers a field table from a decoded CADIR document.
-pub(super) fn run(file: &str, arena: Option<&str>, json: bool) -> Result<()> {
-    let path = Path::new(file);
-    let bytes = super::read_input(path)?;
-    reject_non_cadir(&bytes, path, "schema")?;
+/// Infers a field table from a CADIR document or a native CAD file.
+pub(super) fn run(
+    inputs: &InputCatalog,
+    file: &str,
+    arena: Option<&str>,
+    json: bool,
+    decode: &super::load::QueryDecodeArgs,
+) -> Result<(), ApplicationError> {
+    let target = arena
+        .map(ArenaTarget::parse)
+        .transpose()
+        .map_err(ApplicationError::from)?;
+    let doc = CadirDocument::open(inputs, Path::new(file), decode, "schema")?;
+    project(target, json, &doc).map_err(ApplicationError::from)
+}
 
-    let doc = CadirDocument::from_bytes(&bytes, path)?;
-
-    let Some(spec) = arena else {
+fn project(target: Option<ArenaTarget>, json: bool, doc: &CadirDocument) -> Result<()> {
+    let Some(target) = target else {
         bail!("{}", need_arena_message(&doc.addressable()));
     };
 
-    let target = ArenaTarget::parse(spec)?;
     let Some(arena_rec) = doc.arenas().iter().find(|arena| arena.target == target) else {
         bail!("{}", unknown_arena_message(&target, &doc.addressable()));
     };
@@ -132,18 +142,18 @@ struct PathStat {
     present: u64,
     types: BTreeSet<JsonType>,
     example: Option<String>,
-    strings: BTreeSet<String>,
+    has_reference: bool,
 }
 
-fn infer_fields(records: &[Value], doc_ids: &BTreeSet<String>) -> Vec<FieldRow> {
+fn infer_fields(records: &[Value], doc_ids: &BTreeSet<&str>) -> Vec<FieldRow> {
     let mut stats: BTreeMap<String, PathStat> = BTreeMap::new();
     for record in records {
-        ingest_record(&mut stats, record);
+        ingest_record(&mut stats, record, doc_ids);
     }
     stats
         .into_iter()
         .map(|(path, stat)| {
-            let relation = relation_of(&path, &stat, doc_ids);
+            let relation = relation_of(&path, &stat);
             FieldRow {
                 path,
                 present: stat.present,
@@ -160,30 +170,29 @@ fn infer_fields(records: &[Value], doc_ids: &BTreeSet<String>) -> Vec<FieldRow> 
         .collect()
 }
 
-fn relation_of(path: &str, stat: &PathStat, doc_ids: &BTreeSet<String>) -> Option<Relation> {
-    let is_ref = |s: &str| doc_ids.contains(s) || is_valid_identity(s);
+fn relation_of(path: &str, stat: &PathStat) -> Option<Relation> {
     if path == "id" && stat.types.contains(&JsonType::String) {
         return Some(Relation::Id);
     }
-    if stat.types.contains(&JsonType::Array) && stat.strings.iter().any(|s| is_ref(s)) {
+    if stat.types.contains(&JsonType::Array) && stat.has_reference {
         return Some(Relation::Refs);
     }
-    if stat.types.contains(&JsonType::String) && stat.strings.iter().any(|s| is_ref(s)) {
+    if stat.types.contains(&JsonType::String) && stat.has_reference {
         return Some(Relation::Ref);
     }
     None
 }
 
-fn ingest_record(stats: &mut BTreeMap<String, PathStat>, value: &Value) {
+fn ingest_record(stats: &mut BTreeMap<String, PathStat>, value: &Value, doc_ids: &BTreeSet<&str>) {
     let mut seen = BTreeSet::new();
     match value {
         Value::Object(map) => {
             for (key, child) in map {
-                ingest_node(stats, key, child, &mut seen);
+                ingest_node(stats, key, child, &mut seen, doc_ids);
             }
         }
         Value::Null => {}
-        other => ingest_node(stats, ".", other, &mut seen),
+        other => ingest_node(stats, ".", other, &mut seen, doc_ids),
     }
 }
 
@@ -192,6 +201,7 @@ fn ingest_node(
     path: &str,
     value: &Value,
     seen: &mut BTreeSet<String>,
+    doc_ids: &BTreeSet<&str>,
 ) {
     let Some(kind) = JsonType::of(value) else {
         return;
@@ -206,24 +216,19 @@ fn ingest_node(
         if stat.example.is_none() {
             stat.example = Some(example_cell(value));
         }
-        match value {
-            Value::String(s) => {
-                stat.strings.insert(s.clone());
-            }
-            Value::Array(items) => {
-                for item in items {
-                    if let Value::String(s) = item {
-                        stat.strings.insert(s.clone());
-                    }
-                }
-            }
-            _ => {}
+        if !stat.has_reference {
+            let is_ref = |s: &str| doc_ids.contains(s) || is_valid_identity(s);
+            stat.has_reference = match value {
+                Value::String(s) => is_ref(s),
+                Value::Array(items) => items.iter().filter_map(Value::as_str).any(is_ref),
+                _ => false,
+            };
         }
     }
     match value {
         Value::Object(map) => {
             for (key, child) in map {
-                ingest_node(stats, &format!("{path}.{key}"), child, seen);
+                ingest_node(stats, &format!("{path}.{key}"), child, seen, doc_ids);
             }
         }
         Value::Array(items) => {
@@ -231,7 +236,7 @@ fn ingest_node(
             for item in items {
                 if let Value::Object(map) = item {
                     for (key, child) in map {
-                        ingest_node(stats, &format!("{path}.{key}"), child, seen);
+                        ingest_node(stats, &format!("{path}.{key}"), child, seen, doc_ids);
                     }
                 }
             }
@@ -400,9 +405,9 @@ mod tests {
             "child": {"id": "not-an-id"}
         })];
         let mut doc_ids = BTreeSet::new();
-        doc_ids.insert("feat#1".to_owned());
-        doc_ids.insert("nat#1".to_owned());
-        doc_ids.insert("nat#2".to_owned());
+        doc_ids.insert("feat#1");
+        doc_ids.insert("nat#1");
+        doc_ids.insert("nat#2");
         let rows = infer_fields(&records, &doc_ids);
         let by_path: BTreeMap<&str, Option<Relation>> = rows
             .iter()
@@ -428,9 +433,9 @@ mod tests {
             ]
         })];
         let mut doc_ids = BTreeSet::new();
-        doc_ids.insert("f1".to_owned());
-        doc_ids.insert("c1".to_owned());
-        doc_ids.insert("c2".to_owned());
+        doc_ids.insert("f1");
+        doc_ids.insert("c1");
+        doc_ids.insert("c2");
         let rows = infer_fields(&records, &doc_ids);
         let by_path: BTreeMap<&str, &FieldRow> =
             rows.iter().map(|row| (row.path.as_str(), row)).collect();

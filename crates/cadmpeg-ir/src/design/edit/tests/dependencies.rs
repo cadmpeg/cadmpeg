@@ -312,6 +312,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
         )])
     };
     document.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: id("sketch", 1),
         owner: feature(2),
         name: None,
