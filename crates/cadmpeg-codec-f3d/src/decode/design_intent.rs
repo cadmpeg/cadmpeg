@@ -1383,13 +1383,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let (tail_res, sketch_result) = crate::scoped::join(
         cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
-            let mut tail_losses = Vec::new();
+            let mut pre_group_losses = Vec::new();
             let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
                 &mut edge_groups.treatments,
                 asm_histories_mut,
                 &scope_histories,
             );
-            tail_losses.extend(fillet_bindings.notes);
+            pre_group_losses.extend(fillet_bindings.notes);
             // A fillet or chamfer that took the one history in which its edges
             // resolve reads its input topology and outputs from that history.
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
@@ -1398,7 +1398,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 edge_operands_ref,
                 edge_identities_ref,
                 boundaries_ref,
-                &mut tail_losses,
+                &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
             let ordinals = crate::design::features::ordinals(scopes_ref, timelines);
@@ -1408,7 +1408,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &ordinals,
                 body_bindings_ref,
             );
-            let mut bound_outputs = crate::history::feature_outputs::bind_source_outputs(
+            let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
                 geometry.bodies,
@@ -1416,8 +1416,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 geometry.primary_brep,
                 geometry.body_keys,
             )?;
-            tail_losses.extend(bound_outputs.losses);
-            bound_outputs.losses = Vec::new();
             let changes = producers
                 .iter()
                 .zip(&bound_outputs.placements)
@@ -1448,7 +1446,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 edge_groups,
                 fillet_bindings.equal_radius_blend_groups,
                 bound_outputs,
-                tail_losses,
+                pre_group_losses,
                 tails,
             ))
         },
@@ -1492,9 +1490,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         edge_groups,
         equal_radius_blend_groups,
         mut bound_outputs,
-        tail_losses,
+        pre_group_losses,
         body_tails,
     ) = tail_res?;
+    losses.extend(pre_group_losses);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,
         &edge_groups,
@@ -1503,6 +1502,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &equal_radius_blend_groups,
         &mut losses,
     );
+    losses.extend(std::mem::take(&mut bound_outputs.losses));
     let shell_losses = crate::history::shell_walls::losses(
         &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -1515,7 +1515,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         history.release_record_archive();
     }
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
-    losses.extend(tail_losses);
     losses.extend(shell_losses);
     let unprofiled_at = losses.len();
     losses.extend(sketch_losses);

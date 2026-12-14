@@ -716,3 +716,88 @@ fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
     let constrained = run(&fallback_policy);
     assert_eq!(unconstrained, constrained);
 }
+
+#[test]
+fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 36,
+        bodies: 36,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    assert!(wanted.len() >= 16);
+
+    let run = |workers: usize, max_recursion_depth: u64| {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_recursion_depth = max_recursion_depth;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let blob = blob(&bytes);
+            let header = cadmpeg_asm::asm_header::parse(blob.bytes).unwrap();
+            let (states, cached) =
+                super::super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)
+                    .unwrap()
+                    .unwrap();
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let decoder = super::StateDecoder {
+                prefix: "",
+                blob: &blob,
+                header: &header.metadata,
+                carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&cached.subtypes),
+                archive: &cached.archive,
+                tolerances: &reader.tolerances,
+                budget: &reader.work,
+                table: std::cell::RefCell::default(),
+                patch: std::cell::RefCell::default(),
+                prior: std::cell::RefCell::default(),
+                sequence: std::cell::Cell::new(0),
+                last: std::cell::RefCell::default(),
+                shadow: std::cell::Cell::new(None),
+            };
+            let held = HeadBodies {
+                prefix: "",
+                current: &current,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let _ = arena;
+            let mut sink = Releasing::default();
+            if workers > 1 {
+                reader
+                    .read_parallel(
+                        ctx,
+                        &super::ParallelInput {
+                            states: &states,
+                            active_count: cached.active_count,
+                            archived_ids: &cached.archived_ids,
+                            subtypes: &cached.subtypes,
+                        },
+                        (&decoder, &held, &wanted),
+                        &mut sink,
+                        workers,
+                    )
+                    .expect("no ceiling")
+                    .expect("parallel read ok");
+            } else {
+                reader
+                    .read(ctx, &blob, &held, &wanted, &mut sink)
+                    .expect("no ceiling")
+                    .expect("serial read ok");
+            }
+            let _ = decoder;
+            sink.states
+                .into_iter()
+                .map(|(want, records)| (want, records.map(StateRecords::stated)))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    let serial = run(1, DecodePolicy::default().limits.max_recursion_depth);
+    let parallel = run(4, DecodePolicy::default().limits.max_recursion_depth);
+    let constrained = run(4, 18);
+    assert_eq!(parallel, serial);
+    assert_eq!(constrained, serial);
+}

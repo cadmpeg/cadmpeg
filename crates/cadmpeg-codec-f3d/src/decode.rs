@@ -1463,7 +1463,6 @@ struct DeferredBodylessInputs {
 /// Geometry-path inputs carried from construction to product decoding.
 struct GeometrySessionPath {
     index: GeometryIndex,
-    materials: materials::DecodedMaterials,
 }
 
 enum SessionPath {
@@ -1608,6 +1607,8 @@ struct F3dDecodeSession<'a> {
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
+    prefetched_material_assets: Option<materials::DecodedMaterialAssets>,
+    prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -1659,10 +1660,16 @@ impl<'a> F3dDecodeSession<'a> {
             Some(&primary_model_brep.name),
             &brep.asm.body_native_keys,
         )?;
-        let geometry_materials =
-            materials::decode_with_body_bindings(ctx, scan, &design_body_bindings)?;
-        let (mut ir, source_attributes, mut native, asm_remainder) =
-            build_geometry_ir(ctx, scan, primary_model_brep, brep)?;
+        let (prefetched_act, ir_res) = if cadmpeg_core::parallelism() > 1 {
+            crate::scoped::join(
+                true,
+                || Some(crate::act::decode(scan)),
+                || build_geometry_ir(ctx, scan, primary_model_brep, brep),
+            )
+        } else {
+            (None, build_geometry_ir(ctx, scan, primary_model_brep, brep))
+        };
+        let (mut ir, source_attributes, mut native, asm_remainder) = ir_res?;
         crate::design::decode::up_axis::apply(
             crate::design::decode::up_axis::decode_document_up_axis(scan),
             &mut ir.up_axis,
@@ -1733,13 +1740,14 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
+                prefetched_material_assets: None,
+                prefetched_act,
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
                     primary_model_brep_name: primary_model_brep.name.clone(),
                     annotation_records,
                 },
-                materials: geometry_materials,
             })),
         ))
     }
@@ -1800,6 +1808,8 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
+                prefetched_material_assets: None,
+                prefetched_act: None,
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -1827,7 +1837,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn into_result(
         mut self,
         path: SessionPath,
-        pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
+        pending: Option<PendingBeside>,
     ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
         let prereqs = self.decode_product_prereqs(&path, pending)?;
@@ -2106,7 +2116,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_product_prereqs(
         &mut self,
         path: &SessionPath,
-        pending: Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
+        pending: Option<PendingBeside>,
     ) -> Result<prereqs::ProductPrereqs, CodecError> {
         let design_body_bindings = match path {
             SessionPath::Geometry(_) => std::mem::take(&mut self.native.design_body_bindings),
@@ -2120,12 +2130,20 @@ impl<'a> F3dDecodeSession<'a> {
             }
         };
         let allowance = self.ctx.retained_allowance();
+        let mode = prereq_mode(self.ctx, self.scan, &self.report_scope);
         let mut prereqs = match pending {
-            Some(fork) if self.ctx.commit_fork(&fork) => fork.value,
-            _ if geometry_only(self.ctx, self.scan, &self.report_scope) => {
-                prereqs::decode_geometry(self.ctx, self.scan)?
+            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => {
+                self.prefetched_material_assets = Some(fork.value.material_assets);
+                fork.value.prereqs
             }
-            _ => prereqs::decode(self.ctx, self.scan)?,
+            Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
+                SingleBrepSlot::Beside(beside) => {
+                    self.prefetched_material_assets = Some(beside.material_assets);
+                    beside.prereqs
+                }
+                SingleBrepSlot::Stream(_) => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+            },
+            _ => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
         };
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
@@ -2215,7 +2233,10 @@ impl<'a> F3dDecodeSession<'a> {
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
-        let act = crate::act::decode(scan)?;
+        let act = match self.prefetched_act.take() {
+            Some(result) => result?,
+            None => crate::act::decode(scan)?,
+        };
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2224,7 +2245,18 @@ impl<'a> F3dDecodeSession<'a> {
 
         let finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
-                let GeometrySessionPath { index, materials } = *geometry_path;
+                let GeometrySessionPath { index } = *geometry_path;
+                let material_assets = match self.prefetched_material_assets.take() {
+                    Some(assets) => assets,
+                    None => materials::decode_assets(self.ctx, scan)?,
+                };
+                let materials = materials::bind_with_body_bindings(
+                    self.ctx,
+                    scan,
+                    material_assets,
+                    &prereqs.design_material_assignments,
+                    &prereqs.design_body_bindings,
+                )?;
                 if materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -3099,7 +3131,7 @@ fn decode_scanned_document<'a>(
         }
         let selected = SelectedBreps {
             solved,
-            geometry_only: geometry_only(ctx, scan, &report_scope),
+            prereq_mode: prereq_mode(ctx, scan, &report_scope),
             selected_body_keys,
             all_body_visibility,
             qualify_ids,
@@ -4836,10 +4868,60 @@ fn geometry_only(
             || container::text_brep_names(scan).next().is_some())
 }
 
+fn prereq_mode(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    report_scope: &crate::report::ReportScope,
+) -> prereqs::PrereqMode {
+    if geometry_only(ctx, scan, report_scope) {
+        prereqs::PrereqMode::GeometryOnly
+    } else if ctx.depth() == DecodeDepth::Design
+        && !ctx.wants(Product::ModelingHistory)
+        && !ctx.wants(Product::StoredStates)
+        && !ctx.wants_native("f3d")
+        && !matches!(
+            report_scope,
+            crate::report::ReportScope::ArchiveMember { design: true, .. }
+        )
+    {
+        prereqs::PrereqMode::NonHistoryDesign
+    } else {
+        prereqs::PrereqMode::FullDesign
+    }
+}
+
 /// A bare EOF delta-state identifier is an empty partition boundary, not a
 /// historical record. Every other declared history tail remains conservative.
 pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
     container::history_breps(scan).any(|brep| !brep.empty_history)
+}
+
+struct BesidePrereqs {
+    prereqs: prereqs::ProductPrereqs,
+    material_assets: materials::DecodedMaterialAssets,
+}
+
+enum SingleBrepSlot {
+    Stream(ModelStream),
+    Beside(BesidePrereqs),
+}
+
+enum PendingBeside {
+    Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
+    Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
+}
+
+fn decode_beside<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+    mode: prereqs::PrereqMode,
+) -> Result<BesidePrereqs, CodecError> {
+    let prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+    let material_assets = materials::decode_assets(ctx, scan)?;
+    Ok(BesidePrereqs {
+        prereqs,
+        material_assets,
+    })
 }
 
 struct ModelStream {
@@ -4852,7 +4934,7 @@ struct ModelStream {
 #[cfg_attr(test, derive(Default))]
 struct SelectedBreps {
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
-    geometry_only: bool,
+    prereq_mode: prereqs::PrereqMode,
     selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
     all_body_visibility: std::collections::HashMap<
         (String, u64),
@@ -4869,33 +4951,65 @@ impl SelectedBreps {
         scan: &'a ContainerScan<'a>,
         breps: &'a [&'a BrepFacts],
         workers: usize,
-    ) -> (
-        impl Iterator<Item = Result<ModelStream, CodecError>> + 'a,
-        Option<cadmpeg_core::decode::Forked<prereqs::ProductPrereqs>>,
-    ) {
-        let (forks, pending) = ctx.fork_each_beside(
-            workers,
-            breps,
-            |local, candidate| self.stream(local, scan, candidate).ok(),
-            Some(|local: &DecodeContext<'_>| {
-                if self.geometry_only {
-                    prereqs::decode_geometry(local, scan).ok()
-                } else {
-                    prereqs::decode(local, scan).ok()
+    ) -> (Vec<Result<ModelStream, CodecError>>, Option<PendingBeside>) {
+        if breps.len() == 1 && workers >= 2 {
+            let slots = [true, false];
+            let forks = ctx.fork_each_with(
+                cadmpeg_core::decode::ForkOptions {
+                    workers,
+                    max_inflight_weight: None,
+                },
+                &slots,
+                |&is_brep| if is_brep { 2 } else { 1 },
+                |local, &is_brep| {
+                    if is_brep {
+                        self.stream(local, scan, breps[0])
+                            .ok()
+                            .map(SingleBrepSlot::Stream)
+                    } else {
+                        decode_beside(local, scan, self.prereq_mode)
+                            .ok()
+                            .map(SingleBrepSlot::Beside)
+                    }
+                },
+            );
+            let mut iter = forks.into_iter();
+            if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
+                if ctx.commit_fork(&stream_fork) {
+                    if let SingleBrepSlot::Stream(stream) = stream_fork.value {
+                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
+                    }
                 }
-            }),
+            }
+            return (vec![self.stream(ctx, scan, breps[0])], None);
+        }
+        let (forks, pending) = ctx.fork_each_with_beside(
+            cadmpeg_core::decode::ForkOptions {
+                workers,
+                max_inflight_weight: None,
+            },
+            breps,
+            |candidate| candidate.uncompressed_len,
+            |local, candidate| self.stream(local, scan, candidate).ok(),
+            Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
         );
-        let prefix = forks
+        let mut streams = forks
             .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
             .collect::<Vec<_>>();
-        let remaining = &breps[prefix.len()..];
-        let streams = prefix.into_iter().map(Ok).chain(
-            remaining
-                .iter()
-                .map(move |candidate| self.stream(ctx, scan, candidate)),
-        );
-        (streams, if remaining.is_empty() { pending } else { None })
+        let done = streams.len();
+        let remaining = &breps[done..];
+        for candidate in remaining {
+            streams.push(self.stream(ctx, scan, candidate));
+        }
+        (
+            streams,
+            if remaining.is_empty() {
+                pending.map(PendingBeside::Direct)
+            } else {
+                None
+            },
+        )
     }
 
     /// Keep the selection and identity charges in the same transaction as framing.
