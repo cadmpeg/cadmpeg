@@ -273,6 +273,35 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "sketch loop inventory with directed fragment uses",
+            design_document(
+                "sketches",
+                json!({
+                    "id": "test:sweep:sketch#0",
+                    "owner": "test:sweep:feature#0",
+                    "plane": {"kind": "block"},
+                    "solve": {"status": "current"},
+                    "loops": [
+                        {"kind": "unread"},
+                        {"kind": "boundary", "value": [
+                            {
+                                "entity": "test:sweep:sketch-entity#0",
+                                "fragment": {
+                                    "index": 0,
+                                    "count": 2,
+                                    "ends": [{"u": 0.0, "v": 0.0}, {"u": 1.0, "v": 0.0}],
+                                },
+                                "reversed": true,
+                            },
+                            {"entity": "test:sweep:sketch-entity#1", "reversed": false},
+                        ]},
+                    ],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
             "current state with poses",
             design_document(
                 "scopes",

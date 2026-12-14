@@ -269,6 +269,7 @@ impl Projection<'_> {
             Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
         };
         Ok(Sketch {
+            loops: Vec::new(),
             id: id.clone(),
             owner: owner.clone(),
             name: None,

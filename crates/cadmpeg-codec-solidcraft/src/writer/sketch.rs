@@ -2178,14 +2178,8 @@ mod tests {
         design::extrude(&mut ir, "Solid").profile = design::picked(PickTarget::SketchRegion {
             sketch: design::sketch_id("Sketch"),
             region: SketchRegion {
-                outer: vec![BoundaryUse {
-                    entity: design::entity_id("Sketch-0"),
-                    fragment: None,
-                }],
-                holes: vec![vec![BoundaryUse {
-                    entity: design::entity_id("label"),
-                    fragment: None,
-                }]],
+                outer: vec![BoundaryUse::whole(design::entity_id("Sketch-0"))],
+                holes: vec![vec![BoundaryUse::whole(design::entity_id("label"))]],
             },
         });
         refused(&ir);

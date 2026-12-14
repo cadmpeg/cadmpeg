@@ -649,10 +649,7 @@ fn a_whole_ellipse_sketch_can_omit_only_construction_text() {
         PickTarget::SketchRegion {
             sketch,
             region: SketchRegion {
-                outer: vec![BoundaryUse {
-                    entity: id(0),
-                    fragment: None,
-                }],
+                outer: vec![BoundaryUse::whole(id(0))],
                 holes: Vec::new(),
             },
         },

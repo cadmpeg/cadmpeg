@@ -232,6 +232,7 @@ fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::ids::neutral_sketch_id(placement);
     document.sketches.records = vec![Sketch {
+        loops: Vec::new(),
         id: sketch.clone(),
         owner: document.id(),
         name: None,
@@ -1682,6 +1683,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         .unwrap(),
     );
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: sketch_id,
         owner: owners[0].id.clone(),
         name: None,

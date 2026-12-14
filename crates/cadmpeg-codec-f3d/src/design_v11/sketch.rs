@@ -754,6 +754,7 @@ fn restate(
         }
     }
     out.records.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: owner.clone(),
         name: record.name.clone(),
