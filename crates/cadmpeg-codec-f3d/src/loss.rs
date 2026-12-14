@@ -338,6 +338,11 @@ pub(crate) enum F3dLossCode {
     FeatureFaceRecipePriorFeatureAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
+    /// An Extrude start or termination face recipe binds several faces, and
+    /// the one face whose operands carry every persistent name is selected.
+    FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// An Extrude start or termination pick names no unique face of its input state.
+    FeatureExtrudeLimitFaceUnresolved,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -1564,6 +1569,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeTerminationChangedSupportAssumed => {
                 "feature.extrude-termination-changed-support-assumed"
             }
+            Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
+                "feature.extrude-face-recipe-every-name-assumed"
+            }
+            Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -2331,6 +2340,8 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
+            | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
@@ -3119,6 +3130,8 @@ impl F3dLossCode {
             | Self::RecipeSideSearchBudgetExceeded
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
+            | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
@@ -3850,6 +3863,8 @@ mod tests {
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
                 "feature.extrude-termination-changed-support-assumed",
+                "feature.extrude-face-recipe-every-name-assumed",
+                "feature.extrude-limit-face-unresolved",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",

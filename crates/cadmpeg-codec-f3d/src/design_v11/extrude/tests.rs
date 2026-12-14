@@ -535,6 +535,43 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     assert!(resolved.as_slice()[0].witness.is_some());
 }
 
+/// A start face and a target face carry the surface of the face slot that
+/// their operand selects in the state before the feature, and no surface
+/// where the operand selects no slot.
+#[test]
+fn start_and_target_faces_carry_the_witness_of_their_input_face() {
+    let surface =
+        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let plane = Some(Some(InlineSurface::Plane(
+        PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+    )));
+    let target_form = to(DesignExtrudeExtent::OneSidedToFace);
+    let start_form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    for slots in [vec![7], Vec::new()] {
+        let expected = if slots.is_empty() {
+            None
+        } else {
+            plane.clone()
+        };
+        let mut document = over_face(target_form, UP, false);
+        document.records.design_face_operands[0].resolved_face_slots = slots.clone();
+        let stated = document.groups([end(1, 120, 121)]).stated();
+        assert_eq!(surface(target(limits(&stated).1).0), expected);
+
+        let mut document = over_face(start_form, UP, false);
+        document.records.design_face_operands[0].resolved_face_slots = slots;
+        let document = document.groups([faces(1, 120, 121, DesignExtrudeFaceRole::Start)]);
+        let stated = length(document, "AlongDistance", 8.0).stated();
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+            panic!("expected start faces")
+        };
+        assert_eq!(surface(faces), expected);
+    }
+}
+
 #[test]
 fn two_targets_end_the_two_sides_in_the_order_of_their_references() {
     let form = to(DesignExtrudeExtent::TwoSidedToFaces);
