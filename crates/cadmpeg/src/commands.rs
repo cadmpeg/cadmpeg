@@ -33,7 +33,9 @@ use crate::application::transcoder::{
 };
 use crate::application::validators::validate_loaded;
 use crate::loader;
+use crate::measure::design_diff::{combine_verdicts, DesignDiff, DesignReport};
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
+use crate::measure::require_design;
 use crate::DecodeArgs;
 use cadmpeg_measure::compare::Verdict;
 use cadmpeg_registry::GeometryFindings;
@@ -186,6 +188,7 @@ struct DiffReportPayload<'a> {
     diff: &'a cadmpeg_ir::IrDiff,
     source_fidelity: &'a reporting::FidelitySummary,
     geometry: Option<GeometryBody<'a>>,
+    design: Option<&'a DesignReport>,
     verdict: Option<Verdict>,
     inputs: [crate::application::document::LoadReports<'a>; 2],
 }
@@ -201,7 +204,13 @@ impl DiffReportPayload<'_> {
 
 impl Serialize for DiffReportPayload<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let fields = if self.geometry.is_some() { 5 } else { 4 };
+        let mut fields = 4;
+        if self.geometry.is_some() {
+            fields += 1;
+        }
+        if self.design.is_some() {
+            fields += 2;
+        }
         let mut state = serializer.serialize_struct("DiffReportPayload", fields)?;
         state.serialize_field("different", &self.different())?;
         state.serialize_field("diff", self.diff)?;
@@ -209,6 +218,10 @@ impl Serialize for DiffReportPayload<'_> {
         state.serialize_field("inputs", &self.inputs)?;
         if let Some(geometry) = &self.geometry {
             state.serialize_field("geometry", geometry)?;
+        }
+        if let Some(design) = self.design {
+            state.serialize_field("design", design)?;
+            state.serialize_field("verdict", &self.verdict)?;
         }
         state.end()
     }
@@ -221,6 +234,8 @@ pub(crate) struct DiffOutput {
     pub(crate) json: bool,
     /// Compare the measured geometry of both models.
     pub(crate) geometry: Option<GeometryArgs>,
+    /// Compare resolved parameters and features without entity IDs.
+    pub(crate) design: bool,
 }
 
 /// Inspect a native container and print its entries.
@@ -709,7 +724,11 @@ pub(crate) fn diff(
     output: DiffOutput,
     report_path: Option<&ReportDestination>,
 ) -> CommandResult<ExitCode> {
-    let DiffOutput { json, geometry } = output;
+    let DiffOutput {
+        json,
+        geometry,
+        design,
+    } = output;
     let result = (|| {
         admit_report_destination(report_path, true)?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
@@ -727,13 +746,32 @@ pub(crate) fn diff(
             )?),
             None => None,
         };
-        if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
-            if !json && report_path.is_none() {
-                measured.print(geometry, [a.path, b.path])?;
-                return Ok(ExitCode::from(u8::from(
-                    measured.verdict() != Verdict::Agree,
-                )));
+        let designed = if design {
+            require_design(&left)?;
+            require_design(&right)?;
+            Some(DesignDiff::compare(&left.ir, &right.ir)?)
+        } else {
+            None
+        };
+        let verdict = match (&measured, &designed) {
+            (Some(measured), Some(designed)) => {
+                Some(combine_verdicts(measured.verdict(), designed.verdict()))
             }
+            (Some(measured), None) => Some(measured.verdict()),
+            (None, Some(designed)) => Some(designed.verdict().as_measure()),
+            (None, None) => None,
+        };
+        let compared = measured.is_some() || designed.is_some();
+        if !json && report_path.is_none() && compared {
+            if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
+                measured.print(geometry, [a.path, b.path])?;
+            }
+            if let Some(designed) = &designed {
+                designed.print([a.path, b.path])?;
+            }
+            return Ok(ExitCode::from(u8::from(
+                verdict.is_some_and(|verdict| verdict != Verdict::Agree),
+            )));
         }
         let result = cadmpeg_ir::diff(&left.ir, &right.ir);
         let fidelity = fidelity_diff(left.fidelity(), right.fidelity());
@@ -743,7 +781,8 @@ pub(crate) fn diff(
             geometry: measured
                 .as_ref()
                 .map(|measured| measured.body(&left, &right)),
-            verdict: measured.as_ref().map(GeometryDiff::verdict),
+            design: designed.as_ref().map(DesignDiff::report),
+            verdict,
             inputs: [left.load_reports(), right.load_reports()],
         };
         write_json_report(a.path, report_path, "diff", &payload)?;
@@ -758,6 +797,11 @@ pub(crate) fn diff(
         }
         if let (Some(measured), Some(geometry)) = (&measured, &geometry) {
             measured.print(geometry, [a.path, b.path])?;
+        }
+        if let Some(designed) = &designed {
+            designed.print([a.path, b.path])?;
+        }
+        if compared {
             return Ok(status);
         }
         println!("diff {} vs {}", a.path.display(), b.path.display());

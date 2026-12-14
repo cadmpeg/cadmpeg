@@ -523,8 +523,9 @@ enum Command {
         mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 3,
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
-                      Exit status 1 means the models differ. With --geometry it means the\n\
-                      measured geometry does not agree, or the comparison cannot decide.\n\
+                      Exit status 1 means the models differ. With --geometry or --design\n\
+                      it means that comparison does not agree, or it cannot decide.\n\
+                      --geometry and --design together agree only when both agree.\n\
                       A refused or exhausted face is named with its reason.\n\
                       `inspect cmp` compares raw bytes, not decoded models."
     )]
@@ -556,8 +557,13 @@ enum Command {
         /// least 0 and less than 1.
         #[arg(long, requires = "geometry", value_name = "REL", value_parser = parse_relative_floor)]
         geometry_tolerance: Option<f64>,
+        /// Compare resolved parameters and features without entity IDs.
+        /// Agree means the projections match. It does not prove that an edit
+        /// rebuilds both files the same way. The decode reads design depth.
+        #[arg(long, conflicts_with = "container_only")]
+        design: bool,
         /// Write the geometry comparison table to standard output.
-        #[arg(long, requires = "geometry", conflicts_with = "json")]
+        #[arg(long, requires = "geometry", conflicts_with_all = ["json", "design"])]
         tsv: bool,
         #[command(flatten)]
         report: OptionalFileDestination,
@@ -689,6 +695,7 @@ fn main() -> ExitCode {
             input_format_b,
             json,
             geometry,
+            design,
             geometry_tolerance,
             tsv,
             report,
@@ -708,6 +715,7 @@ fn main() -> ExitCode {
                 &decode,
                 commands::DiffOutput {
                     json,
+                    design,
                     geometry: geometry.then(|| measure::geometry_diff::GeometryArgs {
                         compare: geometry_tolerance
                             .and_then(cadmpeg_measure::compare::CompareOptions::new)
