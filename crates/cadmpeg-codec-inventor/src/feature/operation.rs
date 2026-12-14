@@ -180,6 +180,18 @@ pub(crate) enum SplitTool {
     Surface { native: String },
 }
 
+/// What divides selected faces.
+#[derive(Clone)]
+pub(crate) enum SplitFaceTool {
+    Plane {
+        plane: FeatureId,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
+}
+
 /// The operation a feature record states.
 #[derive(Clone)]
 pub(crate) enum Operation {
@@ -206,7 +218,7 @@ pub(crate) enum Operation {
     },
     SplitFace {
         targets: String,
-        plane: FeatureId,
+        tool: SplitFaceTool,
     },
     MoveBody {
         bodies: BodyOperand,
