@@ -699,8 +699,18 @@ fn suffix_resolution() {
         .args(["--face", "absent", "--edge", "missing"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("geometry.faces (3 entries)"))
-        .stderr(predicate::str::contains("geometry.edges (3 entries)"));
+        .stderr(predicate::str::contains(
+            "no face matches \"absent\" (--face)",
+        ))
+        .stderr(predicate::str::contains(
+            "geometry.faces --head 3 --fields id` lists all 3",
+        ))
+        .stderr(predicate::str::contains(
+            "no edge matches \"missing\" (--edge)",
+        ))
+        .stderr(predicate::str::contains(
+            "geometry.edges --head 3 --fields id` lists all 3",
+        ));
 }
 
 #[cfg(feature = "step")]

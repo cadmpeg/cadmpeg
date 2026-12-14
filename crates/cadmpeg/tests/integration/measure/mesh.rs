@@ -399,7 +399,7 @@ fn geometry_diff_names_a_refused_face() {
         .collect();
     sides.sort_unstable();
     assert_eq!(sides, ["a", "b"]);
-    assert!(rows.iter().all(|row| row["body"] == body));
+    assert!(rows.iter().all(|row| row["a"] == body && row["b"] == body));
     assert!(report["geometry"]["comparison"]["inconclusive_causes"]
         .as_array()
         .unwrap()

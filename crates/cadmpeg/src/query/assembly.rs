@@ -341,8 +341,7 @@ fn transform_kind(transform: Transform) -> &'static str {
         left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
     };
     let first = dot(columns[0], columns[0]);
-    let minimum = SINGLE_PRECISION_TOLERANCE * SINGLE_PRECISION_TOLERANCE;
-    if !(first.is_finite() && first > minimum) {
+    if !(first.is_finite() && first > 0.0) {
         return "affine";
     }
     let close = |axis: [f64; 3]| {

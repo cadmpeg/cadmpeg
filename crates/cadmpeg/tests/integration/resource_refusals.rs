@@ -242,8 +242,10 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     assert_eq!(value["refusal"]["stage"], "plan");
 }
 
+/// `check` admits its report file before the decode, so a report directory
+/// that cannot be opened stops the run before the input limit applies.
 #[test]
-fn report_io_failure_preserves_resource_exit_status_and_json_evidence() {
+fn an_unopenable_report_directory_is_refused_before_the_decode() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("input.cadir.json");
     let report = directory
@@ -267,12 +269,11 @@ fn report_io_failure_preserves_resource_exit_status_and_json_evidence() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_resource_report(&value, "check");
+    assert!(output.stdout.is_empty());
     assert!(!report.exists());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("could not write check refusal report")
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing-directory"), "{stderr}");
+    assert!(!stderr.contains("resource limit"), "{stderr}");
 }
 
 #[test]

@@ -128,6 +128,12 @@ pub(crate) fn select(
     request: &str,
     candidates: &[Candidate],
 ) -> Result<usize, String> {
+    if request.is_empty() {
+        return Err(format!(
+            "{} is empty; pass an exact {} id, a name, or a unique id suffix",
+            selector.flag, selector.kind
+        ));
+    }
     match find(request, candidates) {
         Match::One(index) => Ok(index),
         Match::Ambiguous(step, hits) => Err(ambiguity(selector, request, step, candidates, &hits)),

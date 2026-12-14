@@ -353,6 +353,11 @@ pub(crate) fn check_distinct_output_paths(
     Ok(())
 }
 
+/// Refuse an output path whose directory cannot be opened.
+pub(crate) fn check_output_directory(output: &Path) -> Result<()> {
+    absolute_output_path(output).map(drop)
+}
+
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     let parent = parent_dir(output);
     if output.exists() {

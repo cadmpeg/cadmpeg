@@ -622,7 +622,9 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
     let out = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
     let warning = format!(
         "warning: {}: decode sidecar ",
-        cadmpeg_ir::source_fidelity::sidecar_stale_kind()
+        cadmpeg_ir::report::strictness::code_name(
+            &cadmpeg_ir::source_fidelity::sidecar_stale_kind()
+        )
     );
     let check_report = check_report.to_str().unwrap().to_owned();
     let mut silent = Vec::new();

@@ -469,6 +469,9 @@ pub(crate) fn dump(
                 .then_some("pass -o FILE for the CADIR output"),
         )?;
         let destination = destination.resolve(path)?;
+        if let Some(out) = destination.path() {
+            artifact_store::check_output_directory(out)?;
+        }
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
             report_file
                 .check(path)
@@ -627,6 +630,9 @@ pub(crate) fn convert(
         };
         let selection = TargetSelection::resolve(to, policy.destination.path())?;
         let target = export_target(selection);
+        if let DestinationPolicy::File(destination) = &policy.destination {
+            artifact_store::check_output_directory(&destination.path)?;
+        }
         if let Some(report_file) = conversion.report.as_ref().and_then(ReportDestination::file) {
             report_file
                 .check(path)

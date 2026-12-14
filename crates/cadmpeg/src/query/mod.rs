@@ -341,7 +341,7 @@ struct ReportProbe {
     inputs: Vec<LoadReportProbe>,
     #[serde(default)]
     check_report: Option<CheckReportProbe>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "export_section")]
     export: Option<ExportReportProbe>,
     #[serde(default)]
     measure: Option<MeasureProbe>,
@@ -556,6 +556,19 @@ struct ContainerSummaryProbe {
     identity: IdentityProbe,
     #[serde(default)]
     losses: Vec<LossProbe>,
+}
+
+/// The export section, which only a JSON object states; a value of another
+/// type states no section.
+fn export_section<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<ExportReportProbe>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        Some(section @ Value::Object(_)) => json::from_value(section)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+        _ => Ok(None),
+    }
 }
 
 #[derive(Deserialize)]

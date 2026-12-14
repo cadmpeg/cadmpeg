@@ -372,7 +372,7 @@ fn a_report_without_export_exits_2() {
         (
             "array-export.json",
             report(cadmpeg_core::json!({"export": []})),
-            "the report has no export section",
+            "the convert report has no export section",
         ),
         (
             "model.cadir.json",
@@ -918,12 +918,15 @@ mod solidcraft_export {
             "input.cadir.json",
             &ir.to_canonical_json().unwrap(),
         );
+        let planned = dir.path().join("output.solidcraft");
         let output = run(
             &[
                 "convert",
                 path.to_str().unwrap(),
                 "--to",
                 "solidcraft",
+                "-o",
+                planned.to_str().unwrap(),
                 "--dry-run",
                 "--report",
                 "-",

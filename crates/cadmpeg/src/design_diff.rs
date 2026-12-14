@@ -1635,7 +1635,12 @@ mod tests {
             .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
             .build();
         let report = compared(&owned, &scope_level);
-        assert_eq!(report.verdict, DesignVerdict::Agree, "{report:?}");
+        assert_eq!(report.verdict, DesignVerdict::Inconclusive, "{report:?}");
+        assert_eq!(
+            report.inconclusive_reasons,
+            vec![InconclusiveReason::AmbiguousFeatureCorrespondence],
+            "the unnamed feature of A has no counterpart in B: {report:?}"
+        );
         assert!(report
             .parameters
             .matched

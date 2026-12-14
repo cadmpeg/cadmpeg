@@ -130,7 +130,7 @@ fn item_where_runs_before_head_and_projects_matches() {
         .success()
         .stdout("id\tkind\nr8\tcylinder\nr9\tcylinder\n");
 
-    let first = cadmpeg()
+    let matches = cadmpeg()
         .args([
             "query",
             "item",
@@ -142,10 +142,15 @@ fn item_where_runs_before_head_and_projects_matches() {
         ])
         .output()
         .unwrap();
-    assert!(first.status.success());
-    let value: serde_json::Value = json::from_slice(&first.stdout).unwrap();
-    assert_eq!(value["payload"][0]["id"], "r8");
-    assert_eq!(value["payload"].as_array().unwrap().len(), 1);
+    assert!(matches.status.success());
+    let value: serde_json::Value = json::from_slice(&matches.stdout).unwrap();
+    let ids: Vec<&str> = value["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["r8", "r9"]);
 }
 
 #[test]

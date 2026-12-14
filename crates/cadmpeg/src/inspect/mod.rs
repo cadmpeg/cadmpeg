@@ -548,12 +548,15 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
         }
     };
     result.inspect_err(|error| {
-        let Some(subcommand) = json_subcommand else {
-            return;
-        };
         let Some(cadmpeg_core::CodecError::ResourceLimit(limit)) =
             error.downcast_ref::<cadmpeg_core::CodecError>()
         else {
+            return;
+        };
+        if error.chain().nth(1).is_some() {
+            eprintln!("note: {error:#}");
+        }
+        let Some(subcommand) = json_subcommand else {
             return;
         };
         let refusal = crate::application::refusal::ConversionRefusal::ResourceLimit {

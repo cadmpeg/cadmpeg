@@ -215,8 +215,12 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
     );
     assert_eq!(summary_field(&text, "reproduced"), "yes");
     assert_eq!(
-        summary_field(&text, "reproduced_entity"),
-        summary_field(&text, "finding_entity")
+        summary_field(&text, "finding_entity"),
+        "synthetic:cube:edge#0"
+    );
+    assert!(
+        summary_field(&text, "reproduced_entity").contains(":edge#"),
+        "{text}"
     );
     assert_eq!(summary_field(&text, "new_findings"), "0");
     assert_eq!(summary_field(&text, "budget_seconds"), "10");

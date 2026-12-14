@@ -176,7 +176,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
                     "source_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "source_dialect_declared\t{\"archive_version\":\"80\"}",
+                    "source_dialect_declared\tarchive_version=80",
                 )),
         );
 
@@ -215,13 +215,13 @@ fn summary_exposes_document_and_decode_dialect_identity() {
         .success()
         .stdout(
             predicate::str::contains("decode_dialect_layers\t2")
-                .and(predicate::str::contains("decode_dialects\t{\"primary\":"))
+                .and(predicate::str::contains("decode_dialects\t").not())
                 .and(predicate::str::contains("decode_dialect\tf3d:archive-2"))
                 .and(predicate::str::contains(
                     "decode_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "decode_dialect_declared\t{\"manifest_version\":\"2\"}",
+                    "decode_dialect_declared\tmanifest_version=2",
                 )),
         );
 }
@@ -328,12 +328,10 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     for expected in [
-        "refusal_dialects\t{\"primary\":",
         "refusal_dialect\trhino:unknown",
-        "refusal_dialect_declared\t{\"archive_version\":\"100\"}",
-        "inspect_dialects\t{\"primary\":",
+        "refusal_dialect_declared\tarchive_version=100",
         "inspect_dialect\trhino:archive-80",
-        "inspect_dialect_declared\t{\"archive_version\":\"80\"}",
+        "inspect_dialect_declared\tarchive_version=80",
         "export_payload\tnative",
         "export_target\tstep:ap242-e3",
     ] {
@@ -343,6 +341,7 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         );
     }
     assert!(!stdout.contains("_extra_"), "{stdout}");
+    assert!(!stdout.contains("_dialects\t"), "{stdout}");
 
     let json = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])
@@ -409,10 +408,12 @@ fn summary_projects_structured_target_refusals() {
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("refusal_target\t{\"available\":[{"),
+        stdout.contains(
+            "refusal_target\tavailable=aliases=5.3,default=true,id=iges:5.3-fixed-ascii,\
+             format=iges,kind=unknown_explicit,requested=9.9\n"
+        ),
         "{stdout}"
     );
-    assert!(stdout.contains("\"kind\":\"unknown_explicit\""), "{stdout}");
 
     let output = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])

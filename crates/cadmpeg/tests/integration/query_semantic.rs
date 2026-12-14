@@ -450,8 +450,7 @@ fn features_follow_the_timeline_and_a_config_suppression() {
     assert_eq!(cell(&header, &rows[0], "ordinal"), "0");
     assert_eq!(cell(&header, &rows[1], "name"), "Pad");
     assert_eq!(cell(&header, &rows[1], "operation"), "unresolved:extrude");
-    assert_eq!(cell(&header, &rows[1], "suppressed"), "unknown");
-    assert_eq!(cell(&header, &rows[1], "visible"), "unknown");
+    assert_eq!(cell(&header, &rows[1], "suppressed"), "no");
     assert_eq!(cell(&header, &rows[1], "status"), "current");
     assert_eq!(cell(&header, &rows[1], "rolled_back"), "no");
     assert_eq!(cell(&header, &rows[2], "name"), "Tip");

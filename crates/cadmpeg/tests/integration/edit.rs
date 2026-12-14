@@ -332,9 +332,9 @@ fn set_recomputes_the_driven_parameter_and_reports_the_impact() {
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
     let states = report["edit"]["invalidated_states"]
@@ -904,9 +904,9 @@ fn a_configuration_override_reports_the_parameter_and_its_feature() {
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
 }
@@ -1059,9 +1059,9 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
         .as_array()
         .expect("affected_features");
     assert!(
-        features
-            .iter()
-            .any(|id| id.as_str().is_some_and(|id| id.ends_with("#width"))),
+        features.iter().any(|feature| feature["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with("#width"))),
         "{features:?}"
     );
 }
@@ -1119,7 +1119,7 @@ fn an_operational_edit_failure_writes_a_failed_report() {
     assert!(
         report["error"]
             .as_str()
-            .is_some_and(|error| error.contains("--set parameter \"nope\" matches no parameter")),
+            .is_some_and(|error| error.contains("no parameter matches \"nope\" (--set)")),
         "{report}"
     );
     assert!(!dir.path().join("out.cadir.json").exists());
