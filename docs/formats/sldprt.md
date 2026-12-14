@@ -1432,7 +1432,7 @@ An `moMoveFace_c` feature with exactly one `moDirectionSpec_c` declaration and e
 
 An `moMoveCopyBody_c` non-copy translation owns one `moMoveCopyBodyData_c` child. The child's transform block ends at a `moMatrixIndexHelper_c`, or at the feature's display objects when it writes none. After each body's identifiers and i32 `-1`, two little-endian u32 stand. The child stores a positive u32 body count followed by that many nonzero u32 feature-local body identities, `ff ff ff ff`, and eight zero bytes. Nine little-endian f64 values form an identity 3 by 3 matrix. Little-endian u64 `1`, three finite origin coordinates, f64 `1.0`, and three finite translation coordinates follow. Coordinates use metres. The non-copy trailer at matrix offset +200 is `01 00 00 00 00 00 01 00`.
 
-An `moMirrorPattern_c` or `moMirrorSolid_c` component vector uses the duplicated 16-byte marker and complete component-path framing. Such a path carries component provenance. The seed selection is in §2.3. A generated cosmetic-thread child belongs to the pattern output. The mirror plane is an independent operand. A unique compact plane source within the mirror object names its reference-plane feature. The CADIR mirror plane uses a coincident input to that feature when it precedes the mirror, and retains the resolved plane frame. The mirror layout supplies one reflected copy. Its implicit instance list holds overrides; an empty list applies no overrides.
+An `moMirrorPattern_c` or `moMirrorSolid_c` component vector uses the duplicated 16-byte marker and complete component-path framing. Such a path carries component provenance. The seed selection is in §2.3. A generated cosmetic-thread child belongs to the pattern output. The mirror plane is an independent operand. A unique compact plane source, a unique embedded mirror-plane `moCompRefPlane_c` record (preceded by an `moUnitComponent_c` zero or `0xff` block and ending at two or three `c7 cf ff ff` words, with its feature identifier 38 bytes before that sentinel, a unit normal, scale `1.0`, and 21 closing zero bytes), or the resolved `moCompRefPlane_c` plane pointer walked on `moMirrorPattern_c` (§2.3) names the reference-plane feature (matched as a reference-plane feature by class or `Plane` type token). When the compact form and embedded form both appear, they must agree on the source identifier. The CADIR mirror plane uses a coincident input to that preceding reference-plane feature (or to a resolved single planar face when no preceding datum and resolved frame together take precedence) and retains the resolved plane frame. The mirror layout supplies one reflected copy. Its implicit instance list holds overrides; an empty list applies no overrides.
 
 The mirror-plane surface vector uses the same duplicated marker with a component-vector selector whose byte 1 is `02`, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero at marker −8. Its little-endian u32 count at marker −12 either equals the mixed component count or includes one root slot that has no component. The terminal component's feature source identifier and feature-local identity select the surviving face through `FACE_ID_2001`. Exactly one planar face supplies the mirror-plane origin and normal. A proper-rigid transformed plane supplies its transformed origin and normal.
 
@@ -2457,7 +2457,7 @@ A reference surface (`moRefSurface_c`, a surface derived from faces; `swVersion`
 
 A `moRevolvSurfData_c` writes twelve bytes, each `0` or `1`. An extruded, revolved, offset or planar surface, a split line or a parting line (`moExtruRefSurface_c`, `moRevolvRefSurf_c`, `moOffsetRefSurface_c`, `moPlanarSurface_c`, `moPLine_c`, `moMoldPartingLine_c`) writes the feature, a little-endian u16 count and that many face identity hops, a little-endian u16 count and that many edge identity hops, a little-endian u16 count and that many id keepers, optional `moPerBodyChooserData_c` objects, a `moBBoxCenterData_c` object (with further per-body chooser and box pairs while the box's continuation flag is set), an optional `moPMarkRecord_c` object, and a block that ends at the next named object. In the block of an extruded or revolved surface, a `moEndSpec_c` and a `moFromEndSpec_c` can stand among the values before the next named object; the end specification's target (for example a `moPointRef_w`) follows it. A split line's projection (`moPLineProject_c`) writes an object pointer to the split line, a little-endian u32, a little-endian u16 count and that many face components. An id keeper (`moExtruRefSurfIdKeeper_c`, `moRevolvRefSurfIdKeeper_c`, `moSweepRefSurfIdKeeper_c`, `moPlanarSurfIdKeeper_c`; the planar one opens with u32 `0`, u32 `0` and u16 `0`) writes two groups, each a little-endian u32 count of lists and each list a little-endian u16 count of little-endian u16 identifiers; then u16 `0`, a little-endian u32 count *m* and *m* little-endian u32 output identifiers, eight zero bytes when *m* is `1` and ten otherwise, a little-endian u32 flag, u16 `1`, u16 *m* and *m* body choosers; an offset surface's `moOffsetRefSurfIdKeeper_c` can write u16 `0` and no choosers. A `moOffsetSurfData_c` has the layout of `moDelFaceData_c`.
 
-A hole's start face can be the support face of its placement sketch. The placement sketch of a hole placed on a face writes its plane as a `moFaceRefPlnData_c` object with the supporting face as a counted component-path vector, and owns that vector as its surface selection. The decoder uses a single surface selection owned by that sketch when the hole has no explicit `Face` property. This reading carries `design.hole-start-assumed`. The selection retains its persistent face name or its native component path; an unresolved native path carries `design.operand-native`. Multiple placement-sketch selections leave the start face unread. The profile sketch supplies the bore shape. The selection role for multiple supports is open item EV-240.
+A hole's start face can be the support face or explicit datum plane of its placement sketch. The placement sketch of a hole placed on a face writes its plane via a `moCompRefPlane_c` (pointing either to `moFaceRefPlnData_c` and `moCompFace_c` -> `moFaceRef_c`, or directly to a `moFaceRef_c` in its plane trailer, each carrying `FACE_ID_2001` identity hops with optional inline `moFR_c` declarations), and the sketch may also own a counted surface-selection vector. When the hole has no explicit `Face` property and a single support face is resolved (via surface selection, walked `moFaceRef_c` hops on `moCompRefPlane_c`, or post-stop plane-header marker join), that face supplies `Hole.start` with `design.hole-start-assumed`; multiple face candidates or an unresolved plane face leave `Hole.start` unread without falling back to a coplanar datum guess. When the placement sketch carries no face reference and its `moCompRefPlane_c` (or declared plane source) explicitly names a datum `moRefPlane_c` feature, that datum supplies `Hole.start` (`design.hole-start-assumed`). The profile sketch supplies the bore shape. The selection role for multiple supports is open item EV-240.
 
 A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the feature, whose block holds two profile features (the placement and profile sketches; feature objects such as the second sketch, a `moHelix_c` or the cut can follow the block's inputs, with four or two zero bytes, a little-endian u32 of at most `2`, or u32 `1`, u32 `1` and eight zero bytes before some of them, and a hole wizard that ends the stream writes only zero bytes after them), and an extrusion-style body head whose block after *x* `0` is u16 `1`, fourteen zero bytes and u32 `1`. After the units, a hole can write a little-endian u32 count and that many body identifiers, four little-endian u32 and bytes of `0` and `1` before its mark record. Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header, two parameter names (`Hole Dia.`, `Hole Depth`), u32 `200`, u32 `1`, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, u32 `0`, a little-endian u32 count *n* and *n* entries of a u32 index and an f64, 52 zero bytes, a `CString`, twelve bytes (three little-endian u32 flags, each `0` or `1`), the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), twelve zero bytes, a u32 (`0` or `1`) and ten zero bytes; a file of `swVersion` 14000 writes the u32 `1` before the twelve zero bytes. A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own. A generated profile depth is a length operand; it does not identify the operation's end condition. The position-sketch frame locates positions and directions; a start-face selection requires a face reference. The catalogue designation consists of the standard, fastener type and size strings after the two parameter names and the three control words. These strings map to the hole operation's standard, kind and literal size. The parameter names and control words identify the catalogue group. Conflicting catalogue groups leave the designation unread.
 
@@ -3236,18 +3236,25 @@ on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
 A side-face name carries its sketch-entity generator when the profile join
 resolves it. Otherwise its index carries the local side-face identifier.
-An unresolved blend generator loss names the selection and the zero-based
-component position. It identifies a side face without a unique sketch
-generator, an unresolved face class or local identifier, or an incomplete
-four-face path. An unresolved surface-class table or terminal producer
-source is reported at selection scope.
+The entries of one path can name faces of different producers: an edge
+between two side faces of a cut that ends on a side face of the extrusion
+before it lists the cut's two faces, then that side face. Each hop of the
+selection's vector states its own producer, so a face takes the generator
+of its own producer's join.
+The blend generator loss (`feature.blend-edge-generator-unstated`) states
+what the blend's edge picks leave unnamed: a pick that keeps its native
+component path, a face beside or at an end of a picked edge that is a side
+face without a unique sketch generator, with its local identifier, and a
+face whose class has no established role.
 
 An ordered list of singleton face references equal to the four component-path
 entries carries the same face path and the same sketch generators.
 
 An entry's instance cell is the tag of its class in the feature-input stream.
-Only inline class declarations before the last first use of a repeated
-instance cell participate in the inline class-to-cell pairing. Later cached
+Only class declarations before the last first use of a repeated instance cell
+participate in the class-to-cell pairing: a cell is first used after its
+class is declared, so a class declared after the first use of every cell,
+such as the surface class of a later blend, takes no cell. Later cached
 result classes without repeated cells do not take a cell in that pairing.
 The classes of this family that the stream declares take, in stream order, the
 cells that its identities carry, in ascending order. A class takes its cell in
@@ -3255,6 +3262,13 @@ its turn also where the stream holds no first identity of the class inline
 after the declaration: a part whose end-face class is declared before its
 side-face class and holds no inline end-face identity pairs the lower cell with
 the end faces.
+Where the declarations and the cells do not pair, as in a lane whose cells
+include classes that `Config-N` declares or both the one-integer and the
+three-integer side-face classes, a cell takes the class that the hop join
+(§2.3) gives the tag `0x8000 | index` it carries. A cell whose tag no hop
+names stays without a class, and the side identifiers of a producer are read
+only where every cell of its generated-surface identities has a class, so the
+first-record rule above never settles on a list that lacks a side face.
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`

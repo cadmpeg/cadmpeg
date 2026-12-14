@@ -330,6 +330,7 @@ pub(super) fn record(
         Some(Span::Symmetric {
             amount: Some(value),
             measure: Some(measure),
+            limit: None,
         }) => {
             let text = angle(value)?;
             result["angle"] = json!(if *measure == SymmetricMeasure::PerSide {

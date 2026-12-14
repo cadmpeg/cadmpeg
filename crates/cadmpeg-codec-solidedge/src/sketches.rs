@@ -365,6 +365,7 @@ pub(crate) fn project(
         ctx.charge_entities(1, "project Solid Edge sketch")?;
         let id = sketch_id(profile_id);
         sketches.push(Sketch {
+            loops: Vec::new(),
             id: id.clone(),
             owner: feature_id(entry.object),
             name: None,

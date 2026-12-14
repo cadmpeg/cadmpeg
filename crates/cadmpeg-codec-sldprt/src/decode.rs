@@ -3309,6 +3309,7 @@ fn build_ir(
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
                     planes: &plane_bindings,
+                    exact_profiles: &exact_profiles,
                 },
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,

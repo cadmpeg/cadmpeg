@@ -813,14 +813,17 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     assert_eq!(hit, history.states().len() + 2);
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
-    assert!(!same_body(
-        &history,
-        &history.states()[1],
-        &history.states()[0],
-        1,
-        &comparison,
-        &mut Revisions::new(&history),
-    ));
+    assert_eq!(
+        changed_bodies(
+            &history,
+            &history.states()[1],
+            &history.states()[0],
+            vec![1],
+            &comparison,
+            &mut Revisions::new(&history),
+        ),
+        [1]
+    );
     assert_eq!(
         miss - hit,
         topology_slots(&history.topology(&history.states()[0]).unwrap()).unwrap() + initial

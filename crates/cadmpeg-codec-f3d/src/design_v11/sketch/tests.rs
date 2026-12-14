@@ -46,6 +46,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
+mod derivations;
 mod loci;
 mod ownership;
 mod patterns;

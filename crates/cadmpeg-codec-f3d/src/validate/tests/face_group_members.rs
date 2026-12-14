@@ -17,6 +17,11 @@ fn unresolved_count(
         &[],
         &[],
     );
+    // An unresolved member is an unread operand and does not refuse the
+    // document.
+    assert!(findings
+        .iter()
+        .all(|finding| finding.severity == cadmpeg_ir::report::Severity::Warning));
     findings.len()
 }
 

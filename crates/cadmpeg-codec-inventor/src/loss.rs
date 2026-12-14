@@ -282,6 +282,8 @@ pub(crate) enum InventorLossCode {
     FeatureSweepControlsUnresolved,
     /// A sweep retains its path identity for a directed source curve join.
     FeatureSweepPathNative,
+    /// A sweep wire assumes chain order from the stored first edge and chord tangents.
+    FeatureSweepPathWireAssumed,
     /// Loft construction controls and section conditions have no exact neutral interpretation.
     FeatureLoftControlsUnresolved,
     /// Section scalar operands do not close a positional loft construction.
@@ -616,6 +618,7 @@ impl InventorLossCode {
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
             Self::FeatureSweepPathNative => "feature.sweep-path-native",
+            Self::FeatureSweepPathWireAssumed => "feature.sweep-path-wire-assumed",
             Self::FeatureLoftControlsUnresolved => "feature.loft-controls-unresolved",
             Self::FeatureLoftSectionScalarsNative => "feature.loft-section-scalars-native",
             Self::FeatureLoftOperandsNative => "feature.loft-operands-native",
@@ -823,6 +826,7 @@ impl InventorLossCode {
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
             | Self::FeatureSweepPathNative
+            | Self::FeatureSweepPathWireAssumed
             | Self::FeatureLoftControlsUnresolved
             | Self::FeatureLoftSectionScalarsNative
             | Self::FeatureLoftOperandsNative
@@ -1070,6 +1074,7 @@ mod tests {
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
                 "feature.sweep-path-native",
+                "feature.sweep-path-wire-assumed",
                 "feature.loft-controls-unresolved",
                 "feature.loft-section-scalars-native",
                 "feature.loft-operands-native",

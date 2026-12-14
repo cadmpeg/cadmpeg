@@ -483,20 +483,26 @@ impl<'a> State<'a> {
         Ok(region)
     }
 
-    /// The region of the changed records as a `Topology` of the base and one
-    /// of this state, each with its records in id order.
-    pub(super) fn region_topologies(
+    /// The records of the region of the changed records in the base and in
+    /// this state, each in id order.
+    pub(super) fn region_records(
         &self,
         ctx: &DecodeContext<'_>,
         applied: &Applied<'a>,
-    ) -> Result<(Topology, Topology), CodecError> {
+    ) -> Result<RegionRecords<'a>, CodecError> {
         let region = self.region(ctx, applied)?;
-        let base = region.iter().filter_map(|id| match applied.base.get(id) {
-            Some(located) => *located,
-            None => self.records.get(id).copied(),
-        });
-        let state = region.iter().filter_map(|id| self.records.get(id).copied());
-        Ok((topology(base), topology(state)))
+        let base = region
+            .iter()
+            .filter_map(|id| match applied.base.get(id) {
+                Some(located) => *located,
+                None => self.records.get(id).copied(),
+            })
+            .collect();
+        let state = region
+            .iter()
+            .filter_map(|id| self.records.get(id).copied())
+            .collect();
+        Ok(RegionRecords { base, state })
     }
 
     /// The base and this state, each as a `Topology` with its records in id
@@ -526,6 +532,22 @@ fn in_id_order<'a>(records: &Records<'a>) -> impl Iterator<Item = Located<'a>> {
         .collect();
     ordered.sort_unstable_by_key(|&(id, _)| id);
     ordered.into_iter().map(|(_, located)| located)
+}
+
+/// The records of a region of a state and of its base, each in id order.
+pub(super) struct RegionRecords<'a> {
+    base: Vec<Located<'a>>,
+    state: Vec<Located<'a>>,
+}
+
+impl RegionRecords<'_> {
+    /// The base's and the state's records, each as a `Topology` of its own.
+    pub(super) fn topologies(self) -> (Topology, Topology) {
+        (
+            topology(self.base.into_iter()),
+            topology(self.state.into_iter()),
+        )
+    }
 }
 
 /// `records`, in their order, as a `Topology` of their own.
