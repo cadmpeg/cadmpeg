@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::edit_dropped;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
@@ -17,6 +18,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::schema::EntityKind;
 
 use super::expr::{self, Names};
 
@@ -413,6 +415,22 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             suffix += 1;
         }
         lineage.parameters.insert(parameter.id.clone(), name);
+    }
+    if let Some((params, _)) = &configured {
+        let overridden = parameters.iter().filter_map(|parameter| {
+            let ParameterDefinition::Expression(own) = &parameter.definition else {
+                return None;
+            };
+            let configured = params.get(&parameter.id)?.expression.as_ref()?;
+            (configured != own).then(|| parameter.id.to_string())
+        });
+        lineage.losses.borrow_mut().extend(edit_dropped(
+            EntityKind::DesignParameter,
+            "SolidCraft",
+            "writes these parameters with the expression of the active configuration, and drops \
+             their own expression, which a SolidCraft file cannot state beside it",
+            overridden,
+        ));
     }
     let mut lowered_parameters = Vec::new();
     for parameter in parameters {
