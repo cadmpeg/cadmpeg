@@ -6153,11 +6153,55 @@ fn saved_line_entities(
         .filter_map(|next_label| find_bytes(payload, next_label, body_start, end))
         .min()
         .unwrap_or(end);
-        let block = saved_line_block(payload, body_start, body_end, cache);
+        let mut replay_start = body_start;
+        if let Some((line, next)) = named_saved_line(payload, body_start, body_end, cache) {
+            entities.push(FeatureSavedEntity::Line(line));
+            replay_start = next;
+        }
+        let block = saved_line_block(payload, replay_start, body_end, cache);
         entities.extend(block);
         search = body_end;
     }
     entities
+}
+
+/// Reads the named saved line that opens an `entity(line)` body, and the offset
+/// just past its `e3` separator.
+///
+/// The named record ends at the next `entity(` label, so a following named
+/// record never lends it a field. The `id` and `end1` fields precede the close,
+/// and the `f1 f7 <ref> e3` close follows the `end2` scalars.
+fn named_saved_line(
+    payload: &[u8],
+    body_start: usize,
+    body_end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeatureSavedLine, usize)> {
+    let named_end =
+        find_bytes(payload, b"\xe0\x00entity(", body_start, body_end).unwrap_or(body_end);
+    let (second, after_second) = saved_named_scalars_span::<3>(
+        payload,
+        b"end2",
+        (body_start, named_end),
+        cache,
+        saved_section_scalar,
+    )?;
+    let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], after_second, named_end)?;
+    let entity_id = saved_entity_id(payload, body_start, close)?;
+    let first = saved_named_scalars::<3>(payload, b"end1", body_start, close, cache)?;
+    let (reference, next) = psb::reference_id(payload, close + 2).ok()?;
+    if next >= named_end || payload.get(next) != Some(&0xe3) {
+        return None;
+    }
+    let line = FeatureSavedLine {
+        entity_id,
+        references: vec![reference],
+        attributes: Vec::new(),
+        endpoints: [first, second],
+        body: payload.get(body_start..next)?.to_vec(),
+        offset: body_start,
+    };
+    Some((line, next + 1))
 }
 
 type SavedScalarReader = fn(&[u8], usize, usize, &scalar::ScalarCache) -> (Option<f64>, usize);
@@ -6175,10 +6219,23 @@ fn saved_named_scalars<const N: usize>(
 fn saved_named_scalars_in<const N: usize>(
     payload: &[u8],
     field: &[u8],
-    (start, end): (usize, usize),
+    span: (usize, usize),
     cache: &scalar::ScalarCache,
     read: SavedScalarReader,
 ) -> Option<[Option<f64>; N]> {
+    saved_named_scalars_span(payload, field, span, cache, read)
+        .map(|(values, _)| values)
+}
+
+/// Reads a named saved scalar field and returns the offset just past its last
+/// scalar.
+fn saved_named_scalars_span<const N: usize>(
+    payload: &[u8],
+    field: &[u8],
+    (start, end): (usize, usize),
+    cache: &scalar::ScalarCache,
+    read: SavedScalarReader,
+) -> Option<([Option<f64>; N], usize)> {
     let window = payload.get(start..end)?;
     let label_start = (0..window.len()).find(|&offset| {
         window.get(offset..offset + 2) == Some(&[0xe0, 0x02])
@@ -6214,7 +6271,7 @@ fn saved_named_scalars_in<const N: usize>(
         filled += 1;
         cursor = next;
     }
-    Some(values)
+    Some((values, cursor))
 }
 
 /// One saved-section coordinate repeat step: the value it fills, the slots it
