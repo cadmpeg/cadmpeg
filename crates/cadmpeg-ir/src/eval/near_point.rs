@@ -5,7 +5,7 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::pole_hull_bounds::{self, CoarseHullState, COARSE_AXIS, COARSE_NODES};
-use super::surface_local::{nurbs_surface_local, NurbsSurfaceLocal};
+use super::surface_local::{nurbs_surface_local_with_hint, NurbsSurfaceLocal};
 use super::{
     finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_partials_evaluation_cost,
     EvaluationFailure, SurfacePartials,
@@ -124,8 +124,9 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                     let v = v_vals[index % COARSE_AXIS];
                     let at = FinitePoint2::from_coordinates(u, v);
                     let known = grid.points[index];
-                    let Some((candidate, local)) =
-                        finite_or_refusal(nurbs_surface_point_paid(admission, surface, at, known))?
+                    let Some((candidate, local)) = finite_or_refusal(nurbs_surface_point_paid(
+                        admission, surface, at, known, None,
+                    ))?
                     else {
                         return Ok(None);
                     };
@@ -160,13 +161,19 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
         // Without a work charge to keep, a candidate at the current
         // parameters, which no step accepts, is not evaluated again.
         let sliced = matches!(admission, admission::EvaluationAdmission::WorkSlice(_));
-        let mut last_local = None;
+        let mut last_local: Option<KeptLocal<'a>> = None;
         for _ in 0..MAX_ITERATIONS {
+            let hint_spans = accepted_local
+                .as_ref()
+                .or(last_local.as_ref())
+                .filter(|k| std::ptr::eq(k.local.surface, surface))
+                .map(|k| k.local.spans);
             let (partials, current_local) = nurbs_surface_partials_keeping(
                 admission,
                 surface,
                 parameters,
                 accepted_local.take(),
+                hint_spans,
             );
             let Some(partials) = finite_or_refusal(partials)? else {
                 return Ok(None);
@@ -381,9 +388,10 @@ impl<'a> KeptLocal<'a> {
         scratch: &decode::Scratch<'_, '_>,
         surface: &'a NurbsSurface,
         at: FinitePoint2,
+        span_hints: Option<[usize; 2]>,
     ) -> Result<Self, EvaluationFailure<Point3>> {
         let before = scratch.admission.counted_work();
-        let local = nurbs_surface_local(scratch, surface, at.u, at.v)?;
+        let local = nurbs_surface_local_with_hint(scratch, surface, at.u, at.v, span_hints)?;
         let work = before
             .zip(scratch.admission.counted_work())
             .map(|(before, after)| after - before);
@@ -419,10 +427,15 @@ pub(super) fn nurbs_surface_point_keeping<'a>(
     at: FinitePoint2,
     known: Option<&KeptLocal<'a>>,
 ) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
-    let known = known
-        .filter(|known| std::ptr::eq(known.local.surface, surface))
-        .map(|known| known.paid);
-    nurbs_surface_point_paid(admission, surface, at, known)
+    let known = known.filter(|known| std::ptr::eq(known.local.surface, surface));
+    let span_hints = known.map(|known| known.local.spans);
+    nurbs_surface_point_paid(
+        admission,
+        surface,
+        at,
+        known.map(|known| known.paid),
+        span_hints,
+    )
 }
 
 /// [`nurbs_surface_point_keeping`], with `known` a point of `surface`.
@@ -431,6 +444,7 @@ fn nurbs_surface_point_paid<'a>(
     surface: &'a NurbsSurface,
     at: FinitePoint2,
     known: Option<PaidPoint>,
+    span_hints: Option<[usize; 2]>,
 ) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
     if let Some(paid) = known {
         if !super::charges_each_step()
@@ -454,7 +468,7 @@ fn nurbs_surface_point_paid<'a>(
         .and_then(
             |()| match known.filter(|known| known.pay_again(&scratch, at)) {
                 Some(known) => Ok((known.point, None)),
-                None => KeptLocal::evaluate(&scratch, surface, at)
+                None => KeptLocal::evaluate(&scratch, surface, at, span_hints)
                     .map(|kept| (kept.paid.point, Some(kept))),
             },
         );
@@ -471,6 +485,7 @@ pub(super) fn nurbs_surface_partials_keeping<'a>(
     surface: &'a NurbsSurface,
     at: FinitePoint2,
     known: Option<KeptLocal<'a>>,
+    span_hints: Option<[usize; 2]>,
 ) -> (FinitePartials, Option<KeptLocal<'a>>) {
     let scratch = decode::Scratch::new(admission);
     let mut kept = None;
@@ -480,7 +495,7 @@ pub(super) fn nurbs_surface_partials_keeping<'a>(
             .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
         let local = match known.filter(|known| known.pay_again(&scratch, surface, at)) {
             Some(known) => Ok(known),
-            None => KeptLocal::evaluate(&scratch, surface, at),
+            None => KeptLocal::evaluate(&scratch, surface, at, span_hints),
         };
         let first_order = local.map(|local| {
             let first_order = local.local.first_order(&scratch);

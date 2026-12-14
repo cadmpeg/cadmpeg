@@ -345,7 +345,7 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
         }
         let fast = fast_jet(&lanes);
         let mut bases = [AxisBasis::EMPTY; 2];
-        surface_bases::<2, _>(&surface, at, &mut bases).unwrap();
+        surface_bases::<2, _>(&surface, at, &mut bases, None, true).unwrap();
         let truth = truth(&surface, &bases);
         let exact = exact_jet(&surface, at).expect("the exact path has partials");
         accepted[0] += 1;
@@ -381,7 +381,7 @@ fn fast_basis_is_the_exact_basis() {
         let count = knots.len() - degree - 1;
         let t = random_parameter(&mut random, &knots);
         let mut fast = AxisBasis::EMPTY;
-        let Some(()) = fast.fill(&knots, degree, count, t, 2) else {
+        let Some(()) = fast.fill::<2>(&knots, degree, count, t, None, true) else {
             continue;
         };
         let values = basis::bspline_basis(&scratch, &knots, degree, fast.span, t).unwrap();
@@ -397,7 +397,9 @@ fn fast_basis_is_the_exact_basis() {
         };
         if degree < super::CUBIC_SUPPORT {
             let mut compact = super::AxisBasis::<{ super::CUBIC_SUPPORT }>::EMPTY;
-            compact.fill(&knots, degree, count, t, 2).unwrap();
+            compact
+                .fill::<2>(&knots, degree, count, t, None, true)
+                .unwrap();
             assert_eq!(compact.span, fast.span);
             assert_eq!(compact.value_work(), fast.value_work());
             for level in 0..=2 {
@@ -523,7 +525,7 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
         let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
         let jet = fast_jet(&lanes);
         let mut bases = [AxisBasis::EMPTY; 2];
-        surface_bases::<2, _>(&surface, at, &mut bases).unwrap();
+        surface_bases::<2, _>(&surface, at, &mut bases, None, true).unwrap();
         let truth = truth(&surface, &bases);
         assert_eq!(jet.len(), 6);
         for order in 0..6 {
@@ -680,7 +682,9 @@ fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     let degree = usize::try_from(curve.degree()).unwrap();
     let count = curve.pole_rows().count();
     let mut basis = AxisBasis::EMPTY;
-    basis.fill(curve.knots(), degree, count, t, 1).unwrap();
+    basis
+        .fill::<1>(curve.knots(), degree, count, t, None, true)
+        .unwrap();
     let poles = curve.pole_rows();
     let mut sums = [[Dd::new(0.0); 4]; 2];
     for local in 0..=degree {
@@ -833,6 +837,77 @@ fn fast_curve_charges_and_refuses_as_the_exact_path() {
 }
 
 #[test]
+fn axis_basis_const_order_is_bit_identical_to_exact() {
+    let mut random = Lcg(41);
+    let scratch = decode::Scratch::new(EvaluationAdmission::Standard);
+    for degree in 0..=3 {
+        for _ in 0..400 {
+            let count = degree + 1 + random.below(5);
+            let knots = if degree == 0 {
+                let mut k = vec![0.0];
+                let mut at = 0.0;
+                for _ in 0..count {
+                    at += random.between(0.05, 1.0);
+                    k.push(at);
+                }
+                k
+            } else {
+                clamped_knots(&mut random, degree, count)
+            };
+            let t = random_parameter(&mut random, &knots);
+            let exact_span = basis::bspline_span(scratch.admission, &knots, degree, count, t)
+                .unwrap()
+                .unwrap();
+            let exact_values =
+                basis::bspline_basis(&scratch, &knots, degree, exact_span, t).unwrap();
+            let exact_slopes =
+                basis::bspline_basis_derivative(&scratch, &knots, degree, exact_span, t).unwrap();
+            let exact_curvatures =
+                basis::bspline_basis_second_derivative(&scratch, &knots, degree, exact_span, t)
+                    .unwrap();
+            let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+
+            let hints = [
+                None,
+                Some(exact_span),
+                Some(degree),
+                Some(count - 1),
+                Some(exact_span + 1),
+            ];
+            for hint in hints {
+                assert_eq!(
+                    basis::bspline_span_hinted(&knots, degree, count, t, hint),
+                    Some(exact_span),
+                    "degree={degree} hint={hint:?} t={t}"
+                );
+            }
+
+            for charged in [false, true] {
+                let mut b0 = super::AxisBasis::<4>::EMPTY;
+                b0.fill::<0>(&knots, degree, count, t, Some(exact_span), charged)
+                    .unwrap();
+                assert_eq!(b0.span, exact_span);
+                assert_eq!(bits(b0.values()), bits(&exact_values));
+
+                let mut b1 = super::AxisBasis::<4>::EMPTY;
+                b1.fill::<1>(&knots, degree, count, t, Some(exact_span), charged)
+                    .unwrap();
+                assert_eq!(b1.span, exact_span);
+                assert_eq!(bits(b1.values()), bits(&exact_values));
+                assert_eq!(bits(b1.level(1)), bits(&exact_slopes));
+
+                let mut b2 = super::AxisBasis::<4>::EMPTY;
+                b2.fill::<2>(&knots, degree, count, t, Some(exact_span), charged)
+                    .unwrap();
+                assert_eq!(b2.span, exact_span);
+                assert_eq!(bits(b2.values()), bits(&exact_values));
+                assert_eq!(bits(b2.level(1)), bits(&exact_slopes));
+                assert_eq!(bits(b2.level(2)), bits(&exact_curvatures));
+            }
+        }
+    }
+}
+#[test]
 fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
     use crate::geometry::nurbs::NurbsPoleGrid;
     fn compare<const S: usize>(surface: &NurbsSurface, at: [f64; 2]) {
@@ -840,7 +915,7 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
             panic!("expected a polynomial grid")
         };
         let mut bases = [super::AxisBasis::<4>::EMPTY; 2];
-        surface_bases::<2, 4>(surface, at, &mut bases).unwrap();
+        surface_bases::<2, 4>(surface, at, &mut bases, None, true).unwrap();
         let read = |lanes: SurfaceLanes| {
             let bits = fast_jet(&lanes)
                 .into_iter()

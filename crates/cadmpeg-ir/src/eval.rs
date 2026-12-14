@@ -734,6 +734,7 @@ fn refine_nurbs_surface_parameters<'a>(
                         surface,
                         parameters,
                         accepted_local.take(),
+                        None,
                     );
                     current_local = local;
                     partials

@@ -24,6 +24,7 @@ use crate::units::FinitePoint3;
 pub(super) struct NurbsSurfaceLocal<'a> {
     pub(super) surface: &'a NurbsSurface,
     parameters: [f64; 2],
+    pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
     base: LocalBase,
 }
@@ -277,9 +278,20 @@ pub(super) fn nurbs_surface_local<'a>(
     u_at: f64,
     v_at: f64,
 ) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
+    nurbs_surface_local_with_hint(scratch, surface, u_at, v_at, None)
+}
+
+#[inline]
+pub(super) fn nurbs_surface_local_with_hint<'a>(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &'a NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hints: Option<[usize; 2]>,
+) -> Result<NurbsSurfaceLocal<'a>, EvaluationFailure<Point3>> {
     let result =
         nurbs_surface_parameters(surface, u_at, v_at).and_then(
-            |at| match fast_nurbs_surface_local(scratch, surface, at) {
+            |at| match fast_nurbs_surface_local(scratch, surface, at, span_hints) {
                 Some(local) => Ok(local),
                 None => nurbs_surface_local_exact(scratch, surface, at),
             },
@@ -298,6 +310,7 @@ fn nurbs_surface_local_exact<'a>(
     Ok(NurbsSurfaceLocal {
         surface,
         parameters: at,
+        spans: local.spans,
         point: local.point,
         base: LocalBase::Exact(Box::new(local)),
     })
@@ -310,12 +323,17 @@ fn fast_nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
     at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
 ) -> Option<NurbsSurfaceLocal<'a>> {
     if !fast_nurbs::enabled() {
         return None;
     }
-    let lanes =
-        fast_nurbs::surface_lanes::<0>(surface, at, scratch.admission.counted_work().is_some())?;
+    let lanes = fast_nurbs::surface_lanes_hinted::<0>(
+        surface,
+        at,
+        span_hints,
+        scratch.admission.counted_work().is_some(),
+    )?;
     pay_at_once(scratch, lanes.point_work)?;
     Some(fast_nurbs_local(surface, at, &lanes))
 }
@@ -333,6 +351,7 @@ fn fast_nurbs_local<'a>(
     NurbsSurfaceLocal {
         surface,
         parameters: at,
+        spans: lanes.spans,
         base: LocalBase::Fast(OnceCell::new()),
         point: lanes.point,
     }

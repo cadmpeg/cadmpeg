@@ -28,7 +28,7 @@
 //! same evaluation, including the replays of its binary64 lane pass, so a
 //! caller that pays it at once leaves every budget as the exact path does.
 
-use super::basis::bspline_span_counting;
+use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::FiniteReal;
@@ -133,6 +133,18 @@ struct AxisBasis<const N: usize> {
     levels: [[f64; N]; 3],
 }
 
+const BASIS_MIN_BITS: u64 = BASIS_RANGE[0].to_bits();
+const BASIS_MAX_BITS: u64 = BASIS_RANGE[1].to_bits();
+
+#[inline]
+fn in_basis_range_or_zero(value: f64) -> bool {
+    let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    abs_bits == 0 || (BASIS_MIN_BITS..=BASIS_MAX_BITS).contains(&abs_bits)
+}
+
+/// Fill a fresh basis at `t` with derivatives through `ORDER`, or `None`
+/// without space for its support, without a span, or with a recurrence
+/// term outside the normal range.
 impl<const N: usize> AxisBasis<N> {
     const EMPTY: Self = Self {
         span: 0,
@@ -141,69 +153,172 @@ impl<const N: usize> AxisBasis<N> {
         levels: [[0.0; N]; 3],
     };
 
-    /// Fill a fresh basis at `t` with derivatives through `order`, or `None`
-    /// without space for its support, without a span, or with a recurrence
-    /// term outside the normal range.
     #[inline]
-    fn fill(
+    fn fill<const ORDER: usize>(
         &mut self,
         knots: &[f64],
         degree: usize,
         count: usize,
         t: f64,
-        order: usize,
+        span_hint: Option<usize>,
+        charged: bool,
     ) -> Option<()> {
         if degree >= N {
             return None;
         }
         let mut steps = 0;
-        let span = bspline_span_counting(knots, degree, count, t, &mut steps)?;
-        // Store the lower-degree bases directly in the derivative rows.
+        let span = if charged {
+            bspline_span_counting(knots, degree, count, t, &mut steps)?
+        } else {
+            bspline_span_hinted(knots, degree, count, t, span_hint)?
+        };
+        let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         let [values, slopes, curvatures] = &mut self.levels;
-        values[0] = 1.0;
-        for j in 1..=degree {
-            if order >= 1 && j == degree {
-                *slopes = *values;
+        match degree {
+            0 => {
+                values[0] = 1.0;
+                if ORDER >= 1 {
+                    slopes[0] = 0.0;
+                }
+                if ORDER >= 2 {
+                    curvatures[0] = 0.0;
+                }
+                self.span = span;
+                self.degree = 0;
+                self.steps = steps;
+                return Some(());
             }
-            if order >= 2 && j + 1 == degree {
-                *curvatures = *values;
-            }
-            let mut saved = 0.0;
-            for r in 0..j {
-                let value = values[r];
-                let right = knots[span + r + 1] - t;
-                let left = t - knots[span + 1 - j + r];
-                let denominator = right + left;
-                if !right.is_finite() || !left.is_finite() || !denominator.is_finite() {
+            1 => {
+                let right0 = window[2] - t;
+                let left0 = t - window[1];
+                let denom = right0 + left0;
+                if !right0.is_finite() || !left0.is_finite() || !denom.is_finite() {
                     return None;
                 }
-                let [right_term, left_term] = if value == 0.0 || denominator == 0.0 {
+                if ORDER >= 1 {
+                    slopes[0] = 1.0;
+                }
+                if ORDER >= 2 {
+                    curvatures[0] = 0.0;
+                    curvatures[1] = 0.0;
+                }
+                let [right_term, left_term] = if denom == 0.0 {
                     [0.0; 2]
                 } else {
-                    let ratio = value / denominator;
+                    let ratio = 1.0 / denom;
                     if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
                         return None;
                     }
-                    [normal_product(ratio, right)?, normal_product(ratio, left)?]
+                    [
+                        normal_product(ratio, right0)?,
+                        normal_product(ratio, left0)?,
+                    ]
                 };
-                values[r] = saved + right_term;
-                saved = left_term;
+                values[0] = right_term;
+                values[1] = left_term;
+                if ORDER >= 1 {
+                    differentiate_window_const::<1>(window, slopes)?;
+                }
             }
-            values[j] = saved;
-        }
-        if order >= 1 && degree > 0 {
-            differentiate(knots, degree, span, slopes)?;
-        }
-        if order >= 2 && degree > 1 {
-            differentiate(knots, degree - 1, span, curvatures)?;
-            differentiate(knots, degree, span, curvatures)?;
+            2 => {
+                let right_d = [window[3] - t, window[4] - t];
+                let left_d = [t - window[2], t - window[1]];
+                if !right_d[0].is_finite()
+                    || !right_d[1].is_finite()
+                    || !left_d[0].is_finite()
+                    || !left_d[1].is_finite()
+                {
+                    return None;
+                }
+                values[0] = 1.0;
+                if ORDER >= 2 {
+                    curvatures[0] = 1.0;
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                if ORDER >= 1 {
+                    slopes[0] = values[0];
+                    slopes[1] = values[1];
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                if ORDER >= 1 {
+                    differentiate_window_const::<2>(window, slopes)?;
+                }
+                if ORDER >= 2 {
+                    differentiate_window_const::<1>(&window[1..], curvatures)?;
+                    differentiate_window_const::<2>(window, curvatures)?;
+                }
+            }
+            3 => {
+                let right_d = [window[4] - t, window[5] - t, window[6] - t];
+                let left_d = [t - window[3], t - window[2], t - window[1]];
+                if !right_d[0].is_finite()
+                    || !right_d[1].is_finite()
+                    || !right_d[2].is_finite()
+                    || !left_d[0].is_finite()
+                    || !left_d[1].is_finite()
+                    || !left_d[2].is_finite()
+                {
+                    return None;
+                }
+                values[0] = 1.0;
+                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                if ORDER >= 2 {
+                    curvatures[0] = values[0];
+                    curvatures[1] = values[1];
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                if ORDER >= 1 {
+                    slopes[0] = values[0];
+                    slopes[1] = values[1];
+                    slopes[2] = values[2];
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                if ORDER >= 1 {
+                    differentiate_window_const::<3>(window, slopes)?;
+                }
+                if ORDER >= 2 {
+                    differentiate_window_const::<2>(&window[1..], curvatures)?;
+                    differentiate_window_const::<3>(window, curvatures)?;
+                }
+            }
+            _ => {
+                let mut right_d = [0.0; N];
+                let mut left_d = [0.0; N];
+                for r in 0..degree {
+                    let right = window[degree + 1 + r] - t;
+                    let left = t - window[degree - r];
+                    if !right.is_finite() || !left.is_finite() {
+                        return None;
+                    }
+                    right_d[r] = right;
+                    left_d[r] = left;
+                }
+                values[0] = 1.0;
+                for j in 1..=degree {
+                    if ORDER >= 1 && j == degree {
+                        *slopes = *values;
+                    }
+                    if ORDER >= 2 && j + 1 == degree {
+                        *curvatures = *values;
+                    }
+                    cox_de_boor_step(values, &right_d, &left_d, j)?;
+                }
+                if ORDER >= 1 {
+                    differentiate_window(window, degree, slopes)?;
+                }
+                if ORDER >= 2 {
+                    differentiate_window(&window[1..], degree - 1, curvatures)?;
+                    differentiate_window(window, degree, curvatures)?;
+                }
+            }
         }
         self.span = span;
         self.degree = degree;
         self.steps = steps;
-        for level in &self.levels[..=order.min(2)] {
+        let max_level = if ORDER >= 2 { 2 } else { ORDER };
+        for level in &self.levels[..=max_level] {
             for &value in &level[..=degree] {
-                if value != 0.0 && !in_range(value, BASIS_RANGE) {
+                if !in_basis_range_or_zero(value) {
                     return None;
                 }
             }
@@ -256,31 +371,85 @@ impl<const N: usize> AxisBasis<N> {
     }
 }
 
-/// Replace the basis one degree below `degree` with the derivative
-/// basis. The right term of each slope is the left term of the next,
-/// including a zero term at a repeated knot.
-fn differentiate(knots: &[f64], degree: usize, span: usize, level: &mut [f64]) -> Option<()> {
-    let degree_real = f64_from_index(degree)?;
-    // Both end denominators must still be finite, even though the
-    // corresponding basis values outside the support are zero.
-    if !(knots[span] - knots[span - degree]).is_finite()
-        || !(knots[span + degree + 1] - knots[span + 1]).is_finite()
+#[inline]
+fn cox_de_boor_step(values: &mut [f64], right_d: &[f64], left_d: &[f64], j: usize) -> Option<()> {
+    let mut saved = 0.0;
+    for r in 0..j {
+        let value = values[r];
+        let right = right_d[r];
+        let left = left_d[j - 1 - r];
+        let denominator = right + left;
+        if !denominator.is_finite() {
+            return None;
+        }
+        let [right_term, left_term] = if value == 0.0 || denominator == 0.0 {
+            [0.0; 2]
+        } else {
+            let ratio = value / denominator;
+            if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
+                return None;
+            }
+            [normal_product(ratio, right)?, normal_product(ratio, left)?]
+        };
+        values[r] = saved + right_term;
+        saved = left_term;
+    }
+    values[j] = saved;
+    Some(())
+}
+
+/// Replace the basis one degree below `DEGREE` with the derivative
+/// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
+#[inline]
+fn differentiate_window_const<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
+    let degree_real = f64_from_index(DEGREE)?;
+    if !(window[DEGREE] - window[0]).is_finite()
+        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
     {
         return None;
     }
     let mut left = 0.0;
-    for (local, value) in level[..degree].iter_mut().enumerate() {
-        let index = span - degree + local + 1;
-        let denominator = knots[index + degree] - knots[index];
+    for local in 0..DEGREE {
+        let denominator = window[DEGREE + 1 + local] - window[local + 1];
         if !denominator.is_finite() {
             return None;
         }
         let right = if denominator == 0.0 {
             0.0
         } else {
-            degree_real * *value / denominator
+            degree_real * level[local] / denominator
         };
-        *value = left - right;
+        level[local] = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
+/// Replace the basis one degree below `degree` with the derivative
+/// basis over the sliced knot window `[span - degree ..= span + degree + 1]`.
+fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
+    let degree_real = f64_from_index(degree)?;
+    if !(window[degree] - window[0]).is_finite()
+        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for local in 0..degree {
+        let denominator = window[degree + 1 + local] - window[local + 1];
+        if !denominator.is_finite() {
+            return None;
+        }
+        let right = if denominator == 0.0 {
+            0.0
+        } else {
+            degree_real * level[local] / denominator
+        };
+        level[local] = left - right;
         left = right;
     }
     level[degree] = left;
@@ -328,6 +497,7 @@ fn in_range(value: f64, [low, high]: [f64; 2]) -> bool {
 /// accepted with every order below it, and the work the exact path charges
 /// for each.
 pub(super) struct SurfaceLanes {
+    pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
     /// The partials along `u` and `v`.
@@ -469,15 +639,25 @@ fn replays(
 /// parameters `at`, which the caller has mapped into a periodic domain.
 /// `charged` states an admission that counts work steps. `None` states a
 /// point that the exact path decides.
+#[inline]
 pub(super) fn surface_lanes<const ORDER: usize>(
     surface: &NurbsSurface,
     at: [f64; 2],
     charged: bool,
 ) -> Option<SurfaceLanes> {
+    surface_lanes_hinted::<ORDER>(surface, at, None, charged)
+}
+
+pub(super) fn surface_lanes_hinted<const ORDER: usize>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+) -> Option<SurfaceLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_with_support::<ORDER, CUBIC_SUPPORT>(surface, at, charged)
+        surface_with_support::<ORDER, CUBIC_SUPPORT>(surface, at, span_hints, charged)
     } else {
-        surface_with_support::<ORDER, INLINE_SUPPORT>(surface, at, charged)
+        surface_with_support::<ORDER, INLINE_SUPPORT>(surface, at, span_hints, charged)
     }
 }
 
@@ -486,30 +666,35 @@ fn surface_bases<const ORDER: usize, const N: usize>(
     surface: &NurbsSurface,
     at: [f64; 2],
     bases: &mut [AxisBasis<N>; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
 ) -> Option<()> {
-    bases[0].fill(
+    bases[0].fill::<ORDER>(
         surface.u_knots(),
         usize::try_from(surface.u_degree()).ok()?,
         surface.u_count(),
         at[0],
-        ORDER,
+        span_hints.map(|h| h[0]),
+        charged,
     )?;
-    bases[1].fill(
+    bases[1].fill::<ORDER>(
         surface.v_knots(),
         usize::try_from(surface.v_degree()).ok()?,
         surface.v_count(),
         at[1],
-        ORDER,
+        span_hints.map(|h| h[1]),
+        charged,
     )
 }
 
 fn surface_with_support<const ORDER: usize, const N: usize>(
     surface: &NurbsSurface,
     at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
     charged: bool,
 ) -> Option<SurfaceLanes> {
     let mut bases = [AxisBasis::<N>::EMPTY; 2];
-    surface_bases::<ORDER, N>(surface, at, &mut bases)?;
+    surface_bases::<ORDER, N>(surface, at, &mut bases, span_hints, charged)?;
     match ORDER {
         0 => grid::<1, N>(surface, &bases, charged),
         1 => grid::<3, N>(surface, &bases, charged),
@@ -716,6 +901,7 @@ fn grid_lanes<P: GridPole, const RATIONAL: bool, const S: usize, const N: usize>
         _ => None,
     };
     Some(SurfaceLanes {
+        spans: [u_basis.span, v_basis.span],
         point,
         point_work,
         first,
@@ -764,7 +950,7 @@ fn curve_with_support<const ORDER: usize, const N: usize>(
     charged: bool,
 ) -> Option<CurveLanes> {
     let mut basis = AxisBasis::<N>::EMPTY;
-    basis.fill(knots, degree, count, t, ORDER)?;
+    basis.fill::<ORDER>(knots, degree, count, t, None, charged)?;
     let support = degree + 1;
     let mut points = [[0.0; 3]; N];
     let mut weights = [0.0; N];
