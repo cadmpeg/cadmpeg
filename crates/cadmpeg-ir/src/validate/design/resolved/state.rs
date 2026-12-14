@@ -6,9 +6,8 @@
 //! references an id it does not hold, the first such id, so that the checks
 //! of a delta read what the delta changes and the records that reach it.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::BuildHasher;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -39,7 +38,7 @@ pub(super) struct Closure<'s, 'a, 'd, 'm> {
 /// What a reference check reads besides the state: the ids of every
 /// `Topology` of the document and the document's identities.
 pub(super) struct Checks<'s, 'a, 'm> {
-    pub(super) topology: &'s BTreeSet<&'a str>,
+    pub(super) topology: &'s HashSet<&'a str, FastBuildHasher>,
     pub(super) ids: &'s ModelIndex<'m>,
 }
 
@@ -73,18 +72,18 @@ impl Checks<'_, '_, '_> {
 
 /// A key for an id that may be a record of no `Topology`.
 fn key(id: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish()
+    FastBuildHasher::default().hash_one(id)
 }
 
 /// One change to a state, holding the value it replaced.
+#[derive(Clone)]
 enum Change<'a> {
     Record(&'a str, Option<Located<'a>>),
     Entry(Entry<'a>),
 }
 
 /// A change to a state's tables other than its records.
+#[derive(Clone)]
 enum Entry<'a> {
     Name(&'a EntityRef, Option<&'a NameEntry>),
     Owner(&'a BodyId, Option<&'a ProductDefinitionId>),
@@ -114,14 +113,15 @@ enum Node<'a> {
     Missing(u64),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct State<'a> {
     pub(super) records: Records<'a>,
     /// The records that reference each id, by the id's key, once per
     /// reference.
-    referrers: HashMap<u64, Vec<&'a str>>,
+    referrers: HashMap<u64, Vec<&'a str>, FastBuildHasher>,
+    vertices: usize,
     pub(super) names: BTreeMap<&'a EntityRef, &'a NameEntry>,
-    names_by_id: HashMap<&'a str, Vec<&'a EntityRef>>,
+    names_by_id: HashMap<&'a str, Vec<&'a EntityRef>, FastBuildHasher>,
     pub(super) owners: BTreeMap<&'a BodyId, &'a ProductDefinitionId>,
     pub(super) members: BTreeMap<&'a str, &'a ProductDefinitionId>,
     pub(super) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
@@ -147,6 +147,7 @@ impl<'a> State<'a> {
             ..Self::default()
         };
         for (&id, &located) in &records {
+            state.vertices += usize::from(located.arena == Arena::Vertex);
             state.refer(closure.ctx, id, located, true)?;
         }
         if let Some(checks) = &closure.checks {
@@ -225,7 +226,7 @@ impl<'a> State<'a> {
                 self.set_record(closure.ctx, id, None)?;
             }
         }
-        let mut repeated = BTreeSet::new();
+        let mut repeated = HashSet::with_hasher(FastBuildHasher::default());
         for (arena, id, index) in inserted {
             let previous = self.set_record(
                 closure.ctx,
@@ -236,7 +237,7 @@ impl<'a> State<'a> {
                     index,
                 }),
             )?;
-            let repeated = !repeated.insert(id);
+            let repeated = report.is_some() && !repeated.insert(id);
             let clash = previous.filter(|previous| repeated || previous.arena != arena);
             if let (Some(previous), Some((evaluation, findings))) = (clash, report.as_mut()) {
                 super::super::error(
@@ -249,6 +250,9 @@ impl<'a> State<'a> {
                 );
             }
         }
+        let Some(checks) = &closure.checks else {
+            return Ok(Applied { base, seeds });
+        };
         for (entity, entry) in &delta.names {
             self.change(Entry::Name(entity, entry.as_ref()));
         }
@@ -264,9 +268,7 @@ impl<'a> State<'a> {
         for (path, pose) in &delta.poses {
             self.change(Entry::Pose(path, pose.as_ref()));
         }
-        if let Some(checks) = &closure.checks {
-            self.reopen(closure.ctx, checks, base.keys().copied())?;
-        }
+        self.reopen(closure.ctx, checks, base.keys().copied())?;
         let mut names: BTreeSet<&'a EntityRef> = delta.names.keys().collect();
         for id in base.keys() {
             names.extend(self.names_by_id.get(id).into_iter().flatten().copied());
@@ -351,9 +353,11 @@ impl<'a> State<'a> {
         match change {
             Change::Record(id, located) => {
                 if let Some(previous) = self.records.remove(id) {
+                    self.vertices -= usize::from(previous.arena == Arena::Vertex);
                     self.refer(ctx, id, previous, false)?;
                 }
                 if let Some(located) = located {
+                    self.vertices += usize::from(located.arena == Arena::Vertex);
                     self.refer(ctx, id, located, true)?;
                     self.records.insert(id, located);
                 }
@@ -436,7 +440,7 @@ impl<'a> State<'a> {
             Some((&id, _)) => Node::Record(id),
             None => Node::Missing(key(id)),
         };
-        let mut seen: HashSet<Node<'a>> = HashSet::new();
+        let mut seen: HashSet<Node<'a>, FastBuildHasher> = HashSet::default();
         let mut pending: Vec<Node<'a>> = applied.seeds.iter().map(|id| node(id)).collect();
         while let Some(at) = pending.pop() {
             if !seen.insert(at) {
@@ -479,20 +483,26 @@ impl<'a> State<'a> {
         Ok(region)
     }
 
-    /// The region of the changed records as a `Topology` of the base and one
-    /// of this state, each with its records in id order.
-    pub(super) fn region_topologies(
+    /// The records of the region of the changed records in the base and in
+    /// this state, each in id order.
+    pub(super) fn region_records(
         &self,
         ctx: &DecodeContext<'_>,
         applied: &Applied<'a>,
-    ) -> Result<(Topology, Topology), CodecError> {
+    ) -> Result<RegionRecords<'a>, CodecError> {
         let region = self.region(ctx, applied)?;
-        let base = region.iter().filter_map(|id| match applied.base.get(id) {
-            Some(located) => *located,
-            None => self.records.get(id).copied(),
-        });
-        let state = region.iter().filter_map(|id| self.records.get(id).copied());
-        Ok((topology(base), topology(state)))
+        let base = region
+            .iter()
+            .filter_map(|id| match applied.base.get(id) {
+                Some(located) => *located,
+                None => self.records.get(id).copied(),
+            })
+            .collect();
+        let state = region
+            .iter()
+            .filter_map(|id| self.records.get(id).copied())
+            .collect();
+        Ok(RegionRecords { base, state })
     }
 
     /// The base and this state, each as a `Topology` with its records in id
@@ -522,6 +532,22 @@ fn in_id_order<'a>(records: &Records<'a>) -> impl Iterator<Item = Located<'a>> {
         .collect();
     ordered.sort_unstable_by_key(|&(id, _)| id);
     ordered.into_iter().map(|(_, located)| located)
+}
+
+/// The records of a region of a state and of its base, each in id order.
+pub(super) struct RegionRecords<'a> {
+    base: Vec<Located<'a>>,
+    state: Vec<Located<'a>>,
+}
+
+impl RegionRecords<'_> {
+    /// The base's and the state's records, each as a `Topology` of its own.
+    pub(super) fn topologies(self) -> (Topology, Topology) {
+        (
+            topology(self.base.into_iter()),
+            topology(self.state.into_iter()),
+        )
+    }
 }
 
 /// `records`, in their order, as a `Topology` of their own.

@@ -4366,7 +4366,8 @@ pub(crate) fn bind_dimension_loci(
     input: DimensionLocusInputs<'_>,
     points: &mut [SketchPoint],
     curves: &mut [SketchCurveIdentity],
-) -> Result<(), CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let DimensionLocusInputs {
         placements,
         owners,
@@ -4395,6 +4396,7 @@ pub(crate) fn bind_dimension_loci(
         }
     }
     let mut bindings = HashMap::<&str, HashMap<u32, u32>>::new();
+    let mut conflicts = HashSet::<(&str, u32)>::new();
     for pair in pairs {
         let Some(scope) = native_stream(&pair.id) else {
             continue;
@@ -4408,8 +4410,20 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[0].geometry_index(), owner)?;
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[0].geometry_index(),
+            owner,
+        );
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for group in groups {
         let Some(scope) = native_stream(&group.id) else {
@@ -4418,10 +4432,11 @@ pub(crate) fn bind_dimension_loci(
         for locus in &group.loci {
             insert_dimension_binding(
                 &mut bindings,
+                &mut conflicts,
                 scope,
                 locus.geometry_record_index,
                 group.owner_reference,
-            )?;
+            );
         }
     }
     for frame in annotation_frames {
@@ -4433,7 +4448,13 @@ pub(crate) fn bind_dimension_loci(
             .iter()
             .filter_map(|operand| operand.geometry_record_index.map(std::num::NonZeroU32::get))
         {
-            insert_dimension_binding(&mut bindings, scope, record_index, frame.owner_reference)?;
+            insert_dimension_binding(
+                &mut bindings,
+                &mut conflicts,
+                scope,
+                record_index,
+                frame.owner_reference,
+            );
         }
     }
     for pair in null_pairs {
@@ -4449,12 +4470,22 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for point in points {
         let Some(scope) = native_stream(&point.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, point.record_index)) {
+            point.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&point.record_index))
@@ -4467,16 +4498,18 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch point {} has conflicting relation and dimension owners",
-                point.record_index
-            )));
+            point.owner_reference = None;
+            conflicts.insert((scope, point.record_index));
         }
     }
     for curve in curves {
         let Some(scope) = native_stream(&curve.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, curve.record_index)) {
+            curve.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&curve.record_index))
@@ -4489,36 +4522,37 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch curve {} has conflicting relation and dimension owners",
-                curve.record_index
-            )));
+            curve.owner_reference = None;
+            conflicts.insert((scope, curve.record_index));
         }
     }
-    Ok(())
+    let mut conflicts = conflicts.into_iter().collect::<Vec<_>>();
+    conflicts.sort_unstable();
+    for (scope, record_index) in conflicts {
+        losses.push(crate::loss::F3dLossCode::SketchOwnerConflict.note(format!(
+            "Sketch record {record_index} in {scope} retains its geometry with an unresolved owner because multiple sketches claim it"
+        )));
+    }
 }
 
 fn insert_dimension_binding<'a>(
     bindings: &mut HashMap<&'a str, HashMap<u32, u32>>,
+    conflicts: &mut HashSet<(&'a str, u32)>,
     scope: &'a str,
     record_index: u32,
     owner: u32,
-) -> Result<(), CodecError> {
-    if !bindings.contains_key(scope) {
-        bindings.insert(scope, HashMap::new());
+) {
+    if conflicts.contains(&(scope, record_index)) {
+        return;
     }
-    let records = bindings
-        .get_mut(scope)
-        .ok_or_else(|| CodecError::malformed("dimension binding scope missing after insertion"))?;
+    let records = bindings.entry(scope).or_default();
     if records
         .insert(record_index, owner)
         .is_some_and(|existing| existing != owner)
     {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "Fusion dimensional geometry record {record_index} belongs to multiple sketches"
-        )));
+        records.remove(&record_index);
+        conflicts.insert((scope, record_index));
     }
-    Ok(())
 }
 
 pub(super) fn exact_atomic_constraint(

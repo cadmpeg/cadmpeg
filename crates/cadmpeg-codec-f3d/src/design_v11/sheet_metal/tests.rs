@@ -677,6 +677,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Flat,
             HemForm::Flat {
                 length: length.clone(),
+                length_basis: None,
                 gap: mm(1.0, NonNegativeLength::new),
             },
         ),
@@ -684,6 +685,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Open,
             HemForm::Open {
                 length: length.clone(),
+                length_basis: None,
                 gap: gap.clone(),
             },
         ),

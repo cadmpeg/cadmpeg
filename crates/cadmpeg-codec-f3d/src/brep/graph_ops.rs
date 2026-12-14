@@ -131,7 +131,22 @@ impl Brep {
         {
             return Ok(0);
         }
-        let regions = self.sketch_region_bodies();
+        let regions = if ctx.wants_native("f3d") {
+            self.sketch_region_bodies()
+        } else {
+            let edges = self
+                .asm
+                .attributes
+                .iter()
+                .filter_map(|attribute| {
+                    let AttributeTarget::Edge(edge) = &attribute.target.entity else {
+                        return None;
+                    };
+                    super::stores_sketch_curve_link(attribute).then_some(edge.as_str())
+                })
+                .collect();
+            region_bodies(&self.asm, &edges)
+        };
         if regions.is_empty() {
             return Ok(0);
         }
