@@ -101,3 +101,30 @@ fn native_base64_stream_refuses_retained_limit_and_preserves_json_bytes() {
     .unwrap();
     assert_eq!(json::to_string(&stored[0]).unwrap(), expected);
 }
+
+#[test]
+fn parallel_base64_pads_only_the_final_chunk_and_stops_at_a_write_error() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    struct Fail(usize);
+    impl std::fmt::Write for Fail {
+        fn write_str(&mut self, _: &str) -> std::fmt::Result {
+            self.0 += 1;
+            Err(std::fmt::Error)
+        }
+    }
+    let bytes: Vec<_> = (0..=255u8).cycle().take((3 << 20) * 4 + 2).collect();
+    for len in [
+        1 << 20,
+        (1 << 20) + 1,
+        bytes.len() - 2,
+        bytes.len() - 1,
+        bytes.len(),
+    ] {
+        let mut actual = String::new();
+        super::encode_parallel(&bytes[..len], 4, &mut actual).unwrap();
+        assert_eq!(actual, STANDARD.encode(&bytes[..len]));
+    }
+    let mut fail = Fail(0);
+    assert!(super::encode_parallel(&bytes, 4, &mut fail).is_err());
+    assert_eq!(fail.0, 1);
+}

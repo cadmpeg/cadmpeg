@@ -28,9 +28,9 @@
 
 **Question.** What does a stated `scale` of a swept surface (type 67) do to the sweep parameter?
 
-**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction.
+**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction. Under [`parasolid.md`](parasolid.md) §6.1 and open item "SWEPT_SURF scale" in [`parasolid-open-items.md`](parasolid-open-items.md), a finite `scale` reads as a linear sweep along `sweep` at unit parameter speed; the Solid Edge decoder applies that reading and charges `surface.swept-scale-assumed`.
 
-**Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
+**Need.** A Solid Edge part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
 **Note.** In the documents read, a sweep whose section scales along a straight path, by the sweep scale option or by a straight or arc guide curve, stores its side faces as planes or B-surfaces, and a section that becomes non-circular under a body scale gives swept surfaces with a null `scale`. None of these documents has a swept surface with a stated `scale`.
 

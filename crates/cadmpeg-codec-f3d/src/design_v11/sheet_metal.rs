@@ -648,13 +648,18 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             match stored.gap_form {
                 Some(DesignHemGapForm::Flat) => HemForm::Flat {
                     length,
+                    length_basis: None,
                     gap: gap.map(|gap| match gap {
                         Dimension::Literal(gap) => Dimension::Literal(gap.into()),
                         Dimension::Parameter(gap) => Dimension::Parameter(gap),
                         Dimension::Negated(gap) => Dimension::Negated(gap),
                     }),
                 },
-                Some(DesignHemGapForm::Open) => HemForm::Open { length, gap },
+                Some(DesignHemGapForm::Open) => HemForm::Open {
+                    length,
+                    length_basis: None,
+                    gap,
+                },
                 None => {
                     for (name, value) in [
                         (cadmpeg_ir::codec_name!("f3d:hem_gap"), gap),

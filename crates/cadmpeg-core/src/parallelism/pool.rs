@@ -172,7 +172,8 @@ impl WorkerPool {
                 call: Arc::clone(&call),
                 copies: helpers,
             });
-            let started = helpers
+            let pending: usize = queue.offers.iter().map(|offer| offer.copies).sum();
+            let started = pending
                 .checked_sub(queue.idle)
                 .map_or(0, |short| short.min(self.threads - queue.live));
             queue.live += started;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::HashMap;
 use super::{
     bounded_pcurve_range, close_radial_rings, edge_endpoint_uses, is_identity,
     normalize_occt_curve_range, normalize_pcurve_parameter_range, occurrence_label,
@@ -21,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::collections::HashMap;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;

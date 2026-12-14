@@ -177,6 +177,10 @@ struct StreamState<T> {
     waiting: std::collections::BTreeMap<usize, std::thread::Result<(T, usize)>>,
     weight: usize,
     stop: bool,
+    /// Workers waiting for an item they may claim.
+    blocked: usize,
+    /// Whether the consumer waits for item `next_consume`.
+    consumer_waits: bool,
 }
 
 /// Runs `produce` for each item below `count` on up to `workers` threads
@@ -213,6 +217,8 @@ pub fn stream<T: Send>(
         waiting: std::collections::BTreeMap::new(),
         weight: 0,
         stop: false,
+        blocked: 0,
+        consumer_waits: false,
     });
     let claimable = Condvar::new();
     let produced = Condvar::new();
@@ -224,6 +230,11 @@ pub fn stream<T: Send>(
             (value, weight)
         }))
     };
+    let claims = |guard: &StreamState<T>| {
+        let at = guard.next_claim;
+        at < guard.next_consume + ahead
+            && (guard.weight < window.weight || at == guard.next_consume)
+    };
     let work = || loop {
         let at = {
             let mut guard = lock();
@@ -231,16 +242,19 @@ pub fn stream<T: Send>(
                 if guard.stop || guard.next_claim >= count {
                     return;
                 }
-                let at = guard.next_claim;
-                let near = at < guard.next_consume + ahead;
-                let light = guard.weight < window.weight || at == guard.next_consume;
-                if near && light {
+                if claims(&guard) {
+                    let at = guard.next_claim;
                     guard.next_claim += 1;
+                    if guard.blocked > 0 && guard.next_claim < count && claims(&guard) {
+                        claimable.notify_one();
+                    }
                     break at;
                 }
+                guard.blocked += 1;
                 guard = claimable
                     .wait(guard)
                     .unwrap_or_else(PoisonError::into_inner);
+                guard.blocked -= 1;
             }
         };
         let result = produce_at(at);
@@ -249,7 +263,9 @@ pub fn stream<T: Send>(
             guard.weight += *weight;
         }
         guard.waiting.insert(at, result);
-        produced.notify_one();
+        if guard.consumer_waits && at == guard.next_consume {
+            produced.notify_one();
+        }
     };
     WorkerPool::global().join(workers, &work, || {
         let _stop = StopStream {
@@ -265,17 +281,23 @@ pub fn stream<T: Send>(
                             guard.weight -= *weight;
                         }
                         guard.next_consume = at + 1;
-                        claimable.notify_all();
+                        if guard.blocked > 0 {
+                            claimable.notify_one();
+                        }
                         break result;
                     }
                     if guard.next_claim == at {
                         guard.next_claim += 1;
                         guard.next_consume = at + 1;
-                        claimable.notify_all();
+                        if guard.blocked > 0 {
+                            claimable.notify_one();
+                        }
                         drop(guard);
                         break produce_at(at);
                     }
+                    guard.consumer_waits = true;
                     guard = produced.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                    guard.consumer_waits = false;
                 }
             };
             match result {
@@ -374,6 +396,34 @@ mod tests {
         );
         assert_eq!(seen, (0..200).map(|at| at * 3).collect::<Vec<_>>());
         assert!(held_most <= 6, "{held_most} items were produced ahead");
+    }
+
+    #[test]
+    fn a_stream_held_back_by_weight_consumes_every_result_in_order() {
+        for workers in [2, 3, 8, 16] {
+            let mut seen = Vec::new();
+            stream(
+                2000,
+                workers,
+                Window {
+                    items: 5,
+                    weight: 4,
+                },
+                |at| {
+                    if at % 7 == 0 {
+                        std::thread::yield_now();
+                    }
+                    at
+                },
+                |at| 1 + at % 3,
+                |at, value| {
+                    assert_eq!(at, value);
+                    seen.push(value);
+                    true
+                },
+            );
+            assert_eq!(seen, (0..2000).collect::<Vec<_>>(), "{workers} workers");
+        }
     }
 
     #[test]

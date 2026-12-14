@@ -163,6 +163,17 @@ impl NativeDescriptor {
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         self.input_extensions
     }
+
+    pub(crate) fn scan_with_budget(
+        &self,
+        input: cadmpeg_core::decode::View<'_>,
+        budget: &cadmpeg_core::scan::ScanBudget<'_>,
+    ) -> cadmpeg_core::scan::DesignScan {
+        if let Some(scan) = self.scanner {
+            return scan(input, budget);
+        }
+        crate::scan::no_design_scan(self.id.as_str(), budget)
+    }
 }
 
 /// Whether a compiled input is neutral CADIR or has a native decoder.
@@ -594,20 +605,19 @@ fn export_solidcraft_step(
     for loss in &plan.report().losses {
         if loss.severity >= Severity::Error
             || (loss.severity >= Severity::Warning
-                && matches!(
+                && (matches!(
                     loss.code.category(),
                     LossCategory::Geometry | LossCategory::Topology
-                ))
-            || matches!(
-                loss.code.taxonomy(),
-                LossTaxonomy::GeometryNotTransferred
-                    | LossTaxonomy::TopologyNotTransferred
-                    | LossTaxonomy::MissingGeometryStream
-                    | LossTaxonomy::SourceTopologyInvalid
-                    | LossTaxonomy::NoExportableSolids
-                    | LossTaxonomy::HiddenBodyOmitted
-                    | LossTaxonomy::BodyTransformNotApplied
-            )
+                ) || matches!(
+                    loss.code.taxonomy(),
+                    LossTaxonomy::GeometryNotTransferred
+                        | LossTaxonomy::TopologyNotTransferred
+                        | LossTaxonomy::MissingGeometryStream
+                        | LossTaxonomy::SourceTopologyInvalid
+                        | LossTaxonomy::NoExportableSolids
+                        | LossTaxonomy::HiddenBodyOmitted
+                        | LossTaxonomy::BodyTransformNotApplied
+                )))
         {
             return Err(CodecError::NotImplemented(format!(
                 "STEP export loss: {}",
@@ -754,6 +764,23 @@ mod tests {
     use super::{forced_input, input_names, FORMAT_DESCRIPTORS};
     use crate::Format;
     use std::collections::BTreeSet;
+
+    #[cfg(all(feature = "solidcraft", feature = "step"))]
+    #[test]
+    fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
+        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut local = ir.geometry.curves[0].clone();
+        local.id = "solidcraft:test:curve#construction".try_into().unwrap();
+        ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+            curve: local.id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+        ir.geometry.curves.push(local);
+        let bytes = super::export_solidcraft_step(&ir).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21;"));
+    }
 
     #[test]
     fn compiled_descriptors_have_unique_ids_and_consistent_capabilities() {

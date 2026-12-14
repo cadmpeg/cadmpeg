@@ -184,19 +184,32 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
         group.scope_reference_ordinal = ordinal;
         let scope =
             DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-        let previous = state(1);
-        let current = state(if missing_transition { 2 } else { 1 });
-        let history = AsmHistory::new("f3d:test:history#1".into(), 0, None, false, Vec::new());
-        let states = HashMap::new();
+        let fallback_previous = state(1);
+        let fallback_current = state(2);
+        let history = if missing_transition {
+            AsmHistory::new("f3d:test:history#1".into(), 0, None, false, Vec::new())
+        } else {
+            crate::test_support::history::history(
+                "f3d:test:history#1".into(),
+                0,
+                None,
+                false,
+                vec![(state(1), Some(topology.clone()), Vec::new())],
+            )
+        };
+        let (previous, current) = if missing_transition {
+            (&fallback_previous, &fallback_current)
+        } else {
+            (&history.states()[0], &history.states()[0])
+        };
         let histories = Vec::new();
         let held = crate::history_records::HeldTopologies::new(&histories);
         let transition = FaceOperandTransition {
             scope: &scope,
             history: &history,
-            state: &current,
-            previous: &previous,
+            state: current,
+            previous,
             topology: &topology,
-            states: &states,
             held: &held,
         };
         let mut withdrawals = Withdrawals::default();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The body changes after the last feature that states a result.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::body_closures::BodyClosures;
 use super::history_states::PlacedState;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
@@ -153,11 +154,8 @@ fn collect_with_work(
             }
         }
     }
-    let mut tails = Vec::new();
+    let mut jobs = Vec::new();
     let mut unread = Vec::new();
-    let mut state_maps = HashMap::new();
-    let mut revision_maps = HashMap::new();
-    let mut touch_cache = HashMap::new();
     for (body, change) in latest {
         let Some(history_id) = super::history_bodies::output_history(
             std::iter::once(body.as_str()),
@@ -167,7 +165,7 @@ fn collect_with_work(
             unread.push((body.clone(), change.feature.clone()));
             continue;
         };
-        let Some((history_index, history)) = histories
+        let Some((history_index, _)) = histories
             .iter()
             .enumerate()
             .find(|(_, history)| history.id == history_id)
@@ -175,6 +173,44 @@ fn collect_with_work(
             unread.push((body.clone(), change.feature.clone()));
             continue;
         };
+        jobs.push((history_index, body, change));
+    }
+    let workers = cadmpeg_core::parallelism();
+    if workers > 1 && jobs.iter().any(|job| job.0 != jobs[0].0) {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for &job in &jobs {
+            groups.entry(job.0).or_default().push(job);
+        }
+        let groups = groups.into_values().collect::<Vec<_>>();
+        let limit = work.remaining();
+        let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
+        let results = crate::scoped::ordered(groups.len(), |i| {
+            let local = WorkBudget::drawing_from(&pool, limit);
+            let tails = collect_group(changes, histories, &groups[i], &local);
+            (!local.exhausted()).then_some(tails)
+        });
+        if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
+            let mut tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+            tails.sort_unstable_by(|a, b| a.body.cmp(&b.body));
+            return BodyHistoryTails { tails, unread };
+        }
+    }
+    let tails = collect_group(changes, histories, &jobs, work);
+    BodyHistoryTails { tails, unread }
+}
+
+fn collect_group(
+    changes: &[Change<'_>],
+    histories: &[AsmHistory],
+    jobs: &[(usize, &BodyId, &Change<'_>)],
+    work: &WorkBudget,
+) -> Vec<BodyHistoryTail> {
+    let mut tails = Vec::new();
+    let mut state_maps = HashMap::new();
+    let mut revision_maps = HashMap::new();
+    let mut touch_cache = HashMap::new();
+    for &(history_index, body, change) in jobs {
+        let history = &histories[history_index];
         let unproved = |start, state, bounded| BodyHistoryTail {
             body: body.clone(),
             previous: change.feature.clone(),
@@ -258,7 +294,7 @@ fn collect_with_work(
             ));
         }
     }
-    BodyHistoryTails { tails, unread }
+    tails
 }
 
 /// The cached touch result of each delta state and touch mode.
@@ -327,7 +363,7 @@ enum CachedStateTouch {
     NoChange,
     MissingTopology,
     Bounded,
-    Touched(Option<BTreeSet<i64>>),
+    Touched(Option<Vec<i64>>),
 }
 
 #[cfg(test)]
@@ -416,12 +452,7 @@ fn changed_after_with_cache(
                     let bodies = super::body_closures::bodies_touching(&topology, &[&changed])
                         .and_then(|touched| touched.into_iter().next())
                         .map(|bodies| {
-                            bodies
-                                .into_iter()
-                                .filter(|&body| {
-                                    !same_body(history, before, state, body, work, revisions)
-                                })
-                                .collect()
+                            changed_bodies(history, before, state, bodies, work, revisions)
                         });
                     if work.exhausted() {
                         return CachedStateTouch::Bounded;
@@ -435,7 +466,7 @@ fn changed_after_with_cache(
                     let Some(bodies) = bodies else {
                         return true;
                     };
-                    if bodies.contains(&body) {
+                    if bodies.binary_search(&body).is_ok() {
                         return true;
                     }
                 }
@@ -445,42 +476,94 @@ fn changed_after_with_cache(
     false
 }
 
-fn same_body(
+/// The bodies of `bodies` that [`same_body`] does not find unchanged from
+/// `before` to `after`.
+fn changed_bodies(
     history: &AsmHistory,
     before: &AsmDeltaState,
     after: &AsmDeltaState,
+    bodies: Vec<i64>,
+    work: &WorkBudget,
+    revisions: &mut Revisions<'_>,
+) -> Vec<i64> {
+    if bodies.is_empty() {
+        return bodies;
+    }
+    let (Some(archive), Some(left), Some(right)) = (
+        history.tail_records(),
+        history.topology(before),
+        history.topology(after),
+    ) else {
+        return bodies;
+    };
+    let mut pair = StatePair {
+        before,
+        after,
+        archive,
+        cost: topology_slots(&left)
+            .and_then(|left| topology_slots(&right).and_then(|right| left.checked_add(right))),
+        left: &left,
+        right: &right,
+        left_closures: BodyClosures::new(&left),
+        right_closures: BodyClosures::new(&right),
+    };
+    bodies
+        .into_iter()
+        .filter(|&body| !same_body(&mut pair, body, work, revisions))
+        .collect()
+}
+
+/// Two states of a history, with the closure indexes of their topologies.
+struct StatePair<'s> {
+    before: &'s AsmDeltaState,
+    after: &'s AsmDeltaState,
+    archive: &'s super::binding::FastMap<i64, records::TailRecord>,
+    /// The slots of both topologies.
+    cost: Option<usize>,
+    left: &'s AsmHistoricalTopology,
+    right: &'s AsmHistoricalTopology,
+    left_closures: BodyClosures<'s>,
+    right_closures: BodyClosures<'s>,
+}
+
+fn same_body(
+    pair: &mut StatePair<'_>,
     body: i64,
     work: &WorkBudget,
     revisions: &mut Revisions<'_>,
 ) -> bool {
-    let Some(archive) = history.tail_records() else {
-        return false;
-    };
-    let (Some(left), Some(right)) = (history.topology(before), history.topology(after)) else {
-        return false;
-    };
-    let Some(cost) = topology_slots(&left)
-        .and_then(|left| topology_slots(&right).and_then(|right| left.checked_add(right)))
-    else {
+    let StatePair {
+        before,
+        after,
+        archive,
+        cost,
+        left,
+        right,
+        ..
+    } = *pair;
+    let Some(cost) = cost else {
         work.exhaust();
         return false;
     };
     if !work.charge_by(work_units(cost)) {
         return false;
     }
-    let closure = |topology: &AsmHistoricalTopology| {
-        let mut slots = BTreeSet::new();
+    let closure = |topology: &AsmHistoricalTopology, closures: &mut BodyClosures<'_>| {
+        let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
             std::slice::from_ref(&body)
         } else {
             &[]
         };
-        super::body_closures::walk_body_closures(topology, bodies, |_, slot| {
-            slots.insert(slot);
-        })?;
+        closures.walk(bodies, |_, slot| slots.push(slot))?;
+        slots.sort_unstable();
+        slots.dedup();
         Some(slots)
     };
-    let (Some(left_slots), Some(right_slots)) = (closure(&left), closure(&right)) else {
+    let (Some(left_slots), Some(right_slots)) = (
+        closure(left, &mut pair.left_closures),
+        closure(right, &mut pair.right_closures),
+    ) else {
         return false;
     };
     if left_slots != right_slots {
@@ -491,11 +574,10 @@ fn same_body(
             if left
                 .$field
                 .iter()
-                .filter(|row| work.charge_by(1) && left_slots.contains(&row.$key))
-                .ne(right
-                    .$field
-                    .iter()
-                    .filter(|row| work.charge_by(1) && right_slots.contains(&row.$key)))
+                .filter(|row| work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok())
+                .ne(right.$field.iter().filter(|row| {
+                    work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
+                }))
             {
                 return false;
             }
@@ -534,8 +616,8 @@ fn same_body(
             })
             .collect::<Vec<_>>()
     };
-    let older = lookup(revisions.at(before, work), &left);
-    let newer = lookup(revisions.at(after, work), &right);
+    let older = lookup(revisions.at(before, work), left);
+    let newer = lookup(revisions.at(after, work), right);
     older.into_iter().zip(newer).all(|(older, newer)| {
         older
             .and_then(|revision| archive.get(&revision))
