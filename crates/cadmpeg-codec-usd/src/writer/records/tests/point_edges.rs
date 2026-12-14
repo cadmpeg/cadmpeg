@@ -311,8 +311,8 @@ fn converted(ir: &CadIr) -> Result<crate::brep::Brep, String> {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
-    let exported =
-        export(ir, &index, &ir.geometry.bodies[0], &mut tessellator).expect("the sheet has a face");
+    let exported = export(ir, &index, &ir.geometry.bodies[0], &mut tessellator.batch())
+        .expect("the sheet has a face");
     assert_eq!((exported.unwritten.faces, exported.unwritten.edges), (0, 0));
     nurbs_only(&exported.brep).map(|converted| {
         assert!(converted.trimmed);

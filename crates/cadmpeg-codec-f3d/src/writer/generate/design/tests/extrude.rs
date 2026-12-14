@@ -962,6 +962,7 @@ fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
         amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
+        limit: None,
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));
     assert_eq!(kinds(&decoded), ["sketch", "base"]);

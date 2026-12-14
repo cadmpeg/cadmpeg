@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked, read-only resolution of current states and evaluation states.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
@@ -17,18 +18,28 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 use crate::CadIr;
 
-/// A stored state with its base and deltas composed (§5.4, §5.5).
+/// A stored state with its base and deltas composed (§5.4, §5.5), whose
+/// records may borrow the document's current geometry.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedState {
+pub struct ResolvedStateView<'a> {
+    records: Cow<'a, Topology>,
     state: State,
     owners: BTreeMap<BodyId, ProductDefinitionId>,
     members: BTreeMap<OccurrenceId, ProductDefinitionId>,
 }
 
-impl ResolvedState {
-    fn new(ir: &CadIr, scope: &ProductDefinitionId, state: State) -> Self {
-        let owners = state
-            .records
+/// A resolved state that owns its records.
+pub type ResolvedState = ResolvedStateView<'static>;
+
+impl<'a> ResolvedStateView<'a> {
+    /// `state` with `records` in place of its own.
+    fn new(
+        ir: &CadIr,
+        scope: &ProductDefinitionId,
+        records: Cow<'a, Topology>,
+        state: State,
+    ) -> Self {
+        let owners = records
             .bodies
             .iter()
             .map(|body| {
@@ -62,16 +73,23 @@ impl ResolvedState {
             })
             .collect();
         Self {
+            records,
             state,
             owners,
             members,
         }
     }
 
+    /// The topology records of the state, owned.
+    #[must_use]
+    pub fn into_records(self) -> Topology {
+        self.records.into_owned()
+    }
+
     /// The topology records of the state.
     #[must_use]
-    pub const fn records(&self) -> &Topology {
-        &self.state.records
+    pub fn records(&self) -> &Topology {
+        &self.records
     }
 
     /// The name entries of the state.
@@ -168,17 +186,32 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Result<ResolvedState, StateResolutionError> {
+        let view = self.resolved_current_state_view(scope, at)?;
+        Ok(ResolvedStateView {
+            records: Cow::Owned(view.records.into_owned()),
+            ..view
+        })
+    }
+
+    /// [`Self::resolved_current_state`], borrowing the current geometry
+    /// where the extent holds every record of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolved_current_state`].
+    pub fn resolved_current_state_view(
+        &self,
+        scope: &ProductDefinitionId,
+        at: &Position,
+    ) -> Result<ResolvedStateView<'_>, StateResolutionError> {
         let current = self.current_state(scope, at).ok_or_else(|| {
             StateResolutionError::MissingCurrentState {
                 scope: scope.clone(),
                 at: at.clone(),
             }
         })?;
-        Ok(ResolvedState::new(
-            self,
-            scope,
-            self.extent(scope, current)?,
-        ))
+        let (records, state) = self.extent_parts(scope, current)?;
+        Ok(ResolvedStateView::new(self, scope, records, state))
     }
 
     /// Resolves an evaluation's stored state under
@@ -236,7 +269,9 @@ impl CadIr {
                 StateBase::Evaluation(base) => next = base,
             }
         }
-        Ok(ResolvedState::new(self, scope, self.resolved(id)?))
+        let mut state = self.resolved(id)?;
+        let records = std::mem::take(&mut state.records);
+        Ok(ResolvedState::new(self, scope, Cow::Owned(records), state))
     }
 }
 

@@ -107,6 +107,28 @@ impl FcstdDocumentBuilder {
         Ok(self)
     }
 
+    /// Schedule an existing dependency before its consumer on restore.
+    pub fn add_dependency(
+        &mut self,
+        object: &str,
+        dependency: &str,
+    ) -> Result<&mut Self, CodecError> {
+        if object == dependency || !self.objects.iter().any(|item| item.name == dependency) {
+            return Err(CodecError::malformed(format_args!(
+                "invalid FCStd dependency {object} -> {dependency}"
+            )));
+        }
+        let target = self
+            .objects
+            .iter_mut()
+            .find(|item| item.name == object)
+            .ok_or_else(|| CodecError::malformed(format_args!("missing FCStd object {object}")))?;
+        if !target.dependencies.iter().any(|name| name == dependency) {
+            target.dependencies.push(dependency.to_owned());
+        }
+        Ok(self)
+    }
+
     /// Add one typed property to an existing object.
     pub fn add_property(
         &mut self,

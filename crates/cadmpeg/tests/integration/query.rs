@@ -680,7 +680,7 @@ fn a_non_json_file_is_an_operational_error() {
         .args(["query", "summary", stray.to_str().unwrap()])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("not a JSON object"));
+        .stderr(predicate::str::contains("unrecognized format"));
 }
 
 #[test]

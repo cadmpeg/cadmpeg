@@ -80,6 +80,14 @@ pub enum Span<Q> {
             deserialize_with = "deserialize_measure"
         )]
         measure: Option<SymmetricMeasure>,
+        /// The limit on both sides where no `amount` is stated, such as
+        /// `ThroughAll`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_limit"
+        )]
+        limit: Option<Box<Limit<Q>>>,
     },
 }
 
@@ -1646,6 +1654,7 @@ cadmpeg_core::named_optional_field!(deserialize_from_end<T>, T, "from_end");
 cadmpeg_core::named_optional_field!(deserialize_hand<T>, T, "hand");
 cadmpeg_core::named_optional_field!(deserialize_joints<T>, T, "joints");
 cadmpeg_core::named_optional_field!(deserialize_law<T>, T, "law");
+cadmpeg_core::named_optional_field!(deserialize_limit<T>, T, "limit");
 cadmpeg_core::named_optional_field!(deserialize_limits<T>, T, "limits");
 cadmpeg_core::named_optional_field!(deserialize_lock_rotation<T>, T, "lock_rotation");
 cadmpeg_core::named_optional_field!(deserialize_max<T>, T, "max");

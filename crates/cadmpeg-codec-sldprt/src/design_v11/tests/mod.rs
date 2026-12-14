@@ -103,9 +103,17 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
 
 /// No seed list, and no sketch that a principal-plane component places.
 fn witnessed() -> super::Witnessed<'static> {
-    static NONE: LazyLock<(WalkedPatterns, PlaneBindings)> = LazyLock::new(Default::default);
-    let (patterns, planes) = &*NONE;
-    super::Witnessed { patterns, planes }
+    static NONE: LazyLock<(
+        WalkedPatterns,
+        PlaneBindings,
+        crate::resolved_features::profiles::ExactProfiles,
+    )> = LazyLock::new(Default::default);
+    let (patterns, planes, exact_profiles) = &*NONE;
+    super::Witnessed {
+        patterns,
+        planes,
+        exact_profiles,
+    }
 }
 
 /// The objects of `lanes`, with nothing [`witnessed`].
@@ -1193,7 +1201,15 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
+            Hops::read(
+                lanes,
+                &native.feature_histories,
+                witnessed().exact_profiles,
+                None,
+                no_ids(),
+                active,
+                &mut Vec::new(),
+            ),
             objects,
             ir.tolerances.angular.get(),
         ),
