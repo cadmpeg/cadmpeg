@@ -1312,8 +1312,9 @@ mod extrude_extents {
         assert!(picks.iter().all(|pick| pick.resolved.is_none()));
         let messages = unresolved(&losses);
         assert_eq!(messages.len(), 4);
-        assert!(messages.iter().all(
-            |message| message.ends_with("the document stores no input state for the feature.")
-        ));
+        assert!(messages
+            .iter()
+            .all(|message| message
+                .ends_with("the decoded design holds no input state for the feature.")));
     }
 }

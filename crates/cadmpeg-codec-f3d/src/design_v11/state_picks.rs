@@ -1258,7 +1258,7 @@ impl FeatureWalker<'_> {
 
     fn unresolved_reason(&self, stored: &[&LiveState], record: u32) -> String {
         if stored.is_empty() {
-            return "the document stores no input state for the feature".to_owned();
+            return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
         if let Some((kind, slots, _)) = self.slots.resolve(key, ExpectedKind::FaceOrBody) {

@@ -4389,7 +4389,7 @@ A selected-face Extrude start whose bounded-face recipe resolves to one face slo
 
 An `Extrude` start face and each geometry limit of its span anchor at the state before the feature. A face operand with one selected face slot selects the one face of the stored input state at that slot. The pick keeps its native operand name and gets the face witness of the preceding state. A limit can also name a whole-body recipe operand. That operand selects the one body of the stored input state at its body slot. When a pick selects no entity, it keeps its native identity and charges `feature.extrude-limit-face-unresolved`. The loss gives one of these reasons:
 
-- The document stores no input state for the feature.
+- The decoded design holds no input state for the feature.
 - The selected slot matches no entity, or more than one entity, of the input state.
 - The bounded-face recipe of the operand binds no complete face boundary of the state before the feature.
 - The bounded-face recipe binds more than one complete face boundary. The loss names the face slots of these boundaries.
