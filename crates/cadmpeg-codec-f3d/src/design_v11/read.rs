@@ -15,7 +15,9 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -1364,8 +1366,8 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
-    /// The free planar curves of the sketch entities `ids`, in order, or
-    /// `None` when an entity is absent or is another kind of entity.
+    /// The free and derived planar curves of the sketch entities `ids`, in
+    /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
         ids.iter()
             .map(|id| {
@@ -1375,7 +1377,11 @@ impl<'a> Read<'a> {
                     .find(|entity| entity.id == **id)?;
                 match &entity.definition {
                     EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { .. } => None,
+                    EntityDefinition::Defined { form, solved } => {
+                        matches!(**form, EntityForm::Derived(_))
+                            .then_some(solved.as_ref())
+                            .flatten()
+                    }
                 }
             })
             .collect()

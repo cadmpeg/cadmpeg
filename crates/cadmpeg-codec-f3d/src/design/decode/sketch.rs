@@ -3788,7 +3788,7 @@ impl DecodedSketchPoint {
     }
 }
 
-fn take_local_sketch_reference<'a>(
+pub(super) fn take_local_sketch_reference<'a>(
     payload: &'a [u8],
     cursor: &mut usize,
 ) -> Option<(u32, Option<&'a str>)> {
@@ -6827,7 +6827,7 @@ fn decode_reference_list(bytes: &[u8], position: usize) -> Option<SketchReferenc
     })
 }
 
-fn decode_sketch_streams_with_frames<T>(
+pub(super) fn decode_sketch_streams_with_frames<T>(
     scan: &ContainerScan,
     mut decode: impl FnMut(
         &[u8],

@@ -128,6 +128,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_sheet_metal_settings",
     "design_surface_trim_operations",
     "design_timeline_groups",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_surfaces",
     "xref_designs",

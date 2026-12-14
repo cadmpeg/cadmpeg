@@ -1631,6 +1631,27 @@ pub(crate) struct SketchGeometryGroup {
     pub(crate) sketch_reference: u32,
 }
 
+/// One sketch derivation record: a projection, inclusion or intersection of
+/// model geometry into a sketch, and the sketch records it made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SketchDerivation {
+    pub(crate) id: String,
+    pub(crate) record_index: u32,
+    pub(crate) byte_offset: u64,
+    /// The class version of the record type.
+    pub(crate) version: u32,
+    /// The projection flag: `0` copies the source unprojected.
+    pub(crate) projected: bool,
+    /// The kind word, which names what the source picks.
+    pub(crate) kind: u32,
+    pub(crate) sketch_reference: u32,
+    /// The selection record of the model entities that the record derives.
+    pub(crate) source_reference: u32,
+    /// The sketch point and curve records that the record made, in stored
+    /// order. `None` is an entry that names no record.
+    pub(crate) results: Vec<Option<u32>>,
+}
+
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "SketchSurfaceWire")]

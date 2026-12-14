@@ -55,7 +55,8 @@ use crate::records::{
     recipes::{ConstructionRecipe, CreationTimestamp, DesignComponentNamingSpace},
     references::{DesignMaterialAssignment, LostEdgeReference, PersistentReference},
     sketch_geometry::{
-        SketchCurveIdentity, SketchGeometryGroup, SketchPoint, SketchSurface, SketchText,
+        SketchCurveIdentity, SketchDerivation, SketchGeometryGroup, SketchPoint, SketchSurface,
+        SketchText,
     },
     sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
     sketch_placement::DesignSketchPlacement,
@@ -249,6 +250,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "persistent_subentity_tags",
     "sketch_curve_identities",
     "sketch_curve_links",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_points",
     "sketch_relations",
@@ -1743,6 +1745,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "sketch_derivations",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.sketch_derivations)
+        },
+        len: |model| model.sketch_derivations.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "sketch_geometry_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -2232,6 +2244,10 @@ pub(crate) struct F3dNative {
     pub(crate) sketch_surfaces: Vec<SketchSurface>,
     #[serde(default)]
     pub(crate) sketch_geometry_groups: Vec<SketchGeometryGroup>,
+    /// The projections, inclusions and intersections of model geometry
+    /// into sketches.
+    #[serde(default)]
+    pub(crate) sketch_derivations: Vec<SketchDerivation>,
     /// Persistent text entities owned by planar sketches.
     #[serde(default)]
     pub(crate) sketch_texts: Vec<SketchText>,
@@ -2331,6 +2347,7 @@ impl F3dNative {
             + self.sketch_curve_identities.len()
             + self.sketch_surfaces.len()
             + self.sketch_geometry_groups.len()
+            + self.sketch_derivations.len()
             + self.sketch_texts.len()
             + self.sketch_relations.len()
             + self.design_component_occurrences.len()
@@ -2685,6 +2702,7 @@ impl F3dNative {
             sketch_curve_identities,
             sketch_surfaces,
             sketch_geometry_groups,
+            sketch_derivations,
             sketch_texts,
             lost_edge_references,
             mesh_surface_sentinels,

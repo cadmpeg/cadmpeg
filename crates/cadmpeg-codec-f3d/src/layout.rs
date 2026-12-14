@@ -224,6 +224,58 @@ pub(crate) mod sketch_geometry_group_short_tail {
     pub(crate) const OWNER_MARKER_VALUE: u8 = 1;
 }
 
+/// Byte offsets for the `sketch_derivation_prefix` record.
+///
+/// Spec §Records of a Sketch item. Record length 22 B.
+///
+/// ```text
+/// Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+/// ```
+pub(crate) mod sketch_derivation_prefix {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTION_FLAG: usize = 21;
+}
+
+/// Byte offsets for the `sketch_derivation_prefix_v4` record.
+///
+/// Spec §Records of a Sketch item. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+/// ```
+pub(crate) mod sketch_derivation_prefix_v4 {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `leading_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const LEADING_FLAG: usize = 21;
+    /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_PAIR: usize = 22;
+    /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTION_FLAG: usize = 24;
+}
+
+/// Byte offsets for the `sketch_derivation_result_map_prefix` record.
+///
+/// Spec §Records of a Sketch item. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the result map's primary indexed header. The result entries and the eight closing bytes follow the count.
+/// ```
+pub(crate) mod sketch_derivation_result_map_prefix {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `result_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const RESULT_COUNT: usize = 21;
+}
+
 /// Byte offsets for the `design_decal_scope_prefix` record.
 ///
 /// Spec §3.1. Record length 44 B.

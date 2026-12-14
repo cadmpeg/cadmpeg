@@ -229,6 +229,53 @@ Parsed by:
 | 1 | 8 | `owner_record_index` | `u64` | little | spec | a same-segment marked reference to the owning sketch container |
 | 9 | 2 | `owner_flags` | `bytes[2]` | little | spec | a same-segment marked reference to the owning sketch container |
 
+## `sketch_derivation_prefix`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 22 B
+
+Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the record stores the indexed header, ten zero bytes, and the projection flag at offset 21 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the record stores the indexed header, ten zero bytes, and the projection flag at offset 21 |
+| 21 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 21 |
+
+## `sketch_derivation_prefix_v4`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 25 B
+
+Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 21 | 1 | `leading_flag` | `u8` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 22 | 2 | `zero_pair` | `bytes[2]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 24 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 24 |
+
+## `sketch_derivation_result_map_prefix`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 25 B
+
+Offsets are relative to the result map's primary indexed header. The result entries and the eight closing bytes follow the count.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21 |
+| 21 | 4 | `result_count` | `u32` | little | spec | the u32 result count `R` at offset 21 |
+
 ## `design_decal_scope_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 44 B

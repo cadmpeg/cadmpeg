@@ -1148,10 +1148,10 @@ impl Base {
             .scopes
             .first()
             .ok_or_else(|| CodecError::malformed("missing design scope"))?;
-        let state = ir
-            .resolved_current_state(&scope.definition, &at)
-            .map_err(CodecError::malformed)?;
-        let mut records = state.records().clone();
+        let mut records = ir
+            .resolved_current_state_view(&scope.definition, &at)
+            .map_err(CodecError::malformed)?
+            .into_records();
         records.finalize();
         Ok(Self {
             reference: StateBase::Current(at),
@@ -1246,20 +1246,32 @@ fn missing_carriers(
             .copied()
             .filter(|other| !std::ptr::eq(*other, topology))
     };
-    let mut pending = Vec::new();
-    macro_rules! names {
+    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(record_count(topology));
+    macro_rules! records {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
-                record.visit_identity_references(ctx, &mut |id| {
-                    if external(id).is_some() {
-                        pending.push(id.to_owned());
-                    }
-                    Ok(())
-                })?;
+                let record: &(dyn Names + Sync) = record;
+                records.push(record);
             }
         )*};
     }
-    with_arenas!(names);
+    with_arenas!(records);
+    let blocks = records.chunks(NAMES_BLOCK).collect::<Vec<_>>();
+    let mut pending = Vec::new();
+    for block in ctx.map_ordered(&blocks, |ctx, block| {
+        let mut pending = Vec::new();
+        for record in *block {
+            record.names(ctx, &mut |id| {
+                if external(id).is_some() {
+                    pending.push(id.to_owned());
+                }
+                Ok(())
+            })?;
+        }
+        Ok::<_, CodecError>(pending)
+    }) {
+        pending.extend(block?);
+    }
     let mut added = HashSet::<String>::default();
     let mut extra = Topology::default();
     while let Some(id) = pending.pop() {
@@ -1288,6 +1300,28 @@ fn missing_carriers(
         );
     }
     Ok(extra)
+}
+
+/// Records of one partition whose names one task reads.
+const NAMES_BLOCK: usize = 1024;
+
+/// A record whose typed references name other records.
+trait Names {
+    fn names(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError>;
+}
+
+impl<T: RewriteIdentities> Names for T {
+    fn names(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        self.visit_identity_references(ctx, visit)
+    }
 }
 
 fn append_carriers(topology: &mut Topology, mut extra: Topology) {
@@ -1780,6 +1814,8 @@ fn by_content<'a, T: Carrier>(
 /// `missed` holds, for each row keyed before, the strings its key found no
 /// image for in `map`. A row none of whose missed strings `map` has gained an
 /// image for since keeps the key that found no pair, and is not keyed again.
+/// `unpaired` holds the indices of the rows whose ids `map` may lack, in
+/// row order.
 fn pair_by_content<'a, T: Carrier + Sync>(
     rows: &[T],
     side: &Side<'_>,
@@ -1787,6 +1823,7 @@ fn pair_by_content<'a, T: Carrier + Sync>(
     map: &mut IdMap,
     used: &mut RecordIds<'a>,
     missed: &mut [Option<Vec<String>>],
+    unpaired: &mut Vec<usize>,
 ) -> Result<bool, CodecError> {
     let due = |map: &IdMap, id: &str, missed: &Option<Vec<String>>| {
         !map.contains_key(id)
@@ -1797,12 +1834,11 @@ fn pair_by_content<'a, T: Carrier + Sync>(
     // Each row due before this pass pairs anything is keyed under the map as
     // it stands; a row stays keyed so until the pass pairs a row its key
     // found no image for.
-    let due_now = rows
+    unpaired.retain(|&index| !map.contains_key(rows[index].record_identity()));
+    let due_now = unpaired
         .iter()
-        .zip(missed.iter())
-        .enumerate()
-        .filter(|(_, (row, missed))| due(map, row.record_identity(), missed))
-        .map(|(index, _)| index)
+        .copied()
+        .filter(|&index| due(map, rows[index].record_identity(), &missed[index]))
         .collect::<Vec<_>>();
     let keyed = {
         let map = &*map;
@@ -1816,7 +1852,8 @@ fn pair_by_content<'a, T: Carrier + Sync>(
     let mut keyed = due_now.into_iter().zip(keyed).peekable();
     let mut paired = HashSet::<&str>::default();
     let mut matched = false;
-    for (index, (row, missed)) in rows.iter().zip(missed).enumerate() {
+    for &index in &*unpaired {
+        let (row, missed) = (&rows[index], &mut missed[index]);
         let id = row.record_identity();
         let early = keyed
             .next_if(|(at, _)| *at == index)
@@ -1907,14 +1944,15 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
             let mut pairing = ($((
                 by_content(&old.records.$arena, &base.keys, &used),
                 new.records.$arena.iter().map(|_| None).collect::<Vec<_>>(),
+                (0..new.records.$arena.len()).collect::<Vec<_>>(),
             ),)*);
             loop {
                 let mut matched = false;
                 let ($($arena,)*) = &mut pairing;
                 $(
-                    let (by_content, missed) = $arena;
+                    let (by_content, missed, unpaired) = $arena;
                     if !by_content.is_empty() {
-                        matched |= pair_by_content(&new.records.$arena, &new, by_content, &mut map, &mut used, missed)?;
+                        matched |= pair_by_content(&new.records.$arena, &new, by_content, &mut map, &mut used, missed, unpaired)?;
                     }
                 )*
                 if !matched {
