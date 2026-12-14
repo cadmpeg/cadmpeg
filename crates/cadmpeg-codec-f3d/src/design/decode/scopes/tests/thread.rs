@@ -120,7 +120,7 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         Some((0, 1))
     );
     assert_thread_construction(
-        exact_thread_construction(&bytes, &scope, &owners),
+        exact_thread_construction(&bytes, &scope, &owners).ok(),
         &expected,
     );
     assert_eq!(
