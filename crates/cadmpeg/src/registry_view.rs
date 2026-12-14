@@ -305,13 +305,19 @@ pub(crate) fn dialect_lines(
     } else {
         format!("dialect: {id} — {}", clauses.join(", "))
     };
+    let mut carried: Vec<(&str, usize)> = Vec::new();
+    for layer in dialects.iter().skip(1) {
+        let dialect = layer.dialect().as_str();
+        match carried.iter_mut().find(|(seen, _)| *seen == dialect) {
+            Some((_, count)) => *count += 1,
+            None => carried.push((dialect, 1)),
+        }
+    }
     Ok(std::iter::once(primary)
-        .chain(
-            dialects
-                .iter()
-                .skip(1)
-                .map(|layer| format!("dialect: {}", layer.dialect())),
-        )
+        .chain(carried.into_iter().map(|(dialect, count)| match count {
+            1 => format!("dialect: {dialect}"),
+            count => format!("dialect: {dialect} ({count} instances)"),
+        }))
         .collect())
 }
 

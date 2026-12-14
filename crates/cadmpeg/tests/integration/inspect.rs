@@ -460,3 +460,32 @@ fn input_flag_reaches_every_single_input_command() {
         .code(2)
         .stderr(predicate::str::contains("cannot be used with"));
 }
+
+/// The Fusion design carries one manifest and two ACIS BREP blobs of one
+/// dialect.
+#[cfg(feature = "f3d")]
+#[test]
+fn f3d_inspect_states_each_dialect_once_and_names_the_dump_command() {
+    let input = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/f3d/combine_join_control.f3d");
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .arg("inspect")
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let dialects: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("dialect: "))
+        .collect();
+    assert_eq!(dialects.len(), 2, "{text}");
+    assert!(
+        dialects[0].starts_with("dialect: f3d:manifest-3-2-0-0 — "),
+        "{text}"
+    );
+    assert_eq!(dialects[1], "dialect: acis:asm-binaryfile-4 (2 instances)");
+    assert!(text.contains("run `cadmpeg dump` to resolve"), "{text}");
+    assert!(!text.contains("run `decode`"), "{text}");
+}
