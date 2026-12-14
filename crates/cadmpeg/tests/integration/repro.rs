@@ -304,7 +304,7 @@ fn repro_shrink_help_states_the_signature_limit() {
     assert!(help.contains("10"));
 }
 
-/// A SolidWorks design keeps source role codes as `codec:code` generation
+/// An `sldprt` design keeps source role codes as `codec:code` generation
 /// roles; the redacted fragment of each declared-measure finding must still
 /// read as CADIR.
 #[cfg(feature = "sldprt")]

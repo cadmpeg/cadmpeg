@@ -29,6 +29,12 @@ mod query_lowering;
 mod query_native;
 mod query_schema_relations;
 mod query_semantic;
+#[cfg(all(
+    feature = "f3d",
+    feature = "fcstd",
+    feature = "alibre",
+    feature = "sldprt"
+))]
 mod query_semantic_corpus;
 mod query_support;
 mod refusals;

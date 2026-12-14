@@ -583,7 +583,7 @@ fn refused_dry_run_report_records_dry_run() {
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
-/// `asm_two.AD_ASM` holds two part definitions, so the SolidWorks writer
+/// `asm_two.AD_ASM` holds two part definitions, so the `sldprt` writer
 /// plans `-1` and `-2` files beside the root.
 #[cfg(all(feature = "alibre", feature = "sldprt"))]
 #[test]

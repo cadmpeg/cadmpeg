@@ -368,6 +368,7 @@ fn corpus_file(relative: &str) -> String {
         .to_owned()
 }
 
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
 fn params_rows(file: &str) -> usize {
     let output = cadmpeg()
         .args(["query", "params", file, "--json"])
@@ -378,6 +379,7 @@ fn params_rows(file: &str) -> usize {
     report["payload"].as_array().unwrap().len()
 }
 
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
 fn assert_agrees_with_itself(file: &str) {
     let (code, report, _) = run(&["diff", file, file, "--design", "--json"]);
     assert_eq!(code, Some(0), "{report:#}");
