@@ -22,7 +22,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{AppearanceId, BodyId};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_protein::appearance::{
@@ -931,8 +931,7 @@ pub(crate) fn decode_with_body_bindings<'a>(
     }
     let mut bindings = bind_bodies(&out, &assignments, &act_channels, body_bindings)?;
     let body_overrides = decode_body_appearance_overrides(ctx, scan, body_bindings)?;
-    let mut overridden = BTreeSet::new();
-    let mut losses = Vec::new();
+    let mut overrides = Vec::with_capacity(body_overrides.len());
     for over in &body_overrides {
         let Some(appearance) = index.visual_token(&out, &over.visual_guid, None)? else {
             continue;
@@ -941,31 +940,28 @@ pub(crate) fn decode_with_body_bindings<'a>(
         // assignment, so it replaces that binding. The override record stores
         // only the body's entity suffix, not the component-qualified entity ID
         // that names an ACT entity, so the binding has no source entity.
-        bind_body_override(
-            &mut bindings,
-            &mut overridden,
-            &mut losses,
-            AppearanceBinding {
-                id: crate::ids::body_appearance_binding_id(
-                    over.entity_suffix,
-                    over.visual_guid.identity_key(),
+        overrides.push(AppearanceBinding {
+            id: crate::ids::body_appearance_binding_id(
+                over.entity_suffix,
+                over.visual_guid.identity_key(),
+            ),
+            target: AppearanceTarget::Body(over.body.clone()).into(),
+            appearance: appearance.id.clone(),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: named_act_channels(
+                format_args!(
+                    "f3d:appearance:body#{}:{}",
+                    over.entity_suffix, over.visual_guid
                 ),
-                target: AppearanceTarget::Body(over.body.clone()).into(),
-                appearance: appearance.id.clone(),
-                precedence: None,
-                source_entity_id: None,
-                visible: None,
-                channels: named_act_channels(
-                    format_args!(
-                        "f3d:appearance:body#{}:{}",
-                        over.entity_suffix, over.visual_guid
-                    ),
-                    act_channels.get(&over.entity_suffix),
-                )?,
-                native_ref: None,
-            },
-        );
+                act_channels.get(&over.entity_suffix),
+            )?,
+            native_ref: None,
+        });
     }
+    let mut losses = Vec::new();
+    bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
     let face_assignments = decode_face_appearance_assignments(scan)?;
     let has_topology_assignments =
         !assignments.is_empty() || !body_overrides.is_empty() || !face_assignments.is_empty();
@@ -2373,35 +2369,50 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
 /// among several differing overrides of one body is known, so the decoder
 /// assumes the first in decode order binds and charges each later differing
 /// override it drops.
-fn bind_body_override(
+/// Binds each body override in order. A repeat of an appearance already
+/// bound to its body changes nothing and does not consume the body's
+/// override; the first override of a body replaces the body's other
+/// bindings.
+fn bind_body_overrides(
     bindings: &mut Vec<AppearanceBinding>,
     overridden: &mut BTreeSet<AppearanceTarget>,
     losses: &mut Vec<LossNote>,
-    binding: AppearanceBinding,
+    overrides: impl IntoIterator<Item = AppearanceBinding>,
 ) {
-    // A repeat of the appearance already bound to the body changes nothing and
-    // does not consume the body's override.
-    if bindings.iter().any(|existing| {
-        existing.target.entity == binding.target.entity && existing.appearance == binding.appearance
-    }) {
-        return;
+    let mut bound = BTreeMap::<AppearanceTarget, Vec<AppearanceId>>::new();
+    for existing in bindings.iter() {
+        bound
+            .entry(existing.target.entity.clone())
+            .or_default()
+            .push(existing.appearance.clone());
     }
-    if !overridden.insert(binding.target.entity.clone()) {
-        losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-            "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
-            binding.appearance
-        )));
-        return;
+    let mut replaced = BTreeSet::new();
+    let mut added = Vec::new();
+    for binding in overrides {
+        let entity = &binding.target.entity;
+        let current = bound.get(entity).map_or(&[][..], Vec::as_slice);
+        if current.contains(&binding.appearance) {
+            continue;
+        }
+        if !overridden.insert(entity.clone()) {
+            losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
+                "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
+                binding.appearance
+            )));
+            continue;
+        }
+        if !current.is_empty() {
+            losses.push(F3dLossCode::BodyOverridePrecedenceAssumed.note(format!(
+                "A body-override appearance {} replaced the appearance named by the body's material assignment; the override is assumed to take precedence.",
+                binding.appearance
+            )));
+            replaced.insert(entity.clone());
+        }
+        bound.insert(entity.clone(), vec![binding.appearance.clone()]);
+        added.push(binding);
     }
-    let before = bindings.len();
-    bindings.retain(|existing| existing.target.entity != binding.target.entity);
-    if bindings.len() != before {
-        losses.push(F3dLossCode::BodyOverridePrecedenceAssumed.note(format!(
-            "A body-override appearance {} replaced the appearance named by the body's material assignment; the override is assumed to take precedence.",
-            binding.appearance
-        )));
-    }
-    bindings.push(binding);
+    bindings.retain(|existing| !replaced.contains(&existing.target.entity));
+    bindings.append(&mut added);
 }
 
 #[cfg(test)]
