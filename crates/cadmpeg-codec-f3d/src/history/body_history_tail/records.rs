@@ -5,7 +5,7 @@ use crate::history::{binding::FastMap, HistoricalRecordArchive};
 
 use cadmpeg_asm::sab::{Record, Token};
 
-use crate::history::binding::transition_geometry::same_content;
+use crate::history::binding::transition_geometry::payload;
 
 pub(crate) struct TailRecord {
     pub(super) tokens: usize,
@@ -85,6 +85,21 @@ pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailReco
         }
     }
     out
+}
+
+fn same_content(before: &Record, after: &Record) -> bool {
+    if before.name != after.name {
+        return false;
+    }
+    let fields = |record: &Record| {
+        let tokens = payload(record);
+        match tokens {
+            [Token::Ref(_), Token::Long(_), ..] if record.name == "face" => 2,
+            [Token::Ref(_), ..] => 1,
+            _ => 0,
+        }
+    };
+    payload(before)[fields(before)..] == payload(after)[fields(after)..]
 }
 
 fn shape(record: &Record) -> Option<[i64; 5]> {

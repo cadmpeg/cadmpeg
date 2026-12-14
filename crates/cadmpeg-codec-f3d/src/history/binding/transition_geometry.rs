@@ -171,7 +171,7 @@ pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
 /// The payload fields of `record`. The first retained snapshot record keeps
 /// the entity name chain that the `End-of-ASM-History-Section` chain wraps
 /// at the start of its tokens; its fields follow the terminal identifier.
-fn payload(record: &Record) -> &[Token] {
+pub(crate) fn payload(record: &Record) -> &[Token] {
     let mut rest = record.name.as_str();
     for (index, token) in record.tokens.iter().enumerate() {
         match token {
