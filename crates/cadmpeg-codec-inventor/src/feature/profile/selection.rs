@@ -436,6 +436,86 @@ impl ProfileIndex<'_> {
             plane: (frame.origin, frame.normal),
         })
     }
+
+    /// The distinct non-construction curves of `sketch` that the named edges
+    /// of every wire of `links` run along in full, in wire order.
+    pub(in crate::feature) fn named_wire_curves(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        links: &[u32],
+    ) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
+        if self
+            .incomplete_sketches
+            .contains_key(&(token, sketch_ordinal))
+        {
+            return None;
+        }
+        let frame = SketchFrame::new(sketch);
+        let mut curves = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &ordinal in links {
+            let link = *self.kernel_links.get(&(token, ordinal))?;
+            let body = self
+                .bodies
+                .get(&(token, link.body.record_ordinal()?))?
+                .as_ref()?;
+            let mut matched = false;
+            for wire in body
+                .wires
+                .iter()
+                .filter(|wire| wire.key == u64::from(link.entity_id))
+            {
+                if wire.edges.is_empty() {
+                    return None;
+                }
+                matched = true;
+                let mut named = Vec::with_capacity(wire.edges.len());
+                for edge in &wire.edges {
+                    let name = edge.name?;
+                    if name.naming_type != i64::from(link.entity_type) {
+                        return None;
+                    }
+                    let id = self
+                        .curves
+                        .get(&(token, sketch_ordinal, name.associative_id))?
+                        .as_deref()?;
+                    let entity = *self.by_id.get(id)?;
+                    if entity.sketch != sketch.id || entity.construction {
+                        return None;
+                    }
+                    named.push((entity, edge));
+                }
+                let &(first, _) = named.first()?;
+                if let Some(LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
+                    if named.iter().all(|(entity, _)| entity.id == first.id) {
+                        for (_, edge) in &named {
+                            super::on_circle(frame.uv(edge.start)?, center, radius)?;
+                            super::on_circle(frame.uv(edge.end)?, center, radius)?;
+                        }
+                        if seen.insert(first.id.clone()) {
+                            curves.push(first.id.clone());
+                        }
+                        continue;
+                    }
+                }
+                for (entity, edge) in named {
+                    let piece = Piece::new(&frame, entity, edge)?;
+                    if !piece.whole {
+                        return None;
+                    }
+                    if seen.insert(entity.id.clone()) {
+                        curves.push(entity.id.clone());
+                    }
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+        (!curves.is_empty()).then_some(curves)
+    }
 }
 
 /// The model-space curve of `edge` on the sketch curve of `piece`.
