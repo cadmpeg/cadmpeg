@@ -1946,10 +1946,7 @@ fn extend_related_design_records(
             scan,
             &prereqs.design_types,
             &design.design_parameter_scopes,
-            (
-                &design.design_record_headers,
-                &prereqs.design_entity_headers,
-            ),
+            &prereqs.design_entity_headers,
         )?;
     design.design_canvas_images =
         crate::design::decode::canvas::decode_canvas_images(scan, &design.design_parameter_scopes)?;

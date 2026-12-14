@@ -32,9 +32,8 @@ pub(crate) fn decode_face_source_groups(
     scan: &ContainerScan,
     types: &[SegmentType],
     scopes: &[DesignParameterScope],
-    (headers, entities): (&[DesignRecordHeader], &[DesignEntityHeader]),
+    entities: &[DesignEntityHeader],
 ) -> Result<Vec<DesignFaceSourceGroup>, CodecError> {
-    let operand_headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -192,8 +191,17 @@ pub(crate) fn decode_face_source_groups(
             let source_profiles = profile_members
                 .iter()
                 .map(|(ordinal, record)| {
-                    let header = operand_headers.get(&(stream, *record))?;
-                    parse_sketch_profile(bytes, stream, *ordinal, header, entities)
+                    let reference = reference_headers
+                        .iter()
+                        .flatten()
+                        .find(|header| header.record_index == *record)?;
+                    let header = DesignRecordHeader {
+                        id: scope.id.clone(),
+                        record_index: *record,
+                        class_tag: reference.class_tag.to_owned().try_into().ok()?,
+                        byte_offset: u64::try_from(reference.byte_offset).ok()?,
+                    };
+                    parse_sketch_profile(bytes, stream, *ordinal, &header, entities)
                 })
                 .collect::<Vec<_>>();
             out.push(DesignFaceSourceGroup {
