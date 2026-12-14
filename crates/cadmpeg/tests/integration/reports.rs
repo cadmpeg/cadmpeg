@@ -1025,3 +1025,40 @@ fn reporting_commands_write_a_failed_report_for_an_operational_error() {
         assert_eq!(written, stdout, "{command}");
     }
 }
+
+#[test]
+fn check_summarizes_entity_counts_unless_verbose() {
+    let dir = tempdir().unwrap();
+    let input = fixture(
+        dir.path(),
+        "cube.cadir.json",
+        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let run = |verbose: bool| {
+        let mut command = Command::cargo_bin("cadmpeg").unwrap();
+        command.arg("check").arg(&input);
+        if verbose {
+            command.arg("--verbose");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let short = run(false);
+    let counts: Vec<&str> = short
+        .lines()
+        .filter(|line| line.starts_with("  ") && !line.starts_with("  ["))
+        .collect();
+    assert_eq!(counts.len(), 1, "{short}");
+    assert!(counts[0].starts_with("  entities: "), "{short}");
+    let verbose = run(true);
+    assert!(!verbose.contains("  entities: "), "{verbose}");
+    assert!(
+        verbose
+            .lines()
+            .filter(|line| line.starts_with("  "))
+            .count()
+            > 1,
+        "{verbose}"
+    );
+}

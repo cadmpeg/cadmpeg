@@ -84,6 +84,15 @@ struct InputArgs {
     input_format: Option<ForcedInput>,
 }
 
+/// How much of a report the terminal lists.
+#[derive(Debug, Clone, Copy, Args)]
+struct ListingArgs {
+    /// List each kind of loss, note, and entity count on the terminal.
+    /// Without it, one summary line stands for each listing.
+    #[arg(short, long)]
+    verbose: bool,
+}
+
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
     /// Read the container only; do not decode geometry.
@@ -318,6 +327,8 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten)]
         decode: DecodeArgs,
+        #[command(flatten)]
+        listing: ListingArgs,
     },
     /// Edit a parameter or the active configuration, then write the target.
     ///
@@ -364,6 +375,8 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten)]
         decode: DecodePolicyArgs,
+        #[command(flatten)]
+        listing: ListingArgs,
     },
     /// List the formats this build reads and writes.
     #[command(
@@ -432,6 +445,8 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten)]
         decode: DecodeArgs,
+        #[command(flatten)]
+        listing: ListingArgs,
     },
     /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
@@ -489,6 +504,8 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten)]
         decode: DecodeArgs,
+        #[command(flatten)]
+        listing: ListingArgs,
     },
     /// Measure a CAD file: carrier parameters, areas, lengths and boxes.
     ///
@@ -563,6 +580,8 @@ enum Command {
         input_args: InputArgs,
         #[command(flatten, next_help_heading = "Input")]
         decode: DecodePolicyArgs,
+        #[command(flatten, next_help_heading = "Output")]
+        listing: ListingArgs,
     },
     /// Compare two CAD files.
     ///
@@ -623,6 +642,23 @@ enum Command {
 }
 
 impl Command {
+    /// Whether the command lists each kind of note and entity count.
+    const fn verbose(&self) -> bool {
+        match self {
+            Self::Convert { listing, .. }
+            | Self::Edit { listing, .. }
+            | Self::Dump { listing, .. }
+            | Self::Check { listing, .. }
+            | Self::Measure { listing, .. } => listing.verbose,
+            Self::Formats { .. }
+            | Self::Dialects { .. }
+            | Self::Inspect(_)
+            | Self::Query { .. }
+            | Self::Repro(_)
+            | Self::Diff { .. } => false,
+        }
+    }
+
     /// The single-file input of a command that reads one.
     fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
@@ -693,6 +729,7 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     reset_sigpipe();
     let mut command = Cli::parse().command;
+    commands::reporting::listing::set_verbose(command.verbose());
     let _standard_input = match command
         .file_mut()
         .map(inspect::FileArg::spool_standard_input)
@@ -719,6 +756,7 @@ fn main() -> ExitCode {
         )
         .map(|()| ExitCode::SUCCESS),
         Command::Dump {
+            listing: _,
             file,
             _reject_json: _,
             destinations,
@@ -743,6 +781,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
         Command::Check {
+            listing: _,
             fragment,
             file,
             json,
@@ -805,6 +844,7 @@ fn main() -> ExitCode {
             )
         }
         Command::Convert {
+            listing: _,
             file,
             _reject_json: _,
             write,
@@ -828,6 +868,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
         }
         Command::Edit {
+            listing: _,
             file,
             _reject_json: _,
             write,
@@ -860,6 +901,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
         }
         Command::Measure {
+            listing: _,
             file,
             selection,
             history,
