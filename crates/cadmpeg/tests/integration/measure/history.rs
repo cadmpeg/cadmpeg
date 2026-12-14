@@ -561,7 +561,7 @@ fn selectors_reject_empty_unknown_and_ambiguous_ids() {
     let empty = run(&[&path, "--evaluation", ""]);
     assert_eq!(empty.code, 2, "{}", empty.stderr);
     assert!(
-        empty.stderr.contains("no evaluation matches \"\""),
+        empty.stderr.contains("--evaluation is empty"),
         "{}",
         empty.stderr
     );
@@ -640,7 +640,7 @@ fn scope_selects_one_configuration_among_two_scopes() {
     let empty_scope = run(&[&path, "--config", "Wide", "--scope", ""]);
     assert_eq!(empty_scope.code, 2, "{}", empty_scope.stderr);
     assert!(
-        empty_scope.stderr.contains("no scope matches \"\""),
+        empty_scope.stderr.contains("--scope is empty"),
         "{}",
         empty_scope.stderr
     );

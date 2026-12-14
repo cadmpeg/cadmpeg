@@ -1474,7 +1474,7 @@ fn an_exact_parameter_name_beats_an_id_suffix() {
         .stderr
         .clone();
     let stderr = String::from_utf8(stderr).unwrap();
-    assert!(stderr.contains("no parameter matches"));
+    assert!(stderr.contains("--parameter is empty"), "{stderr}");
 }
 
 #[test]
