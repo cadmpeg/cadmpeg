@@ -27,7 +27,7 @@ pub(crate) struct SpatialSketch {
 pub(crate) struct SpatialSketchEntity {
     id: SpatialSketchEntityId,
     pub(crate) sketch: SpatialSketchId,
-    pub(crate) construction: bool,
+    pub(crate) construction: Option<bool>,
     /// The id of the record that states the entity.
     pub(crate) native_ref: Option<String>,
     /// The id of the curve carrier the entity lies on.
@@ -46,7 +46,7 @@ impl SpatialSketchEntity {
         Self {
             id,
             sketch,
-            construction: false,
+            construction: None,
             native_ref: None,
             geometry_ref: None,
             endpoint_refs: Vec::new(),
@@ -60,7 +60,7 @@ impl SpatialSketchEntity {
 
     #[must_use]
     pub(crate) fn with_construction(mut self, construction: bool) -> Self {
-        self.construction = construction;
+        self.construction = Some(construction);
         self
     }
 
