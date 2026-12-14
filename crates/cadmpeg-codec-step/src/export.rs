@@ -26,7 +26,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
@@ -117,6 +117,7 @@ pub(crate) fn write_step_outcome(
     let (ir, dangling) = without_dangling_occurrences(ir);
     let mut b = Builder::new(&ir, schema, recovered_edges, context)?;
     b.model_name = &opts.product_name;
+    b.preserve_source_product_ids = opts.preserve_source_product_ids;
     b.cage_bodies = cage_bodies;
     if let Some(note) = dangling {
         b.losses.push(note);
@@ -357,6 +358,7 @@ pub(crate) struct Builder<'a> {
     schema: StepSchema,
     recovered_edges: HashSet<EdgeId>,
     model_name: &'a str,
+    preserve_source_product_ids: bool,
     /// The bodies of the input that hold only the omitted cages.
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     emitter: Emitter,
@@ -570,6 +572,192 @@ fn distinct_names<'n>(entries: &[(&'n str, Option<&'n str>)]) -> Vec<&'n str> {
         .collect()
 }
 
+const KNOWN_CODEC_PREFIXES: &[&str] = &[
+    "alibre",
+    "cadir",
+    "catia",
+    "creo",
+    "edrawings",
+    "f3d",
+    "fcstd",
+    "iges",
+    "inventor",
+    "ironcad",
+    "nx",
+    "onshape",
+    "parasolid",
+    "pvz",
+    "rhino",
+    "sat",
+    "sldasm",
+    "sldprt",
+    "solidcraft",
+    "solidedge",
+    "step",
+    "test",
+    "usd",
+    "xt",
+];
+
+fn is_source_scoped_product_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if cadmpeg_ir::ids::is_valid_identity(trimmed) {
+        return true;
+    }
+    trimmed.split_once(':').is_some_and(|(prefix, _)| {
+        KNOWN_CODEC_PREFIXES
+            .iter()
+            .any(|known| prefix.eq_ignore_ascii_case(known))
+    })
+}
+
+fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || is_source_scoped_product_id(trimmed) {
+        return None;
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    let mut pending_sep = false;
+    for ch in trimmed.chars() {
+        if ch.is_control() || matches!(ch, '#' | ':') {
+            if !out.is_empty() {
+                pending_sep = true;
+            }
+            continue;
+        }
+        if pending_sep {
+            if !ch.is_whitespace()
+                && ch != '-'
+                && ch != '_'
+                && !out.ends_with(char::is_whitespace)
+                && !out.ends_with('-')
+                && !out.ends_with('_')
+            {
+                out.push('-');
+            }
+            pending_sep = false;
+        }
+        out.push(ch);
+    }
+    let cleaned = out.trim().trim_matches('-').trim().to_owned();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn make_unique_id(candidate: String, used: &mut HashSet<String>) -> String {
+    if used.insert(candidate.clone()) {
+        return candidate;
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let next = format!("{candidate}-{suffix}");
+        if used.insert(next.clone()) {
+            return next;
+        }
+        suffix += 1;
+    }
+}
+
+fn next_counter_id(counter: &mut usize, used: &mut HashSet<String>) -> String {
+    loop {
+        let index = *counter;
+        *counter += 1;
+        let candidate = format!("product-{index}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
+fn neutral_product_ids(
+    products: &[&ProductDefinition],
+    root_product: Option<&ProductDefinitionId>,
+    shared_products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
+) -> Vec<String> {
+    let mut used = HashSet::<String>::new();
+    let mut base_ids = HashMap::<&ProductDefinitionId, String>::new();
+
+    if let Some(root_id) = root_product {
+        if let Some(root) = products
+            .iter()
+            .copied()
+            .find(|product| &product.id == root_id)
+        {
+            let base = shared_products.get(&root.id).unwrap_or(&root.id);
+            let candidate = root
+                .part_number
+                .as_deref()
+                .and_then(sanitize_neutral_product_id)
+                .or_else(|| {
+                    root.source_name
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                })
+                .unwrap_or_else(|| "root".to_owned());
+            let id = make_unique_id(candidate, &mut used);
+            base_ids.insert(base, id);
+        }
+    }
+
+    let mut counter = 1_usize;
+    let mut variant_counts = HashMap::<&ProductDefinitionId, usize>::new();
+    let mut result = Vec::with_capacity(products.len());
+
+    for &product in products {
+        let base = shared_products.get(&product.id).unwrap_or(&product.id);
+        if let Some(base_id) = base_ids.get(base) {
+            if Some(&product.id) == root_product {
+                result.push(base_id.clone());
+            } else {
+                let ordinal = variant_counts
+                    .entry(base)
+                    .and_modify(|count| *count += 1)
+                    .or_insert(2);
+                result.push(format!("{base_id}-variant-{ordinal}"));
+            }
+            continue;
+        }
+        let id = if product.is_root() {
+            let candidate = product
+                .part_number
+                .as_deref()
+                .and_then(sanitize_neutral_product_id)
+                .or_else(|| {
+                    product
+                        .source_name
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                })
+                .unwrap_or_else(|| "root".to_owned());
+            make_unique_id(candidate, &mut used)
+        } else {
+            let candidate = product
+                .part_number
+                .as_deref()
+                .and_then(sanitize_neutral_product_id)
+                .or_else(|| {
+                    product
+                        .source_name
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                })
+                .or_else(|| {
+                    product
+                        .label
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                });
+            match candidate {
+                Some(name) => make_unique_id(name, &mut used),
+                None => next_counter_id(&mut counter, &mut used),
+            }
+        };
+        base_ids.insert(base, id.clone());
+        result.push(id);
+    }
+
+    result
+}
+
 impl<'a> Builder<'a> {
     pub(crate) fn new(
         ir: &'a CadIr,
@@ -625,6 +813,7 @@ impl<'a> Builder<'a> {
             schema,
             recovered_edges,
             model_name: "cadmpeg_model",
+            preserve_source_product_ids: false,
             cage_bodies: Vec::new(),
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
@@ -1854,15 +2043,21 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let neutral_ids = (!self.preserve_source_product_ids)
+            .then(|| neutral_product_ids(&products, root_product, &graph.shared_products));
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
         let mut formations = HashMap::<ProductDefinitionId, Ref>::new();
-        for (&product, &name) in products.iter().zip(&product_names) {
-            let product_id = product
-                .part_number
-                .as_deref()
-                .or(product.source_name.as_deref())
-                .unwrap_or(product.id.as_str());
+        for (index, (&product, &name)) in products.iter().zip(&product_names).enumerate() {
+            let product_id = if let Some(ids) = neutral_ids.as_ref() {
+                ids[index].as_str()
+            } else {
+                product
+                    .part_number
+                    .as_deref()
+                    .or(product.source_name.as_deref())
+                    .unwrap_or(product.id.as_str())
+            };
             let description = product.description.as_deref().unwrap_or("");
             // A split instance's definition is a further definition of its
             // prototype's product.
@@ -1873,7 +2068,12 @@ impl<'a> Builder<'a> {
                 .get(&product.id)
                 .unwrap_or(&product.id);
             let (formation, definition_id) = if let Some(&formation) = formations.get(base) {
-                (formation, product.id.as_str())
+                let split_id = if let Some(ids) = neutral_ids.as_ref() {
+                    ids[index].as_str()
+                } else {
+                    product.id.as_str()
+                };
+                (formation, split_id)
             } else {
                 let product_ref = self.emitter.emit(
                     "PRODUCT",
