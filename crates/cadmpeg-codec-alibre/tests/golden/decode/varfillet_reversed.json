@@ -1313,6 +1313,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#168",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#197",
           "plane": {
@@ -6240,7 +6241,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "bf8b02930a994d498922cf7578d6b3b3b12ab239ac4ce14d2bb711c604344abf",
+    "content_digest": "429f98813c0f9bea6a4fe6d1edec17a246b27b1fb29a989eda7538ec9e3b09bb",
     "decode_digest": "775c1b6f194395f2460e45007214ae882b3a64bf804d6c7f659912add0e425ed",
     "file_digests": {},
     "retained_records": {},
