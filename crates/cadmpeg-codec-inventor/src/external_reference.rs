@@ -364,7 +364,7 @@ fn parse_stream_grammar<'a>(
     };
     cursor.u32("header state 0")?;
     cursor.u16("header state 1")?;
-    if schema == 15 {
+    if schema == 15 && section_versions[2] >= 16 {
         cursor.u32("header state 1 extension")?;
     }
     let invariant = cursor.u16("header invariant")?;
@@ -717,7 +717,7 @@ fn parse_occurrence_export(
     reference_id: u32,
 ) -> Result<(), CodecError> {
     cursor.take(10, "occurrence export state")?;
-    if (2015..2025).contains(&save_year) {
+    if (2015..2022).contains(&save_year) {
         cursor.u8("occurrence export padding")?;
     }
     let count = cursor.peek_u32("occurrence export count")?;
@@ -756,7 +756,7 @@ fn parse_occurrence_export(
     } else {
         cursor.u32("occurrence export empty state")?;
     }
-    if save_year >= 2025 {
+    if save_year >= 2022 {
         cursor.u8("occurrence export padding")?;
         cursor.u32("occurrence export trailer")?;
         if save_year >= 2026 && reference_id == 0 {
@@ -1798,10 +1798,18 @@ mod tests {
     }
 
     fn fixture_for_kind(schema: u16, assembly: bool) -> (Vec<u8>, usize) {
+        let header_section_version = if schema == 15 { 16 } else { 12 };
+        fixture_with_header_version(schema, header_section_version, assembly)
+    }
+
+    fn fixture_with_header_version(
+        schema: u16,
+        header_section_version: u16,
+        assembly: bool,
+    ) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         push_u16(&mut bytes, schema);
         push_u16(&mut bytes, if schema == 15 { 27 } else { 23 });
-        let header_section_version = if schema == 15 { 15 } else { 12 };
         for value in [
             31,
             19,
@@ -1869,7 +1877,7 @@ mod tests {
         }
         push_u32(&mut bytes, 3);
         push_u16(&mut bytes, 0);
-        if schema == 15 {
+        if schema == 15 && header_section_version >= 16 {
             push_u32(&mut bytes, 0);
         }
         let invariant_offset = bytes.len();
@@ -1922,6 +1930,38 @@ mod tests {
         (bytes, invariant_offset)
     }
 
+    #[test]
+    fn schema_15_header_section_version_15_omits_header_state_1_extension() {
+        for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
+            let (bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic schema-15 v15 UFRxDoc fits policy");
+
+            let document = parse_stream(&ctx, root, stream_id(), &kind)
+                .expect("schema-15 UFRxDoc at section-version entry 2 value 15 parses");
+
+            assert_eq!(document.schema, 15);
+            assert_eq!(document.section_versions[2], 15);
+            assert_eq!(document.model_states.len(), 1);
+            assert_eq!(document.references.len(), 1);
+            assert_eq!(document.occurrences.len(), 1);
+            assert_eq!(document.unparsed_tail.window(), b"tail");
+
+            // Inserting the entry-2-version-16 extension shifts the invariant word to 0.
+            let mut with_extension = bytes;
+            with_extension.splice(invariant_offset..invariant_offset, 0_u32.to_le_bytes());
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&with_extension, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            assert!(matches!(
+                parse_stream(&ctx, root, stream_id(), &kind),
+                Err(CodecError::Malformed(_))
+            ));
+        }
+    }
+
     fn push_occurrence(
         bytes: &mut Vec<u8>,
         section_version: u16,
@@ -1962,37 +2002,40 @@ mod tests {
         }
         push_u32(bytes, 0);
         bytes.extend_from_slice(&[0; 10]);
-        if (2015..2025).contains(&save_year) {
+        if (2015..2022).contains(&save_year) {
             bytes.push(0);
         }
         push_u32(bytes, 0x00ff_ffff);
         push_u32(bytes, 0);
-        if save_year >= 2025 {
+        if save_year >= 2022 {
             bytes.push(0);
             push_u32(bytes, 0);
         }
     }
 
     #[test]
-    fn a_2025_export_section_moves_its_padding_to_the_end() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_occurrence(&mut bytes, 28, 2025, 9, 17, "current");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
-            .expect("2025 occurrence parses")
-            .occurrences;
-        assert_eq!(occurrences.len(), 1);
-        assert_eq!(cursor.position(), bytes.len());
+    fn a_2022_or_later_export_section_moves_its_padding_to_the_end() {
+        for save_year in [2022, 2025] {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            push_occurrence(&mut bytes, 28, save_year, 9, 17, "current");
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let mut cursor = Cursor::new(root);
+            let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, save_year, 15)
+                .expect("2022+ occurrence parses")
+                .occurrences;
+            assert_eq!(occurrences.len(), 1);
+            assert_eq!(cursor.position(), bytes.len());
 
-        // The 2024 layout reads the padding byte where the 2025 sentinel starts.
-        let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2024, 15)
-            .map_or(true, |_| cursor.position() != bytes.len()));
+            // The 2021 layout reads the padding byte where the 2022+ sentinel starts.
+            let mut cursor = Cursor::new(root);
+            assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2021, 15)
+                .map_or(true, |_| cursor.position() != bytes.len()));
+        }
     }
 
     #[test]

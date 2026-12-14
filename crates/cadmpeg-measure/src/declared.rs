@@ -249,7 +249,7 @@ pub(crate) fn body_reads<'ir>(
     let mut reads: BTreeMap<&'ir str, BodyReads> = BTreeMap::new();
     for (measure, members) in ir.model.declared_measures.iter().zip(&resolved.members) {
         let read = match measure.quantity {
-            DeclaredQuantity::Volume { .. } => BodyReads {
+            DeclaredQuantity::Volume { .. } | DeclaredQuantity::SolidCentroid { .. } => BodyReads {
                 volume: true,
                 ..BodyReads::default()
             },
@@ -259,12 +259,10 @@ pub(crate) fn body_reads<'ir>(
                 area: true,
                 ..BodyReads::default()
             },
-            DeclaredQuantity::SolidCentroid { .. } | DeclaredQuantity::SheetCentroid { .. } => {
-                BodyReads {
-                    every: true,
-                    ..BodyReads::default()
-                }
-            }
+            DeclaredQuantity::SheetCentroid { .. } => BodyReads {
+                every: true,
+                ..BodyReads::default()
+            },
         };
         for &body in members.iter().flatten() {
             let entry = reads.entry(body.id.as_str()).or_default();

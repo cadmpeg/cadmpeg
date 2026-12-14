@@ -429,16 +429,7 @@ fn resolve_from_module(
     if external_root(first) {
         return external(source_path, segments, false, index);
     }
-    if !module_scope.is_empty() {
-        // A nested module can use an item from its parent without a `use`.
-        let parent_scope = &module_scope[..module_scope.len() - 1];
-        let parent_path = module_context_path(source_path, parent_scope, index);
-        return resolve_from_module(&parent_path, parent_scope, segments, index, seen);
-    }
     if segments.len() == 1 {
-        if external_root(first) {
-            return external(source_path, segments, false, index);
-        }
         if let Some(path) = standard_prelude(first) {
             return ResolvedPath::External(path);
         }

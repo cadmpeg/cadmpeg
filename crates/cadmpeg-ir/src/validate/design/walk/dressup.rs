@@ -528,6 +528,14 @@ impl Walk for HolePositions {
         match self {
             Self::Points { points, centers: _ } => points.walk(into),
             Self::Placed(f0) => f0.walk(into),
+            Self::PointsAndPlaced {
+                points,
+                centers: _,
+                placed,
+            } => {
+                points.walk(into)?;
+                placed.walk(into)
+            }
         }
     }
 }

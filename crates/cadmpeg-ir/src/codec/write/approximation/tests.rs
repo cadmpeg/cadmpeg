@@ -917,3 +917,47 @@ fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
     );
     assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
 }
+
+#[test]
+fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance() {
+    let ir = crate::examples::unit_cube().unwrap();
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for earlier in [0, 1] {
+        let mut writer = Approximator::new(&ir, &context);
+        writer.evaluation.strict_curve_work = WorkBudget::new(5);
+        let pools = super::AheadPools::new(
+            2,
+            writer.evaluation.counters().map(WorkBudget::remaining),
+            writer.budget,
+        );
+        let jobs = [0, 1];
+        let mut forks = context.fork_each(2, &jobs, |ctx, &item| {
+            Some(pools.run(
+                ctx,
+                item,
+                |relaxed: &bool| *relaxed,
+                |evaluation, _| {
+                    if item == 1 {
+                        return false;
+                    }
+                    assert!(!evaluation.strict_curve_work.charge_by(6));
+                    assert!(evaluation.exact_curve_work.charge_by(2));
+                    true
+                },
+            ))
+        });
+        assert_eq!(forks.len(), 2);
+        assert!(forks[0].value.is_some());
+        assert!(writer.evaluation.strict_curve_work.charge_by(earlier));
+        assert_eq!(writer.take(forks.remove(0)).is_some(), earlier == 0);
+        assert_eq!(
+            writer.evaluation.strict_curve_work.exhausted(),
+            earlier == 0
+        );
+        assert_eq!(
+            writer.evaluation.exact_curve_work.consumed(),
+            if earlier == 0 { 2 } else { 0 }
+        );
+    }
+}

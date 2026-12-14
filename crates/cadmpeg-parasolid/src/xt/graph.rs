@@ -19,6 +19,7 @@ use crate::records::{DeltasRecords, PrimaryRecords};
 use crate::xt::carrier::intersection::{self, AbsentLimit, ChartPointLayout, CurveScan};
 use crate::xt::carrier::nurbs;
 use crate::xt::issue::XtLoss;
+use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
     BlendSurface, Graph, OffsetSurface, SpunSurface, SurfaceCurve, SweptSurface, TrimmedCurve,
@@ -142,6 +143,17 @@ impl<'a> StreamView<'a> {
         absent_limit: AbsentLimit,
     ) -> Result<Self, CodecError> {
         let (graph, primary) = Graph::parse_with_primary(bytes, layout)?;
+        Self::from_graph(bytes, kind, layout, absent_limit, graph, primary)
+    }
+
+    fn from_graph(
+        bytes: &'a [u8],
+        kind: XtKind,
+        layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
+        graph: Graph,
+        primary: Option<PrimaryRecords<'a>>,
+    ) -> Result<Self, CodecError> {
         let graph = Rc::new(graph);
         Ok(StreamView {
             source: bytes,
@@ -181,6 +193,25 @@ pub struct ParsedStreams<'a> {
 }
 
 impl<'a> ParsedStreams<'a> {
+    pub(crate) fn partition(
+        primary: PrimaryRecords<'a>,
+        layout: &dyn FixedLayout,
+        absent_limit: AbsentLimit,
+    ) -> Result<Self, CodecError> {
+        let graph = Graph::from_primary(&primary, layout)?;
+        let view = StreamView::from_graph(
+            primary.source(),
+            XtKind::Partition,
+            layout,
+            absent_limit,
+            graph,
+            Some(primary),
+        )?;
+        Ok(Self {
+            streams: vec![StreamParse { view, deltas: None }],
+        })
+    }
+
     /// Parse primary geometry once and retain the Deltas owner for native consumers.
     ///
     /// `layout` is the fixed-record profile the topology graph reads. An
@@ -311,7 +342,17 @@ impl<'a> ParsedStreams<'a> {
     #[must_use]
     pub fn parse_nurbs(&self, ordinal: usize, layout: &dyn FixedLayout) -> nurbs::Parsed {
         let view = self.stream(ordinal);
-        nurbs::parse_records(layout, view.source, &view.graph, view.primary.as_ref())
+        if view.graph.of_kind(NodeKind::BSurface).next().is_none()
+            && view.graph.of_kind(NodeKind::BCurve).next().is_none()
+        {
+            return nurbs::Parsed::default();
+        }
+        let primary = view
+            .primary
+            .as_ref()
+            .filter(|records| records.is_terminated())
+            .map(PrimaryRecords::nurbs_records);
+        nurbs::parse_records(layout, view.source, &view.graph, primary.as_ref())
     }
 }
 

@@ -174,6 +174,23 @@ fn backward_deltas_restore_older_images_and_remove_created_nodes() {
 }
 
 #[test]
+fn generations_include_removed_and_restored_images_in_both_mark_orders() {
+    with_decode_context(|_ctx| {
+        let bytes = partition(&current());
+        let primary = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        for stream in [descending_order(), ascending_order()] {
+            let records = DeltasRecords::read(&stream).unwrap();
+            let line = MainLine::read(&records).unwrap();
+            let changes = super::dependencies::generations(&primary, line.deltas()).unwrap();
+            assert_eq!(changes[&10], [0, 1]);
+            assert_eq!(changes[&11], [0]);
+            assert_eq!(changes[&12], [1]);
+            assert_eq!(changes[&13], [0, 1]);
+        }
+    });
+}
+
+#[test]
 fn both_section_orders_assign_each_delta_to_its_mark() {
     with_decode_context(|_ctx| {
         let partition = partition(&current());
@@ -190,6 +207,14 @@ fn both_section_orders_assign_each_delta_to_its_mark() {
             assert_eq!(line.deltas().len(), 2);
             assert_eq!(line.deltas()[0].mark().identifier(), 9);
             assert_eq!(line.deltas()[0].target().identifier(), 6);
+            assert_eq!(
+                line.deltas()[0].touched_xmt().collect::<Vec<_>>(),
+                [13, 11, 10]
+            );
+            assert_eq!(
+                line.deltas()[1].touched_xmt().collect::<Vec<_>>(),
+                [10, 12, 13]
+            );
             assert_eq!(line.deltas()[0].restored().len(), 1);
             assert_eq!(line.deltas()[0].older().len(), 1);
             assert_eq!(line.deltas()[1].created().len(), 3);
@@ -784,6 +809,9 @@ fn a_written_state_frames_the_transmit_of_the_state() {
             let written = replay.write().unwrap();
             let framed = written.records().unwrap();
             assert!(framed.is_terminated());
+            let full = PrimaryRecords::read(framed.source()).unwrap().unwrap();
+            assert_eq!(framed, full);
+            assert_eq!(written.records().unwrap(), full);
             let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
             nodes.sort_by_key(|image| image.0);
             assert_eq!(nodes, images(&replay));
