@@ -23,6 +23,7 @@ mod measure;
 mod query;
 mod query_fidelity;
 mod query_graph;
+mod query_group;
 mod query_join;
 mod query_lowering;
 mod query_native;

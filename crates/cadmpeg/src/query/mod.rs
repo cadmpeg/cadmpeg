@@ -5,9 +5,9 @@
 //! `<stem>.fidelity.json` decode sidecar, or, for the CADIR views, a native
 //! CAD file. It detects which one it was given and prints one named view.
 //! Aggregate views print tab-separated rows. `params`, `features`, `history`,
-//! `assembly`, and `dependents` print TSV from the typed design. `item`,
-//! `graph`, and `join` print pretty-printed JSON records (or a TSV projection
-//! with `--fields`).
+//! `assembly`, and `dependents` print TSV from the typed design. `group`
+//! prints TSV counts. `item`, `graph`, and `join` print pretty-printed JSON
+//! records (or a TSV projection with `--fields`).
 //! It replaces ad-hoc `jq` path exploration: the view names are stable and
 //! each view's help states which artifact kinds it accepts.
 
@@ -17,6 +17,7 @@ mod document;
 mod features;
 mod fidelity;
 mod graph;
+mod group;
 mod history;
 mod item;
 mod join;
@@ -49,6 +50,7 @@ use dependents::DependentsArgs;
 use features::FeaturesArgs;
 use fidelity::FidelityArgs;
 use graph::GraphArgs;
+use group::GroupArgs;
 use history::HistoryArgs;
 use item::ItemArgs;
 use join::JoinArgs;
@@ -67,13 +69,35 @@ pub(crate) enum QueryView {
     /// (`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means
     /// the arena in its home). IDs match exactly, or as a unique suffix of the
     /// JSON-string `id` field. With no IDs, prints the first record;
-    /// `--head N` prints the first N. Default output is pretty-printed JSON
-    /// (blank-line separated), not TSV — nested records do not fit the other
-    /// views' table convention. `--fields a,b.c` projects those paths as TSV
-    /// (null/absent → empty cell; arrays/objects → compact JSON; tab/newline
-    /// in strings → `\t`/`\n`). Alias: `record` (also `get`).
+    /// `--head N` prints the first N. `--where PATH=VALUE` keeps records whose
+    /// field equals VALUE and applies before that limit. Repeat `--where` to
+    /// require every predicate. `null`, `true`, `false`, and a finite JSON
+    /// number are typed (`1` matches `1.0`). Any other unquoted text is a
+    /// string. A double-quoted value is a JSON string (`"true"`, `"null"`,
+    /// `"42"`). A missing field matches nothing, including `null`. An ID that
+    /// exists and fails `--where` is omitted with an error that names the
+    /// record. An unknown ID keeps the miss error. Default output is
+    /// pretty-printed JSON (blank-line separated), not TSV — nested records
+    /// do not fit the other views' table convention. `--fields a,b.c` projects
+    /// those paths as TSV (null/absent → empty cell; arrays/objects → compact
+    /// JSON; tab/newline in strings → `\t`/`\n`). Alias: `record` (also `get`).
     #[command(visible_alias = "record", alias = "get")]
     Item(ItemArgs),
+    /// Count records in one arena by the value at `--by PATH`.
+    ///
+    /// Accepts a CADIR document, a native CAD file, or `-` for a JSON document
+    /// on standard input. A string, number, boolean, and JSON null are
+    /// separate groups. `1` and `1.0` share a number group. The string `"1"`
+    /// does not. A missing field is `<missing>` (kind `missing`, `present`
+    /// false). An array is `<array>`. An object is `<object>`. Rows sort by
+    /// count descending, then by kind (`missing`, `null`, `bool`, `number`,
+    /// `string`, `array`, `object`), then by the value text. `--where` uses
+    /// the same predicates as `query item`. TSV columns are `value`, `kind`,
+    /// and `count`. A tab, newline, or carriage return in a value becomes a
+    /// space. An empty match prints the header only. `--json` adds
+    /// `total_records`, `matched_records`, and one `groups` entry per value
+    /// with `value`, `kind`, `present`, and `count`.
+    Group(GroupArgs),
     /// Fields of an entity type.
     ///
     /// `query schema types ARENA` prints what this binary's IR types allow — every
@@ -715,6 +739,7 @@ pub(crate) fn run(
     match view {
         QueryView::Aggregate(view) => run_aggregate(inputs, view),
         QueryView::Item(args) => item::run(inputs, args),
+        QueryView::Group(args) => group::run(inputs, args),
         QueryView::Schema(args) => schema::run(inputs, args),
         QueryView::Graph(args) => graph::run(inputs, args),
         QueryView::Join(args) => join::run(inputs, args),
@@ -987,7 +1012,7 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
 }
 
 /// Replaces TSV structure characters in free-form text with spaces.
-fn cell(text: &str) -> String {
+pub(super) fn cell(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
 }
 

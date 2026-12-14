@@ -302,9 +302,9 @@ Report guarantees:
 
 ## Query reports and CADIR
 
-`query` projects views from command reports, CADIR documents, or `<stem>.fidelity.json` sidecars without `jq`. Aggregate views output TSV with headers; `item`, `graph`, and `join` output JSON. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
+`query` projects views from command reports, CADIR documents, or `<stem>.fidelity.json` sidecars without `jq`. Aggregate views and `group` output TSV with headers; `item`, `graph`, and `join` output JSON. Pass `-` to read stdin, or `--json` for the versioned JSON envelope.
 
-`summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`, `features`, `history`, `assembly`, and `dependents` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `lowering` reads `export.lowering` from a `convert` or `edit` command report, including a dry-run report, and refuses a native CAD file. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
+`summary`, `counts`, `item`, `group`, `graph`, `join`, `schema file`, `params`, `features`, `history`, `assembly`, and `dependents` also accept a native CAD file and decode it at design depth. `--input-format` (`--from`) forces the format. `--limits` selects `desktop` or `service`. `--max-input-bytes` overrides that profile's input cap for a native decode. Native format detection runs first. An unrecognized JSON object is read as a CADIR document, a command report, or a decode sidecar, and a leading UTF-8 BOM on that object is ignored. `coverage`, `findings`, `losses`, and `fidelity` read a command report or a decode sidecar. `lowering` reads `export.lowering` from a `convert` or `edit` command report, including a dry-run report, and refuses a native CAD file. `join --right-file` accepts a second document; `--input-format-right` (`--from-right`) forces that file's format.
 
 ```sh
 cadmpeg query counts corpus/alibre/box.stp
@@ -320,6 +320,9 @@ cadmpeg convert bracket.f3d --to FORMAT --dry-run --report - | cadmpeg query low
 cadmpeg query lowering bracket.conversion.json --json
 cadmpeg query counts bracket.cadir.json
 cadmpeg query item bracket.cadir.json geometry.faces FACE_ID
+cadmpeg query item corpus/alibre/box.stp geometry.faces --where sense=forward --head 5
+cadmpeg query group corpus/alibre/box.stp geometry.coedges --by sense
+cadmpeg query group corpus/alibre/box.stp geometry.faces --by sense --where sense=forward --json
 cadmpeg query schema types design.features
 cadmpeg query schema --raw
 cadmpeg query schema sidecar --raw
@@ -347,7 +350,8 @@ cadmpeg query dependents bracket.cadir.json --feature NAME --upstream
 Subcommand behavior:
 
 - `counts` (alias `arenas`): lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report.
-- `item` (alias `record`): looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). Omits ID to print the first record (`--head N` for the first `N`); `--fields a,b.c` projects TSV columns.
+- `item` (alias `record`): looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). Omits ID to print the first record (`--head N` for the first `N`). `--where PATH=VALUE` keeps records whose field equals VALUE and applies before `--head`. Repeat `--where` to require every predicate. `null`, `true`, `false`, and a finite JSON number are typed (`1` matches `1.0`). Any other unquoted text is a string. A double-quoted value is a JSON string (`"true"`, `"null"`, `"42"`, `""`). A missing field matches nothing, including `null`. An ID that exists and fails `--where` is omitted with an error that names the record. `--fields a,b.c` projects TSV columns.
+- `group`: counts records in one arena by the scalar at `--by PATH`. TSV columns are `value`, `kind`, and `count`. Kinds are `string`, `number`, `bool`, `null`, `missing`, `array`, and `object`. `1` and `1.0` share a number group. A missing field is `<missing>`. JSON `null` is `null`. An array is `<array>`. An object is `<object>`. Those four stay distinct from strings with the same spelling. Rows sort by count descending, then by kind, then by value text. A tab, newline, or carriage return in a value becomes a space. `--where` uses the same predicates as `item`. An empty match prints the header only. `--json` reports `total_records`, `matched_records`, and `groups` (`value`, `kind`, `present`, `count`). `present` is false only for a missing field.
 - `graph`: walks ID references starting from selected records. Options: `--hops N` (default `1`; `0` prints starts only), `--follow PATH,...`, `--reverse` (incoming edges), `--max-paths` (default `10000`, truncates with a stderr note and exits `0`).
 - `join`: matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents.
 - `schema`: `schema` and `schema types [ARENA]` print compile-time neutral IR types and tagged-union variants. `schema sidecar` prints the decode sidecar shape. `schema file FILE [ARENA]` infers field paths, JSON types, sample values, and `relation` (`id`, `ref`, `refs`) from a file. `--json` prints that projection in the versioned command report. `--raw` prints the compiled JSON Schema document for `schema`, `schema types`, and `schema sidecar`, with no report envelope. `--raw` conflicts with `--json`. An arena name and `schema file` refuse `--raw`. Unknown arena names list available arenas.
