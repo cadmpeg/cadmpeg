@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked, read-only resolution of current states and evaluation states.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::decode::ResourceLimits;
 
 use super::states::State;
 use super::EditError;
-use crate::design::evaluation::StateBase;
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position};
@@ -16,6 +15,9 @@ use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 use crate::CadIr;
+
+mod resolver;
+pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 
 /// A stored state with its base and deltas composed (§5.4, §5.5).
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +29,33 @@ pub struct ResolvedState {
 
 impl ResolvedState {
     fn new(ir: &CadIr, scope: &ProductDefinitionId, state: State) -> Self {
+        let spanned = ir.spanned_definitions(scope);
+        let spanned_occurrences: Vec<&OccurrenceId> = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| spanned.contains(definition.id.as_str()))
+            .flat_map(|definition| definition.occurrences.iter())
+            .collect();
+        Self::new_with(
+            state,
+            scope,
+            &spanned_occurrences,
+            |body| ir.body_owner(body),
+            |occurrence| {
+                crate::products::owner(&ir.model.product_definitions, occurrence)
+                    .map(|definition| &definition.id)
+            },
+        )
+    }
+
+    fn new_with<'r>(
+        state: State,
+        scope: &'r ProductDefinitionId,
+        spanned_occurrences: &[&OccurrenceId],
+        body_owner: impl Fn(&BodyId) -> Option<&'r ProductDefinitionId>,
+        occurrence_owner: impl Fn(&OccurrenceId) -> Option<&'r ProductDefinitionId>,
+    ) -> Self {
         let owners = state
             .records
             .bodies
@@ -35,28 +64,20 @@ impl ResolvedState {
                 let owner = state
                     .owners
                     .get(&body.id)
-                    .or_else(|| ir.body_owner(&body.id))
+                    .or_else(|| body_owner(&body.id))
                     .unwrap_or(scope);
                 (body.id.clone(), owner.clone())
             })
             .collect();
-        let spanned = ir.spanned_definitions(scope);
-        let occurrences = ir
-            .model
-            .product_definitions
+        let members = spanned_occurrences
             .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| &definition.occurrences)
-            .chain(state.members.keys());
-        let members = occurrences
+            .copied()
+            .chain(state.members.keys())
             .map(|occurrence| {
                 let member = state
                     .members
                     .get(occurrence)
-                    .or_else(|| {
-                        crate::products::owner(&ir.model.product_definitions, occurrence)
-                            .map(|definition| &definition.id)
-                    })
+                    .or_else(|| occurrence_owner(occurrence))
                     .unwrap_or(scope);
                 (occurrence.clone(), member.clone())
             })
@@ -181,6 +202,15 @@ impl CadIr {
         ))
     }
 
+    /// Returns a session that resolves stored evaluation states over this
+    /// document while sharing evaluation lookup indexes, checked chain
+    /// traversal, current-state extents, and ancestor states across requests
+    /// (§5.4, §5.5).
+    #[must_use]
+    pub fn evaluation_resolver(&self) -> EvaluationResolver<'_> {
+        EvaluationResolver::new(self)
+    }
+
     /// Resolves an evaluation's stored state under
     /// [`ResourceLimits::max_state_chain_depth`] (§5.4).
     ///
@@ -195,48 +225,9 @@ impl CadIr {
         id: &EvaluationId,
         limits: &ResourceLimits,
     ) -> Result<ResolvedState, StateResolutionError> {
-        let limit = limits.max_state_chain_depth;
-        let mut seen = BTreeSet::new();
-        let scope = &self
-            .design
-            .evaluations
-            .iter()
-            .find(|evaluation| &evaluation.id == id)
-            .ok_or_else(|| StateResolutionError::MissingEvaluation(id.clone()))?
-            .scope;
-        let mut next = id;
-        loop {
-            let evaluation = self
-                .design
-                .evaluations
-                .iter()
-                .find(|evaluation| &evaluation.id == next)
-                .ok_or_else(|| StateResolutionError::MissingEvaluation(next.clone()))?;
-            let content = evaluation
-                .content
-                .as_ref()
-                .ok_or_else(|| StateResolutionError::MissingContent(evaluation.id.clone()))?;
-            if !seen.insert(&evaluation.id) {
-                return Err(StateResolutionError::Cycle(evaluation.id.clone()));
-            }
-            if u64_from_index(seen.len()) > limit {
-                return Err(StateResolutionError::ChainDepthExceeded { limit });
-            }
-            match &content.base {
-                StateBase::Empty => break,
-                StateBase::Current(at) => {
-                    if self.current_state(&evaluation.scope, at).is_none() {
-                        return Err(StateResolutionError::MissingCurrentState {
-                            scope: evaluation.scope.clone(),
-                            at: at.clone(),
-                        });
-                    }
-                    break;
-                }
-                StateBase::Evaluation(base) => next = base,
-            }
-        }
-        Ok(ResolvedState::new(self, scope, self.resolved(id)?))
+        self.evaluation_resolver()
+            .with_max_cached_states(0)
+            .resolve(id, limits)
     }
 }
 

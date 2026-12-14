@@ -34,6 +34,8 @@ macro_rules! topology_arenas {
     };
 }
 
+pub(super) use topology_arenas;
+
 /// The id a record reference names.
 pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
     macro_rules! arms {
@@ -204,6 +206,9 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
 
 /// Removes the records whose ids `drop` holds.
 pub(super) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
+    if drop.is_empty() {
+        return;
+    }
     macro_rules! retain {
         ($($field:ident $arm:ident),*) => {
             $(topology.$field.retain(|record| !drop.contains(record.record_identity()));)*
@@ -217,15 +222,17 @@ pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
             $(
-                let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
-                    .map(|(index, record)| (record.record_identity().to_owned(), index))
-                    .collect();
-                for record in records.$field {
-                    match at.get(record.record_identity()) {
-                        Some(&index) => topology.$field[index] = record,
-                        None => {
-                            at.insert(record.record_identity().to_owned(), topology.$field.len());
-                            topology.$field.push(record);
+                if !records.$field.is_empty() {
+                    let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
+                        .map(|(index, record)| (record.record_identity().to_owned(), index))
+                        .collect();
+                    for record in records.$field {
+                        match at.get(record.record_identity()) {
+                            Some(&index) => topology.$field[index] = record,
+                            None => {
+                                at.insert(record.record_identity().to_owned(), topology.$field.len());
+                                topology.$field.push(record);
+                            }
                         }
                     }
                 }
@@ -256,10 +263,23 @@ fn reach<'t>(
     topology: &'t Topology,
     bodies: &[BodyId],
 ) -> Result<HashSet<&'t str, FastBuildHasher>, EditError> {
+    reach_counted(topology, bodies).map(|(held, _)| held)
+}
+
+/// [`reach`], also returning the number of identity hashes performed.
+pub(super) fn reach_counted<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+) -> Result<(HashSet<&'t str, FastBuildHasher>, usize), EditError> {
+    if bodies.is_empty() {
+        return Ok((HashSet::default(), 0));
+    }
+    let mut hashed = 0_usize;
     let mut records: HashMap<&str, &dyn ErasedSerialize, FastBuildHasher> = HashMap::default();
     macro_rules! index {
         ($($field:ident $arm:ident),*) => {
             $(for record in &topology.$field {
+                hashed += 1;
                 records.insert(record.record_identity(), record);
             })*
         };
@@ -270,6 +290,7 @@ fn reach<'t>(
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
+                hashed += 2;
                 children
                     .entry(record.$parent.as_str())
                     .or_default()
@@ -286,18 +307,25 @@ fn reach<'t>(
     let mut held = HashSet::default();
     let mut stack: Vec<&str> = bodies
         .iter()
-        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .filter_map(|body| {
+            hashed += 1;
+            records.get_key_value(body.as_str()).map(|(id, _)| *id)
+        })
         .collect();
     while let Some(id) = stack.pop() {
+        hashed += 1;
         if !held.insert(id) {
             continue;
         }
+        hashed += 1;
         if let Some(items) = children.get(id) {
             stack.extend(items);
         }
         strings::string_values(records[id], &mut |text| {
             if text != id {
+                hashed += 1;
                 if let Some((&named, _)) = records.get_key_value(text) {
+                    hashed += 1;
                     if !parents.contains(&(id, named)) {
                         stack.push(named);
                     }
@@ -306,7 +334,7 @@ fn reach<'t>(
         })
         .map_err(malformed)?;
     }
-    Ok(held)
+    Ok((held, hashed))
 }
 
 /// A state as records and maps.
@@ -320,7 +348,7 @@ pub(super) struct State {
     pub(super) poses: BTreeMap<OccurrencePath, Transform>,
 }
 
-fn apply_map<K: Ord + Clone, V: Clone>(
+pub(super) fn apply_map<K: Ord + Clone, V: Clone>(
     target: &mut BTreeMap<K, V>,
     delta: &BTreeMap<K, Option<V>>,
 ) {
