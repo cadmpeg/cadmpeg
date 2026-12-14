@@ -7,6 +7,8 @@
 
 mod application;
 mod commands;
+mod design_diff;
+mod design_projection;
 mod edit;
 mod input_format;
 mod inspect;

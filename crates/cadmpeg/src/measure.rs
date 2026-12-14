@@ -8,7 +8,6 @@
 //! charges `measure:output.empty`, which `--reject-empty` refuses.
 
 mod args;
-pub(crate) mod design_diff;
 pub(crate) mod geometry_diff;
 mod history;
 mod mesh;
@@ -131,10 +130,20 @@ pub(crate) fn measure(
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
         }
+        if command.history.needs_design() {
+            require_design(&loaded, command.path)?;
+        }
         let selected =
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
-        if let Some(warning) = selected.as_ref().and_then(history::MeasuredState::warning) {
+        let warning = match &selected {
+            Some(state) => state.warning(),
+            None => history::stale_current_warning(&loaded.ir),
+        };
+        if let Some(warning) = warning {
             eprintln!("{warning}");
+        }
+        if let Some(note) = selected.as_ref().and_then(history::MeasuredState::note) {
+            eprintln!("{note}");
         }
         let selection = command.selection.resolve(&loaded.ir)?;
         let geometry_transferred = loaded
@@ -230,11 +239,13 @@ impl Session<'_> {
     }
 }
 
-/// Refuse a document that holds no geometry, for `diff --geometry`.
-fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
+/// Refuse a document that holds no geometry, for `diff --geometry`. The
+/// refusal names `path`.
+fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
     if !loaded.ir.scope().model {
         return Err(
             ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+                input: Some(path.display().to_string()),
                 depth: DepthReport {
                     needed: DecodeDepth::Geometry,
                     recorded: DecodeDepth::Container,
@@ -247,17 +258,19 @@ fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
     Ok(())
 }
 
-/// Refuse a document whose recorded scope excludes design, for `diff --design`.
+/// Refuse a document whose recorded scope excludes design, for `diff --design`
+/// and for `measure` with a history selector.
 ///
 /// A native file decoded at design depth keeps `scope.design` even when its
 /// design arenas are empty. Only a document that recorded a shallower scope
-/// is refused.
-pub(crate) fn require_design(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
+/// is refused. The refusal names `path`.
+pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
     if loaded.ir.scope().design {
         return Ok(());
     }
     Err(
         ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            input: Some(path.display().to_string()),
             depth: DepthReport {
                 needed: DecodeDepth::Design,
                 recorded: loaded.ir.scope().depth(),

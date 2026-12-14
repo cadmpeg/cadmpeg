@@ -450,6 +450,8 @@ pub(crate) enum ConversionRefusal {
     },
     /// The document records less of its source than measurement needs.
     InsufficientMeasureDepth {
+        /// The input that records too little, where a command reads more than one.
+        input: Option<String>,
         /// The depth measurement needs and the depth the document records.
         depth: DepthReport,
         /// Decode report available for an optional `--report`.
@@ -745,13 +747,16 @@ impl ConversionRefusal {
                 reports: RefusalReports::default(),
             },
             Self::InsufficientMeasureDepth {
+                input,
                 depth,
                 decode_report,
             } => RefusalEvidence {
                 code: RefusalCode::InsufficientDepth,
                 message: Cow::Owned(format!(
-                    "measurement needs a {}-depth decode, but the document records {} depth",
-                    depth.needed, depth.recorded
+                    "measurement needs a {}-depth decode, but {} records {} depth",
+                    depth.needed,
+                    input.as_deref().unwrap_or("the document"),
+                    depth.recorded
                 )),
                 detail: Some(RefusalDetail::Depth(*depth)),
                 reports: RefusalReports {
@@ -910,6 +915,7 @@ mod tests {
     #[test]
     fn a_measure_depth_refusal_reports_both_depths_at_plan() {
         let refusal = ConversionRefusal::InsufficientMeasureDepth {
+            input: None,
             depth: DepthReport {
                 needed: DecodeDepth::Geometry,
                 recorded: DecodeDepth::Container,

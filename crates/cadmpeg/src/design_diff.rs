@@ -1,41 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `diff --design`: ID-free comparison of resolved parameters and features.
 //!
-//! Resolution follows `query params` and `query features`: the scope's active
-//! configuration, else its arrangements and parameter cache, and the timeline
-//! operation and suppression. A parameter owned by a feature, container, or
-//! attribute whose name is unique in the scope matches as `owner.parameter`.
-//! Two parameters with no cached value and different expressions are
-//! inconclusive. An `agree` verdict matches that projection. It does not prove
-//! that an edit rebuilds both files the same way. Correspondence that is not
-//! unique is `inconclusive`.
+//! Each side resolves through [`crate::design_projection`], as `query
+//! params` and `query features` do: the scope's active configuration, else
+//! its base with the active arrangements. A parameter matches by the name
+//! that selects it in its scope: its bare name where the scope holds it
+//! once, else `owner.name`. A feature matches by its name where its timeline
+//! holds it once. A record with no such name matches the record of the
+//! other side that has the same id; a record that still has no partner is
+//! an ambiguous correspondence. Two parameters with no cached value and
+//! different expressions are inconclusive. An `agree` verdict matches that
+//! projection. It does not prove that an edit rebuilds both files the same
+//! way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
-use cadmpeg_core::serde_erase::json::to_value;
-use cadmpeg_ir::design::configuration::{Arrangement, FeatureStateOverride};
-use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{ConfiguredFeature, DesignDependencies};
-use cadmpeg_ir::design::expr::{print, Expression, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
-use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
-};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::units::{Unit, ValueKind};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::compare::Verdict;
-use serde::ser::SerializeStruct;
+use serde::ser::{SerializeMap, SerializeStruct};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::{
+    expression_text, family_label, project, unit_quantity, unit_text, value_json, value_text,
+};
 
 /// Relative tolerance for two finite parameter caches.
 const PARAMETER_VALUE_RELATIVE_TOLERANCE: f64 = 1.0e-6;
@@ -67,27 +60,28 @@ impl DesignVerdict {
             Self::Inconclusive => Verdict::Inconclusive,
         }
     }
+}
 
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Agree => "agree",
-            Self::Disagree => "disagree",
-            Self::Inconclusive => "inconclusive",
-        }
+/// The name of a verdict in text output.
+pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Agree => "agree",
+        Verdict::Disagree => "disagree",
+        Verdict::Inconclusive => "inconclusive",
     }
 }
 
 /// Why a design comparison cannot decide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InconclusiveReason {
     /// Neither document has parameters or timeline features.
     NoDesignHistory,
-    /// A parameter name is blank or repeated in a scope.
+    /// A parameter has no unique name in its scope and no partner with its id.
     AmbiguousParameterCorrespondence,
     /// Both parameters lack a cached value, and their expressions or definitions differ.
     UncachedParameterMismatch,
-    /// A feature name is blank or repeated, or feature trees do not align.
+    /// A feature has no unique name and no partner with its id, or the
+    /// feature trees do not align.
     AmbiguousFeatureCorrespondence,
     /// Scope counts differ, or more than one scope has no unique label.
     AmbiguousScopeCorrespondence,
@@ -96,15 +90,39 @@ pub(crate) enum InconclusiveReason {
 }
 
 impl InconclusiveReason {
-    const fn label(self) -> &'static str {
+    /// The reason code, in the `family.detail` vocabulary of `compare.*`.
+    pub(crate) const fn code(self) -> &'static str {
         match self {
-            Self::NoDesignHistory => "no_design_history",
-            Self::AmbiguousParameterCorrespondence => "ambiguous_parameter_correspondence",
-            Self::UncachedParameterMismatch => "uncached_parameter_mismatch",
-            Self::AmbiguousFeatureCorrespondence => "ambiguous_feature_correspondence",
-            Self::AmbiguousScopeCorrespondence => "ambiguous_scope_correspondence",
-            Self::FeatureOrderChanged => "feature_order_changed",
+            Self::NoDesignHistory => "design.no-history",
+            Self::AmbiguousParameterCorrespondence => "design.ambiguous-parameter",
+            Self::UncachedParameterMismatch => "design.uncached-parameter",
+            Self::AmbiguousFeatureCorrespondence => "design.ambiguous-feature",
+            Self::AmbiguousScopeCorrespondence => "design.ambiguous-scope",
+            Self::FeatureOrderChanged => "design.feature-order",
         }
+    }
+
+    const fn next_step(self) -> &'static str {
+        match self {
+            Self::NoDesignHistory => {
+                "neither input records design history; compare the geometry with --geometry"
+            }
+            Self::AmbiguousParameterCorrespondence | Self::UncachedParameterMismatch => {
+                "compare these rows of `cadmpeg query params` on each input"
+            }
+            Self::AmbiguousFeatureCorrespondence | Self::FeatureOrderChanged => {
+                "compare these rows of `cadmpeg query features` on each input"
+            }
+            Self::AmbiguousScopeCorrespondence => {
+                "compare the scopes of `cadmpeg query history` on each input"
+            }
+        }
+    }
+}
+
+impl Serialize for InconclusiveReason {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.code())
     }
 }
 
@@ -114,13 +132,53 @@ pub(crate) struct DesignDiff {
 }
 
 /// JSON `design` member of a `diff` report.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignReport {
     verdict: DesignVerdict,
     inconclusive_reasons: Vec<InconclusiveReason>,
+    subjects: BTreeMap<InconclusiveReason, Vec<String>>,
     notes: Vec<String>,
     parameters: ParameterReport,
     features: FeatureReport,
+}
+
+impl Serialize for DesignReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        struct Reasons<'a>(&'a DesignReport);
+        struct Reason<'a>(InconclusiveReason, &'a [String]);
+        impl Serialize for Reason<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("code", self.0.code())?;
+                map.serialize_entry("subjects", self.1)?;
+                map.serialize_entry("next_step", self.0.next_step())?;
+                map.end()
+            }
+        }
+        impl Serialize for Reasons<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(
+                    self.0
+                        .inconclusive_reasons
+                        .iter()
+                        .map(|reason| Reason(*reason, self.0.subjects_of(*reason))),
+                )
+            }
+        }
+        let mut state = serializer.serialize_struct("DesignReport", 5)?;
+        state.serialize_field("verdict", &self.verdict)?;
+        state.serialize_field("inconclusive_reasons", &Reasons(self))?;
+        state.serialize_field("notes", &self.notes)?;
+        state.serialize_field("parameters", &self.parameters)?;
+        state.serialize_field("features", &self.features)?;
+        state.end()
+    }
+}
+
+impl DesignReport {
+    fn subjects_of(&self, reason: InconclusiveReason) -> &[String] {
+        self.subjects.get(&reason).map_or(&[], Vec::as_slice)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,6 +193,12 @@ struct MatchedParameter {
     name: String,
     a_value: Value,
     b_value: Value,
+    a_unit: Option<String>,
+    b_unit: Option<String>,
+    #[serde(skip)]
+    a_text: Option<String>,
+    #[serde(skip)]
+    b_text: Option<String>,
     a_expr: String,
     b_expr: String,
     expression_differs: bool,
@@ -154,8 +218,8 @@ struct MatchedFeature {
     name: String,
     a_family: String,
     b_family: String,
-    a_suppressed: bool,
-    b_suppressed: bool,
+    a_suppressed: Option<bool>,
+    b_suppressed: Option<bool>,
 }
 
 impl MatchedFeature {
@@ -163,8 +227,12 @@ impl MatchedFeature {
         self.a_family == self.b_family
     }
 
+    /// An unknown suppression agrees with any.
     fn suppression_agrees(&self) -> bool {
-        self.a_suppressed == self.b_suppressed
+        match (self.a_suppressed, self.b_suppressed) {
+            (Some(left), Some(right)) => left == right,
+            _ => true,
+        }
     }
 }
 
@@ -186,7 +254,7 @@ impl Serialize for MatchedFeature {
 struct FeatureSide {
     name: String,
     family: String,
-    suppressed: bool,
+    suppressed: Option<bool>,
 }
 
 /// Combined verdict. `disagree` wins over `inconclusive`.
@@ -216,16 +284,21 @@ impl DesignDiff {
         &self.report
     }
 
-    /// Write the human-readable comparison to standard output.
-    pub(crate) fn print(&self, paths: [&Path; 2]) -> io::Result<()> {
-        self.write_report(&mut io::stdout().lock(), paths)
+    /// Write the human-readable comparison to standard output. The last
+    /// line starts with `label`: `verdict`, or `design verdict` beside a
+    /// geometry comparison.
+    pub(crate) fn print(&self, paths: [&Path; 2], label: &str) -> io::Result<()> {
+        self.write_report(&mut io::stdout().lock(), paths, label)
     }
 
-    fn write_report(&self, out: &mut impl Write, paths: [&Path; 2]) -> io::Result<()> {
+    fn write_report(&self, out: &mut impl Write, paths: [&Path; 2], label: &str) -> io::Result<()> {
         let report = &self.report;
-        writeln!(out, "design diff: {}", report.verdict.label())?;
-        writeln!(out, "  a: {}", paths[0].display())?;
-        writeln!(out, "  b: {}", paths[1].display())?;
+        writeln!(
+            out,
+            "design diff {} vs {}",
+            paths[0].display(),
+            paths[1].display()
+        )?;
         writeln!(
             out,
             "  parameters: {} matched, {} only in a, {} only in b",
@@ -243,13 +316,50 @@ impl DesignDiff {
         write_parameter_rows(out, report)?;
         write_feature_rows(out, report)?;
         for reason in &report.inconclusive_reasons {
-            writeln!(out, "inconclusive: {}", reason.label())?;
+            let subjects = report.subjects_of(*reason);
+            if subjects.is_empty() {
+                writeln!(
+                    out,
+                    "  inconclusive {}; {}",
+                    reason.code(),
+                    reason.next_step()
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "  inconclusive {}: {}; {}",
+                    reason.code(),
+                    shown(subjects),
+                    reason.next_step()
+                )?;
+            }
         }
         for note in &report.notes {
-            writeln!(out, "note: {note}")?;
+            writeln!(out, "  note: {note}")?;
         }
-        Ok(())
+        let codes: Vec<&str> = report
+            .inconclusive_reasons
+            .iter()
+            .map(|reason| reason.code())
+            .collect();
+        let verdict = verdict_name(report.verdict.as_measure());
+        if codes.is_empty() {
+            writeln!(out, "{label}: {verdict}")
+        } else {
+            writeln!(out, "{label}: {verdict} ({})", codes.join(", "))
+        }
     }
+}
+
+fn shown(names: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let mut text: Vec<&str> = names.iter().take(SHOWN).map(String::as_str).collect();
+    let more = names.len().saturating_sub(SHOWN);
+    let tail = format!("and {more} more");
+    if more > 0 {
+        text.push(&tail);
+    }
+    text.join(", ")
 }
 
 fn write_parameter_rows(out: &mut impl Write, report: &DesignReport) -> io::Result<()> {
@@ -259,8 +369,8 @@ fn write_parameter_rows(out: &mut impl Write, report: &DesignReport) -> io::Resu
                 out,
                 "  parameter {}: value {} vs {}",
                 row.name,
-                value_text(&row.a_value),
-                value_text(&row.b_value)
+                row.a_text.as_deref().unwrap_or("none"),
+                row.b_text.as_deref().unwrap_or("none")
             )?;
         }
         if !row.kind_agrees {
@@ -293,8 +403,8 @@ fn write_feature_rows(out: &mut impl Write, report: &DesignReport) -> io::Result
                 out,
                 "  feature {}: suppressed {} vs {}",
                 row.name,
-                yes_no(row.a_suppressed),
-                yes_no(row.b_suppressed)
+                suppressed_text(row.a_suppressed),
+                suppressed_text(row.b_suppressed)
             )?;
         }
     }
@@ -312,33 +422,21 @@ fn feature_text(feature: &FeatureSide) -> String {
         "{} ({}, suppressed {})",
         feature.name,
         feature.family,
-        yes_no(feature.suppressed)
+        suppressed_text(feature.suppressed)
     )
 }
 
-fn yes_no(value: bool) -> &'static str {
-    if value {
-        "yes"
-    } else {
-        "no"
-    }
-}
-
-fn value_text(value: &Value) -> String {
+fn suppressed_text(value: Option<bool>) -> &'static str {
     match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(value) => value.to_string(),
-        Value::Number(value) => value.to_string(),
-        Value::String(value) => value.clone(),
-        other => other.to_string(),
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
     }
 }
 
 fn build(left: &CadIr, right: &CadIr) -> Result<DesignReport, anyhow::Error> {
-    let left_dependencies = left.design_dependencies()?;
-    let right_dependencies = right.design_dependencies()?;
-    let left_scopes = resolve_document(left, &left_dependencies)?;
-    let right_scopes = resolve_document(right, &right_dependencies)?;
+    let left_scopes = resolve_document(left)?;
+    let right_scopes = resolve_document(right)?;
     Ok(compare_resolved(&left_scopes, &right_scopes))
 }
 
@@ -349,7 +447,8 @@ struct ResolvedScope {
 }
 
 struct ResolvedParameter {
-    name: String,
+    key: Option<String>,
+    id: String,
     kind: Option<ValueKind>,
     unit: Option<Unit>,
     value: Option<ParameterValue>,
@@ -359,444 +458,99 @@ struct ResolvedParameter {
 
 #[derive(Clone)]
 struct ResolvedFeature {
-    name: String,
+    key: Option<String>,
+    id: String,
     family: String,
-    suppressed: bool,
+    suppressed: Option<bool>,
 }
 
-fn resolve_document(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-) -> Result<Vec<ResolvedScope>, anyhow::Error> {
+trait Keyed {
+    fn key(&self) -> Option<&str>;
+    fn id(&self) -> &str;
+    fn name(&self) -> &str {
+        self.key().unwrap_or_else(|| self.id())
+    }
+}
+
+impl Keyed for ResolvedParameter {
+    fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Keyed for ResolvedFeature {
+    fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
+    let dependencies = ir.design_dependencies()?;
     let mut scopes = Vec::new();
     for scope in &ir.design.scopes {
-        scopes.push(resolve_scope(ir, dependencies, scope)?);
-    }
-    Ok(scopes)
-}
-
-fn resolve_scope(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-    scope: &DesignScope,
-) -> Result<ResolvedScope, anyhow::Error> {
-    Ok(ResolvedScope {
-        label: definition_label(ir, &scope.definition),
-        parameters: resolve_parameters(ir, dependencies, scope)?,
-        features: resolve_features(ir, dependencies, scope)?,
-    })
-}
-
-fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
-    let definition = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| &definition.id == id)?;
-    definition
-        .label
-        .clone()
-        .or_else(|| definition.source_name.clone())
-        .filter(|name| !name.is_empty())
-}
-
-fn resolve_parameters(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-    scope: &DesignScope,
-) -> Result<Vec<ResolvedParameter>, anyhow::Error> {
-    let mut records: Vec<_> = ir
-        .design
-        .parameters
-        .iter()
-        .filter(|record| record.scope == scope.definition)
-        .collect();
-    records.sort_by(|left, right| left.id.cmp(&right.id));
-    let owner_names = owner_name_counts(ir, dependencies, scope);
-    let configured = match &scope.active_configuration {
-        Some(configuration) => Some(ir.configured_parameters(&scope.definition, configuration)?),
-        None => None,
-    };
-    let arrangements = if configured.is_some() {
-        Vec::new()
-    } else {
-        arrangements_in_force(ir, scope)
-    };
-    let mut parameters = Vec::new();
-    for record in records {
-        let state = configured
-            .as_ref()
-            .and_then(|configured| configured.get(&record.id));
-        let arranged = arrangements
+        let projection = project(
+            ir,
+            &dependencies,
+            &scope.definition,
+            scope.active_configuration.as_ref(),
+        )?;
+        let parameters = projection
+            .parameters
             .iter()
-            .find_map(|arrangement| arrangement.overrides.parameters.get(&record.id));
-        let expression = match state {
-            Some(state) => state.expression.as_ref(),
-            None => arranged
-                .and_then(|entry| entry.expression.as_ref())
-                .or_else(|| base_expression(&record.definition)),
-        };
-        let value = match state {
-            Some(state) => state.value.clone(),
-            None => match arranged {
-                Some(entry) => entry.value.clone(),
-                None => ir.parameter_cache(&record.id, None)?.cloned(),
-            },
-        };
-        parameters.push(ResolvedParameter {
-            name: parameter_key(ir, record, &owner_names),
-            kind: record.kind.clone(),
-            unit: record.unit.clone(),
-            value,
-            expression: expression_text(ir, expression),
-            definition: record.definition.clone(),
-        });
-    }
-    Ok(parameters)
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum NamedOwner {
-    Feature(FeatureId),
-    Container(ContainerId),
-    Attribute(AttributeId),
-}
-
-fn owner_name_counts(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-    scope: &DesignScope,
-) -> BTreeMap<String, u32> {
-    let mut owners = BTreeSet::new();
-    for entry in dependencies.scope_timeline(&scope.definition) {
-        owners.insert(NamedOwner::Feature(entry.feature));
-    }
-    for container in containers_of_scope(ir, scope) {
-        owners.insert(NamedOwner::Container(container));
-    }
-    for record in ir
-        .design
-        .parameters
-        .iter()
-        .filter(|record| record.scope == scope.definition)
-    {
-        if let Some(owner) = &record.owner {
-            owners.insert(named_owner(owner));
-        }
-    }
-    let mut counts = BTreeMap::<String, u32>::new();
-    for owner in owners {
-        let Some(name) = owner_label(ir, &owner) else {
-            continue;
-        };
-        let count = counts.entry(name).or_insert(0);
-        *count = count.checked_add(1).unwrap_or(2);
-    }
-    counts
-}
-
-fn named_owner(owner: &ParameterOwner) -> NamedOwner {
-    match owner {
-        ParameterOwner::Feature(id) => NamedOwner::Feature(id.clone()),
-        ParameterOwner::Container(id) => NamedOwner::Container(id.clone()),
-        ParameterOwner::Attribute(id) => NamedOwner::Attribute(id.clone()),
-    }
-}
-
-fn parameter_key(ir: &CadIr, record: &DesignParameter, counts: &BTreeMap<String, u32>) -> String {
-    let Some(name) = trimmed_label(
-        record
-            .name
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-    ) else {
-        return String::new();
-    };
-    let Some(owner) = record.owner.as_ref() else {
-        return name;
-    };
-    let Some(owner_name) = owner_label(ir, &named_owner(owner)) else {
-        return String::new();
-    };
-    if counts.get(&owner_name) == Some(&1) {
-        format!("{owner_name}.{name}")
-    } else {
-        String::new()
-    }
-}
-
-fn owner_label(ir: &CadIr, owner: &NamedOwner) -> Option<String> {
-    let raw = match owner {
-        NamedOwner::Feature(id) => ir
-            .design
-            .features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .and_then(|feature| feature.name.as_deref()),
-        NamedOwner::Container(id) => container_label(ir, id),
-        NamedOwner::Attribute(id) => ir
-            .model
-            .attributes
-            .iter()
-            .find(|attribute| &attribute.id == id)
-            .map(|attribute| attribute.name.as_str()),
-    };
-    trimmed_label(raw)
-}
-
-fn container_label<'a>(ir: &'a CadIr, id: &ContainerId) -> Option<&'a str> {
-    let container = ir
-        .design
-        .containers
-        .iter()
-        .find(|container| container.id() == id)?;
-    match container {
-        Container::Ordered { name, .. } | Container::Unordered { name, .. } => name.as_deref(),
-        Container::Unstated { .. } => None,
-    }
-}
-
-fn containers_of_scope(ir: &CadIr, scope: &DesignScope) -> Vec<ContainerId> {
-    let mut seen = BTreeSet::new();
-    let mut ordered = Vec::new();
-    let mut pending = scope.roots.clone();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(container) = ir
-            .design
-            .containers
-            .iter()
-            .find(|container| container.id() == &id)
-        else {
-            continue;
-        };
-        ordered.push(id);
-        match container {
-            Container::Ordered { members, .. } => push_child_containers(members, &mut pending),
-            Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-                push_child_containers(members, &mut pending);
+            .map(|parameter| ResolvedParameter {
+                key: parameter.key.clone(),
+                id: parameter.record.id.as_str().to_owned(),
+                kind: parameter.record.kind.clone(),
+                unit: parameter.record.unit.clone(),
+                value: parameter.value.clone(),
+                expression: parameter
+                    .expression
+                    .as_ref()
+                    .map(|expression| expression_text(ir, expression))
+                    .unwrap_or_default(),
+                definition: parameter.record.definition.clone(),
+            })
+            .collect();
+        let mut names = BTreeMap::<&str, usize>::new();
+        for feature in &projection.features {
+            if let Some(name) = feature.name() {
+                *names.entry(name).or_insert(0) += 1;
             }
         }
-    }
-    ordered
-}
-
-fn push_child_containers<'a>(
-    members: impl IntoIterator<Item = &'a Member>,
-    pending: &mut Vec<ContainerId>,
-) {
-    for member in members {
-        if let Member::Container(child) = member {
-            pending.push(child.clone());
-        }
-    }
-}
-
-fn trimmed_label(name: Option<&str>) -> Option<String> {
-    let name = name?.trim();
-    if name.is_empty() {
-        None
-    } else {
-        Some(name.to_owned())
-    }
-}
-
-fn base_expression(definition: &ParameterDefinition) -> Option<&Expression> {
-    match definition {
-        ParameterDefinition::Expression(expression) => Some(expression),
-        ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => None,
-    }
-}
-
-fn arrangements_in_force<'a>(ir: &'a CadIr, scope: &DesignScope) -> Vec<&'a Arrangement> {
-    let mut in_force = Vec::new();
-    for id in &scope.active_arrangements {
-        let Some(arrangement) = ir
-            .design
-            .arrangements
+        let features = projection
+            .features
             .iter()
-            .find(|candidate| &candidate.id == id)
-        else {
-            continue;
-        };
-        let replaced = in_force
-            .iter()
-            .any(|held: &&Arrangement| held.kind.is_some() && held.kind == arrangement.kind);
-        if !replaced {
-            in_force.push(arrangement);
-        }
-    }
-    in_force
-}
-
-fn resolve_features(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-    scope: &DesignScope,
-) -> Result<Vec<ResolvedFeature>, anyhow::Error> {
-    let states = match &scope.active_configuration {
-        Some(configuration) => {
-            Some(ir.configured_feature_states(&scope.definition, configuration)?)
-        }
-        None => None,
-    };
-    let arrangements = if states.is_some() {
-        Vec::new()
-    } else {
-        arrangements_in_force(ir, scope)
-    };
-    let mut features = Vec::new();
-    for entry in dependencies.scope_timeline(&scope.definition) {
-        let feature = timeline_feature(ir, &entry.feature)?;
-        let configured = states
-            .as_ref()
-            .and_then(|states| states.get(&entry.feature));
-        let arrangement = if states.is_some() {
-            None
-        } else {
-            arrangements
-                .iter()
-                .find_map(|item| item.overrides.features.get(&entry.feature))
-        };
-        let operation = effective_operation(feature, configured, arrangement);
-        features.push(ResolvedFeature {
-            name: feature.name.clone().unwrap_or_default(),
-            family: family_label(operation),
-            suppressed: suppression(
-                ir,
-                feature,
-                configured,
-                arrangement,
-                &arrangements,
-                states.is_some(),
-            )?,
+            .map(|feature| ResolvedFeature {
+                key: feature
+                    .name()
+                    .filter(|name| names.get(name) == Some(&1))
+                    .map(str::to_owned),
+                id: feature.feature.id.as_str().to_owned(),
+                family: family_label(feature.operation()),
+                suppressed: feature.suppressed,
+            })
+            .collect();
+        scopes.push(ResolvedScope {
+            label: projection.label,
+            parameters,
+            features,
         });
     }
-    Ok(features)
-}
-
-fn timeline_feature<'a>(ir: &'a CadIr, id: &FeatureId) -> Result<&'a Feature, anyhow::Error> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| &feature.id == id)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "feature {} is in the timeline and not in the document",
-                id.as_str()
-            )
-        })
-}
-
-fn effective_operation<'a>(
-    feature: &'a Feature,
-    configured: Option<&'a ConfiguredFeature>,
-    arrangement: Option<&'a FeatureStateOverride>,
-) -> &'a FeatureOperation {
-    arrangement
-        .and_then(|entry| entry.definition.as_ref())
-        .or_else(|| configured.and_then(|state| state.definition.as_ref()))
-        .map_or(&feature.definition.operation, |definition| {
-            &definition.operation
-        })
-}
-
-fn suppression(
-    ir: &CadIr,
-    feature: &Feature,
-    configured: Option<&ConfiguredFeature>,
-    arrangement: Option<&FeatureStateOverride>,
-    arrangements: &[&Arrangement],
-    configuration: bool,
-) -> Result<bool, anyhow::Error> {
-    if configuration {
-        return Ok(configured.is_some_and(|state| state.suppressed));
-    }
-    if let Some(value) = arrangement.and_then(|entry| entry.suppressed) {
-        return Ok(value);
-    }
-    match &feature.suppressed {
-        None => Ok(false),
-        Some(Dimension::Literal(value)) => Ok(*value),
-        Some(Dimension::Parameter(id)) => cached_bool(ir, arrangements, id, false),
-        Some(Dimension::Negated(id)) => cached_bool(ir, arrangements, id, true),
-    }
-}
-
-fn cached_bool(
-    ir: &CadIr,
-    arrangements: &[&Arrangement],
-    id: &ParameterId,
-    negated: bool,
-) -> Result<bool, anyhow::Error> {
-    if let Some(value) = arranged_bool(arrangements, id, negated) {
-        return Ok(value);
-    }
-    Ok(match ir.parameter_cache(id, None)? {
-        Some(ParameterValue::Boolean(value)) => *value != negated,
-        _ => false,
-    })
-}
-
-fn arranged_bool(arrangements: &[&Arrangement], id: &ParameterId, negated: bool) -> Option<bool> {
-    arrangements.iter().find_map(|arrangement| {
-        let entry = arrangement.overrides.parameters.get(id)?;
-        Some(match entry.value.as_ref() {
-            Some(ParameterValue::Boolean(value)) => *value != negated,
-            None
-            | Some(
-                ParameterValue::Number(_) | ParameterValue::Integer(_) | ParameterValue::Text(_),
-            ) => false,
-        })
-    })
-}
-
-fn family_label(operation: &FeatureOperation) -> String {
-    match operation {
-        FeatureOperation::Native { .. } => "native".to_owned(),
-        FeatureOperation::Stored { origin, .. } => match origin {
-            StoredOrigin::Imported {} | StoredOrigin::Linked(_) => "import".to_owned(),
-            StoredOrigin::Base {} | StoredOrigin::Snapshot {} => "stored".to_owned(),
-        },
-        FeatureOperation::Unresolved { family, .. } => family_name(*family),
-        other => typed_kind(other),
-    }
-}
-
-fn family_name(family: OperationFamily) -> String {
-    match to_value(family) {
-        Ok(Value::String(name)) => name,
-        _ => "native".to_owned(),
-    }
-}
-
-fn typed_kind(operation: &FeatureOperation) -> String {
-    let Ok(value) = to_value(operation) else {
-        return "native".to_owned();
-    };
-    value
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("native")
-        .to_owned()
+    Ok(scopes)
 }
 
 fn is_parametric(family: &str) -> bool {
     !matches!(family, "import" | "stored" | "native")
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fact {
-    NoHistory,
-    ParameterAmbiguous,
-    ParameterUncached,
-    FeatureAmbiguous,
-    ScopeAmbiguous,
-    OrderChanged,
     ValueOrKind,
     FamilyDiffers,
     SuppressionDiffers,
@@ -805,26 +559,10 @@ enum Fact {
     MissingHistory,
 }
 
-fn fact_bit(fact: Fact) -> u16 {
-    match fact {
-        Fact::NoHistory => 0x0001,
-        Fact::ParameterAmbiguous => 0x0002,
-        Fact::ParameterUncached => 0x0800,
-        Fact::FeatureAmbiguous => 0x0004,
-        Fact::ScopeAmbiguous => 0x0008,
-        Fact::OrderChanged => 0x0010,
-        Fact::ValueOrKind => 0x0020,
-        Fact::FamilyDiffers => 0x0040,
-        Fact::SuppressionDiffers => 0x0080,
-        Fact::ParameterExtras => 0x0100,
-        Fact::Frozen => 0x0200,
-        Fact::MissingHistory => 0x0400,
-    }
-}
-
 #[derive(Default)]
 struct Accum {
-    facts: u16,
+    facts: BTreeSet<Fact>,
+    reasons: BTreeMap<InconclusiveReason, Vec<String>>,
     matched_params: Vec<MatchedParameter>,
     only_params_a: Vec<String>,
     only_params_b: Vec<String>,
@@ -836,11 +574,24 @@ struct Accum {
 
 impl Accum {
     fn mark(&mut self, fact: Fact) {
-        self.facts |= fact_bit(fact);
+        self.facts.insert(fact);
     }
 
     fn marked(&self, fact: Fact) -> bool {
-        self.facts & fact_bit(fact) != 0
+        self.facts.contains(&fact)
+    }
+
+    fn inconclusive(
+        &mut self,
+        reason: InconclusiveReason,
+        subjects: impl IntoIterator<Item = String>,
+    ) {
+        let held = self.reasons.entry(reason).or_default();
+        for subject in subjects {
+            if !held.contains(&subject) {
+                held.push(subject);
+            }
+        }
     }
 }
 
@@ -849,7 +600,7 @@ fn compare_resolved(left: &[ResolvedScope], right: &[ResolvedScope]) -> DesignRe
     let left_design = has_design(left);
     let right_design = has_design(right);
     if !left_design && !right_design {
-        accum.mark(Fact::NoHistory);
+        accum.inconclusive(InconclusiveReason::NoDesignHistory, []);
         return finish(accum);
     }
     if !left_design || !right_design {
@@ -863,13 +614,26 @@ fn compare_resolved(left: &[ResolvedScope], right: &[ResolvedScope]) -> DesignRe
         return finish(accum);
     }
     match pair_scopes(left, right) {
-        ScopePairs::Ambiguous => {
-            accum.mark(Fact::ScopeAmbiguous);
+        None => {
+            let labels = |scopes: &[ResolvedScope], side: &str| -> Vec<String> {
+                scopes
+                    .iter()
+                    .map(|scope| {
+                        format!(
+                            "{side}: {}",
+                            scope.label.as_deref().unwrap_or("(unlabeled scope)")
+                        )
+                    })
+                    .collect()
+            };
+            let mut subjects = labels(left, "a");
+            subjects.extend(labels(right, "b"));
+            accum.inconclusive(InconclusiveReason::AmbiguousScopeCorrespondence, subjects);
             dump_inventory(left, &mut accum.only_params_a, &mut accum.only_features_a);
             dump_inventory(right, &mut accum.only_params_b, &mut accum.only_features_b);
             finish(accum)
         }
-        ScopePairs::Ready(pairs) => {
+        Some(pairs) => {
             let several = pairs.len() > 1;
             for (left_index, right_index) in pairs {
                 let scope = if several {
@@ -908,119 +672,110 @@ fn dump_inventory(
 ) {
     for scope in scopes {
         for parameter in &scope.parameters {
-            push_name(names, &parameter.name);
+            let name = parameter.name().to_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
         }
-        features.extend(scope.features.iter().map(FeatureSide::from));
+        features.extend(
+            scope
+                .features
+                .iter()
+                .map(|feature| feature_side(feature, None)),
+        );
     }
 }
 
-fn push_name(names: &mut Vec<String>, name: &str) {
-    if name.is_empty() || names.iter().any(|held| held == name) {
-        return;
-    }
-    names.push(name.to_owned());
-}
-
-enum ScopePairs {
-    Ready(Vec<(usize, usize)>),
-    Ambiguous,
-}
-
-fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> ScopePairs {
+/// Scope pairs by position when each side has at most one scope, else by
+/// unique labels. `None` where the scopes do not pair.
+fn pair_scopes(left: &[ResolvedScope], right: &[ResolvedScope]) -> Option<Vec<(usize, usize)>> {
     if left.len() != right.len() {
-        return ScopePairs::Ambiguous;
+        return None;
     }
     if left.len() <= 1 {
-        return ScopePairs::Ready((0..left.len()).map(|index| (index, index)).collect());
+        return Some((0..left.len()).map(|index| (index, index)).collect());
     }
-    pair_by_label(left, right)
-}
-
-fn pair_by_label(left: &[ResolvedScope], right: &[ResolvedScope]) -> ScopePairs {
-    let Some(left_labels) = unique_labels(left) else {
-        return ScopePairs::Ambiguous;
-    };
-    let Some(right_labels) = unique_labels(right) else {
-        return ScopePairs::Ambiguous;
-    };
-    let mut remaining: Vec<usize> = (0..right.len()).collect();
-    let mut pairs = Vec::new();
-    for (left_index, label) in left_labels.iter().enumerate() {
-        let Some(hit) = single_label(&remaining, &right_labels, label) else {
-            return ScopePairs::Ambiguous;
-        };
-        remaining.retain(|index| *index != hit);
-        pairs.push((left_index, hit));
-    }
-    if remaining.is_empty() {
-        ScopePairs::Ready(pairs)
-    } else {
-        ScopePairs::Ambiguous
-    }
-}
-
-fn unique_labels(scopes: &[ResolvedScope]) -> Option<Vec<String>> {
-    let mut seen = BTreeSet::new();
-    let mut labels = Vec::new();
-    for scope in scopes {
-        let label = scope.label.as_ref()?;
-        if !seen.insert(label.clone()) {
-            return None;
-        }
-        labels.push(label.clone());
-    }
-    Some(labels)
-}
-
-fn single_label(remaining: &[usize], labels: &[String], label: &str) -> Option<usize> {
-    let mut found = None;
-    for index in remaining {
-        if labels[*index] == label {
-            if found.is_some() {
+    let labels = |scopes: &[ResolvedScope]| -> Option<BTreeMap<String, usize>> {
+        let mut labels = BTreeMap::new();
+        for (index, scope) in scopes.iter().enumerate() {
+            if labels.insert(scope.label.clone()?, index).is_some() {
                 return None;
             }
-            found = Some(*index);
         }
+        Some(labels)
+    };
+    let left_labels = labels(left)?;
+    let mut right_labels = labels(right)?;
+    let mut pairs = Vec::new();
+    for (label, left_index) in &left_labels {
+        pairs.push((*left_index, right_labels.remove(label)?));
     }
-    found
+    pairs.sort_unstable();
+    right_labels.is_empty().then_some(pairs)
 }
 
-struct NameUse {
-    unnamed: bool,
-    duplicate: bool,
-    unique: BTreeMap<String, usize>,
+/// The partners of two record lists: by name, then by id among records the
+/// names leave unpaired.
+struct Pairing {
+    pairs: Vec<(usize, usize)>,
+    only_a: Vec<usize>,
+    only_b: Vec<usize>,
 }
 
-fn name_use(names: &[String]) -> NameUse {
-    let mut counts = BTreeMap::<&str, usize>::new();
-    let mut unnamed = false;
-    for name in names {
-        if name.is_empty() {
-            unnamed = true;
-        } else {
-            let count = counts.entry(name.as_str()).or_insert(0);
-            *count = count.checked_add(1).unwrap_or(2);
-        }
-    }
-    let duplicate = counts.values().copied().any(|count| count > 1);
-    let mut unique = BTreeMap::new();
-    for (index, name) in names.iter().enumerate() {
-        if !name.is_empty() && counts.get(name.as_str()) == Some(&1) {
-            unique.insert(name.clone(), index);
-        }
-    }
-    NameUse {
-        unnamed,
-        duplicate,
-        unique,
-    }
-}
-
-fn present_names(parameters: &[ResolvedParameter]) -> BTreeSet<String> {
-    parameters
+fn pair<T: Keyed>(left: &[T], right: &[T]) -> Pairing {
+    let right_keys: BTreeMap<&str, usize> = right
         .iter()
-        .map(|parameter| parameter.name.clone())
-        .filter(|name| !name.is_empty())
+        .enumerate()
+        .filter_map(|(index, item)| Some((item.key()?, index)))
+        .collect();
+    let mut pairs = Vec::new();
+    let mut taken = BTreeSet::new();
+    let mut rest = Vec::new();
+    for (index, item) in left.iter().enumerate() {
+        match item.key().and_then(|key| right_keys.get(key)) {
+            Some(&partner) => {
+                pairs.push((index, partner));
+                taken.insert(partner);
+            }
+            None => rest.push(index),
+        }
+    }
+    let right_ids: BTreeMap<&str, usize> = right
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !taken.contains(index))
+        .map(|(index, item)| (item.id(), index))
+        .collect();
+    let mut only_a = Vec::new();
+    for index in rest {
+        let partner = right_ids
+            .get(left[index].id())
+            .filter(|partner| !taken.contains(*partner))
+            .copied();
+        match partner {
+            Some(partner) if left[index].key().is_none() || right[partner].key().is_none() => {
+                pairs.push((index, partner));
+                taken.insert(partner);
+            }
+            _ => only_a.push(index),
+        }
+    }
+    pairs.sort_unstable();
+    let only_b = (0..right.len())
+        .filter(|index| !taken.contains(index))
+        .collect();
+    Pairing {
+        pairs,
+        only_a,
+        only_b,
+    }
+}
+
+/// The records of `only` that have no name to match by.
+fn unnamed<T: Keyed>(items: &[T], only: &[usize], scope: Option<&str>) -> Vec<String> {
+    only.iter()
+        .filter(|index| items[**index].key().is_none())
+        .map(|index| reported_name(scope, items[*index].name()))
         .collect()
 }
 
@@ -1030,35 +785,28 @@ fn compare_parameters(
     scope: Option<&str>,
     accum: &mut Accum,
 ) {
-    let left_names: Vec<String> = left
-        .iter()
-        .map(|parameter| parameter.name.clone())
-        .collect();
-    let right_names: Vec<String> = right
-        .iter()
-        .map(|parameter| parameter.name.clone())
-        .collect();
-    let left_use = name_use(&left_names);
-    let right_use = name_use(&right_names);
-    let ambiguous =
-        left_use.unnamed || left_use.duplicate || right_use.unnamed || right_use.duplicate;
-    if ambiguous {
-        accum.mark(Fact::ParameterAmbiguous);
+    let pairing = pair(left, right);
+    let mut ambiguous = unnamed(left, &pairing.only_a, scope);
+    ambiguous.extend(unnamed(right, &pairing.only_b, scope));
+    let is_ambiguous = !ambiguous.is_empty();
+    if is_ambiguous {
+        accum.inconclusive(
+            InconclusiveReason::AmbiguousParameterCorrespondence,
+            ambiguous,
+        );
     }
-    let mut matched = BTreeSet::new();
-    for (name, left_index) in &left_use.unique {
-        let Some(right_index) = right_use.unique.get(name) else {
-            continue;
-        };
-        matched.insert(name.clone());
-        let left_parameter = &left[*left_index];
-        let right_parameter = &right[*right_index];
+    for &(left_index, right_index) in &pairing.pairs {
+        let left_parameter = &left[left_index];
+        let right_parameter = &right[right_index];
         let relation = value_relation(left_parameter, right_parameter);
-        let reported = reported_name(scope, name);
+        let reported = reported_name(scope, left_parameter.name());
         let row = match_parameter(left_parameter, right_parameter, &reported, relation);
         match relation {
             ValueRelation::Differ => accum.mark(Fact::ValueOrKind),
-            ValueRelation::Uncached => accum.mark(Fact::ParameterUncached),
+            ValueRelation::Uncached => accum.inconclusive(
+                InconclusiveReason::UncachedParameterMismatch,
+                [reported.clone()],
+            ),
             ValueRelation::Agree => {}
         }
         if !row.kind_agrees {
@@ -1076,21 +824,17 @@ fn compare_parameters(
         }
         accum.matched_params.push(row);
     }
-    let left_present = present_names(left);
-    let right_present = present_names(right);
-    let mut only_a = Vec::new();
-    let mut only_b = Vec::new();
-    for name in &left_present {
-        if !matched.contains(name) && !right_present.contains(name) {
-            only_a.push(reported_name(scope, name));
-        }
-    }
-    for name in &right_present {
-        if !matched.contains(name) && !left_present.contains(name) {
-            only_b.push(reported_name(scope, name));
-        }
-    }
-    if !ambiguous && (!only_a.is_empty() || !only_b.is_empty()) {
+    let only_a: Vec<String> = pairing
+        .only_a
+        .iter()
+        .map(|index| reported_name(scope, left[*index].name()))
+        .collect();
+    let only_b: Vec<String> = pairing
+        .only_b
+        .iter()
+        .map(|index| reported_name(scope, right[*index].name()))
+        .collect();
+    if !is_ambiguous && (!only_a.is_empty() || !only_b.is_empty()) {
         accum.mark(Fact::ParameterExtras);
     }
     accum.only_params_a.extend(only_a);
@@ -1099,8 +843,8 @@ fn compare_parameters(
 
 fn reported_name(scope: Option<&str>, name: &str) -> String {
     match scope {
-        Some(scope) if !name.is_empty() => format!("{scope}::{name}"),
-        _ => name.to_owned(),
+        Some(scope) => format!("{scope}::{name}"),
+        None => name.to_owned(),
     }
 }
 
@@ -1117,10 +861,29 @@ fn match_parameter(
     name: &str,
     relation: ValueRelation,
 ) -> MatchedParameter {
+    let shown = |parameter: &ResolvedParameter| {
+        parameter.value.as_ref().map(|value| {
+            let text = value_text(value, parameter.unit.as_ref());
+            match (&parameter.unit, value) {
+                (Some(unit), ParameterValue::Number(_)) => format!("{text} {}", unit_text(unit)),
+                _ => text,
+            }
+        })
+    };
     MatchedParameter {
         name: name.to_owned(),
-        a_value: parameter_json(left.value.as_ref()),
-        b_value: parameter_json(right.value.as_ref()),
+        a_value: left
+            .value
+            .as_ref()
+            .map_or(Value::Null, |value| value_json(value, left.unit.as_ref())),
+        b_value: right
+            .value
+            .as_ref()
+            .map_or(Value::Null, |value| value_json(value, right.unit.as_ref())),
+        a_unit: left.unit.as_ref().map(unit_text),
+        b_unit: right.unit.as_ref().map(unit_text),
+        a_text: shown(left),
+        b_text: shown(right),
         a_expr: left.expression.clone(),
         b_expr: right.expression.clone(),
         expression_differs: left.expression != right.expression,
@@ -1138,23 +901,21 @@ fn compare_features(
     if left.is_empty() && right.is_empty() {
         return;
     }
-    let left_names: Vec<String> = left.iter().map(|feature| feature.name.clone()).collect();
-    let right_names: Vec<String> = right.iter().map(|feature| feature.name.clone()).collect();
-    let left_use = name_use(&left_names);
-    let right_use = name_use(&right_names);
-    let name_ambiguous =
-        left_use.unnamed || left_use.duplicate || right_use.unnamed || right_use.duplicate;
+    let pairing = pair(left, right);
+    let mut ambiguous = unnamed(left, &pairing.only_a, scope);
+    ambiguous.extend(unnamed(right, &pairing.only_b, scope));
+    let name_ambiguous = !ambiguous.is_empty();
     let empty_side = left.is_empty() || right.is_empty();
-    if name_ambiguous || empty_side {
-        accum.mark(Fact::FeatureAmbiguous);
+    if name_ambiguous {
+        accum.inconclusive(
+            InconclusiveReason::AmbiguousFeatureCorrespondence,
+            ambiguous,
+        );
+    } else if empty_side {
+        accum.inconclusive(InconclusiveReason::AmbiguousFeatureCorrespondence, []);
     }
-    let mut matched_names = BTreeSet::new();
-    for (name, left_index) in &left_use.unique {
-        let Some(right_index) = right_use.unique.get(name) else {
-            continue;
-        };
-        matched_names.insert(name.clone());
-        let row = match_feature(&left[*left_index], &right[*right_index], scope);
+    for &(left_index, right_index) in &pairing.pairs {
+        let row = match_feature(&left[left_index], &right[right_index], scope);
         if !row.family_agrees() {
             accum.mark(Fact::FamilyDiffers);
         }
@@ -1163,27 +924,32 @@ fn compare_features(
         }
         accum.matched_features.push(row);
     }
-    let mut only_a = Vec::new();
-    let mut only_b = Vec::new();
-    for feature in left {
-        if feature.name.is_empty() || !matched_names.contains(&feature.name) {
-            only_a.push(feature_side(feature, scope));
-        }
-    }
-    for feature in right {
-        if feature.name.is_empty() || !matched_names.contains(&feature.name) {
-            only_b.push(feature_side(feature, scope));
-        }
-    }
+    let only_a: Vec<FeatureSide> = pairing
+        .only_a
+        .iter()
+        .map(|index| feature_side(&left[*index], scope))
+        .collect();
+    let only_b: Vec<FeatureSide> = pairing
+        .only_b
+        .iter()
+        .map(|index| feature_side(&right[*index], scope))
+        .collect();
     if !name_ambiguous && !empty_side {
         if only_a.is_empty() && only_b.is_empty() {
-            if left_names != right_names {
-                accum.mark(Fact::OrderChanged);
+            let moved = moved(&pairing.pairs);
+            if !moved.is_empty() {
+                accum.inconclusive(
+                    InconclusiveReason::FeatureOrderChanged,
+                    moved
+                        .into_iter()
+                        .map(|index| reported_name(scope, left[index].name())),
+                );
             }
         } else if frozen_fallback(left, right) {
             accum.mark(Fact::Frozen);
         } else {
-            accum.mark(Fact::FeatureAmbiguous);
+            let names = only_a.iter().chain(&only_b).map(|side| side.name.clone());
+            accum.inconclusive(InconclusiveReason::AmbiguousFeatureCorrespondence, names);
         }
     } else if frozen_fallback(left, right) {
         accum.mark(Fact::Frozen);
@@ -1192,13 +958,27 @@ fn compare_features(
     accum.only_features_b.extend(only_b);
 }
 
+/// The left indexes of pairs whose right partner comes before the partner
+/// of an earlier left record.
+fn moved(pairs: &[(usize, usize)]) -> Vec<usize> {
+    let mut latest = None;
+    let mut moved = Vec::new();
+    for &(left, right) in pairs {
+        match latest {
+            Some(held) if right < held => moved.push(left),
+            _ => latest = Some(right),
+        }
+    }
+    moved
+}
+
 fn match_feature(
     left: &ResolvedFeature,
     right: &ResolvedFeature,
     scope: Option<&str>,
 ) -> MatchedFeature {
     MatchedFeature {
-        name: reported_name(scope, &left.name),
+        name: reported_name(scope, left.name()),
         a_family: left.family.clone(),
         b_family: right.family.clone(),
         a_suppressed: left.suppressed,
@@ -1208,7 +988,7 @@ fn match_feature(
 
 fn feature_side(feature: &ResolvedFeature, scope: Option<&str>) -> FeatureSide {
     FeatureSide {
-        name: reported_name(scope, &feature.name),
+        name: reported_name(scope, feature.name()),
         family: feature.family.clone(),
         suppressed: feature.suppressed,
     }
@@ -1224,51 +1004,26 @@ fn frozen_fallback(left: &[ResolvedFeature], right: &[ResolvedFeature]) -> bool 
     (left_parametric && right_frozen) || (right_parametric && left_frozen)
 }
 
-impl From<&ResolvedFeature> for FeatureSide {
-    fn from(feature: &ResolvedFeature) -> Self {
-        Self {
-            name: feature.name.clone(),
-            family: feature.family.clone(),
-            suppressed: feature.suppressed,
-        }
-    }
-}
-
 fn finish(mut accum: Accum) -> DesignReport {
-    let disagree = accum.marked(Fact::MissingHistory)
-        || accum.marked(Fact::ValueOrKind)
-        || accum.marked(Fact::ParameterExtras)
-        || accum.marked(Fact::FamilyDiffers)
-        || accum.marked(Fact::SuppressionDiffers)
-        || accum.marked(Fact::Frozen);
-    let mut reasons = Vec::new();
-    if accum.marked(Fact::NoHistory) {
-        reasons.push(InconclusiveReason::NoDesignHistory);
-    }
-    if accum.marked(Fact::ParameterAmbiguous) {
-        reasons.push(InconclusiveReason::AmbiguousParameterCorrespondence);
-    }
-    if accum.marked(Fact::ParameterUncached) {
-        reasons.push(InconclusiveReason::UncachedParameterMismatch);
-    }
-    if accum.marked(Fact::FeatureAmbiguous) {
-        reasons.push(InconclusiveReason::AmbiguousFeatureCorrespondence);
-    }
-    if accum.marked(Fact::ScopeAmbiguous) {
-        reasons.push(InconclusiveReason::AmbiguousScopeCorrespondence);
-    }
-    if accum.marked(Fact::OrderChanged) {
-        reasons.push(InconclusiveReason::FeatureOrderChanged);
-    }
+    let disagree = [
+        Fact::MissingHistory,
+        Fact::ValueOrKind,
+        Fact::ParameterExtras,
+        Fact::FamilyDiffers,
+        Fact::SuppressionDiffers,
+        Fact::Frozen,
+    ]
+    .into_iter()
+    .any(|fact| accum.marked(fact));
     let verdict = if disagree {
         DesignVerdict::Disagree
-    } else if reasons.is_empty() {
+    } else if accum.reasons.is_empty() {
         DesignVerdict::Agree
     } else {
         DesignVerdict::Inconclusive
     };
     if disagree {
-        reasons.clear();
+        accum.reasons.clear();
     }
     accum
         .matched_params
@@ -1293,7 +1048,8 @@ fn finish(mut accum: Accum) -> DesignReport {
     }
     DesignReport {
         verdict,
-        inconclusive_reasons: reasons,
+        inconclusive_reasons: accum.reasons.keys().copied().collect(),
+        subjects: accum.reasons,
         notes,
         parameters: ParameterReport {
             matched: accum.matched_params,
@@ -1383,175 +1139,6 @@ fn kinds_agree(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
     }
 }
 
-fn unit_quantity(unit: &Unit) -> Option<Quantity> {
-    let mut length = 0_i8;
-    let mut mass = 0_i8;
-    let mut angle = 0_i8;
-    let mut time = 0_i8;
-    for factor in &unit.0 {
-        let (_, quantity) = factor.symbol.canonical();
-        let power = factor.power.get();
-        length = checked_term(length, quantity.length, power)?;
-        mass = checked_term(mass, quantity.mass, power)?;
-        angle = checked_term(angle, quantity.angle, power)?;
-        time = checked_term(time, quantity.time, power)?;
-    }
-    Some(Quantity::of(length, mass, angle, time))
-}
-
-fn checked_term(total: i8, exponent: i8, power: i8) -> Option<i8> {
-    total.checked_add(exponent.checked_mul(power)?)
-}
-
-fn parameter_json(value: Option<&ParameterValue>) -> Value {
-    match value {
-        None => Value::Null,
-        Some(ParameterValue::Number(number)) => json_number(number.get()),
-        Some(ParameterValue::Integer(number)) => Value::Number(serde_json::Number::from(*number)),
-        Some(ParameterValue::Boolean(value)) => Value::Bool(*value),
-        Some(ParameterValue::Text(text)) => Value::String(text.clone()),
-    }
-}
-
-fn json_number(value: f64) -> Value {
-    if !value.is_finite() {
-        return Value::Null;
-    }
-    serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
-}
-
-fn expression_text(ir: &CadIr, expression: Option<&Expression>) -> String {
-    match expression {
-        Some(Expression::Neutral(neutral)) => match print(&neutral.0) {
-            Ok(wire) => substitute(&wire.text, &wire.refs, ir),
-            Err(_) => String::new(),
-        },
-        Some(Expression::Source { tokens, .. }) => {
-            tokens.iter().map(|token| token_text(ir, token)).collect()
-        }
-        None => String::new(),
-    }
-}
-
-fn token_text(ir: &CadIr, token: &ExpressionToken<ParameterRef>) -> String {
-    match token {
-        ExpressionToken::Text(text) => text.clone(),
-        ExpressionToken::Reference(reference) => reference_label(ir, reference),
-    }
-}
-
-fn substitute(text: &str, refs: &[ParameterRef], ir: &CadIr) -> String {
-    let mut out = String::new();
-    let mut index = 0;
-    while index < text.len() {
-        if text.as_bytes()[index] == b'"' {
-            let end = quoted_end(text, index);
-            out.push_str(&text[index..end]);
-            index = end;
-            continue;
-        }
-        let rest = &text[index..];
-        let special = rest.find(['$', '"']).unwrap_or(rest.len());
-        if special > 0 {
-            let end = index.checked_add(special).unwrap_or(text.len());
-            out.push_str(&text[index..end]);
-            index = end;
-            continue;
-        }
-        let tail = &text[index + 1..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            out.push('$');
-            index = index.checked_add(1).unwrap_or(text.len());
-            continue;
-        }
-        let number = &tail[..digits];
-        match reference_at(number, refs, ir) {
-            Some(name) => out.push_str(&name),
-            None => {
-                out.push('$');
-                out.push_str(number);
-            }
-        }
-        index = index
-            .checked_add(1)
-            .and_then(|next| next.checked_add(digits))
-            .unwrap_or(text.len());
-    }
-    out
-}
-
-fn quoted_end(text: &str, open: usize) -> usize {
-    let Some(body) = open.checked_add(1).and_then(|start| text.get(start..)) else {
-        return text.len();
-    };
-    let mut chars = body.char_indices();
-    while let Some((offset, character)) = chars.next() {
-        let Some(at) = open
-            .checked_add(1)
-            .and_then(|start| start.checked_add(offset))
-        else {
-            return text.len();
-        };
-        if character == '\\' {
-            if chars.next().is_none() {
-                return text.len();
-            }
-            continue;
-        }
-        if character == '"' {
-            return at.checked_add(character.len_utf8()).unwrap_or(text.len());
-        }
-    }
-    text.len()
-}
-
-fn reference_at(number: &str, refs: &[ParameterRef], ir: &CadIr) -> Option<String> {
-    let index = parse_index(number)?;
-    refs.get(index)
-        .map(|reference| reference_label(ir, reference))
-}
-
-fn parse_index(number: &str) -> Option<usize> {
-    let mut value = 0_usize;
-    for byte in number.bytes() {
-        let digit = usize::from(byte.checked_sub(b'0')?);
-        value = value.checked_mul(10)?.checked_add(digit)?;
-    }
-    Some(value)
-}
-
-fn reference_label(ir: &CadIr, reference: &ParameterRef) -> String {
-    match &reference.target {
-        RefTarget::Parameter(id) => ir
-            .design
-            .parameters
-            .iter()
-            .find(|record| &record.id == id)
-            .and_then(|record| record.name.as_ref())
-            .map_or_else(|| id.as_str().to_owned(), |name| spell_name(name.as_str())),
-        RefTarget::External { name, .. } => spell_name(name.as_str()),
-    }
-}
-
-fn spell_name(name: &str) -> String {
-    if is_identifier(name) {
-        name.to_owned()
-    } else {
-        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
-    }
-}
-
-fn is_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => {
-            chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -1624,7 +1211,8 @@ mod tests {
         assert_eq!(width.name, "w");
         assert!(width.expression_differs && width.value_agrees && width.kind_agrees);
         assert_eq!(width.a_value.as_f64(), Some(25.0));
-        assert_eq!(width.b_value.as_f64(), Some(25.0));
+        assert_eq!(width.b_value.as_f64(), Some(0.025));
+        assert_eq!(width.b_unit.as_deref(), Some("m"));
         assert!(report.parameters.only_in_a.is_empty());
         assert!(report.parameters.only_in_b.is_empty());
         assert_eq!(report.features.matched.len(), 1);
@@ -1647,10 +1235,12 @@ mod tests {
         .write_report(
             &mut text,
             [Path::new("a.cadir.json"), Path::new("b.cadir.json")],
+            "verdict",
         )
         .unwrap();
         let text = String::from_utf8(text).unwrap();
-        assert!(text.starts_with("design diff: agree\n"));
+        assert!(text.starts_with("design diff a.cadir.json vs b.cadir.json\n"));
+        assert!(text.ends_with("\nverdict: agree\n"));
         assert!(text.contains(&format!("note: {EQUIVALENCE_NOTE}")));
     }
 
@@ -1922,8 +1512,8 @@ mod tests {
         let open = model("right").extrude("pad", "Extrude1", false).build();
         let report = compared(&shown, &open);
         assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report.features.matched[0].a_suppressed);
-        assert!(!report.features.matched[0].b_suppressed);
+        assert_eq!(report.features.matched[0].a_suppressed, Some(true));
+        assert_eq!(report.features.matched[0].b_suppressed, Some(false));
     }
 
     #[test]
@@ -2045,11 +1635,12 @@ mod tests {
             .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
             .build();
         let report = compared(&owned, &scope_level);
-        assert_eq!(report.verdict, DesignVerdict::Inconclusive);
+        assert_eq!(report.verdict, DesignVerdict::Agree, "{report:?}");
         assert!(report
-            .inconclusive_reasons
-            .contains(&InconclusiveReason::AmbiguousParameterCorrespondence));
-        assert!(report.parameters.matched.iter().all(|row| row.name != "D1"));
+            .parameters
+            .matched
+            .iter()
+            .any(|row| row.name == "D1" && row.value_agrees));
         assert!(report
             .parameters
             .matched
@@ -2096,8 +1687,8 @@ mod tests {
             .build();
         let report = compared(&arranged, &literal);
         assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report.features.matched[0].a_suppressed);
-        assert!(!report.features.matched[0].b_suppressed);
+        assert_eq!(report.features.matched[0].a_suppressed, Some(true));
+        assert_eq!(report.features.matched[0].b_suppressed, Some(false));
     }
 
     #[test]
