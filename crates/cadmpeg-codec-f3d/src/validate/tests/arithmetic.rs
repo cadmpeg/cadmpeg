@@ -114,12 +114,13 @@ fn locus_findings(group: DesignDimensionLocusGroup) -> Vec<cadmpeg_ir::report::c
         let mut native = crate::native::F3dNative::default();
         native.design_dimension_locus_groups.push(group);
         let mut ctx = super::super::Ctx::new(&ir, &native, decode);
+        let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(&native.design_dimension_locus_groups[0].id);
-        ctx.parameters_by_index.insert((stream, 7), &parameter);
-        ctx.owners_by_index.insert((stream, 6), &owner);
-        ctx.companions_by_index.insert((stream, 8), &companion);
-        ctx.entities_by_suffix.insert((stream, 4), &entity);
-        ctx.sketch_geometry_indices.insert((stream, 10));
+        indexes.parameters_by_index.insert((stream, 7), &parameter);
+        indexes.owners_by_index.insert((stream, 6), &owner);
+        indexes.companions_by_index.insert((stream, 8), &companion);
+        indexes.entities_by_suffix.insert((stream, 4), &entity);
+        indexes.sketch_geometry_indices.insert((stream, 10));
         let mut findings = Vec::new();
         super::super::validate_dimension_locus_groups(&ctx, &mut findings);
         findings
@@ -231,9 +232,10 @@ fn companion_findings(
         let mut native = crate::native::F3dNative::default();
         native.design_parameter_companions.push(companion);
         let mut ctx = super::super::Ctx::new(&ir, &native, decode);
+        let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(native.design_parameter_companions[0].id());
-        ctx.owners_by_index.insert((stream, 6), &owner);
-        ctx.records_by_index.insert((stream, 8), &header);
+        indexes.owners_by_index.insert((stream, 6), &owner);
+        indexes.records_by_index.insert((stream, 8), &header);
         let mut findings = Vec::new();
         super::super::parameters::validate_parameter_companions(&ctx, &mut findings);
         findings
@@ -419,12 +421,14 @@ fn annotation_metadata_interval_findings(
             );
         }
         let mut ctx = super::super::Ctx::new(&ir, &native, decode);
+        let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(&native.design_dimension_annotation_frames[0].id);
-        ctx.parameters_by_index.insert((stream, 7), &parameter);
-        ctx.owners_by_index.insert((stream, 6), &owner);
-        ctx.companions_by_index.insert((stream, 8), &companion);
-        ctx.entities_by_suffix.insert((stream, 4), &entity);
-        ctx.sketch_geometry_indices
+        indexes.parameters_by_index.insert((stream, 7), &parameter);
+        indexes.owners_by_index.insert((stream, 6), &owner);
+        indexes.companions_by_index.insert((stream, 8), &companion);
+        indexes.entities_by_suffix.insert((stream, 4), &entity);
+        indexes
+            .sketch_geometry_indices
             .extend([(stream, 10), (stream, 11)]);
         let mut findings = Vec::new();
         super::super::validate_dimension_annotation_frames(&ctx, &mut findings);

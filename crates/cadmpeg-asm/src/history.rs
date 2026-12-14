@@ -185,14 +185,16 @@ pub struct DeltaStateView<'a> {
 }
 
 impl EntityChange {
-    fn old_ref(self) -> Option<i64> {
+    /// The superseded revision, if any.
+    pub fn old_ref(self) -> Option<i64> {
         match self {
             Self::Insert { .. } => None,
             Self::Delete { old } | Self::Update { old, .. } => Some(old),
         }
     }
 
-    fn new_ref(self) -> Option<i64> {
+    /// The live slot after the change, if any.
+    pub fn new_ref(self) -> Option<i64> {
         match self {
             Self::Delete { .. } => None,
             Self::Insert { new } | Self::Update { new, .. } => Some(new),
@@ -243,6 +245,12 @@ pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<
     if !has_boundary_record {
         return None;
     }
+    inserted_record_count(states)
+}
+
+/// Check the slot coverage of an insert-only chain after the caller has
+/// verified that the stream contains only boundary records.
+pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
     let mut inserted = BTreeSet::new();
     for change in states.iter().flat_map(|state| &state.changes) {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
@@ -589,6 +597,109 @@ pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
     }))
 }
 
+/// Assemble a snapshot in revision order. Each span comes directly from
+/// [`frame_state_records`] on this stream. A final unterminated record must
+/// also pass the stricter framing of an individual archived revision.
+pub fn dense_record_archive(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    width: RefWidth,
+    states: &[DeltaStateView<'_>],
+    spans: Vec<StateRecords>,
+    active_count: Option<usize>,
+    archived_count: usize,
+) -> Result<Option<Vec<Record>>, CodecError> {
+    let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+        return Ok(None);
+    };
+    let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
+    let mut records = match crate::sab::frame(ctx, bytes, start, limit, width, None) {
+        Ok(records) => records,
+        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+    };
+    let Some(active) = active_count else {
+        return Ok(None);
+    };
+    if records.len() < active || (archived_count == 0 && records.len() != active) {
+        return Ok(None);
+    }
+    records.truncate(active);
+    if archived_count != 0 {
+        for span in spans {
+            let rows = match span {
+                StateRecords::Empty => continue,
+                StateRecords::Unframed { start, limit, .. } => {
+                    if let Err(failure) = crate::sab::frame(ctx, bytes, start, limit, width, None) {
+                        return propagated_error(failure).map_or(Ok(None), Err);
+                    }
+                    return Ok(None);
+                }
+                StateRecords::Framed(rows) => rows,
+            };
+            for row in rows {
+                if row.name == ACTIVE_DATA_END {
+                    continue;
+                }
+                if row.bytes_in(bytes)?.last() == Some(&0x11) {
+                    ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
+                    records.push(row);
+                } else {
+                    let framed = match crate::sab::frame(
+                        ctx,
+                        bytes,
+                        row.offset,
+                        row.offset + row.len,
+                        width,
+                        None,
+                    ) {
+                        Ok(records) => records,
+                        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+                    };
+                    if framed.len() != 1 || framed[0].name != row.name {
+                        return Ok(None);
+                    }
+                    records.extend(framed);
+                }
+            }
+        }
+    }
+    if records.len() - active != archived_count {
+        return Ok(None);
+    }
+    Ok(resolve_revisions(states, active, records))
+}
+
+fn resolve_revisions(
+    states: &[DeltaStateView<'_>],
+    active: usize,
+    mut records: Vec<Record>,
+) -> Option<Vec<Record>> {
+    let mut slots = vec![None; records.len()];
+    for (index, slot) in slots.iter_mut().take(active).enumerate() {
+        *slot = Some(i64::try_from(index).ok()?);
+    }
+    for change in states.iter().flat_map(|state| &state.changes) {
+        let Some(old) = change.old_ref() else {
+            continue;
+        };
+        let slot = slots.get_mut(usize::try_from(old).ok()?)?;
+        if slot.replace(change.new_ref().unwrap_or(old)).is_some() {
+            return None;
+        }
+    }
+    for (slot, record) in slots.iter().zip(&mut records) {
+        record.index = usize::try_from((*slot)?).ok()?;
+        for token in std::sync::Arc::make_mut(&mut record.tokens) {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 {
+                    *reference = (*slots.get(usize::try_from(*reference).ok()?)?)?;
+                }
+            }
+        }
+    }
+    Some(records)
+}
+
 /// Re-key the framed records of a history stream by revision identifier, with
 /// each record's index and each non-negative reference moved from revision
 /// identifiers to entity slots. Returns `None` when a revision identifier
@@ -647,17 +758,7 @@ const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
 pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    let mut search = 0usize;
-    while let Some(relative) = bytes[search..]
-        .windows(DELTA_STATE_MARKER.len())
-        .position(|window| window == DELTA_STATE_MARKER)
-    {
-        let offset = search + relative;
-        offsets.push(offset);
-        search = offset + DELTA_STATE_MARKER.len();
-    }
-    offsets
+    cadmpeg_core::bytes::find_iter(bytes, DELTA_STATE_MARKER).collect()
 }
 
 /// Fixed integer header of one `delta_state` record.

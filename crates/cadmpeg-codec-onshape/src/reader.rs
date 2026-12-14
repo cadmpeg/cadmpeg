@@ -999,8 +999,15 @@ fn studio_in(
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
-        if let Some(bodies) = reference {
-            result = Some(bodies);
+        if let Some(captured) = reference {
+            result = Some(
+                captured
+                    .bodies
+                    .iter()
+                    .map(|body| body.host_native.clone())
+                    .collect(),
+            );
+            source.derived = Some(captured);
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
         // Keep their proven rollback identities; names without a current body are lost.
@@ -1071,10 +1078,86 @@ fn studio_in(
         .notes
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
+    if !model.ir.design.features.is_empty() {
+        retain_derived_studios(ctx, &mut model, &sources)?;
+    }
     if depth > 0 {
         model.ir.finalize();
     }
     Ok(model)
+}
+
+fn retain_derived_studios(
+    ctx: &DecodeContext<'_>,
+    model: &mut Model,
+    sources: &design::Sources<'_>,
+) -> Result<(), Error> {
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    let mut existing_definitions: std::collections::BTreeSet<_> = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    for source in &sources.features {
+        let Some(captured) = &source.derived else {
+            continue;
+        };
+        if !existing_definitions.insert(captured.definition.clone()) {
+            continue;
+        }
+        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
+        let rescope = |text: &str| Ok(rehome.map(text));
+        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
+        let mut annotations = captured.studio.source_fidelity.annotations.clone();
+        annotations
+            .map_ids(rescope)?
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        for definition in &mut ir.model.product_definitions {
+            if definition.id == captured.definition {
+                let source_meta = ir
+                    .source
+                    .clone()
+                    .or_else(|| model.ir.source.clone())
+                    .ok_or_else(|| {
+                        Error::Decode(
+                            "derived Part Studio has no decoded STEP source metadata".to_owned(),
+                        )
+                    })?;
+                definition.storage = Storage::File {
+                    document: ExternalDocument {
+                        path: NonBlankString::new(captured.step_path.clone()),
+                        document_id: NonBlankString::new(captured.document_id.clone()),
+                        version: NonBlankString::new(captured.version_id.clone()),
+                        object: NonBlankString::new(captured.element_id.clone()),
+                        ..ExternalDocument::default()
+                    },
+                    source: Some(source_meta),
+                };
+            }
+        }
+        existing_definitions.extend(
+            ir.model
+                .product_definitions
+                .iter()
+                .map(|definition| definition.id.clone()),
+        );
+        model
+            .source_fidelity
+            .annotations
+            .append(annotations)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::merge_design(&mut model.ir.design, ir.design);
+        model
+            .ir
+            .try_append(ir.geometry, ir.model, ir.native, |_| {
+                Ok(Ok::<(), Error>(()))
+            })??;
+    }
+    Ok(())
 }
 
 /// Project the design layer of the Part Studio `ir` as one part. A thin

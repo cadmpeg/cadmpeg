@@ -101,7 +101,7 @@ fn resolve_base<'a>(
                 .find(|current| PositionKey::of(&current.at) == PositionKey::of(position));
             match current {
                 Some(current) => resolver
-                    .geometry_extent(&current.bodies)
+                    .geometry_extent(&current.bodies, true)
                     .map(|extent| Some(extent.records.into_iter().collect())),
                 None => Ok(None),
             }
@@ -361,6 +361,33 @@ fn a_region_that_reaches_the_work_cap_on_a_worker_is_read_whole() {
     assert_eq!(parallel, serial);
 }
 
+#[test]
+fn a_batch_read_again_on_its_walk_thread_reports_each_finding_once() {
+    use crate::test_support::evaluation_work::with_evaluation_cap;
+    let mut ir = two_capped_chains();
+    let content = ir.design.evaluations[1].content.as_mut().unwrap();
+    content.base = StateBase::Empty;
+    content.delta.owners.insert(
+        crate::ids::BodyId::mint("test:second:body#absent").unwrap(),
+        Some(crate::ids::ProductDefinitionId::mint("test:second:definition#absent").unwrap()),
+    );
+    let resolved = |workers| {
+        family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
+            let records = DesignRecords::new(ir);
+            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+        })
+    };
+    let (serial, parallel) = with_evaluation_cap(64, || (resolved(1), resolved(4)));
+    let owners = |findings: &[Finding]| {
+        findings
+            .iter()
+            .filter(|finding| finding.message.contains("owner entry names"))
+            .count()
+    };
+    assert_eq!(owners(&serial), 2, "{serial:#?}");
+    assert_eq!(parallel, serial);
+}
+
 /// `topology` with `test:model:` in each identity replaced by `test:<scope>:`.
 fn rescoped(topology: Topology, scope: &str) -> Topology {
     let arena = DecodeArena::new();
@@ -414,4 +441,21 @@ fn a_region_that_reaches_the_work_cap_is_read_whole() {
         ),
         "{whole:#?}"
     );
+}
+
+#[test]
+fn independent_roots_report_in_record_order_under_a_worker_limit() {
+    let mut ir = two_capped_chains();
+    ir.design.evaluations[1].content.as_mut().unwrap().base = StateBase::Empty;
+    let resolved = |workers| {
+        family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
+            let records = DesignRecords::new(ir);
+            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+        })
+    };
+    let (serial, parallel) = crate::test_support::evaluation_work::with_evaluation_cap(64, || {
+        (resolved(1), resolved(2))
+    });
+    assert!(!serial.is_empty());
+    assert_eq!(parallel, serial);
 }

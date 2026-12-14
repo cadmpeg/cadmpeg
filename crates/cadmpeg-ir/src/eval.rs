@@ -2628,18 +2628,51 @@ pub fn nurbs_pcurve_contains_point(
         .and_then(|value| value.checked_add(1))?;
     if degree_usize == 0
         || count <= degree_usize
-        || knots.len() < required_knots
+        || knots.len() != required_knots
         || !tolerance.is_finite()
         || tolerance < 0.0
         || !point.is_finite()
+        || weights.is_some_and(|values| {
+            values.len() != count || values.iter().any(|&w| !w.is_finite() || w <= 0.0)
+        })
+        || !knots.iter().all(|k| k.is_finite())
+        || !knots.is_sorted()
     {
         return None;
     }
-    let weights = match weights {
-        Some(weights) if weights.len() == count => Some(weights),
-        Some(_) => return None,
-        None => None,
-    };
+    let domain = [knots[degree_usize], knots[count]];
+    let boundaries = &knots[degree_usize..=count];
+    let mut min = control_points[0];
+    let mut max = min;
+    for pole in control_points {
+        if !pole.is_finite() {
+            return None;
+        }
+        min.u = min.u.min(pole.u);
+        min.v = min.v.min(pole.v);
+        max.u = max.u.max(pole.u);
+        max.v = max.v.max(pole.v);
+    }
+    // Positive weights keep the curve inside its control polygon. Leave
+    // room for rounding at the scale of the largest coordinate.
+    let scale = min
+        .u
+        .abs()
+        .max(max.u.abs())
+        .max(min.v.abs())
+        .max(max.v.abs());
+    let pad = tolerance + 64.0 * f64::EPSILON * scale.max(1.0);
+    if point.u < min.u - pad
+        || point.u > max.u + pad
+        || point.v < min.v - pad
+        || point.v > max.v + pad
+    {
+        let spans = boundaries
+            .windows(2)
+            .filter(|pair| pair[0] < pair[1])
+            .count();
+        return (spans > 0 && spans <= NURBS_SEARCH_MAX_INTERVALS).then_some(false);
+    }
     let speed_bound = speed_bound_by(
         degree,
         knots,
@@ -2650,11 +2683,7 @@ pub fn nurbs_pcurve_contains_point(
     )?
     .get();
 
-    let domain = [knots[degree_usize], knots[count]];
-    if domain[0] > domain[1] {
-        return None;
-    }
-    let mut search = bounded_tail_intervals(&knots[degree_usize..=count]);
+    let mut search = bounded_tail_intervals(boundaries);
     if search.intervals.is_empty() {
         search.intervals.push(domain);
     }
