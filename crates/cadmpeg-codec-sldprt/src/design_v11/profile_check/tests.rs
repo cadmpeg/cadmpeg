@@ -216,6 +216,7 @@ fn a_block_instance_is_skipped() {
                 block: sketch(),
                 angle: None,
                 scale: None,
+                placement: None,
             })),
             solved: None,
         },

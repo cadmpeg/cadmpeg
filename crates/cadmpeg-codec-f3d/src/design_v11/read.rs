@@ -1843,15 +1843,18 @@ impl<'a> Read<'a> {
         (!profiled).then(|| self.group(scope, DesignOperandRole::ROLE_0X43))?
     }
 
-    fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {
+    fn selected_profile<O: MemberOrder>(
+        &self,
+        profile: &DesignSelectedProfile,
+    ) -> Option<Selection<O>> {
         self.selected_profile_with_member(profile, None)
     }
 
-    fn selected_profile_with_member(
+    fn selected_profile_with_member<O: MemberOrder>(
         &self,
         profile: &DesignSelectedProfile,
         member_record: Option<u32>,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let single_pick = |target: PickTarget| match member_record {
             Some(record) => named(target, record),
             None => selections::picked(target),
@@ -1931,12 +1934,12 @@ impl<'a> Read<'a> {
 
     /// The profile that `group` selects: the sketch or its regions, where the
     /// member is a sketch profile, else a pick per member.
-    pub(super) fn profile(
+    pub(super) fn profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
         operand: Option<&DesignSketchProfileOperand>,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
             .filter(|profile| {
@@ -1970,11 +1973,11 @@ impl<'a> Read<'a> {
         }
     }
 
-    pub(super) fn sketch_profile(
+    pub(super) fn sketch_profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,
-    ) -> Option<OrderedSelection> {
+    ) -> Option<Selection<O>> {
         let stream = native_stream(&scope.id)?;
         let PickTarget::Native {
             within: Some(within),

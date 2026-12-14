@@ -6,6 +6,14 @@ use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
 
 use crate::loss::SldprtLossCode;
 
+const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
+
+#[derive(Default)]
+struct SupportDeviation {
+    maximum: f64,
+    complete: bool,
+}
+
 #[derive(Clone, Default)]
 struct Count {
     count: usize,
@@ -28,9 +36,59 @@ pub(crate) struct ApproximationCounts {
     tilted_circle_line: Count,
     absent_tolerance: usize,
     seam_crossings: usize,
+    support_deviation: Count,
+    support_projection_unresolved: usize,
 }
 
 impl ApproximationCounts {
+    pub(super) fn intersection_supports(
+        &mut self,
+        model: &cadmpeg_ir::document::Topology,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
+        for curve in &model.curves {
+            let CurveGeometry::Procedural {
+                construction,
+                cache: Some(_),
+            } = &curve.geometry
+            else {
+                continue;
+            };
+            let Some(procedural) = model
+                .procedural_curves
+                .iter()
+                .find(|p| &p.id == construction)
+            else {
+                continue;
+            };
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            let mut maximum: f64 = 0.0;
+            let mut complete = true;
+            for side in context.sides() {
+                let measured = match side
+                    .surface
+                    .as_ref()
+                    .and_then(|id| model.surfaces.iter().find(|s| &s.id == id))
+                {
+                    Some(surface) => support_deviation(&curve.geometry, &surface.geometry)?,
+                    None => SupportDeviation::default(),
+                };
+                maximum = maximum.max(measured.maximum);
+                complete &= measured.complete;
+            }
+            if maximum > 1.0e-4 {
+                self.support_deviation.add(maximum);
+            }
+            if !complete {
+                self.support_projection_unresolved += 1;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn surface_curve(&mut self, tolerance: f64) {
         self.surface_curve.add(tolerance);
     }
@@ -102,6 +160,18 @@ impl ApproximationCounts {
             )),
             );
         }
+        if counts.support_deviation.count > 0 {
+            notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
+                "{} intersection chart curve(s) have sampled support projection distances above 0.0001 mm; largest sampled deviation {} mm; the stored support surfaces are retained.",
+                counts.support_deviation.count, counts.support_deviation.largest,
+            )));
+        }
+        if counts.support_projection_unresolved > 0 {
+            notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
+                "{} intersection chart curve(s) have unresolved support projections; their complete support deviation is not measured.",
+                counts.support_projection_unresolved,
+            )));
+        }
         if counts.absent_tolerance > 0 {
             notes.push(SldprtLossCode::GeometryCarrierApproximated.note(format!(
                 "{} intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.",
@@ -110,6 +180,47 @@ impl ApproximationCounts {
         }
         notes
     }
+}
+
+fn support_deviation(
+    curve: &cadmpeg_ir::geometry::CurveGeometry,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
+    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+    let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.solved() else {
+        return Ok(SupportDeviation::default());
+    };
+    let Some(domain) = eval::nurbs_curve_parameter_domain(curve) else {
+        return Ok(SupportDeviation::default());
+    };
+    let [low, high] = domain.endpoints();
+    let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
+    let mut measured = SupportDeviation::default();
+    let result = EvaluationAdmission::Standard.within_work_slice(&budget, |admission| {
+        for sample in 0..33 {
+            let parameter = low + (high - low) * f64::from(sample) / 32.0;
+            let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
+            let uv = match surface.solved() {
+                Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                    eval::nurbs_surface_parameter_near_point(admission, nurbs, point.get(), None)
+                        .map_err(EvaluationFailure::ResourceLimit)?
+                }
+                _ => eval::analytic_surface_parameters(surface, point.get()),
+            }
+            .ok_or(EvaluationFailure::NoValue)?
+            .get();
+            let image = eval::decode::surface_point(admission, surface, uv.u, uv.v)?;
+            let distance = point.get().distance(image.get());
+            if !distance.is_finite() {
+                return Err(EvaluationFailure::NoValue);
+            }
+            measured.maximum = measured.maximum.max(distance);
+        }
+        Ok(())
+    });
+    measured.complete = eval::finite_or_refusal(result)?.is_some();
+    Ok(measured)
 }
 
 #[cfg(test)]
