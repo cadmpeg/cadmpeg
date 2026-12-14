@@ -747,12 +747,11 @@ fn serialize_features(
                 lowered.lineage.active_bodies.push(body.clone());
                 let position = Position::After(Member::Feature(item.feature.id.clone()));
                 if let Some(scope) = &lowered.scope {
-                    if let Some(state) = super::lower::admit_state(
+                    if let Some(state) = super::lower::identity_state(
                         ir,
                         scope,
                         lowered.configuration.as_ref(),
                         &position,
-                        &cadmpeg_core::decode::ResourceLimits::default(),
                     ) {
                         for record in &state.records().bodies {
                             lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
@@ -771,15 +770,6 @@ fn serialize_features(
                                     lowered.lineage.body_ids.entry(id.clone()).or_insert_with(|| body.clone());
                                 }
                             }
-                        }
-                    } else if let Some(content) = ir.design.evaluations.iter().find(|evaluation| {
-                        &evaluation.scope == scope
-                            && evaluation.configuration == lowered.configuration
-                            && evaluation.of == cadmpeg_ir::design::refs::Evaluated::State(position.clone())
-                            && evaluation.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
-                    }).and_then(|evaluation| evaluation.content.as_ref()) {
-                        for record in &content.delta.records.bodies {
-                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
                         }
                     }
                 }
