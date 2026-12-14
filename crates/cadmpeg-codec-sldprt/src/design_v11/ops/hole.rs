@@ -526,10 +526,33 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .or_else(|| {
             let position = position?;
             let faces = context.read.faces(position);
-            let [face] = faces.as_slice() else {
-                return None;
+            if !faces.is_empty() {
+                let [face] = faces.as_slice() else {
+                    return None;
+                };
+                let start = reader.faces(std::iter::once(face))?;
+                reader.inferred("definition.operation.value.start");
+                reader.out.hole_starts.push(reader.feature.id.clone());
+                return Some(start);
+            }
+            let start = match context.read.hole_start_on_sketch(position)? {
+                crate::design_v11::read::selections::HoleStartCandidate::Face { hops, owner } => {
+                    let stored = crate::design_v11::read::selections::Stored {
+                        hops: &hops,
+                        path: String::new(),
+                        owner: owner.as_deref(),
+                        producers: &[],
+                    };
+                    reader.faces(std::iter::once(&stored))?
+                }
+                crate::design_v11::read::selections::HoleStartCandidate::Datum(datum_id) => {
+                    let datum = crate::history::project::neutral_feature_id(&datum_id).ok()?;
+                    super::Reader::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
+                        feature: datum,
+                        part: None,
+                    })
+                }
             };
-            let start = reader.faces(std::iter::once(face))?;
             reader.inferred("definition.operation.value.start");
             reader.out.hole_starts.push(reader.feature.id.clone());
             Some(start)

@@ -245,7 +245,7 @@ fn replayed_on(
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
         let read_marks = Mutex::new(Vec::new());
         let read = |_: &DecodeContext<'_>,
-                    transmit: &PrimaryRecords<'_>,
+                    transmit: PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {

@@ -29,6 +29,44 @@ fn scan_registry_cancellation_precedes_detection() {
 
 #[cfg(feature = "step")]
 #[test]
+fn scan_design_as_selects_the_named_reader() {
+    let forced = crate::forced_input("step").expect("registry loads");
+    let crate::ForcedInput::Codec(step) = forced.expect("step name") else {
+        panic!("step is a native reader");
+    };
+    let scan = crate::scan_design_as(
+        View::over_retained(b"unrecognized source"),
+        ScanLimits::default(),
+        &ManualClock::default(),
+        step,
+    );
+    assert_eq!(scan.format.as_deref(), Some("step"));
+    assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
+    assert!(scan.census.is_none());
+}
+
+#[cfg(feature = "step")]
+#[test]
+fn scan_design_as_cancellation_precedes_unsupported() {
+    let forced = crate::forced_input("step").expect("registry loads");
+    let crate::ForcedInput::Codec(step) = forced.expect("step name") else {
+        panic!("step is a native reader");
+    };
+    let clock = ManualClock::default();
+    clock.cancel();
+    let scan = crate::scan_design_as(
+        View::over_retained(b"source"),
+        ScanLimits::default(),
+        &clock,
+        step,
+    );
+    assert_eq!(scan.format.as_deref(), Some("step"));
+    assert_eq!(scan.stop_reason, Some(StopReason::Cancelled));
+    assert_eq!(scan.bytes_read, 0);
+}
+
+#[cfg(feature = "step")]
+#[test]
 fn scan_registry_unsupported_reader_does_not_decode() {
     let bytes = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA; deliberately unreadable geometry";
     let scan = crate::scan_design(

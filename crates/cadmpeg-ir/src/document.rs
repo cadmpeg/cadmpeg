@@ -621,11 +621,13 @@ macro_rules! declare_home_arenas {
 
             /// Sort each arena lexicographically by its entity identity.
             pub fn finalize(&mut self) {
-                $(if !arena_is_ordered(&self.$field) {
-                    self.$field.sort_by(|left, right| {
-                        crate::schema::ArenaRecord::record_identity(left)
-                            .cmp(crate::schema::ArenaRecord::record_identity(right))
-                    });
+                $(sort_arena(&mut self.$field);)*
+            }
+
+            fn queue_sorts<'a>(&'a mut self, jobs: &mut Vec<ArenaSort<'a>>) {
+                $(if self.$field.len() > 1 {
+                    let rows = &mut self.$field;
+                    jobs.push((rows.len(), Box::new(move || sort_arena(rows))));
                 })*
             }
 
@@ -1165,17 +1167,17 @@ macro_rules! declare_document_arenas {
                     + self.process.entity_count()
             }
 
-            pub(crate) fn repro_graph(self, finding: &crate::report::check::Finding) -> Result<crate::repro::selection::Graph<'a>, CodecError> {
+            pub(crate) fn repro_graph(self) -> crate::repro::selection::Graph<'a> {
                 use crate::schema::ArenaRecord;
-                let roots: std::collections::BTreeSet<&str> = finding.entity.iter().chain(&finding.related).map(String::as_str).collect();
-                let mut found = false;
-                $(found |= self.$home.$field.iter().any(|entity| roots.contains(entity.record_identity()));)*
                 let mut graph = crate::repro::selection::Graph::default();
                 $(for entity in self.$home.$field.iter() {
                     graph.add(arena_label!($field, $home), entity.record_identity());
                 })*
                 graph.index();
-                if !found { return Ok(graph); }
+                graph
+            }
+
+            pub(crate) fn repro_edges(self, graph: &mut crate::repro::selection::Graph<'a>) -> Result<(), CodecError> {
                 $(for entity in self.$home.$field.iter() {
                     graph.references(entity)?;
                 })*
@@ -1185,7 +1187,7 @@ macro_rules! declare_document_arenas {
                 for face in &self.geometry.faces {
                     graph.child(face.shell.as_str(), face.id.as_str());
                 }
-                Ok(graph)
+                Ok(())
             }
         }
 
@@ -1435,6 +1437,14 @@ pub trait EntityRewrite {
         &mut self,
         entity: T,
     ) -> Result<T, Self::Error>;
+}
+
+type ArenaSort<'a> = (usize, Box<dyn FnOnce() + Send + 'a>);
+
+fn sort_arena<T: crate::schema::ArenaRecord>(rows: &mut [T]) {
+    if !arena_is_ordered(rows) {
+        rows.sort_by(|left, right| left.record_identity().cmp(right.record_identity()));
+    }
 }
 
 // Public arenas can change between calls. Check their current order instead
@@ -3412,11 +3422,60 @@ impl CadIr {
     /// Sort geometry, model, design, process, native, and unknown-record
     /// arenas by identity.
     pub fn finalize(&mut self) {
-        self.geometry.finalize();
-        self.model.finalize();
-        self.design.finalize();
-        self.process.finalize();
-        self.native.finalize();
+        self.finalize_on(cadmpeg_core::parallelism());
+    }
+
+    fn finalize_on(&mut self, workers: usize) {
+        let native_count = || {
+            self.native
+                .0
+                .values()
+                .flat_map(|ns| ns.arenas().values())
+                .map(Vec::len)
+                .sum::<usize>()
+        };
+        if workers < 2
+            || cfg!(target_arch = "wasm32")
+            || self.entity_count() + native_count() < 4096
+        {
+            self.geometry.finalize();
+            self.model.finalize();
+            self.design.finalize();
+            self.process.finalize();
+            self.native.finalize();
+            return;
+        }
+
+        let mut jobs = Vec::new();
+        self.geometry.queue_sorts(&mut jobs);
+        self.model.queue_sorts(&mut jobs);
+        self.design.queue_sorts(&mut jobs);
+        self.process.queue_sorts(&mut jobs);
+        for ns in self.native.0.values_mut() {
+            for rows in ns.arenas_mut().values_mut().filter(|rows| rows.len() > 1) {
+                jobs.push((
+                    rows.len(),
+                    Box::new(move || crate::native::sort_records(rows)),
+                ));
+            }
+        }
+        jobs.sort_unstable_by_key(|(len, _)| *len);
+        let count = jobs.len();
+        let jobs = std::sync::Mutex::new(jobs);
+        let sort = |_| {
+            let job = jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop();
+            if let Some((_, run)) = job {
+                run();
+            }
+        };
+        cadmpeg_core::parallelism::Schedule {
+            workers,
+            serial_span: std::time::Duration::ZERO,
+        }
+        .ordered(count, sort, || Some(()), |(), at| sort(at));
     }
 
     /// Count arena rows and native loss tallies without running validation.

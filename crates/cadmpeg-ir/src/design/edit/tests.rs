@@ -727,6 +727,26 @@ fn an_edit_whose_result_holds_an_error_is_refused() {
     assert_eq!(document, before, "a refused edit changes nothing");
 }
 
+/// A bare number is dimensionless. A length parameter refuses it.
+#[test]
+fn set_dimension_refuses_a_bare_number_on_a_length() {
+    let mut document = timeline();
+    let result = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_dimension(
+            &parameter_id(1),
+            Literal::Number {
+                value: FiniteReal::new(20.0).unwrap(),
+                unit: Unit::default(),
+            },
+        );
+    assert!(
+        matches!(result, Err(EditError::KindMismatch { .. })),
+        "{result:?}"
+    );
+}
+
 /// Parameter 7, an integer whose expression is the literal 3.
 fn counted(document: &mut CadIr) {
     document.design.parameters.push(parameter(

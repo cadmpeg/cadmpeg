@@ -50,3 +50,194 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
     reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
 }
+
+/// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
+/// names: written in place at the pointer, or read earlier for a
+/// back-reference (`sldprt.md` §2.3).
+#[test]
+fn sketch_plane_pointers_name_their_plane_object() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let plane = || -> Arc<str> { PLANE_CLASS.into() };
+    let earlier = PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(2),
+    };
+    let in_place = PlaneObject {
+        start: 300,
+        end: 420,
+        feature: None,
+    };
+    reader.positions.insert(7, 20);
+    reader.plane_objects.insert(20, earlier);
+    reader.plane_objects.insert(300, in_place);
+    reader.positions.insert(8, 40);
+    let snapshot = reader.snapshot();
+    for (site, pointer, named) in [
+        (
+            300,
+            Ptr::Obj {
+                class: plane(),
+                value: V::None,
+            },
+            Some(in_place),
+        ),
+        (
+            500,
+            Ptr::Ref {
+                index: 7,
+                class: Some(plane()),
+            },
+            Some(earlier),
+        ),
+        // An object of another class.
+        (
+            510,
+            Ptr::Ref {
+                index: 7,
+                class: Some("moCompFace_c".into()),
+            },
+            None,
+        ),
+        // An index this stream did not read, or read without its end.
+        (
+            520,
+            Ptr::Ref {
+                index: 9,
+                class: Some(plane()),
+            },
+            None,
+        ),
+        (
+            530,
+            Ptr::Ref {
+                index: 8,
+                class: Some(plane()),
+            },
+            None,
+        ),
+        (540, Ptr::Null, None),
+    ] {
+        reader.note_sketch_plane(site, &pointer);
+        assert_eq!(
+            reader.sketch_planes.last(),
+            Some(&SketchPlanePointer { site, plane: named }),
+            "{pointer:?}"
+        );
+    }
+    reader.restore(snapshot);
+    assert!(reader.sketch_planes.is_empty());
+}
+
+#[test]
+fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let snap = reader.snapshot();
+
+    // First id-rep object (index 10 at position 100) and moFR_c (index 9 at 90).
+    reader.open.push(("moFR_c".into(), 90));
+    reader.positions.insert(9, 90);
+    reader.note_fr(42, 0x1234_5678);
+    reader.open.pop();
+
+    reader.open.push(("moFromSktEntSurfIdRep_c".into(), 100));
+    reader.positions.insert(10, 100);
+    reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 0x1234_5678, vec![3, 0, 0, 0]);
+    reader.open.pop();
+
+    // Inside moCompRefPlane_c (200) -> moFaceRef_c (250) reading an inline hop and a Ptr::Ref hop.
+    reader.open.push((PLANE_CLASS.into(), 200));
+    reader.positions.insert(11, 200);
+    reader.open.push(("moFaceRef_c".into(), 250));
+    reader.positions.insert(12, 250);
+    reader.begin_face_ref(250, 272);
+    reader.note_id_rep("moSurfaceIdRep_c", 43, 0x1234_5679, Vec::new());
+    reader.note_ref_pointer(10);
+    reader.p = 320;
+    reader.end_face_ref(true);
+    reader.open.pop();
+    reader.open.pop();
+
+    assert_eq!(reader.face_refs.len(), 1);
+    assert_eq!(reader.face_refs[0].start, 250);
+    assert_eq!(reader.face_refs[0].end, 320);
+    assert_eq!(reader.face_refs[0].marker, 272);
+    assert_eq!(reader.face_refs[0].hops.len(), 2);
+    assert_eq!(reader.face_refs[0].hops[0].fid, 43);
+    assert_eq!(reader.face_refs[0].hops[1].fid, 42);
+    assert_eq!(reader.plane_face_refs.get(&200), Some(&vec![0]));
+
+    // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
+    reader.open.push((PLANE_CLASS.into(), 400));
+    reader.note_ref_pointer(11);
+    reader.open.pop();
+    assert_eq!(reader.plane_face_refs.get(&400), Some(&vec![0]));
+
+    reader.restore(snap);
+    assert!(reader.face_refs.is_empty());
+    assert!(reader.plane_face_refs.is_empty());
+}
+
+#[test]
+fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let plane = || -> Arc<str> { PLANE_CLASS.into() };
+    let earlier = PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(4),
+    };
+    let in_place = PlaneObject {
+        start: 300,
+        end: 420,
+        feature: Some(5),
+    };
+    reader.positions.insert(7, 20);
+    reader.plane_objects.insert(20, earlier);
+    reader.plane_objects.insert(300, in_place);
+    reader.open.push(("moMirrorPattern_c".into(), 100));
+    reader.note_pattern_seeds(&Ptr::Obj {
+        class: "suObList".into(),
+        value: V::List(Vec::new()),
+    });
+    let snapshot = reader.snapshot();
+    for (site, pointer, expected) in [
+        (
+            300,
+            Ptr::Obj {
+                class: plane(),
+                value: V::None,
+            },
+            Some(in_place),
+        ),
+        (
+            500,
+            Ptr::Ref {
+                index: 7,
+                class: Some(plane()),
+            },
+            Some(earlier),
+        ),
+        (
+            510,
+            Ptr::Ref {
+                index: 7,
+                class: Some("moCompFace_c".into()),
+            },
+            None,
+        ),
+        (520, Ptr::Null, None),
+    ] {
+        reader.pattern_seeds[0].mirror_plane = None;
+        reader.note_pattern_mirror_plane(site, &pointer);
+        assert_eq!(
+            reader.pattern_seeds[0].mirror_plane, expected,
+            "{pointer:?}"
+        );
+    }
+    reader.restore(snapshot);
+    assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
+}

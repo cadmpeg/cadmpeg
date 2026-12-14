@@ -232,6 +232,7 @@ fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::ids::neutral_sketch_id(placement);
     document.sketches.records = vec![Sketch {
+        loops: Vec::new(),
         id: sketch.clone(),
         owner: document.id(),
         name: None,
@@ -434,7 +435,8 @@ fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
         extrude(&stated).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
     let unread = super::tests::document(to(DesignExtrudeExtent::SymmetricDistance)).stated();
@@ -443,7 +445,8 @@ fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
         extrude(&unread).span,
         Some(Span::Symmetric {
             amount: None,
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
@@ -1224,7 +1227,8 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         extrude(&whole).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
     let mut fixed = stored(form);
@@ -1243,7 +1247,8 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         extrude(&each).span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Length::new(8.0).unwrap())),
-            measure: Some(SymmetricMeasure::PerSide)
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
         })
     );
     let mut lanes = stored(form);
@@ -1260,7 +1265,8 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         extrude(&lanes).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: Some(SymmetricMeasure::PerSide)
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
         })
     );
 }
@@ -1292,21 +1298,24 @@ fn a_symmetric_measurement_word_sets_the_measure() {
         span(DesignExtrudeMeasurement::EachSide),
         Some(Span::Symmetric {
             amount: amount.clone(),
-            measure: Some(SymmetricMeasure::PerSide)
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
         })
     );
     assert_eq!(
         span(DesignExtrudeMeasurement::WholeTravel),
         Some(Span::Symmetric {
             amount: amount.clone(),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
     assert_eq!(
         span(DesignExtrudeMeasurement::Sided),
         Some(Span::Symmetric {
             amount,
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
@@ -1674,6 +1683,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         .unwrap(),
     );
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: sketch_id,
         owner: owners[0].id.clone(),
         name: None,

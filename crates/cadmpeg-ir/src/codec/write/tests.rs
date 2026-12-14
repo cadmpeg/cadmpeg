@@ -7,9 +7,9 @@ use cadmpeg_core::serde_erase::json;
 
 use super::{
     target::{Catalog, DialectFree, ResolvedWrite, TargetRequest},
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, CadirEncoder, Consumption, EncodeError,
-    EncodeInput, Encoder, EncoderBackend, ExportBody, NativeDispositions, PatchConsumption,
-    WritePath,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, CadirEncoder, Consumption, EditSupport,
+    EncodeError, EncodeInput, Encoder, EncoderBackend, ExportBody, NativeDispositions,
+    PatchConsumption, WritePath,
 };
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::FormatId;
@@ -303,6 +303,7 @@ impl EncoderBackend for NeutralEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -343,6 +344,79 @@ fn the_wrapper_stamps_cadir_on_a_dialect_free_plan() {
         ),
         FidelityResolution::NotProvided {}
     );
+    assert!(plan.report().lowering().is_none());
+}
+
+struct LoweringEncoder;
+
+impl EncoderBackend for LoweringEncoder {
+    const FORMAT: FormatId = FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const REUSES_SOURCE: bool = false;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        Ok(ExportBody::synthesized(
+            Vec::new(),
+            input.ir,
+            ArenaCoverage::Complete,
+            NativeDispositions::written(),
+        )
+        .with_lowering(reported_lowering()))
+    }
+}
+
+fn reported_lowering() -> crate::report::export::LoweringReport {
+    use crate::report::export::{
+        FeatureLowering, FeatureOperationKind, FreezeBoundary, LoweringOutcome, LoweringReport,
+    };
+    let trigger = crate::design::ids::FeatureId::mint("test:design:feature#boss").unwrap();
+    LoweringReport {
+        features: vec![FeatureLowering {
+            source_feature: trigger.clone(),
+            source_name: None,
+            source_operation: FeatureOperationKind::Typed(
+                crate::design::feature::OperationFamily::Extrude,
+            ),
+            outcome: LoweringOutcome::Frozen,
+            target_features: Vec::new(),
+        }],
+        freeze_boundaries: vec![FreezeBoundary {
+            boundary_targets: vec![cadmpeg_core::text::NonBlankString::new("Boss").unwrap()],
+            trigger_feature: trigger,
+            frozen_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#sketch",
+            )
+            .unwrap()],
+            severed_parameters: vec![crate::design::ids::ParameterId::mint(
+                "test:design:parameter#depth",
+            )
+            .unwrap()],
+            severed_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#profile",
+            )
+            .unwrap()],
+            live_downstream_features: vec![crate::design::ids::FeatureId::mint(
+                "test:design:feature#hole",
+            )
+            .unwrap()],
+        }],
+    }
+}
+
+#[test]
+fn the_wrapper_copies_a_bodys_lowering_onto_the_report() {
+    let ir = CadIr::empty();
+    let plan = LoweringEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert_eq!(plan.report().lowering(), Some(&reported_lowering()));
 }
 
 #[test]
@@ -368,6 +442,7 @@ impl EncoderBackend for CatalogEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
 
@@ -658,6 +733,7 @@ impl EncoderBackend for CoverageEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -746,6 +822,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
     let owner = crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap();
     let mut ir = CadIr::empty();
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
         owner: owner.clone(),
         name: None,
@@ -1038,6 +1115,7 @@ impl EncoderBackend for F3dCoverageEncoder {
     const NAME: &'static str = "F3D";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -1266,6 +1344,7 @@ impl EncoderBackend for LossyEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -1435,6 +1514,7 @@ impl EncoderBackend for LimitsEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -1473,6 +1553,7 @@ impl EncoderBackend for NestingEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -1523,6 +1604,7 @@ impl EncoderBackend for ReusingEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -1603,6 +1685,7 @@ impl EncoderBackend for ReusingCatalogEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
 
@@ -1680,6 +1763,7 @@ impl EncoderBackend for ScratchFailureEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
