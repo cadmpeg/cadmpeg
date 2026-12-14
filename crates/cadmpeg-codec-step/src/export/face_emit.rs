@@ -144,71 +144,6 @@ impl<'a> ModelTables<'a> {
         }
     }
 
-    /// Compute `(chart, reversed_normal)` for `surface_id` purely from the
-    /// immutable model tables, matching [`emit_surface_with`].
-    pub(super) fn surface_written_meta(
-        &self,
-        surface_id: &str,
-        depth: usize,
-        active: &mut Vec<&'a str>,
-    ) -> Option<(Option<geometry::WrittenChart>, bool)> {
-        let surf = self.surfaces.get(surface_id).copied()?;
-        if depth >= 256 || active.contains(&surf.id.as_str()) {
-            return None;
-        }
-        active.push(surf.id.as_str());
-        let solved = surf.geometry.solved();
-        let meta = if let Some(procedural) = self.procedural_surfaces.get(surface_id) {
-            let definition = procedural.definition();
-            if will_emit_procedural_surface(solved, definition) {
-                match definition {
-                    ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                        let sup = self.surface_written_meta(
-                            payload.support().as_str(),
-                            depth + 1,
-                            active,
-                        );
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::Offset(payload) => {
-                        let sup = self.surface_written_meta(
-                            payload.support().as_str(),
-                            depth + 1,
-                            active,
-                        );
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::Replica { source, .. } => {
-                        let sup = self.surface_written_meta(source.as_str(), depth + 1, active);
-                        sup.unwrap_or((None, false))
-                    }
-                    ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                        (solved.and_then(geometry::WrittenChart::of), false)
-                    }
-                    _ => (None, false),
-                }
-            } else if let Some(solved) = solved.filter(|s| geometry::surface_is_supported(s)) {
-                let basis = geometry::emitted_basis(solved);
-                let chart = geometry::WrittenChart::of(basis);
-                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                    || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-                (chart, reversed_normal)
-            } else {
-                (None, false)
-            }
-        } else if let Some(solved) = solved.filter(|s| geometry::surface_is_supported(s)) {
-            let basis = geometry::emitted_basis(solved);
-            let chart = geometry::WrittenChart::of(basis);
-            let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-            (chart, reversed_normal)
-        } else {
-            (None, false)
-        };
-        active.pop();
-        Some(meta)
-    }
-
     pub(super) fn directed_use_range(
         &self,
         context: &DecodeContext<'_>,
@@ -374,6 +309,16 @@ impl<'a> ModelTables<'a> {
         }))
     }
 
+    fn has_single_vertex_edge(&self, lp: &Loop) -> bool {
+        lp.coedges().iter().any(|coedge_id| {
+            self.coedges
+                .get(coedge_id.as_str())
+                .copied()
+                .and_then(|coedge| self.edges.get(coedge.edge.as_str()).copied())
+                .is_some_and(|edge| single_vertex(edge).is_some())
+        })
+    }
+
     pub(super) fn point_loop(
         &self,
         lp: &Loop,
@@ -401,13 +346,49 @@ impl<'a> ModelTables<'a> {
         Some((vertex?, curves))
     }
 
+    fn is_point_loop(&self, lp: &Loop) -> bool {
+        let mut vertex = None;
+        for coedge_id in lp.coedges() {
+            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
+                return false;
+            };
+            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
+                return false;
+            }
+            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
+                return false;
+            };
+            let Some(curve_id) = edge.curve() else {
+                return false;
+            };
+            let Some(curve) = self.curves.get(curve_id.as_str()).copied() else {
+                return false;
+            };
+            let Some(start) = single_vertex(edge) else {
+                return false;
+            };
+            if !matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
+            ) || vertex.is_some_and(|v| v != start)
+            {
+                return false;
+            }
+            vertex = Some(start);
+        }
+        vertex.is_some()
+    }
+
     pub(super) fn seam_rings(
         &self,
         context: &DecodeContext<'_>,
     ) -> Result<FastMap<&'a str, SeamRing<'a>>, ResourceLimit> {
         let mut rings = FastMap::default();
         for (loop_id, lp) in self.loops.iter() {
-            if matches!(lp.boundary, LoopBoundary::Ring(_)) && self.point_loop(lp).is_none() {
+            if matches!(lp.boundary, LoopBoundary::Ring(_))
+                && self.has_single_vertex_edge(lp)
+                && !self.is_point_loop(lp)
+            {
                 if let Some(ring) = self.seam_loop(context, lp)? {
                     rings.insert(loop_id, ring);
                 }
@@ -440,6 +421,9 @@ impl<'a> ModelTables<'a> {
         context: &DecodeContext<'_>,
         lp: &Loop,
     ) -> Result<Option<SeamRing<'a>>, ResourceLimit> {
+        if lp.coedges().len() < 3 || !self.has_single_vertex_edge(lp) {
+            return Ok(None);
+        }
         let mut poles: Vec<&'a cadmpeg_ir::ids::VertexId> = Vec::new();
         let mut uses: FastMap<&str, [usize; 2]> = FastMap::default();
         let mut curves = Vec::new();
