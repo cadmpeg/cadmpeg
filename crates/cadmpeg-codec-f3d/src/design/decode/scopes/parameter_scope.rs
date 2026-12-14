@@ -1079,7 +1079,14 @@ fn read_streams(
                             bytes, &scope,
                         )
                     })
-                    .flatten();
+                    .flatten()
+                    .map(|mut placement| {
+                        placement.carrier_record_index =
+                            super::component_constructions::unresolved_component_insert_carrier(
+                                bytes, &records, &scope,
+                            );
+                        placement
+                    });
                 if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
                     slot.construction = construction;
                     slot.unresolved_placement = unresolved_placement;
