@@ -6186,7 +6186,12 @@ fn named_saved_line(
         cache,
         saved_section_scalar,
     )?;
-    let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], after_second, named_end)?;
+    let close = find_bytes(
+        payload,
+        &[0xf1, psb::token::ENTITY_REF],
+        after_second,
+        named_end,
+    )?;
     let entity_id = saved_entity_id(payload, body_start, close)?;
     let first = saved_named_scalars::<3>(payload, b"end1", body_start, close, cache)?;
     let (reference, next) = psb::reference_id(payload, close + 2).ok()?;
@@ -6223,8 +6228,7 @@ fn saved_named_scalars_in<const N: usize>(
     cache: &scalar::ScalarCache,
     read: SavedScalarReader,
 ) -> Option<[Option<f64>; N]> {
-    saved_named_scalars_span(payload, field, span, cache, read)
-        .map(|(values, _)| values)
+    saved_named_scalars_span(payload, field, span, cache, read).map(|(values, _)| values)
 }
 
 /// Reads a named saved scalar field and returns the offset just past its last
