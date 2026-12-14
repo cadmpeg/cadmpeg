@@ -6,6 +6,8 @@
 //! optional, and every variant of a tagged union. The `file` subcommand
 //! infers native (and other) arena fields from the records themselves —
 //! presence, JSON type, an example, and a `relation` column per dotted path.
+//! `--raw` prints the compiled JSON Schema document for the neutral IR or
+//! the decode sidecar.
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::ArenaHome;
@@ -23,9 +25,12 @@ pub(crate) struct SchemaArgs {
     /// Schema source; omit to list the neutral arenas.
     #[command(subcommand)]
     target: Option<SchemaTarget>,
-    /// Print the schema as JSON.
+    /// Print the schema projection as a JSON command report.
     #[arg(long, global = true)]
     json: bool,
+    /// Print the compiled JSON Schema document, with no report envelope.
+    #[arg(long, global = true, conflicts_with = "json")]
+    raw: bool,
 }
 
 /// Source of a schema projection.
@@ -53,8 +58,41 @@ enum SchemaTarget {
 
 const SHAPE: &str = "the generated schema does not have the expected shape";
 
+fn raw_schema(target: Option<&SchemaTarget>) -> Result<&'static str> {
+    match target {
+        None | Some(SchemaTarget::Types { arena: None }) => Ok(cadmpeg_ir::CADIR_JSON_SCHEMA),
+        Some(SchemaTarget::Sidecar) => Ok(cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA),
+        Some(SchemaTarget::Types { arena: Some(_) }) => bail!(
+            "--raw emits the full document schema (`CADIR_JSON_SCHEMA`) and cannot be combined with an arena filter"
+        ),
+        Some(SchemaTarget::File { .. }) => bail!(
+            "--raw applies only to compiled schemas (`types` or `sidecar`), not `file`"
+        ),
+    }
+}
+
+fn write_raw_schema(schema: &str) -> Result<()> {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(schema.as_bytes())?;
+    if !schema.ends_with('\n') {
+        stdout.write_all(b"\n")?;
+    }
+    stdout.flush()?;
+    Ok(())
+}
+
 /// Runs `query schema`.
 pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), ApplicationError> {
+    if args.raw && args.json {
+        return Err(ApplicationError::from(anyhow::anyhow!(
+            "--raw cannot be used with --json"
+        )));
+    }
+    if args.raw {
+        let schema = raw_schema(args.target.as_ref()).map_err(ApplicationError::from)?;
+        return write_raw_schema(schema).map_err(ApplicationError::from);
+    }
     match &args.target {
         None => compile_run(None, args.json).map_err(ApplicationError::from),
         Some(SchemaTarget::Types { arena }) => {
@@ -439,4 +477,56 @@ fn defs_closure(element: &Value, defs: &Map<String, Value>) -> Value {
         }
     }
     Value::Object(closure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{raw_schema, SchemaTarget};
+
+    fn message(target: &SchemaTarget) -> String {
+        raw_schema(Some(target))
+            .expect_err("this source refuses --raw")
+            .to_string()
+    }
+
+    #[test]
+    fn raw_document_schema_is_the_compiled_cadir_schema() {
+        let schema = raw_schema(None).expect("the document schema");
+        assert_eq!(schema, cadmpeg_ir::CADIR_JSON_SCHEMA);
+        assert!(schema.ends_with('\n'));
+        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
+        assert_eq!(value["title"], "CadIr");
+        let bare =
+            raw_schema(Some(&SchemaTarget::Types { arena: None })).expect("types without an arena");
+        assert_eq!(bare, schema);
+    }
+
+    #[test]
+    fn raw_sidecar_schema_is_the_compiled_sidecar_schema() {
+        let schema = raw_schema(Some(&SchemaTarget::Sidecar)).expect("the sidecar schema");
+        assert_eq!(schema, cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA);
+        assert!(schema.ends_with('\n'));
+        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
+        assert!(value.get("$defs").is_some() || value.get("properties").is_some());
+    }
+
+    #[test]
+    fn raw_refuses_an_arena_filter_and_a_file_source() {
+        let arena = message(&SchemaTarget::Types {
+            arena: Some("model.bodies".to_owned()),
+        });
+        assert!(
+            arena.contains("CADIR_JSON_SCHEMA") && arena.contains("arena filter"),
+            "{arena}"
+        );
+        let file = message(&SchemaTarget::File {
+            file: "foo.json".to_owned(),
+            arena: None,
+            decode: crate::query::load::QueryDecodeArgs::for_test(),
+        });
+        assert!(
+            file.contains("compiled schemas") && file.contains("not `file`"),
+            "{file}"
+        );
+    }
 }

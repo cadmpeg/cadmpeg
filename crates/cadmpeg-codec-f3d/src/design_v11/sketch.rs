@@ -34,8 +34,9 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
-    SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialSketch,
+    Derivation, DerivationMode, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
+    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial,
+    SpatialSketch,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
@@ -58,7 +59,7 @@ use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::SketchPointClosure;
+use crate::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
 
 mod points;
 mod relations;
@@ -458,9 +459,89 @@ pub(super) struct Incidence {
     origins: HashSet<String>,
     flags: HashMap<String, NonBlankString>,
     construction: HashMap<String, bool>,
+    derived: HashMap<String, Derived>,
+}
+
+/// The derivation record that made a point or curve record (§6.1).
+struct Derived {
+    mode: DerivationMode,
+    /// The selection record of the picked model entities.
+    source: u32,
+    piece: Option<u32>,
+}
+
+/// The mode of `derivation`: a flag-0 record copies its source, and the kind
+/// word of a flag-1 record names its operation (§6.1).
+fn derivation_mode(derivation: &SketchDerivation) -> DerivationMode {
+    match (derivation.projected, derivation.kind) {
+        (false, _) => DerivationMode::Include,
+        (true, 1 | 3) => DerivationMode::Project,
+        (true, 2) => DerivationMode::Intersect,
+        (true, 4) => DerivationMode::Native(cadmpeg_core::nonblank_literal!("f3d:project_body")),
+        (true, kind) => DerivationMode::Native(
+            NonBlankString::new(format!("f3d:derivation_kind_{kind}"))
+                .unwrap_or_else(|| cadmpeg_core::nonblank_literal!("f3d:derivation_kind")),
+        ),
+    }
 }
 
 impl Incidence {
+    /// Record the derivation that made each result of `derivations`, among
+    /// the point and curve records `records` (identity and record index).
+    pub(super) fn derive<'r>(
+        &mut self,
+        derivations: &[SketchDerivation],
+        records: impl IntoIterator<Item = (&'r str, u32)>,
+        losses: &mut Vec<LossNote>,
+    ) {
+        let records = records
+            .into_iter()
+            .filter_map(|(id, index)| Some(((crate::ids::native_stream(id)?, index), id)))
+            .collect::<HashMap<_, _>>();
+        let mut unnamed = Vec::new();
+        for derivation in derivations {
+            let Some(stream) = crate::ids::native_stream(&derivation.id) else {
+                continue;
+            };
+            let mode = derivation_mode(derivation);
+            let results = derivation.results.iter().flatten().copied();
+            let shared = results.clone().count() > 1;
+            for (piece, result) in results.enumerate() {
+                let Some(id) = records.get(&(stream, result)) else {
+                    unnamed.push((derivation.record_index, result));
+                    continue;
+                };
+                self.derived
+                    .entry((*id).to_owned())
+                    .or_insert_with(|| Derived {
+                        mode: mode.clone(),
+                        source: derivation.source_reference,
+                        piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
+                    });
+            }
+        }
+        if let Some((record, result)) = unnamed.first() {
+            losses.push(F3dLossCode::SketchDerivationUndecoded.note(format!(
+                "{} result(s) of sketch derivation records, first record {record} result {result}, name no decoded sketch point or curve record; those results stay free entities.",
+                unnamed.len()
+            )));
+        }
+    }
+
+    /// The derivation of the entity whose record is `native_ref`, with its
+    /// source selected at `at`.
+    fn derivation(&self, native_ref: Option<&str>, at: &Anchor) -> Option<Derivation> {
+        let derived = self.derived.get(native_ref?)?;
+        let mut source = super::read::record(derived.source);
+        source.at = at.clone();
+        Some(Derivation {
+            mode: derived.mode.clone(),
+            source,
+            piece: derived.piece,
+            link: None,
+        })
+    }
+
     fn construction(&self, native_ref: Option<&str>) -> Option<bool> {
         self.construction.get(native_ref?).copied()
     }
@@ -644,6 +725,7 @@ fn restate(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), ResourceLimit> {
     let record = held.sketch;
+    let mut derived = DerivedEntities::default();
     let mut points = Points::new(
         scope.ctx,
         &held.entities,
@@ -656,7 +738,21 @@ fn restate(
             continue;
         }
         let definition = match &entity.geometry {
-            sketches::SketchGeometry::Curve(curve) => EntityDefinition::Free(curve.clone()),
+            sketches::SketchGeometry::Curve(curve) => {
+                match scope
+                    .incidence
+                    .derivation(entity.native_ref.as_deref(), &anchor)
+                {
+                    Some(derivation) => {
+                        derived.note(entity.id().to_string(), &derivation);
+                        EntityDefinition::Defined {
+                            form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                            solved: Some(curve.clone()),
+                        }
+                    }
+                    None => EntityDefinition::Free(curve.clone()),
+                }
+            }
             sketches::SketchGeometry::Text(_) => {
                 losses.push(F3dLossCode::DesignSketchEntityNative.note(format!(
                     "sketch entity {} has no planar curve; it states its native kind",
@@ -687,6 +783,7 @@ fn restate(
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
+    derived.charge(&record.id.to_string(), losses);
     for constraint in &held.constraints {
         points.locate(scope.ctx, &relations::operands(&constraint.definition).1)?;
     }
@@ -754,6 +851,7 @@ fn restate(
         }
     }
     out.records.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: owner.clone(),
         name: record.name.clone(),
@@ -783,6 +881,37 @@ fn restate(
         native_ref: record.native_ref.clone().and_then(native_record_id),
     });
     Ok(())
+}
+
+/// The derived entities of one sketch, for its losses.
+#[derive(Default)]
+struct DerivedEntities {
+    entities: Vec<String>,
+    native: Vec<String>,
+}
+
+impl DerivedEntities {
+    fn note(&mut self, entity: String, derivation: &Derivation) {
+        if matches!(derivation.mode, DerivationMode::Native(_)) {
+            self.native.push(entity.clone());
+        }
+        self.entities.push(entity);
+    }
+
+    fn charge(self, sketch: &str, losses: &mut Vec<LossNote>) {
+        if let Some(first) = self.entities.first() {
+            losses.push(F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
+                "{} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved",
+                self.entities.len()
+            )));
+        }
+        if let Some(first) = self.native.first() {
+            losses.push(F3dLossCode::DesignSketchDerivationModeNative.note(format!(
+                "{} derived entities of sketch {sketch}, first {first}, have a derivation kind with no typed mode; they state the native kind",
+                self.native.len()
+            )));
+        }
+    }
 }
 
 fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {

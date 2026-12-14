@@ -291,9 +291,10 @@ pub(crate) enum SldprtLossCode {
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
-    /// A fillet or chamfer names its edges by the feature-local component paths
-    /// of the feature that made them; the sketch entities that generate those
-    /// edges are not established, so the selection keeps the paths.
+    /// A fillet or chamfer states edge picks that do not name the sketch
+    /// entities generating their faces: a pick that keeps its native
+    /// component path, a side face with no unique sketch generator, or a face
+    /// whose class has no established role.
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,

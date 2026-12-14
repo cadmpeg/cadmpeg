@@ -15,7 +15,9 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -754,15 +756,23 @@ impl<'a> Read<'a> {
         ))
     }
 
-    /// The records of the source shapes that the Face feature `scope` names.
-    pub(super) fn face_sources(&self, scope: &DesignParameterScope) -> Vec<u32> {
+    /// The record of each source shape that the Face feature `scope` names, and
+    /// the sketch-profile operand of its source pair.
+    pub(super) fn face_sources(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Vec<(u32, Option<&'a DesignSketchProfileOperand>)> {
         native_stream(&scope.id)
             .and_then(|stream| *self.index.face_sources.get(&(stream, scope.record_index))?)
             .map_or_else(Vec::new, |group| {
                 group
                     .source_members
                     .iter()
-                    .map(|member| member.value.record_index)
+                    .enumerate()
+                    .map(|(ordinal, member)| {
+                        let profile = group.source_profiles.get(ordinal).and_then(Option::as_ref);
+                        (member.value.record_index, profile)
+                    })
                     .collect()
             })
     }
@@ -1356,8 +1366,8 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
-    /// The free planar curves of the sketch entities `ids`, in order, or
-    /// `None` when an entity is absent or is another kind of entity.
+    /// The free and derived planar curves of the sketch entities `ids`, in
+    /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
         ids.iter()
             .map(|id| {
@@ -1367,7 +1377,11 @@ impl<'a> Read<'a> {
                     .find(|entity| entity.id == **id)?;
                 match &entity.definition {
                     EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { .. } => None,
+                    EntityDefinition::Defined { form, solved } => {
+                        matches!(**form, EntityForm::Derived(_))
+                            .then_some(solved.as_ref())
+                            .flatten()
+                    }
                 }
             })
             .collect()
@@ -1799,7 +1813,7 @@ impl<'a> Read<'a> {
         }
     }
 
-    fn sketch_profile(
+    pub(super) fn sketch_profile(
         &self,
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,

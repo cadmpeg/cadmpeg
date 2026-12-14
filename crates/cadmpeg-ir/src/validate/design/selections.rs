@@ -927,7 +927,7 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Sketch(_) => "sketch",
         PickTarget::SketchEntity(_) => "sketch entity",
         PickTarget::SpatialSketchEntity(_) => "spatial sketch entity",
-        PickTarget::SketchRegion { .. } => "region's sketch",
+        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => "region's sketch",
         PickTarget::SketchFrame { .. } => "frame's sketch",
         PickTarget::Datum { .. } => "datum feature",
         PickTarget::Principal { .. } => "principal container",
@@ -946,6 +946,7 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     match target {
         PickTarget::Sketch(sketch)
         | PickTarget::SketchRegion { sketch, .. }
+        | PickTarget::SketchLoopRegion { sketch, .. }
         | PickTarget::SketchFrame { sketch, .. } => {
             index.records.sketches.contains_key(sketch.as_str())
         }

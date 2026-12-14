@@ -262,7 +262,8 @@ fn symmetric_extrude_keeps_total_travel() {
         value.span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(length(6.0))),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
@@ -1117,7 +1118,9 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
 fn split_face_and_surface_trim_keep_every_selection() {
     let FeatureOperation::Split(value) = admit(&operation::Operation::SplitFace {
         targets: SELECTION.to_owned(),
-        plane: feature_id("inventor:design:feature#plane"),
+        tool: operation::SplitFaceTool::Plane {
+            plane: feature_id("inventor:design:feature#plane"),
+        },
     }) else {
         panic!("split face");
     };
@@ -1125,11 +1128,48 @@ fn split_face_and_surface_trim_keep_every_selection() {
         value.mode,
         body_ops::SplitMode::ByTools {
             tools: body_ops::SplitTool::Plane(_),
+            method: Some(body_ops::SplitMethod::Intersect),
             kept: Some(body_ops::Kept::All {
                 form: Some(body_ops::PieceForm::Faces)
             }),
             ..
         }
+    ));
+    let curve = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:sketch-entity#line")
+        .expect("curve");
+    let FeatureOperation::Split(value) = admit(&operation::Operation::SplitFace {
+        targets: SELECTION.to_owned(),
+        tool: operation::SplitFaceTool::Sketch {
+            native: "inventor:pmdc:selection#patch".to_owned(),
+            curves: vec![curve.clone()],
+        },
+    }) else {
+        panic!("sketch split face");
+    };
+    let body_ops::SplitMode::ByTools {
+        tools:
+            body_ops::SplitTool::Geometry {
+                tools,
+                extend: None,
+            },
+        method: Some(body_ops::SplitMethod::Project(direction)),
+        kept:
+            Some(body_ops::Kept::All {
+                form: Some(body_ops::PieceForm::Faces),
+            }),
+        ..
+    } = value.mode
+    else {
+        panic!("sketch split mode");
+    };
+    assert!(matches!(
+        *direction,
+        cadmpeg_ir::design::options::ProjectionDirection::SketchNormal
+    ));
+    assert!(matches!(
+        tools.picks,
+        cadmpeg_ir::design::selection::Picks::Named(members)
+            if matches!(members.as_slice(), [pick] if pick.target == cadmpeg_ir::design::selection::PickTarget::SketchEntity(curve))
     ));
     let FeatureOperation::Split(value) = admit(&operation::Operation::Trim {
         targets: body_name(SELECTION),
@@ -1915,6 +1955,7 @@ fn symmetric_revolve_uses_the_stored_total_angle() {
                 cadmpeg_ir::scalar::Angle::new(1.2).expect("angle")
             )),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
