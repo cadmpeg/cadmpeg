@@ -1355,3 +1355,25 @@ fn named_saved_line_resumes_positional_rows_after_reference_close() {
         );
     }
 }
+
+#[test]
+fn named_saved_line_fields_stop_at_the_next_entity_label() {
+    let mut payload = b"\xe0\0entity(line)\0\x05\xe2\xf7\x2a\
+            \x2f\x20\0\x2f\x20\0\x2f\x20\0\
+            \x2f\x20\0\x2f\x20\0\x2f\x20\0\xf1\xf7\x2b\xe3"
+        .to_vec();
+    payload.extend_from_slice(
+        b"\xe0\0entity(conic)\0\xe0\x01id\0\x07\xe0\x02end1\0\xf8\x03\x18\xe5\
+            \xe0\x02end2\0\xf8\x03\x2a\xf0\x00\x18\xe4\xf1\xf7\x2c\xe3",
+    );
+    let entities =
+        saved_line_entities(&payload, 0, payload.len(), &scalar::ScalarCache::default());
+
+    assert_eq!(entities.len(), 1);
+    let FeatureSavedEntity::Line(line) = &entities[0] else {
+        panic!("expected saved line");
+    };
+    assert_eq!(line.entity_id, 5);
+    assert_eq!(line.references, [42, 43]);
+    assert_eq!(line.endpoints, [[Some(8.0); 3]; 2]);
+}
