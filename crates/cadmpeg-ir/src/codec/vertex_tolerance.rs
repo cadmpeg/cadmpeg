@@ -889,7 +889,7 @@ fn measure<'ir>(
     let mut largest: BTreeMap<&str, f64> = BTreeMap::new();
     let mut misses: BTreeMap<&str, Vec<(f64, ComparedCarrier<'_>)>> = BTreeMap::new();
     let mut collect = |comparison: VertexComparison<'ir>| {
-        if !read(comparison.subject) || !comparison.records.iter().all(|record| read(record)) {
+        if !read(comparison.subject) || !comparison.records.iter().all(read) {
             return;
         }
         for end in &comparison.ends {
