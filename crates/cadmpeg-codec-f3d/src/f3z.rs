@@ -345,7 +345,7 @@ fn finalize_result(
         )
     };
     let walked = root
-        .filter(|_| depth == DecodeDepth::Design)
+        .filter(|_| depth == DecodeDepth::Design && ctx.wants(Product::StoredStates))
         .map(|(session, root)| {
             session.archive.with_charged_member_scan(
                 ctx,
@@ -370,12 +370,9 @@ fn finalize_result(
         Some(Err(_)) | None => project(ctx, None)?,
     }
     let walks_states = ctx.wants(Product::StoredStates);
-    if !walks_states {
-        projected.states_omitted |= projected.member_scopes.iter().any(|(prefix, _)| {
-            histories
-                .keys()
-                .any(|old| members.map_prefix(old).as_ref().unwrap_or(old) == prefix)
-        });
+    if histories.values().any(|(_, member)| member.skipped_history) {
+        projected.states_omitted = true;
+        projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
     }
     if let Some((session, root)) = root.filter(|_| walks_states) {
         let mut records = ir
@@ -491,6 +488,9 @@ fn finalize_result(
             }
         }
     }
+    if projected.modeling_history_omitted {
+        body.omit(Product::ModelingHistory);
+    }
     if projected.states_omitted {
         body.omit(Product::StoredStates);
     }
@@ -502,6 +502,7 @@ fn finalize_result(
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
+    crate::decode::release_projection_inputs(ctx, &mut ir);
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

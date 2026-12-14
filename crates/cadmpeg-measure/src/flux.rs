@@ -14,6 +14,7 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::ahead::integrate_piece;
@@ -194,6 +195,15 @@ pub(crate) const MEASURE_COMPONENTS: [bool; FLUX] = {
     active
 };
 
+/// The declared solid measures do not read a sheet centroid.
+pub(crate) const SOLID_COMPONENTS: [bool; FLUX] = {
+    let mut active = MEASURE_COMPONENTS;
+    active[AREA_MOMENTS] = false;
+    active[AREA_MOMENTS + 1] = false;
+    active[AREA_MOMENTS + 2] = false;
+    active
+};
+
 /// The volume and closure components: what orientation findings read.
 pub(crate) const ORIENTATION_COMPONENTS: [bool; FLUX] = {
     let mut active = [false; FLUX];
@@ -301,6 +311,8 @@ pub(crate) struct FluxFrame<'a, 'ir> {
     /// The components whose accuracy the quadrature targets; the others
     /// ride along on the same panels.
     pub(crate) active: [bool; FLUX],
+    /// A diagnostic that prints the adaptive error needs the original panels.
+    pub(crate) exact_orientation: bool,
 }
 
 /// A piece's breaks, with the parameters where it crosses a knot line of
@@ -442,6 +454,149 @@ fn analytic_inner_polynomial<const K: usize>(
     Some((sum, err))
 }
 
+/// A degree d isoline has normal degree at most 2d-1. Multiplication
+/// by the displacement once or three times gives degree 3d-1 or 5d-1.
+fn gauss_rule(degree: usize, solid: bool) -> Option<&'static [(f64, f64)]> {
+    Some(match (degree, solid) {
+        (2, false) | (1, true) => &[
+            (-GL3_NODE, 5.0 / 9.0),
+            (0.0, 8.0 / 9.0),
+            (GL3_NODE, 5.0 / 9.0),
+        ],
+        (3, false) | (2, true) => &[
+            (-0.906_179_845_938_664, 0.236_926_885_056_189_08),
+            (-0.538_469_310_105_683_1, 0.478_628_670_499_366_47),
+            (0.0, 128.0 / 225.0),
+            (0.538_469_310_105_683_1, 0.478_628_670_499_366_47),
+            (0.906_179_845_938_664, 0.236_926_885_056_189_08),
+        ],
+        (4, false) => &[
+            (-0.932_469_514_203_152, 0.171_324_492_379_170_36),
+            (-0.661_209_386_466_264_5, 0.360_761_573_048_138_6),
+            (-0.238_619_186_083_196_9, 0.467_913_934_572_691_04),
+            (0.238_619_186_083_196_9, 0.467_913_934_572_691_04),
+            (0.661_209_386_466_264_5, 0.360_761_573_048_138_6),
+            (0.932_469_514_203_152, 0.171_324_492_379_170_36),
+        ],
+        (5, false) | (3, true) => &[
+            (-0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
+            (-0.796_666_477_413_626_7, 0.222_381_034_453_374_48),
+            (-0.525_532_409_916_329, 0.313_706_645_877_887_27),
+            (-0.183_434_642_495_649_8, 0.362_683_783_378_362),
+            (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+            (0.525_532_409_916_329, 0.313_706_645_877_887_27),
+            (0.796_666_477_413_626_7, 0.222_381_034_453_374_48),
+            (0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
+        ],
+        _ => return None,
+    })
+}
+
+fn polynomial_inner<const K: usize>(
+    column: &Column<'_, '_>,
+    eval: &Eval<'_, '_>,
+    interval: [f64; 2],
+    density: impl Fn(&Partials) -> [f64; K],
+) -> Measure<Option<([f64; K], [f64; K])>> {
+    let Some((degree, knots)) = column.polynomial(interval) else {
+        return Ok(None);
+    };
+    let Some(rule) = gauss_rule(degree, K == FLUX) else {
+        return Ok(None);
+    };
+    let [from, to] = interval;
+    let (low, high, sign) = if from <= to {
+        (from, to, 1.0)
+    } else {
+        (to, from, -1.0)
+    };
+    let mut sum = [0.0; K];
+    let mut error = [0.0; K];
+    eval.charge(knots.len())?;
+    for span in knots.windows(2) {
+        let (a, b) = (span[0].max(low), span[1].min(high));
+        if a >= b {
+            continue;
+        }
+        let half = 0.5 * (b - a);
+        let mid = a.midpoint(b);
+        eval.charge(rule.len())?;
+        for &(node, weight) in rule {
+            let at = mid + half * node;
+            if !(a < at && at < b) {
+                return Ok(None);
+            }
+            let values = density(&column.partials(eval, at)?);
+            for k in 0..K {
+                let term = sign * half * weight * values[k];
+                sum[k] += term;
+                error[k] += f64::EPSILON * (32.0 * term.abs() + sum[k].abs());
+            }
+        }
+    }
+    Ok(sum
+        .iter()
+        .chain(&error)
+        .all(|v| v.is_finite())
+        .then_some((sum, error)))
+}
+
+/// Integrate r (R + r cos v) times the radial and axial normals.
+/// Transform the endpoints as well as u to include the reversed Jacobian.
+fn revolution_orientation(
+    chart: &Chart<'_>,
+    u: f64,
+    [from, to]: [f64; 2],
+    origin: Point3,
+) -> Option<([f64; 4], [f64; 4])> {
+    let (center, e1, e2, axis, major, r, u, from, to) = match chart {
+        Chart::Sphere(s) => (s.center, s.e1, s.e2, s.axis, 0.0, s.radius, u, from, to),
+        Chart::Torus(t) => {
+            let (angle, start) = t.standard(u, from);
+            (
+                t.center,
+                t.e1,
+                t.e2,
+                t.axis,
+                t.major,
+                t.minor,
+                angle,
+                start,
+                t.standard(u, to).1,
+            )
+        }
+        _ => return None,
+    };
+    let (su, cu) = u.portable_sin_cos();
+    let radial = e1.scale(cu) + e2.scale(su);
+    let tangent = e2.scale(cu) - e1.scale(su);
+    let a = tangent.cross(axis);
+    let b = radial.cross(tangent);
+    let half = 0.5 * (to - from);
+    let (sh, ch) = half.portable_sin_cos();
+    let (sm, cm) = from.midpoint(to).portable_sin_cos();
+    let cos = 2.0 * sh * cm;
+    let sin = 2.0 * sh * sm;
+    let cos2 = half + (cm * cm - sm * sm) * sh * ch;
+    let sin_cos = 2.0 * sm * cm * sh * ch;
+    let radial_integral = r * (major * cos + r * cos2);
+    let axial_integral = r * (major * sin + r * sin_cos);
+    let normal = a.scale(radial_integral) + b.scale(axial_integral);
+    let displacement = center.vector_from(origin);
+    let volume = (displacement.dot(normal)
+        + radial.dot(a) * (major * radial_integral + r * r * (major * (to - from) + r * cos)))
+        / 3.0;
+    let value = [volume, normal.x, normal.y, normal.z];
+    let scale = r.abs() * (major.abs() + r.abs()) * (to - from).abs();
+    let mut error = [32.0 * f64::EPSILON * scale; 4];
+    error[0] *= displacement.norm() + major.abs() + r.abs();
+    value
+        .iter()
+        .chain(&error)
+        .all(|v| v.is_finite())
+        .then_some((value, error))
+}
+
 impl FluxFrame<'_, '_> {
     fn is_orientation_only(&self) -> bool {
         self.active == ORIENTATION_COMPONENTS
@@ -472,12 +627,25 @@ impl FluxFrame<'_, '_> {
             eval.charge(1)?;
             return Ok(exact);
         }
+        if self.exact_orientation {
+            if let Some(exact) = revolution_orientation(self.chart, u, interval, self.origin) {
+                eval.charge(1)?;
+                return Ok(exact);
+            }
+        }
         let column = Column::new(eval, self.chart, u)?;
         if let Some((value, error)) = column
             .affine(eval)?
             .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
         {
             return Ok((value, error));
+        }
+        if self.exact_orientation {
+            if let Some(exact) = polynomial_inner(&column, eval, interval, |p| {
+                orientation_density(p, self.origin)
+            })? {
+                return Ok(exact);
+            }
         }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
@@ -514,6 +682,13 @@ impl FluxFrame<'_, '_> {
             .and_then(|a| a.orientation(from, to, self.origin))
         {
             return Ok((value, error));
+        }
+        if self.exact_orientation {
+            if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
+                orientation_density(p, self.origin)
+            })? {
+                return Ok(exact);
+            }
         }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; ORIENTATION_FLUX]> {
@@ -553,6 +728,15 @@ impl FluxFrame<'_, '_> {
             return Ok(exact);
         }
         let column = Column::new(eval, self.chart, u)?;
+        if self.active == SOLID_COMPONENTS {
+            if let Some(exact) = polynomial_inner(&column, eval, [from, to], |p| {
+                let mut values = density(p, self.origin);
+                values[AREA_MOMENTS..].fill(0.0);
+                values
+            })? {
+                return Ok(exact);
+            }
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at = |s: f64| -> Measure<[f64; FLUX]> {
             Ok(density(&column.partials(eval, s)?, self.origin))
@@ -584,6 +768,15 @@ impl FluxFrame<'_, '_> {
         [from, to]: [f64; 2],
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         let row = Column::across(eval, self.chart, v)?;
+        if self.active == SOLID_COMPONENTS {
+            if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
+                let mut values = density(p, self.origin);
+                values[AREA_MOMENTS..].fill(0.0);
+                values
+            })? {
+                return Ok(exact);
+            }
+        }
         let mut charge = |units| eval.charge(units);
         let mut density_at =
             |s: f64| -> Measure<[f64; FLUX]> { Ok(density(&row.partials(eval, s)?, self.origin)) };
@@ -720,9 +913,10 @@ impl FluxFrame<'_, '_> {
         let along_u = self.along_u();
         let target = Target::outer(orientation_scales(self.scale, self.reach));
         for (position, piece) in resolved.pieces.iter().enumerate() {
-            let mut charge = |units| eval.charge(units);
-            let mut integrand = |t: f64| -> Measure<[f64; ORIENTATION_TRACKED]> {
-                let sample = piece.sample(eval, self.chart, t)?;
+            let node = |eval: &Eval<'_, '_>,
+                        _: f64,
+                        sample: Sample|
+             -> Measure<[f64; ORIENTATION_TRACKED]> {
                 if let Some(u0) = along_u {
                     if sample.duv[1] == 0.0 {
                         return Ok([0.0; ORIENTATION_TRACKED]);
@@ -752,17 +946,17 @@ impl FluxFrame<'_, '_> {
                     }
                 }))
             };
-            let integral = integrate(
-                &mut charge,
-                &mut integrand,
-                piece.t0,
-                piece.t1,
+            let integral = integrate_piece(
+                eval,
+                self.chart,
+                piece,
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
                     outer_breaks(eval, self.chart, piece)?,
                 ),
                 target,
+                &node,
             )?;
             if !integral.converged {
                 return Err(not_converged());
@@ -1002,5 +1196,182 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn revolution_flux_matches_quadrature_in_both_frames() {
+        use super::{orientation_density, revolution_orientation};
+        use crate::canonical::surface::{Chart, SphereChart, TorusChart};
+        use crate::quadrature::{integrate, Target};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let origin = Point3::new(-2.0, 1.5, -0.5);
+        let center = Point3::new(2.0, 0.5, 3.0);
+        for handedness in [-1.0, 1.0] {
+            let e1 = Vector3::new(1.0, 0.0, 0.0);
+            let e2 = Vector3::new(0.0, handedness, 0.0);
+            let axis = Vector3::new(0.0, 0.0, 1.0);
+            for radius in [-1.5, 1.5] {
+                let torus = |reversed| {
+                    Chart::Torus(TorusChart {
+                        center,
+                        e1,
+                        e2,
+                        axis,
+                        major: 4.0,
+                        minor: radius,
+                        sheet: None,
+                        reversed,
+                    })
+                };
+                for chart in [
+                    Chart::Sphere(SphereChart {
+                        center,
+                        e1,
+                        e2,
+                        axis,
+                        radius,
+                    }),
+                    torus(true),
+                    torus(false),
+                ] {
+                    for [from, to] in [[0.1, 1.3], [1.3, 0.1], [-1.4, 0.8]] {
+                        let u = 0.4;
+                        let (values, _) =
+                            revolution_orientation(&chart, u, [from, to], origin).unwrap();
+                        let reference = integrate(
+                            &mut |_| Ok(()),
+                            &mut |v| {
+                                Ok(orientation_density(
+                                    &chart.closed_partials(u, v).unwrap(),
+                                    origin,
+                                ))
+                            },
+                            from,
+                            to,
+                            &[],
+                            Target::inner([1.0; 4]),
+                        )
+                        .unwrap();
+                        for (value, expected) in values.into_iter().zip(reference.value) {
+                            assert!(
+                                (value - expected).abs() <= 1.0e-13 * expected.abs(),
+                                "{value} vs {expected}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn polynomial_flux_matches_adaptive_integration_across_trimmed_spans() {
+        use super::{density, orientation_density, polynomial_inner, FLUX};
+        use crate::budget::{PassAllowance, WorkProfile};
+        use crate::canonical::column::Column;
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::{Chart, NurbsChart};
+        use crate::context::Eval;
+        use crate::quadrature::{integrate, Target};
+        use crate::test_support::builders::{service_context, Builder};
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+        let origin = Point3::new(-3.0, -5.0, -7.0);
+        for degree in 1_u32..=6 {
+            for rational in [false, true] {
+                let mut builder = Builder::new();
+                let axis = || {
+                    (
+                        degree,
+                        (0..=degree)
+                            .map(|_| 0.0)
+                            .chain([0.4])
+                            .chain((0..=degree).map(|_| 1.0))
+                            .collect(),
+                    )
+                };
+                let rows: Vec<Vec<_>> = (0..degree + 2)
+                    .map(|i| {
+                        (0..degree + 2)
+                            .map(|j| {
+                                let (x, y) = (f64::from(i), f64::from(j));
+                                (
+                                    [x, y, 2.0 + 0.25 * x + 0.5 * y + 0.03125 * x * y],
+                                    if rational { 1.0 + x } else { 1.0 },
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let patch = builder.nurbs(axis(), axis(), &rows);
+                builder.face(&patch, Sense::Forward, &[], false);
+                let ir = builder.finish(BodyKind::Sheet);
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                    &ir.geometry.surfaces[0].geometry
+                else {
+                    panic!("expected spline")
+                };
+                let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).unwrap());
+                let ctx = service_context();
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+                let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &slice,
+                };
+                for column in [
+                    Column::new(&eval, &chart, 0.3).unwrap(),
+                    Column::across(&eval, &chart, 0.3).unwrap(),
+                ] {
+                    for [from, to] in [[0.13, 0.87], [0.87, 0.13]] {
+                        let orient = polynomial_inner(&column, &eval, [from, to], |p| {
+                            orientation_density(p, origin)
+                        })
+                        .unwrap();
+                        let solid =
+                            polynomial_inner(&column, &eval, [from, to], |p| density(p, origin))
+                                .unwrap();
+                        assert_eq!(orient.is_some(), !rational && (2..=5).contains(&degree));
+                        assert_eq!(solid.is_some(), !rational && degree <= 3);
+                        if orient.is_none() && solid.is_none() {
+                            continue;
+                        }
+                        let reference = integrate(
+                            &mut |_| Ok(()),
+                            &mut |v| Ok(density(&column.partials(&eval, v)?, origin)),
+                            from,
+                            to,
+                            &[0.4],
+                            Target::inner([1.0; FLUX]),
+                        )
+                        .unwrap();
+                        let compare = |value: f64, index: usize| {
+                            let expected = reference.value[index];
+                            assert!(
+                                (value - expected).abs() <= 1.0e-13 * expected.abs(),
+                                "degree {degree}, component {index}, {value} vs {expected}"
+                            );
+                        };
+                        if let Some((values, _)) = orient {
+                            for (value, index) in
+                                values
+                                    .into_iter()
+                                    .zip([VOLUME, CLOSURE, CLOSURE + 1, CLOSURE + 2])
+                            {
+                                compare(value, index);
+                            }
+                        }
+                        if let Some((values, _)) = solid {
+                            for (i, value) in values.into_iter().take(AREA_MOMENTS).enumerate() {
+                                compare(value, i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -178,6 +178,30 @@ pub(crate) fn appearance_id(key: cadmpeg_ir::ids::IdentityKey) -> cadmpeg_ir::id
     )
 }
 
+/// Build a physical material identity from its `PhysMatSchema` asset GUID.
+pub(crate) fn physical_material_id(
+    key: cadmpeg_ir::ids::IdentityKey,
+) -> cadmpeg_ir::ids::PhysicalMaterialId {
+    cadmpeg_ir::ids::PhysicalMaterialId::compose(
+        &cadmpeg_ir::identity_namespace!("f3d", "design", "physical-material"),
+        key,
+    )
+}
+
+/// Build a body mass-properties identity from the resolved body identity.
+pub(crate) fn body_mass_properties_id(
+    body: &cadmpeg_ir::ids::BodyId,
+) -> cadmpeg_ir::ids::MassPropertiesId {
+    let body_key = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(body.as_str());
+    let key = cadmpeg_ir::identity_key!("body")
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&body_key);
+    cadmpeg_ir::ids::MassPropertiesId::compose(
+        &cadmpeg_ir::identity_namespace!("f3d", "physics", "mass-properties"),
+        key,
+    )
+}
+
 /// Build a body appearance binding identity.
 pub(crate) fn body_appearance_binding_id(
     entity_suffix: u64,

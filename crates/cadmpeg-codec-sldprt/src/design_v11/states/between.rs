@@ -12,7 +12,7 @@ mod tests;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -32,7 +32,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
+use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{
     admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
@@ -526,9 +526,18 @@ impl Reader<'_, '_> {
             end
         };
         let (names, solves) = (self.names, self.solves);
+        let baseline = Arc::new(StateBaseline::new(&primary, line.deltas()));
         let read =
-            |ctx: &DecodeContext<'_>, transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-                read_state(ctx, names, solves, site, transmit, mark, prefix)
+            |ctx: &DecodeContext<'_>, transmit: PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
+                read_state(
+                    ctx,
+                    names,
+                    &solves.at_mark(&baseline, mark),
+                    site,
+                    transmit,
+                    mark,
+                    prefix,
+                )
             };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
@@ -540,7 +549,7 @@ impl Reader<'_, '_> {
         line: &MainLine<'_>,
         primary: &PrimaryRecords<'_>,
         joined: &mut Joined,
-        read: impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult + Sync,
+        read: impl Fn(&DecodeContext<'_>, PrimaryRecords<'_>, u32, &Prefix) -> ReadResult + Sync,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
         let replay = match line.replay(primary) {
@@ -579,7 +588,7 @@ impl Reader<'_, '_> {
                 next: 0,
                 pending: joined.states.keys().copied().collect(),
                 changed: starts_changed(end, &replay),
-                capacity: self.workers * STATES_PER_WORKER,
+                capacity: (self.workers * STATES_PER_WORKER).min(MAX_PENDING_STATES),
                 issued: BTreeSet::new(),
             };
             self.replay_from(
@@ -800,7 +809,7 @@ fn read_state(
     names: &Names<'_>,
     solves: &ReplaySolves,
     site: &Site<'_>,
-    transmit: &PrimaryRecords<'_>,
+    transmit: PrimaryRecords<'_>,
     mark: u32,
     prefix: &Prefix,
 ) -> ReadResult {
@@ -845,13 +854,13 @@ fn starts_changed(end: &End<'_>, replay: &Replay<'_, '_>) -> bool {
 /// Write the replayed state and read it on `ctx`.
 fn write_and_read(
     ctx: &DecodeContext<'_>,
-    read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
+    read: &impl Fn(&DecodeContext<'_>, PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
     replay: &Replay<'_, '_>,
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
     let written = replay.write()?;
-    Ok(read(ctx, &written.records()?, mark, prefix))
+    Ok(read(ctx, written.records()?, mark, prefix))
 }
 
 /// States a second replay writes ahead of the replay loop for worker
@@ -881,7 +890,10 @@ const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
-const MAX_STATE_WORKERS: usize = 8;
+const MAX_STATE_WORKERS: usize = 12;
+/// Count completed and queued states against the same memory bound.
+// resource-cap: MAX_PENDING_STATES = N
+const MAX_PENDING_STATES: usize = 16;
 
 impl Ahead<'_, '_, '_> {
     /// The read of the state after delta `index`, when the scout wrote it and
@@ -985,7 +997,7 @@ struct Shared {
 impl Queue {
     fn work(
         &self,
-        read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
+        read: &impl Fn(&DecodeContext<'_>, PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
         prefix: &Prefix,
     ) {
         let _failing = Failing(self);
@@ -1011,7 +1023,7 @@ impl Queue {
             let outcome = job.written.records().ok().map(|transmit| {
                 let arena = DecodeArena::new();
                 let local = job.checkpoint.resume(&arena);
-                let result = read(&local, &transmit, job.mark, prefix);
+                let result = read(&local, transmit, job.mark, prefix);
                 (result, local.take_trace())
             });
             lock(&self.shared).done.insert(job.index, outcome);

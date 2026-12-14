@@ -53,10 +53,7 @@ fn circle(name: usize) -> SketchEntity {
 fn boundary(names: &[usize]) -> Vec<BoundaryUse> {
     names
         .iter()
-        .map(|name| BoundaryUse {
-            entity: curve(*name),
-            fragment: None,
-        })
+        .map(|name| BoundaryUse::whole(curve(*name)))
         .collect()
 }
 
@@ -123,6 +120,7 @@ fn bound_under(
             sketches: &[sketch],
             entities,
             arrangements: &Arrangements::default(),
+            linear_tolerance: 1.0e-6,
         };
         let targets = target.map(|face| {
             let target = Target {
@@ -204,8 +202,6 @@ fn the_selected_loops_are_the_rings_of_a_region() {
     assert_eq!(bound.profile, Some(expected));
 }
 
-/// The loops of a sketch do not state which of them are holes of a selected
-/// one, so a selected loop states a region only where no curve can be a hole.
 #[test]
 fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
     let selected = |sketch: Sketch, entities: &[SketchEntity]| {
@@ -268,4 +264,115 @@ fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
     assert_eq!(selected(TAU, false), None);
 }
 
+#[test]
+fn disjoint_concentric_and_touching_loops() {
+    for (offset, radius, expected) in [
+        (3.0, 1.0, Some(vec![0, 0])),
+        (0.0, 0.5, Some(vec![1, 0])),
+        (2.0, 1.0, None),
+        (1.0, 1.0, None),
+    ] {
+        let mut second = circle(1);
+        second.geometry = SketchGeometry::circle(
+            Point2::new(offset, 0.0),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+        )
+        .unwrap();
+        let regions = nested_regions(&sketch(2), &[circle(0), second], &[0, 1], 1.0e-6);
+        assert_eq!(
+            regions.map(|regions| regions.iter().map(|r| r.holes.len()).collect::<Vec<_>>()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn spline_inside_circle_and_touching_spline() {
+    for (extent, accepted) in [(0.4, true), (1.0, false), (1.2, true)] {
+        let points = [
+            (extent, 0.0),
+            (extent, extent),
+            (0.0, extent),
+            (-extent, extent),
+            (-extent, 0.0),
+            (-extent, -extent),
+            (0.0, -extent),
+            (extent, -extent),
+            (extent, 0.0),
+        ];
+        let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            points.into_iter().map(|(u, v)| Point2::new(u, v)).collect(),
+            None,
+            false,
+        )
+        .unwrap();
+        let mut spline = circle(1);
+        spline.geometry = SketchGeometry::Curve(PlanarCurve::Nurbs(curve));
+        let result = nested_regions(&sketch(2), &[circle(0), spline], &[0], 1.0e-6);
+        assert_eq!(result.is_some(), accepted, "extent {extent}");
+        if let Some(regions) = result {
+            assert_eq!(regions[0].holes.len(), usize::from(extent < 1.0));
+        }
+    }
+}
+
 mod circular_boundaries;
+
+#[test]
+fn review_concentric_loop_indices_do_not_state_two_regions() {
+    let mut outer = circle(0);
+    outer.geometry = SketchGeometry::circle(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+    )
+    .unwrap();
+    let selected = PlanarProfileRef::SketchProfiles {
+        sketch: sketch(2).id,
+        profiles: vec![0, 1].try_into().unwrap(),
+    };
+    assert_eq!(
+        bound(selected, None, sketch(2), &[outer, circle(1)]).profile,
+        None
+    );
+}
+
+#[test]
+fn review_sole_square_accepts_document_join_gap() {
+    let points = [
+        ((0.0, 0.0), (1.0, 0.0)),
+        ((1.0, 0.0), (1.0, 1.0)),
+        ((1.0, 1.0), (0.0, 1.0)),
+        ((0.0, 1.0), (0.0, 5.0e-7)),
+    ];
+    let entities: Vec<_> = points
+        .into_iter()
+        .enumerate()
+        .map(|(i, (a, b))| {
+            SketchEntity::new(
+                curve(i),
+                sketch(1).id,
+                SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
+            )
+        })
+        .collect();
+    let mut square = sketch(1);
+    square.profiles = vec![(0..4)
+        .map(|i| SketchEntityUse {
+            entity: curve(i),
+            reversed: false,
+        })
+        .collect()];
+    let selected = PlanarProfileRef::SketchProfiles {
+        sketch: square.id.clone(),
+        profiles: vec![0].try_into().unwrap(),
+    };
+    let Some(DesignSelectedProfile::Regions(result)) =
+        bound(selected, None, square, &entities).profile
+    else {
+        panic!("sole square region");
+    };
+    assert_eq!(result.regions[0].outer, boundary(&[0, 1, 2, 3]));
+    assert!(result.regions[0].holes.is_empty());
+}

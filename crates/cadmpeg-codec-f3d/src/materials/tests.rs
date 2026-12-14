@@ -584,13 +584,15 @@ fn complete_visual_token_selects_one_revision_record() {
         appearance("f3d:test:appearance#revised", revised_token),
     ];
 
-    let selected = super::appearance_for_visual_token(
-        &appearances,
-        &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned()).unwrap(),
-        None,
-    )
-    .expect("unique complete visual token")
-    .expect("revised appearance exists");
+    let selected = super::AppearanceIndex::new(&appearances)
+        .visual_token(
+            &appearances,
+            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
+                .unwrap(),
+            None,
+        )
+        .expect("unique complete visual token")
+        .expect("revised appearance exists");
     assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
 
     let duplicates = [
@@ -598,7 +600,7 @@ fn complete_visual_token_selects_one_revision_record() {
         appearance("f3d:test:appearance#second", revised_token),
     ];
     assert!(matches!(
-        super::appearance_for_visual_token(
+        super::AppearanceIndex::new(&duplicates).visual_token(
             &duplicates,
             &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
                 .unwrap(),
@@ -629,7 +631,7 @@ fn visual_preset_fallback_requires_one_record() {
     ];
 
     assert!(matches!(
-        super::appearance_for_visual_token(
+        super::AppearanceIndex::new(&appearances).visual_token(
             &appearances,
             &crate::records::references::DesignVisualToken::try_from(
                 "11111111-2222-3333-4444-555555555555".to_owned()

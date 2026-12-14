@@ -37,15 +37,17 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::carrier::geometry_work::{GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK};
+type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHasher>;
+
+use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
-    attach_tolerant_edge_intersections_with_budget,
+    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints,
     complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
-    ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget,
-    pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
-    EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex, PcurveEndpointCheck,
-    TransferBudget,
+    ordered_parameter_range, pcurve_matches_edge_range_with_index_and_budget,
+    pcurve_parameter_range, DeferredFinPcurve, EndpointWitnesses, IntersectionEntityStarts,
+    IntersectionIncidenceIndex, PcurveEndpointCheck, TransferBudget,
 };
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
@@ -417,7 +419,7 @@ pub(crate) fn emit_topology(
     } else {
         BTreeSet::new()
     };
-    let surface_geometries: BTreeMap<&SurfaceId, &SurfaceGeometry> = ir
+    let surface_geometries: Lookup<&SurfaceId, &SurfaceGeometry> = ir
         .geometry
         .surfaces
         .iter()
@@ -746,14 +748,14 @@ pub(crate) fn emit_topology(
     ir.geometry
         .bodies
         .retain(|body| !withheld_bodies.contains(&body.id));
-    let mut point_positions: BTreeMap<PointId, Point3> = BTreeMap::new();
+    let mut point_positions: Lookup<PointId, Point3> = Lookup::default();
     for point in &ir.geometry.points {
         if !point_positions.contains_key(&point.id) {
             point_positions.insert(point.id.clone(), point.position().get());
         }
     }
     let mut vertices: BTreeMap<u32, VertexId> = BTreeMap::new();
-    let mut vertex_positions: BTreeMap<VertexId, (Point3, Option<f64>)> = BTreeMap::new();
+    let mut vertex_positions: Lookup<VertexId, (Point3, Option<f64>)> = Lookup::default();
     for node in graph
         .of_kind(NodeKind::Vertex)
         .filter(|node| valid_vertex_xmts.contains(&node.xmt()))
@@ -809,17 +811,17 @@ pub(crate) fn emit_topology(
             ),
         );
     }
-    let mut pcurve_indices: BTreeMap<PcurveId, usize> = BTreeMap::new();
+    let mut pcurve_indices: Lookup<PcurveId, usize> = Lookup::default();
     for (index, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         pcurve_indices.insert(pcurve.id.clone(), index);
     }
-    let mut curve_indices: BTreeMap<CurveId, usize> = BTreeMap::new();
+    let mut curve_indices: Lookup<CurveId, usize> = Lookup::default();
     for (index, curve) in ir.geometry.curves.iter().enumerate() {
         if !curve_indices.contains_key(&curve.id) {
             curve_indices.insert(curve.id.clone(), index);
         }
     }
-    let mut procedural_owners: BTreeMap<&ProceduralCurveId, (usize, &CurveId)> = BTreeMap::new();
+    let mut procedural_owners: Lookup<&ProceduralCurveId, (usize, &CurveId)> = Lookup::default();
     for curve in &ir.geometry.curves {
         if let Some(construction) = curve.geometry.procedural_construction() {
             procedural_owners
@@ -828,8 +830,8 @@ pub(crate) fn emit_topology(
                 .or_insert((1, &curve.id));
         }
     }
-    let mut procedural_curve_ids: BTreeSet<CurveId> = BTreeSet::new();
-    let mut curve_cache_tolerances: BTreeMap<CurveId, f64> = BTreeMap::new();
+    let mut procedural_curve_ids: Membership<CurveId> = Membership::default();
+    let mut curve_cache_tolerances: Lookup<CurveId, f64> = Lookup::default();
     for procedural in &ir.geometry.procedural_curves {
         if let Some((1, owner)) = procedural_owners.get(&procedural.id) {
             procedural_curve_ids.insert((*owner).clone());
@@ -1456,7 +1458,7 @@ pub(crate) fn emit_topology(
             edges_against_source.insert(node.xmt());
         }
     }
-    let mut edge_curves_by_id: BTreeMap<EdgeId, CurveId> = BTreeMap::new();
+    let mut edge_curves_by_id: Lookup<EdgeId, CurveId> = Lookup::default();
     for edge in &ir.geometry.edges {
         if let Some(curve) = edge.curve() {
             edge_curves_by_id.insert(edge.id.clone(), curve.clone());
@@ -1695,109 +1697,89 @@ pub(crate) fn emit_topology(
     let mut deferred_fins: BTreeMap<u32, DeferredFinCandidate> = BTreeMap::new();
     let (valid_pcurve_fins, fallback_pcurves) = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let valid_pcurve_fins = fin_ids
+        let tasks: Vec<_> = fin_ids
             .keys()
-            .map(|fin_xmt| -> Result<Option<u32>, CodecError> {
-                let candidate = (|| {
-                    let fields = graph.get(NodeKind::Fin, *fin_xmt)?.fin_fields()?;
-                    let edge = fields
-                        .edge
-                        .and_then(|target| edges.get(&u32::from(target)))?;
-                    let support = graph
-                        .get_target(NodeKind::Loop, fields.loop_xmt)
-                        .and_then(Node::loop_fields)
-                        .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
-                        .and_then(Node::face_fields)
-                        .and_then(|face| {
-                            face.surface
-                                .and_then(|target| surfaces.get(&u32::from(target)))
-                        })?;
-                    let carrier_xmt = u32::from(fields.curve_xmt?);
-                    if pcurve_supports.get(&carrier_xmt) != Some(support) {
-                        return None;
-                    }
-                    let carrier_id = pcurves.get(&carrier_xmt)?;
-                    let use_range = trim_ranges
-                        .get(&carrier_xmt)
-                        .copied()
-                        .and_then(ordered_parameter_range);
-                    Some((edge, support, carrier_id, use_range))
-                })();
-                let Some((edge, support, carrier_id, use_range)) = candidate else {
-                    return Ok(None);
-                };
-                let Some(carrier) =
-                    index.pcurves(carrier_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                else {
-                    return Ok(None);
-                };
+            .filter_map(|fin_xmt| {
+                let fields = graph.get(NodeKind::Fin, *fin_xmt)?.fin_fields()?;
+                let edge = fields
+                    .edge
+                    .and_then(|target| edges.get(&u32::from(target)))?;
+                let support = graph
+                    .get_target(NodeKind::Loop, fields.loop_xmt)
+                    .and_then(Node::loop_fields)
+                    .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
+                    .and_then(Node::face_fields)
+                    .and_then(|face| {
+                        face.surface
+                            .and_then(|target| surfaces.get(&u32::from(target)))
+                    })?;
+                let carrier_xmt = u32::from(fields.curve_xmt?);
+                if pcurve_supports.get(&carrier_xmt) != Some(support) {
+                    return None;
+                }
+                let carrier_id = pcurves.get(&carrier_xmt)?;
+                let use_range = trim_ranges
+                    .get(&carrier_xmt)
+                    .copied()
+                    .and_then(ordered_parameter_range);
+                let carrier =
+                    index.pcurves(carrier_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
                 let parameter_range = use_range
                     .or(carrier
                         .parameter_range()
                         .map(cadmpeg_ir::units::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&carrier.geometry));
-                let endpoints = match pcurve_endpoint_check_with_index_and_budget(
-                    &index,
-                    edge,
-                    support,
-                    &carrier.geometry,
-                    parameter_range,
-                    carrier
-                        .fit_tolerance()
-                        .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-                    &fin_pcurve_check_budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
-                )? {
-                    PcurveEndpointCheck::Matched(endpoints) => endpoints,
-                    check => {
-                        let missed = check == PcurveEndpointCheck::Mismatched;
-                        if !missed || blend_check_reads_incomplete_lane(&index, support) {
-                            deferred_fins.insert(
-                                *fin_xmt,
-                                (
-                                    edge.clone(),
-                                    support.clone(),
-                                    carrier_id.clone(),
-                                    parameter_range,
-                                    missed,
-                                ),
-                            );
-                        }
-                        return Ok(None);
-                    }
-                };
-                let Some(curve) = index
-                    .edges(edge.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .and_then(|edge| edge.curve())
-                else {
-                    return Ok(None);
-                };
-                let Some(parameter_range) = parameter_range else {
-                    return Ok(None);
-                };
-                let Some((candidate_geometry, candidate_range, _)) =
-                    intersection_pcurves.get(&(curve.clone(), support.clone()))
-                else {
-                    return Ok(Some(*fin_xmt));
-                };
-                if *candidate_geometry != carrier.geometry || *candidate_range != parameter_range {
-                    return Ok(Some(*fin_xmt));
-                }
-                let key = (curve.clone(), support.clone());
-
-                let witnesses = match endpoint_witnesses.entry(key) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-                };
-
-                witnesses.push((carrier.geometry.clone(), parameter_range, endpoints));
-                Ok(Some(*fin_xmt))
+                Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
-            .try_fold(BTreeSet::new(), |mut values, candidate| {
-                if let Some(fin_xmt) = candidate? {
-                    values.insert(fin_xmt);
+            .collect();
+        let checks = check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget)?;
+        let mut valid_pcurve_fins = BTreeSet::new();
+        for ((fin_xmt, edge, support, carrier, parameter_range), check) in
+            tasks.into_iter().zip(checks)
+        {
+            let endpoints = match check {
+                PcurveEndpointCheck::Matched(endpoints) => endpoints,
+                check => {
+                    let missed = check == PcurveEndpointCheck::Mismatched;
+                    if !missed || blend_check_reads_incomplete_lane(&index, support) {
+                        deferred_fins.insert(
+                            fin_xmt,
+                            (
+                                edge.clone(),
+                                support.clone(),
+                                carrier.id.clone(),
+                                parameter_range,
+                                missed,
+                            ),
+                        );
+                    }
+                    continue;
                 }
-                Ok::<_, CodecError>(values)
-            })?;
+            };
+            let Some(curve) = index
+                .edges(edge.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|edge| edge.curve())
+            else {
+                continue;
+            };
+            let Some(parameter_range) = parameter_range else {
+                continue;
+            };
+            valid_pcurve_fins.insert(fin_xmt);
+            let key = (curve.clone(), support.clone());
+            if intersection_pcurves
+                .get(&key)
+                .is_some_and(|(geometry, range, _)| {
+                    *geometry == carrier.geometry && *range == parameter_range
+                })
+            {
+                endpoint_witnesses.entry(key).or_default().push((
+                    carrier.geometry.clone(),
+                    parameter_range,
+                    endpoints,
+                ));
+            }
+        }
         let fallback_pcurves = fin_ids
             .keys()
             .map(|fin_xmt| -> Result<Option<_>, CodecError> {
@@ -2252,7 +2234,7 @@ pub(crate) fn emit_topology(
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 
-    let mut owned_edges: BTreeSet<EdgeId> = BTreeSet::new();
+    let mut owned_edges: Membership<EdgeId> = Membership::default();
     for coedge in &ir.geometry.coedges {
         owned_edges.insert(coedge.edge.clone());
     }
@@ -2272,7 +2254,7 @@ pub(crate) fn emit_topology(
             fins_by_vertex.entry(u32::from(vertex)).or_insert(*fin_xmt);
         }
     }
-    let mut candidate_edges = BTreeSet::new();
+    let mut candidate_edges = Membership::default();
     for (edge_xmt, edge) in edges {
         if !owned_edges.contains(&edge) {
             if let Some(dropped) = ir
@@ -2303,7 +2285,7 @@ pub(crate) fn emit_topology(
     ir.geometry
         .edges
         .retain(|edge| !candidate_edges.contains(&edge.id) || owned_edges.contains(&edge.id));
-    let mut retained_vertices: BTreeSet<VertexId> = BTreeSet::new();
+    let mut retained_vertices = Membership::default();
     for edge in &ir.geometry.edges {
         for vertex in edge.vertices() {
             retained_vertices.insert(vertex.clone());
@@ -2315,8 +2297,7 @@ pub(crate) fn emit_topology(
         }
     }
     let scope_prefix = scope.prefix();
-    let vertex_xmts: BTreeMap<&VertexId, u32> =
-        vertices.iter().map(|(xmt, id)| (id, *xmt)).collect();
+    let vertex_xmts: Lookup<&VertexId, u32> = vertices.iter().map(|(xmt, id)| (id, *xmt)).collect();
     for vertex in &ir.geometry.vertices {
         if !vertex.id.as_str().starts_with(&scope_prefix) || retained_vertices.contains(&vertex.id)
         {
@@ -3124,7 +3105,7 @@ fn synthesize_closed_edge_vertex(
 fn vertex_range(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    curve_indices: &BTreeMap<CurveId, usize>,
+    curve_indices: &Lookup<CurveId, usize>,
     curve: Option<&CurveId>,
     [start, end]: [Option<(Point3, Option<f64>)>; 2],
     cache_fit_tolerance: Option<f64>,
@@ -4422,12 +4403,12 @@ pub(crate) fn copy_endpoint_witnesses(target: &mut EndpointWitnesses, source: &E
 
 /// The surfaces and curves that a face, an edge, or a construction of a used
 /// carrier references.
-fn used_carriers(ir: &CadIr) -> (BTreeSet<SurfaceId>, BTreeSet<CurveId>) {
-    let mut used_surfaces: BTreeSet<SurfaceId> = BTreeSet::new();
+fn used_carriers(ir: &CadIr) -> (Membership<SurfaceId>, Membership<CurveId>) {
+    let mut used_surfaces: Membership<SurfaceId> = Membership::default();
     for face in &ir.geometry.faces {
         used_surfaces.insert(face.surface.clone());
     }
-    let mut used_curves: BTreeSet<CurveId> = BTreeSet::new();
+    let mut used_curves: Membership<CurveId> = Membership::default();
     for edge in &ir.geometry.edges {
         if let Some(curve) = edge.curve() {
             used_curves.insert(curve.clone());
@@ -4537,9 +4518,11 @@ pub fn prune_unreferenced_carriers(
     use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
     let (surfaces, curves) = (ir.geometry.surfaces.len(), ir.geometry.curves.len());
     loop {
-        let mut referenced = BTreeSet::<String>::new();
+        let mut referenced = Membership::default();
         let mut visit = |id: &str| {
-            referenced.insert(id.to_owned());
+            if !referenced.contains(id) {
+                referenced.insert(id.to_owned());
+            }
             Ok(())
         };
         for face in &ir.geometry.faces {
@@ -4581,16 +4564,16 @@ pub fn prune_unreferenced_carriers(
         );
         ir.geometry
             .surfaces
-            .retain(|surface| referenced.contains(surface.id.as_str()));
+            .retain(|item| referenced.contains(item.id.as_str()));
         ir.geometry
             .curves
-            .retain(|curve| referenced.contains(curve.id.as_str()));
+            .retain(|item| referenced.contains(item.id.as_str()));
         ir.geometry
             .procedural_surfaces
-            .retain(|procedural| referenced.contains(procedural.id.as_str()));
+            .retain(|item| referenced.contains(item.id.as_str()));
         ir.geometry
             .procedural_curves
-            .retain(|procedural| referenced.contains(procedural.id.as_str()));
+            .retain(|item| referenced.contains(item.id.as_str()));
         let after = (
             ir.geometry.surfaces.len(),
             ir.geometry.curves.len(),
@@ -4678,7 +4661,7 @@ pub fn retain_live_annotations(
     let unknowns = unknowns
         .iter()
         .map(|unknown| unknown.id().as_str())
-        .collect::<BTreeSet<_>>();
+        .collect::<Membership<_>>();
     annotations.retain_records_of(ir, |id| unknowns.contains(id));
 }
 
@@ -4693,24 +4676,26 @@ pub(crate) fn retain_live_unknown_links(
     annotations: &mut AnnotationBuilder,
     projection: &dyn EmittedProjectionHost,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut ids = BTreeSet::new();
+    let mut ids = Membership::default();
     for entity in &ir.geometry.surfaces {
-        ids.insert(entity.id.as_str().to_owned());
+        ids.insert(entity.id.as_str());
     }
     for entity in &ir.geometry.curves {
-        ids.insert(entity.id.as_str().to_owned());
+        ids.insert(entity.id.as_str());
     }
     for entity in &ir.geometry.pcurves {
-        ids.insert(entity.id.as_str().to_owned());
+        ids.insert(entity.id.as_str());
     }
     for entity in &ir.geometry.procedural_surfaces {
-        ids.insert(entity.id.as_str().to_owned());
+        ids.insert(entity.id.as_str());
     }
     for entity in &ir.geometry.procedural_curves {
-        ids.insert(entity.id.as_str().to_owned());
+        ids.insert(entity.id.as_str());
     }
     for unknown in unknowns.iter_mut() {
-        unknown.links_mut().retain(|link| ids.contains(link));
+        unknown
+            .links_mut()
+            .retain(|link| ids.contains(link.as_str()));
         if !unknown.links().is_empty() {
             write_fields(
                 annotations,
@@ -4733,7 +4718,7 @@ pub(crate) fn finalize_point_topology(
     annotations: &mut AnnotationBuilder,
     host: &XtProjectionHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut referenced_points: BTreeSet<PointId> = BTreeSet::new();
+    let mut referenced_points = Membership::default();
     for vertex in &ir.geometry.vertices {
         referenced_points.insert(vertex.point.clone());
     }

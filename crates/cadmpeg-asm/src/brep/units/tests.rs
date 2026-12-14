@@ -102,3 +102,54 @@ fn a_decoded_row_equal_to_the_last_row_of_its_pass_and_record_is_that_row() {
     );
     assert_eq!(merged.origins, [0, 1, 2, NEW, NEW, NEW, NEW]);
 }
+
+#[test]
+fn independent_bodies_keep_record_order_and_replay_their_charges() {
+    use super::{Source, StreamUnits};
+    use crate::brep::carriers::StreamCarriers;
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let records = (0..512)
+        .map(|index| Record {
+            index,
+            name: "body".into(),
+            tokens: vec![Token::Ref(-1), Token::Long(i64::try_from(index).unwrap())].into(),
+            offset: index,
+            len: 1,
+        })
+        .collect::<Vec<_>>();
+    let table = SubtypeTable::from_records(&records);
+    let carriers = StreamCarriers::new(&table);
+    let source = Source {
+        bytes: &[0; 512],
+        header: None,
+        carriers: &carriers,
+        stream: "stream",
+        format: crate::asm_format!("f3d"),
+    };
+    let mut units = StreamUnits::new();
+    let mut read = || {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = units.decode(&ctx, &records, source).unwrap();
+        let keys = decoded
+            .graph
+            .body_native_keys
+            .iter()
+            .map(|key| (key.body_ordinal, key.asm_body_key))
+            .collect::<Vec<_>>();
+        units.keep(decoded.graph);
+        (keys, ctx.usage())
+    };
+    let first = read();
+    assert_eq!(
+        first.0,
+        (0..512)
+            .map(|i| (i, Some(u64::from(i))))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(read(), first);
+}

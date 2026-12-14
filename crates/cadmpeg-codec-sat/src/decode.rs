@@ -4,12 +4,11 @@
 use cadmpeg_asm::acis_header;
 use cadmpeg_asm::asm_header;
 use cadmpeg_asm::brep::given_up::WithheldRecord;
-use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
+use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed, AsmTransferRemainder};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
 use cadmpeg_asm::{sab, sat};
-use cadmpeg_core::decode::ArenaClass;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
@@ -28,6 +27,19 @@ use crate::registry_ids::FORMAT;
 /// The part kind of a text stream's bytes from the point where reading
 /// stops to the end of the source.
 pub(crate) const UNREAD_PART: &str = "stream-remainder";
+
+const GEOMETRY_NATIVE_NOTE: &str =
+    "a geometry-depth decode omits the sat native record arenas; the source stream holds their records";
+
+/// What the ASM decode materializes: at `Geometry` depth, the neutral model
+/// without the native records that only the design-depth document holds.
+fn purpose(ctx: &DecodeContext<'_>) -> DecodePurpose {
+    if ctx.depth() == DecodeDepth::Geometry {
+        DecodePurpose::Neutral
+    } else {
+        DecodePurpose::Model
+    }
+}
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecError> {
     match classify(bytes) {
@@ -93,7 +105,7 @@ fn decode_asm_binary(
             Some(&header.metadata),
             "stream",
             cadmpeg_asm::asm_format!("sat"),
-            DecodePurpose::Model,
+            purpose(ctx),
         )?;
         (Some(brep), standalone_face_children(&records))
     };
@@ -178,7 +190,7 @@ fn decode_acis_binary(
             Some(&header.metadata),
             "stream",
             cadmpeg_asm::asm_format!("sat"),
-            DecodePurpose::Model,
+            purpose(ctx),
         )?;
         (Some(brep), standalone_face_children(&records))
     };
@@ -321,7 +333,7 @@ fn decode_text(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecEr
             Some(&header),
             "stream",
             cadmpeg_asm::asm_format!("sat"),
-            DecodePurpose::Model,
+            purpose(ctx),
         )?),
         None => None,
     };
@@ -585,16 +597,18 @@ fn build_result(
     }
     brep.unknowns = kept;
 
-    let (
-        _,
-        AsmTransferRemainder {
-            unknowns,
-            stats,
-            annotation_records,
-            unbounded_faces,
-            withheld,
-        },
-    ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?;
+    let geometry_only = ctx.depth() == DecodeDepth::Geometry;
+    let AsmTransferRemainder {
+        unknowns,
+        stats,
+        annotation_records,
+        unbounded_faces,
+        withheld,
+    } = if geometry_only {
+        transfer_typed(ctx, &mut ir, brep)?.1
+    } else {
+        transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?.1
+    };
     let withheld = withheld
         .iter()
         .map(|record| unprojected.give_up_withheld(ctx, record))
@@ -656,11 +670,18 @@ fn build_result(
     );
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Design,
+            if geometry_only {
+                DecodeDepth::Geometry
+            } else {
+                DecodeDepth::Design
+            },
             geometry_transferred,
         ));
         body.coverage = coverage;
         body.losses = losses;
+        if geometry_only {
+            body.notes.push(GEOMETRY_NATIVE_NOTE.to_owned());
+        }
         body
     };
 

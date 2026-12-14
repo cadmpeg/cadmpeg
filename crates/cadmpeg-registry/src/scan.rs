@@ -16,6 +16,34 @@ pub fn scan_design(input: View<'_>, limits: ScanLimits, cancel: &dyn ScanClock) 
     InputCatalog::with_builtins().scan_design(input, limits, cancel)
 }
 
+/// Scans one named reader and skips content detection.
+///
+/// A descriptor with no feature scan returns [`StopReason::Unsupported`] and
+/// an unstarted census.
+pub fn scan_design_as(
+    input: View<'_>,
+    limits: ScanLimits,
+    cancel: &dyn ScanClock,
+    forced: &crate::NativeDescriptor,
+) -> DesignScan {
+    let budget = ScanBudget::new(limits, cancel);
+    if let Err(reason) = budget.check() {
+        let mut scan = DesignScan::new(Some(forced.id().as_str()));
+        scan.finish(&budget, Err(reason));
+        return scan;
+    }
+    forced.scan_with_budget(input, &budget)
+}
+
+pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
+    let mut scan = DesignScan::new(Some(format));
+    scan.finish(
+        budget,
+        Err(StopReason::Unsupported("reader has no design scan".into())),
+    );
+    scan
+}
+
 impl InputCatalog {
     /// Detects a reader and scans its listing while preserving a bounded prefix.
     #[doc(hidden)]

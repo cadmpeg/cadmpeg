@@ -336,7 +336,13 @@ fn exported(carrier: Carrier, apex: Apex) -> Exported {
     let index = ModelIndex::new_model_only(&ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(&ir, cadmpeg_tessellate::Options::default());
-    export(&ir, &index, &ir.geometry.bodies[0], &mut tessellator).expect("the sheet has a face")
+    export(
+        &ir,
+        &index,
+        &ir.geometry.bodies[0],
+        &mut tessellator.batch(),
+    )
+    .expect("the sheet has a face")
 }
 
 /// A loop after the first loop of its face that is one coedge of a point
