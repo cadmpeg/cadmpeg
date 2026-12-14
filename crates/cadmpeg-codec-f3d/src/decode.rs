@@ -2235,6 +2235,8 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(materials.given_up);
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
+                self.ir.model.physical_materials = materials.physical_materials;
+                self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
@@ -2282,6 +2284,9 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(decoded_materials.given_up);
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
+                self.ir.model.physical_materials = decoded_materials.physical_materials;
+                self.ir.model.mass_properties = decoded_materials.mass_properties;
+                self.report.losses.extend(decoded_materials.losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 if let Some(table) = prereqs.xref_table() {
                     report_xref_placement_failures(&mut self.report, table);
