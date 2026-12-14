@@ -34,6 +34,7 @@ Records `assembly_variable_reference_operand_path_locator`, `assembly_compact_ri
 Records `combine_body_node_prefix`, `body_consumer_browser_node_prefix`: Offsets are relative to the browser-node record header. The GUID code units start at offset 25.
 Records `fixed_pipe_operation_prefix`, `legacy_pipe_operation_prefix`: Offsets are relative to the primary indexed header. The variable reference table follows the fixed prefix.
 Records `timeline_body_owner_prefix`, `timeline_body_owner_marked_prefix`: Offsets are relative to the object's primary indexed header. The counted references start at the end of this prefix, and the reference to the owned scope follows them.
+Records `timeline_group_prefix`, `timeline_group_marked_prefix`: Offsets are relative to the group's primary indexed header. The counted member references start at the end of this prefix.
 Records `compact_selection_tail_flags_2`, `compact_selection_tail_flags_3`: Offsets are relative to T = 36 + 11 * member_count; the paired header follows this tail.
 Records `coil_compact_persistent_selection_prefix`, `coil_compact_face_selection_prefix`: Offsets are relative to the first placement selection header. The asset and context UUID payloads follow the fixed UTF-16 length fields and therefore have variable length.
 Records `work_plane_direct_352_matrix_frame`, `work_plane_direct_363_matrix_frame`, `work_plane_direct_374_matrix_frame`: Offsets are relative to the primary indexed placement header. The two-byte lane at offset 62 is opaque.
@@ -593,6 +594,110 @@ offset = 9
 type = "bytes[2]"
 source = "spec"
 anchor = "a same-segment marked reference to the owning sketch container"
+
+[[record]]
+name = "sketch_derivation_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "In version `1`, the record stores the indexed header"
+size = 22
+note = "Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the record stores the indexed header, ten zero bytes, and the projection flag at offset 21"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "the record stores the indexed header, ten zero bytes, and the projection flag at offset 21"
+
+[[record.field]]
+name = "projection_flag"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "the projection flag at offset 21"
+
+[[record]]
+name = "sketch_derivation_prefix_v4"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "In version `4`, the record stores the indexed header"
+size = 25
+note = "Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "leading_flag"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "zero_pair"
+offset = 22
+type = "bytes[2]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "projection_flag"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "the projection flag at offset 24"
+
+[[record]]
+name = "sketch_derivation_result_map_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "The result map is a record of type `CA72DD8E-2861-4DDD-9721-03039B5FB113`"
+size = 25
+note = "Offsets are relative to the result map's primary indexed header. The result entries and the eight closing bytes follow the count."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21"
+
+[[record.field]]
+name = "result_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "the u32 result count `R` at offset 21"
 
 [[record]]
 name = "design_decal_scope_prefix"
@@ -11788,7 +11893,7 @@ anchor = "the u64 record index of a Sketch text entity"
 name = "sketch_profile_region_member"
 kind = "byte"
 section = "3.1"
-anchor = "Each member is 40 bytes: u32 kind `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
+anchor = "Each member is 40 bytes: u32 kind `2` or `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
 size = 40
 note = "The member repeats within each selected region. Region and member counts and the later-region marker are outside this fixed member frame."
 
@@ -11797,7 +11902,7 @@ name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 kind `3`"
+anchor = "u32 kind `2` or `3`"
 
 [[record.field]]
 name = "curve_primary_id"
@@ -13155,6 +13260,106 @@ offset = 25
 type = "u32"
 source = "spec"
 anchor = "offset 25 stores u32 `N`"
+
+[[record]]
+name = "timeline_group_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/timeline_group.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A timeline group has type GUID"
+size = 30
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "In the plain form of a group, bytes 11 through 20 of the primary record are zero"
+
+[[record.field]]
+name = "ordinal"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "offset 21 stores the u32 group ordinal"
+
+[[record.field]]
+name = "flag"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+
+[[record.field]]
+name = "member_count"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "A u32 member count `N`, `N` not zero, follows the flag"
+
+[[record]]
+name = "timeline_group_marked_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/timeline_group.rs"
+kind = "byte"
+section = "3.1"
+anchor = "In the marked form of a group, bytes 11 through 19 are zero"
+size = 34
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "In the marked form of a group, bytes 11 through 19 are zero"
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte 20 is `0x01`"
+
+[[record.field]]
+name = "zero_u32"
+offset = 21
+type = "bytes[4]"
+source = "spec"
+anchor = "bytes 21 through 24 are zero"
+
+[[record.field]]
+name = "ordinal"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "offset 25 stores the u32 group ordinal"
+
+[[record.field]]
+name = "flag"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+
+[[record.field]]
+name = "member_count"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "A u32 member count `N`, `N` not zero, follows the flag"
 
 [[record]]
 name = "timeline_owned_base_feature_typed_body_entry"
@@ -22735,8 +22940,8 @@ name = "thread_compact_hole_owners_prefix"
 kind = "byte"
 section = "3.1"
 anchor = "The [word-prefixed compact Thread]"
-size = 42
-note = "Relative to the primary Thread indexed header. The designation starts at offset 42."
+size = 38
+note = "Relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the designation follows the class."
 
 [[record.field]]
 name = "indexed_header"
@@ -22767,18 +22972,18 @@ source = "spec"
 anchor = "The [word-prefixed compact Thread]"
 
 [[record.field]]
-name = "form_marker"
+name = "side"
 offset = 33
-type = "bytes[5]"
+type = "u8"
 source = "spec"
-anchor = "The [word-prefixed compact Thread]"
+anchor = "stores the side byte `0` at offset 33"
 
 [[record.field]]
-name = "form_token"
-offset = 38
-type = "bytes[4]"
+name = "class_units"
+offset = 34
+type = "u32"
 source = "spec"
-anchor = "The [word-prefixed compact Thread]"
+anchor = "stores the u32 class unit count at offset 34"
 
 [[record]]
 name = "marked_thread_hole_companion_flags"
@@ -22915,9 +23120,9 @@ anchor = "The [88-byte Thread companion tail]"
 name = "thread_standard_scope_prefix"
 kind = "byte"
 section = "3.1"
-anchor = "the standard form marker is `01 02 00 00 00`"
-size = 38
-note = "Direct-prefix offsets are relative to the primary Thread indexed header. The three LP-UTF16 fields begin at offset 38 and are outside this fixed prefix."
+anchor = "A `Thread` scope has a direct, owner-marked, or extended prefix."
+size = 34
+note = "Direct-prefix offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 34, and the three LP-UTF16 fields follow the class."
 
 [[record.field]]
 name = "indexed_header"
@@ -22941,67 +23146,26 @@ source = "spec"
 anchor = "the f64 thread angle at offset 21"
 
 [[record.field]]
-name = "standard_marker"
+name = "side"
 offset = 29
-type = "bytes[5]"
+type = "u8"
 source = "spec"
-anchor = "the standard form marker is `01 02 00 00 00`"
+anchor = "the side byte at offset 29"
 
 [[record.field]]
-name = "standard_prefix_tail"
-offset = 34
-type = "bytes[4]"
+name = "class_units"
+offset = 30
+type = "u32"
 source = "spec"
-anchor = "its form token is `36 00 67 00`"
-
-[[record]]
-name = "thread_compact_scope_prefix"
-kind = "byte"
-section = "3.1"
-anchor = "The compact form marker is `00 02 00 00 00`"
-size = 38
-note = "The direct compact prefix has the same fixed width as the direct standard prefix and starts the same three LP-UTF16 fields at offset 38."
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "The direct prefix stores ten zero bytes at offsets 11 through 20"
-
-[[record.gap]]
-offset = 11
-size = 10
-note = "The compact form retains the common zero run and fixed scalar before its discriminator bytes."
-
-[[record.field]]
-name = "fixed_scalar"
-offset = 21
-type = "f64"
-source = "spec"
-anchor = "the f64 thread angle at offset 21"
-
-[[record.field]]
-name = "compact_marker"
-offset = 29
-type = "bytes[5]"
-source = "spec"
-anchor = "The compact form marker is `00 02 00 00 00`"
-
-[[record.field]]
-name = "compact_prefix_tail"
-offset = 34
-type = "bytes[4]"
-source = "spec"
-anchor = "its form token is `36 00 48 00`"
+anchor = "the u32 class unit count at offset 30"
 
 [[record]]
 name = "thread_owner_marked_scope_prefix"
 kind = "byte"
 section = "3.1"
 anchor = "The owner-marked prefix stores nine zero bytes at offsets 11 through 19"
-size = 42
-note = "Offsets are relative to the primary Thread indexed header. The three LP-UTF16 fields begin at offset 42 and are outside this fixed prefix."
+size = 38
+note = "Offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the three LP-UTF16 fields follow the class."
 
 [[record.field]]
 name = "indexed_header"
@@ -23039,18 +23203,18 @@ source = "spec"
 anchor = "the f64 thread angle at offset 25"
 
 [[record.field]]
-name = "form_marker"
+name = "side"
 offset = 33
-type = "bytes[5]"
+type = "u8"
 source = "spec"
-anchor = "Its form marker starts at offset 33"
+anchor = "the side byte at offset 33"
 
 [[record.field]]
-name = "form_token"
-offset = 38
-type = "bytes[4]"
+name = "class_units"
+offset = 34
+type = "u32"
 source = "spec"
-anchor = "its form token starts at offset 38"
+anchor = "the u32 class unit count at offset 34"
 
 [[record]]
 name = "thread_standard_construction_tail"
@@ -23158,16 +23322,16 @@ note = "The scalar lanes use the same offsets as the compact tail."
 name = "thread_standard_legacy_construction_tail"
 kind = "byte"
 section = "3.1"
-anchor = "Class `334` paired with class `262` is a third wire form"
+anchor = "A standard-prefix Thread scope with the construction marker `01 01 00 00 00` is a third wire form"
 size = 42
-note = "Offsets are relative to the first byte after the third LP-UTF16 string. This class-specific tail keeps the standard one-group reference table while using the compact scalar and no-reference trailer lanes."
+note = "Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard one-group reference table, the compact scalar lanes, and the counted face-group trailer."
 
 [[record.field]]
 name = "construction_marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "Its construction marker is `01 01 00 00 00`"
+anchor = "with the construction marker `01 01 00 00 00`"
 
 [[record.field]]
 name = "major_diameter"
@@ -23188,7 +23352,7 @@ name = "modeled_flag"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "its scalar lanes use the same offsets as the compact tail"
+anchor = "the scalar offsets of the compact tail"
 
 [[record.field]]
 name = "pitch"
@@ -23205,26 +23369,26 @@ source = "spec"
 anchor = "pitch diameter at 30"
 
 [[record.field]]
-name = "legacy_trailer"
+name = "counted_trailer"
 offset = 38
 type = "bytes[4]"
 source = "spec"
-anchor = "its no-reference trailer is `00 00 00 01` at relative offset 38"
+anchor = "Its trailer at relative offset 38 is the counted face-group trailer with a run of three zero bytes."
 
 [[record]]
 name = "thread_compact_legacy_construction_tail"
 kind = "byte"
 section = "3.1"
-anchor = "Class `414` paired with class `263` is a compact-prefix legacy wire form"
+anchor = "A compact-prefix Thread scope with the construction marker `01 01 00 00 00` is a legacy wire form"
 size = 42
-note = "Offsets are relative to the first byte after the third LP-UTF16 string. This class-specific tail keeps the compact paired reference table while using the legacy scalar and no-reference trailer lanes."
+note = "Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the compact paired reference table, the compact scalar lanes, and the counted face-group trailer."
 
 [[record.field]]
 name = "construction_marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "Its construction marker is `01 01 00 00 00`"
+anchor = "with the construction marker `01 01 00 00 00`"
 
 [[record.field]]
 name = "major_diameter"
@@ -23245,7 +23409,7 @@ name = "modeled_flag"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "its scalar lanes use the same offsets as the compact tail"
+anchor = "the scalar offsets of the compact tail"
 
 [[record.field]]
 name = "pitch"
@@ -23262,11 +23426,11 @@ source = "spec"
 anchor = "pitch diameter at 30"
 
 [[record.field]]
-name = "legacy_trailer"
+name = "counted_trailer"
 offset = 38
 type = "bytes[4]"
 source = "spec"
-anchor = "its no-reference trailer is `00 00 00 01` at relative offset 38"
+anchor = "Its trailer at relative offset 38 is the counted face-group trailer with a run of three zero bytes."
 
 [[record]]
 name = "thread_compact_reference_construction_tail"
@@ -36304,7 +36468,14 @@ anchor = "The 76-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
+source = "spec"
+anchor = "The 76-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
 source = "spec"
 anchor = "The 76-byte tail"
 
@@ -36396,7 +36567,14 @@ anchor = "The 88-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
+source = "spec"
+anchor = "The 88-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
 source = "spec"
 anchor = "The 88-byte tail"
 
@@ -36498,9 +36676,17 @@ anchor = "77-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
 source = "derived"
 note = "Apply the independent reference and field-width choices to the tail grammar."
+anchor = "77-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
+source = "derived"
+note = "The twelve-byte zero run ends at the three state bytes."
 anchor = "77-byte tail"
 
 [[record.field]]
@@ -36603,7 +36789,14 @@ anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the tw
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
 source = "spec"
 anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
 
@@ -36704,9 +36897,17 @@ anchor = "87-byte tail"
 [[record.field]]
 name = "zero_run"
 offset = 4
-type = "bytes[15]"
+type = "bytes[12]"
 source = "derived"
 note = "Apply the independent reference and field-width choices to the tail grammar."
+anchor = "87-byte tail"
+
+[[record.field]]
+name = "state_bytes"
+offset = 16
+type = "bytes[3]"
+source = "derived"
+note = "The twelve-byte zero run ends at the three state bytes."
 anchor = "87-byte tail"
 
 [[record.field]]
@@ -46057,7 +46258,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs"
 kind = "byte"
 section = "3.1"
 anchor = "The compact owned Thread prefix has the owner-marked prologue through offset 32."
-size = 46
+size = 42
 
 [[record.field]]
 name = "indexed_header"
@@ -46081,18 +46282,18 @@ source = "spec"
 anchor = "The compact owned Thread prefix has the owner-marked prologue through offset 32."
 
 [[record.field]]
-name = "form_marker"
+name = "side"
 offset = 37
-type = "bytes[5]"
+type = "u8"
 source = "spec"
-anchor = "The compact owned Thread prefix has the owner-marked prologue through offset 32."
+anchor = "Its side byte `0` is at offset 37"
 
 [[record.field]]
-name = "form_token"
-offset = 42
-type = "bytes[4]"
+name = "class_units"
+offset = 38
+type = "u32"
 source = "spec"
-anchor = "The compact owned Thread prefix has the owner-marked prologue through offset 32."
+anchor = "its u32 class unit count is at offset 38"
 
 [[record]]
 name = "thread_owner_extended_scope_prefix"
@@ -59231,6 +59432,7 @@ offset = 156
 type = "u8"
 source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
+
 value = 0
 
 [[record.field]]
@@ -61830,3 +62032,80 @@ offset = 231
 type = "u32"
 source = "spec"
 anchor = "The section-shape word is 15 bytes after the position word"
+
+[[record]]
+name = "offset_faces_typed_prologue"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+size = 210
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed header and scope prefix."
+
+[[record.field]]
+name = "distance_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "one"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "group_reference"
+offset = 76
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.gap]]
+offset = 127
+size = 79
+note = "Scope context and prefix fields."
+
+[[record.field]]
+name = "reference_count"
+offset = 206
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record]]
+name = "pathless_attributed_external_placement_prefix"
+kind = "byte"
+section = "1.4"
+anchor = "Its 20-byte prefix"
+size = 20
+parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[15]"
+source = "spec"
+anchor = "Its 20-byte prefix"
+
+[[record.field]]
+name = "empty_name"
+offset = 15
+type = "u32"
+value = 0
+source = "spec"
+anchor = "Its 20-byte prefix"
+
+[[record.field]]
+name = "path_flag"
+offset = 19
+type = "u8"
+value = 0
+source = "spec"
+anchor = "Its 20-byte prefix"

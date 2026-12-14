@@ -11,8 +11,8 @@
 use std::f64::consts::TAU;
 
 use super::{
-    analytic_pcurve, evaluate, on_axis, projected_pcurve, shifted, span, whole_turns, Brep,
-    Catalog, ParamMap, Turns,
+    analytic_pcurve, evaluate, on_axis, periodic_span, projected_pcurve, shifted, whole_turns,
+    Brep, Catalog, ParamMap, Turns,
 };
 use crate::brep::{AnalyticSurface, NurbsCurveRecord, SurfaceKind};
 
@@ -174,7 +174,7 @@ pub(super) fn tube_band(
         }
     }
     let moved = upper.tube.map(|v| v + lift * TAU);
-    Ok((span(lower.tube.into_iter().chain(moved)), turns))
+    Ok((periodic_span(lower.tube.into_iter().chain(moved)), turns))
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
-use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::topology::{Face, FaceLoops};
 
 mod mesh;
 mod nurbs_box;
@@ -27,6 +27,7 @@ use crate::extent::{
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
     plane_orientation_flux, Flux, FluxFrame, MEASURE_COMPONENTS, ORIENTATION_COMPONENTS,
+    SOLID_COMPONENTS,
 };
 use crate::geom::Aabb;
 use crate::orientation::{declared_normal, face_orientation, opposite};
@@ -46,6 +47,19 @@ use crate::value::{
 };
 pub(crate) use readings::Verdict;
 use readings::{face_area, AreaInput, Readings};
+
+/// Quantities a findings pass can leave out of a face measurement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FaceNeeds {
+    /// Include areas for shell-sign witnesses and adaptive errors for diagnostics.
+    Report,
+    /// Only the orientation and signed flux are needed.
+    Orientation,
+    /// Only the signed flux with adaptive error bounds for closure diagnostics.
+    ClosureFlux,
+    /// A solid's area and flux, without a sheet centroid.
+    Solid,
+}
 
 /// Everything measured about one face.
 pub(crate) struct FaceResult<'ir> {
@@ -256,12 +270,44 @@ fn unreported_carrier(face: &Face) -> CarrierMeasures {
     }
 }
 
+/// Only a finite NURBS domain or a polygonal boundary can supply an
+/// open edge beyond the edges stated by the coedges.
+pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placement) -> bool {
+    let Some(surface) = owners.surface(face.surface.as_str()) else {
+        return false;
+    };
+    Carrier::resolve_in(owners, surface, placement).is_ok_and(|carrier| {
+        matches!(
+            carrier.leaf,
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
+        ) || match carrier.chart() {
+            // An explicit outer ring on a finite chart excludes the domain
+            // exterior. Only a whole domain or an implicit exterior can
+            // supply a natural edge here.
+            Ok(Chart::Nurbs(chart)) if chart.periods == [None, None] && !carrier.implicit_outer =>
+                !matches!(&face.loops, cadmpeg_ir::topology::FaceLoops::Classified { outer, .. }
+                    if owners.loop_(outer.as_str()).is_some_and(|lp| matches!(lp.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(_)))),
+            Ok(Chart::Nurbs(_)) => true,
+            _ => false,
+        }
+    })
+}
+
 impl<'ir> FaceInput<'_, 'ir> {
     /// Measure one face.
     pub(crate) fn measure(
         &self,
         eval: &Eval<'_, '_>,
         face: &'ir Face,
+    ) -> Result<FaceResult<'ir>, ResourceLimit> {
+        self.measure_for(eval, face, FaceNeeds::Report)
+    }
+
+    pub(super) fn measure_for(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+        needs: FaceNeeds,
     ) -> Result<FaceResult<'ir>, ResourceLimit> {
         let id = face.id.as_str();
         let owners = self.owners;
@@ -343,7 +389,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         };
         let boundary: Outcome<Boundary<'ir>> = match (&chart, &self.placement) {
             (Ok(chart), Ok(placement)) => {
-                settle(self.boundary(eval, face, chart, *placement, alpha))?
+                settle(self.boundary(eval, face, chart, *placement, alpha, needs))?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
         };
@@ -479,15 +525,26 @@ impl<'ir> FaceInput<'_, 'ir> {
             Err(_) => 0.0,
         };
 
+        let plane_flux = matches!((&chart, &region), (Ok(Chart::Plane(_)), Ok(region))
+            if self.work == Work::Orientation && region.rule == RegionRule::Nesting
+                && region.exterior == 0.0 && region.closed.is_none());
         let (area, verdict) = match (&chart, &boundary, &region) {
-            (Ok(_), Ok(_), Ok(region)) if !body_or_row && self.flux_origin.is_none() => (
-                Readings::single(not_computed(id)),
-                if region.rule == RegionRule::DeclaredOrientation {
-                    Verdict::Unconfirmed
-                } else {
-                    Verdict::Settled
-                },
-            ),
+            (Ok(_), Ok(_), Ok(region))
+                if !body_or_row
+                    && (self.flux_origin.is_none()
+                        || (matches!(needs, FaceNeeds::Orientation | FaceNeeds::ClosureFlux)
+                            && !plane_flux
+                            && region.rule != RegionRule::DeclaredOrientation)) =>
+            {
+                (
+                    Readings::single(not_computed(id)),
+                    if region.rule == RegionRule::DeclaredOrientation {
+                        Verdict::Unconfirmed
+                    } else {
+                        Verdict::Settled
+                    },
+                )
+            }
             (Ok(chart), Ok(boundary), Ok(region)) => {
                 let resolved: Vec<Option<&ResolvedLoop<'_>>> = boundary
                     .resolved
@@ -703,12 +760,8 @@ impl<'ir> FaceInput<'_, 'ir> {
             caveats,
             status: crate::report::RowStatus::Measured,
         };
-        let plane_area = match (self.work, &chart, &region, &readings.area.declared) {
-            (Work::Orientation, Ok(Chart::Plane(plane)), Ok(region), Quantity::Measured(area))
-                if region.rule == RegionRule::Nesting
-                    && region.exterior == 0.0
-                    && region.closed.is_none() =>
-            {
+        let plane_area = match (&chart, &readings.area.declared) {
+            (Ok(Chart::Plane(plane)), Quantity::Measured(area)) if plane_flux => {
                 Some((plane, area.value().value.get(), area.numeric_error().get()))
             }
             _ => None,
@@ -736,7 +789,9 @@ impl<'ir> FaceInput<'_, 'ir> {
                     origin,
                     scale,
                     reach,
+                    exact_orientation: needs == FaceNeeds::Orientation,
                     active: match self.work {
+                        Work::Body if needs == FaceNeeds::Solid => SOLID_COMPONENTS,
                         Work::Row | Work::Body => MEASURE_COMPONENTS,
                         Work::Orientation | Work::Box => ORIENTATION_COMPONENTS,
                     },
@@ -807,6 +862,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         chart: &Chart<'ir>,
         placement: Placement,
         alpha: f64,
+        needs: FaceNeeds,
     ) -> Measure<Boundary<'ir>> {
         let frame = FaceFrame {
             owners: self.owners,
@@ -828,11 +884,18 @@ impl<'ir> FaceInput<'_, 'ir> {
                 shapes: Vec::new(),
             });
         }
+        let exact_loop_area = matches!(self.work, Work::Row | Work::Body)
+            || !matches!(needs, FaceNeeds::Orientation | FaceNeeds::ClosureFlux)
+            || !matches!(face.loops, FaceLoops::Classified { .. })
+            || !matches!(
+                chart,
+                Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+            );
         let mut shapes = Vec::with_capacity(resolved.loops.len());
         for resolution in &resolved.loops {
             let shape = match &resolution.outcome {
                 Ok(resolved_loop) if matches!(resolved_loop.kind, LoopKind::Ring) => {
-                    Some(loop_shape(eval, chart, resolved_loop)?)
+                    Some(loop_shape(eval, chart, resolved_loop, exact_loop_area)?)
                 }
                 _ => None,
             };

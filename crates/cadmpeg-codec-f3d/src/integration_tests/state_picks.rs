@@ -7,13 +7,16 @@ use std::io::Cursor;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{MemberOrder, Members, Picks, Selection};
+use cadmpeg_ir::design::selection::{MemberOrder, Members, Picked, Picks, Selection};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::loss::F3dLossCode;
 use crate::F3dCodec;
 
 fn decode_clean(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
@@ -92,6 +95,7 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
     let mut extrude_target_bodies = 0usize;
     let mut shell_bodies = 0usize;
     let mut split_bodies = 0usize;
+    let mut extent_picks = Vec::new();
 
     for feature in &result.ir().design.features {
         match &feature.definition.operation {
@@ -114,6 +118,7 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
                 }
             }
             FeatureOperation::Extrude(extrude) => {
+                extent_picks.extend(extrude_extent_picks(extrude));
                 if let Some(Boolean::Apply {
                     targets: Some(Targets::Selected(selection)),
                     ..
@@ -158,6 +163,56 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
     );
     assert!(shell_bodies >= 1, "shell_bodies={shell_bodies}");
     assert!(split_bodies >= 1, "split_bodies={split_bodies}");
+
+    // Each face-bounded Extrude extent resolves. A face carries the witness of
+    // its input state. Two termination recipes bind two complete boundaries,
+    // and the every-name reading selects one of them.
+    assert_eq!(extent_picks.len(), 7, "{extent_picks:#?}");
+    for pick in &extent_picks {
+        let resolved = pick.resolved.as_deref().unwrap_or_default();
+        assert!(
+            matches!(resolved, [EntityRef::Face(_) | EntityRef::Body(_)]),
+            "{pick:#?}"
+        );
+        if matches!(resolved, [EntityRef::Face(_)]) {
+            assert!(pick.witness.is_some(), "{pick:#?}");
+        }
+    }
+    let losses = &result.report().losses;
+    let count = |code: F3dLossCode| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert_eq!(count(F3dLossCode::FeatureExtrudeLimitFaceUnresolved), 0);
+    assert_eq!(
+        count(F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed),
+        2
+    );
+}
+
+/// The picks of the start faces and the geometry limits of `extrude`.
+fn extrude_extent_picks(extrude: &Extrude) -> Vec<&Picked> {
+    let mut selections = Vec::new();
+    if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {
+        selections.push(faces);
+    }
+    if let Some(Span::Between { start, end }) = &extrude.span {
+        for limit in [start, end] {
+            if let Limit::ToGeometry { target, .. } = limit.as_ref() {
+                selections.push(target);
+            }
+        }
+    }
+    selections
+        .into_iter()
+        .filter_map(|selection| match &selection.picks {
+            Picks::Named(members) => Some(members.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 #[test]

@@ -5,7 +5,7 @@
 use cadmpeg_core::CodecError;
 
 use super::{encode, unsupported, Crate};
-use crate::text::syntax::{Dictionary, DictionaryValue, ListOp, Reference, Value};
+use crate::text::syntax::{Dictionary, DictionaryValue, ListOp, Numbers, Packed, Reference, Value};
 use crate::text::value::{typed, Components, Typed};
 use crate::usdc::value::{
     half, type_number, value_kind, Component, Shape, COMPRESSED_BIT, MIN_COMPRESSED_ARRAY,
@@ -139,9 +139,95 @@ impl Crate {
         type_name: &str,
         array: bool,
     ) -> Result<u64, CodecError> {
+        if let (true, Value::Packed(packed), Some(ty)) = (array, value, crate_type(type_name)) {
+            if let Some(rep) = self.direct(packed, ty)? {
+                return Ok(rep);
+            }
+        }
         let typed = typed(value, type_name, array)
             .map_err(|error| CodecError::malformed(format_args!("{type_name} value: {error}")))?;
         self.typed(&typed, type_name)
+    }
+
+    fn direct(&mut self, packed: &Packed, ty: u8) -> Result<Option<u64>, CodecError> {
+        let Some(kind) = value_kind(ty) else {
+            return Ok(None);
+        };
+        let width = packed.width;
+        if width == 0 || kind.shape.components() != width || kind.shape == Shape::Quaternion {
+            return Ok(None);
+        }
+        let start = self.here();
+        let mut repr = rep(ty, start, true, false);
+        let count = |out: &mut Vec<u8>, n: usize| {
+            out.extend_from_slice(&cadmpeg_core::decode::u64_from_index(n / width).to_le_bytes());
+        };
+        match (&packed.numbers, kind.component) {
+            (Numbers::DirectCompressedI32 { len, body }, Component::I32 | Component::U32)
+                if width == 1 =>
+            {
+                count(&mut self.out, *len);
+                self.out.extend_from_slice(body);
+                repr |= COMPRESSED_BIT;
+            }
+            (Numbers::DirectU32(values), Component::I32 | Component::U32) => {
+                if kind.component == Component::I32 && values.iter().any(|&v| v.cast_signed() < 0) {
+                    return Err(unsupported("an integer outside its type"));
+                }
+                count(&mut self.out, values.len());
+                if width == 1 && values.len() >= MIN_COMPRESSED_ARRAY {
+                    encode::indices(values, &mut self.out)?;
+                    repr |= COMPRESSED_BIT;
+                } else {
+                    self.out.reserve(values.len() * 4);
+                    for v in values {
+                        self.out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+            (Numbers::DirectConstU32 { value, len }, Component::I32 | Component::U32)
+                if width == 1 =>
+            {
+                if kind.component == Component::I32 && value.cast_signed() < 0 {
+                    return Err(unsupported("an integer outside its type"));
+                }
+                count(&mut self.out, *len);
+                if *len >= MIN_COMPRESSED_ARRAY {
+                    encode::sequence32(
+                        std::iter::repeat_n(value.cast_signed(), *len),
+                        &mut self.out,
+                    )?;
+                    repr |= COMPRESSED_BIT;
+                } else {
+                    for _ in 0..*len {
+                        self.out.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            (Numbers::DirectF32(values), Component::F32) if width > 1 => {
+                count(&mut self.out, values.len());
+                self.out.reserve(values.len() * 4);
+                for v in values {
+                    self.out.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            (Numbers::DirectF64(values), Component::F64) => {
+                count(&mut self.out, values.len());
+                if width == 1
+                    && values.len() >= MIN_COMPRESSED_ARRAY
+                    && compress_reals(values, Component::F64, &mut self.out)?
+                {
+                    repr |= COMPRESSED_BIT;
+                } else {
+                    self.out.reserve(values.len() * 8);
+                    for v in values {
+                        self.out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(repr))
     }
 
     fn typed(&mut self, typed: &Typed, type_name: &str) -> Result<u64, CodecError> {
@@ -535,47 +621,65 @@ fn compressed(lane: &Lane, component: Component) -> Result<Option<Vec<u8>>, Code
             encode::wide_integers(&values, &mut out)?;
         }
         (Lane::Reals(values), Component::F16 | Component::F32 | Component::F64) => {
-            let stored: Vec<f64> = values
-                .iter()
-                .map(|value| stored_real(*value, component))
-                .collect();
-            if let Some(integers) = stored
-                .iter()
-                .map(|value| exact_integer(*value))
-                .collect::<Option<Vec<i32>>>()
-            {
-                out.push(b'i');
-                encode::integers(&integers, &mut out)?;
-                return Ok(Some(out));
+            if !compress_reals(values, component, &mut out)? {
+                return Ok(None);
             }
-            let mut table: Vec<f64> = Vec::new();
-            let mut slots: std::collections::HashMap<u64, i32> = std::collections::HashMap::new();
-            let mut indices = Vec::with_capacity(stored.len());
-            for value in &stored {
-                let next = i32::try_from(table.len()).map_err(|_| range())?;
-                let index = *slots.entry(value.to_bits()).or_insert_with(|| {
-                    table.push(*value);
-                    next
-                });
-                if table.len() > MAX_REAL_TABLE || table.len() * REAL_TABLE_RATIO >= stored.len() {
-                    return Ok(None);
-                }
-                indices.push(index);
-            }
-            out.push(b't');
-            out.extend_from_slice(
-                &u32::try_from(table.len())
-                    .map_err(|_| range())?
-                    .to_le_bytes(),
-            );
-            for value in &table {
-                out.extend_from_slice(&real_bytes(*value, component));
-            }
-            encode::integers(&indices, &mut out)?;
         }
         _ => return Ok(None),
     }
     Ok(Some(out))
+}
+
+fn compress_reals(
+    values: &[f64],
+    component: Component,
+    out: &mut Vec<u8>,
+) -> Result<bool, CodecError> {
+    let mut integers = Vec::new();
+    let mut integral = true;
+    let mut table = Vec::new();
+    let mut slots = super::FastMap::default();
+    let mut indices = Vec::new();
+    let mut tabulate = true;
+    for &v in values {
+        let value = stored_real(v, component);
+        if integral {
+            if let Some(i) = exact_integer(value) {
+                integers.push(i);
+            } else {
+                integral = false;
+            }
+        }
+        if tabulate {
+            let next = i32::try_from(table.len()).map_err(|_| unsupported("a real table index"))?;
+            let i = *slots.entry(value.to_bits()).or_insert_with(|| {
+                table.push(value);
+                next
+            });
+            tabulate =
+                table.len() <= MAX_REAL_TABLE && table.len() * REAL_TABLE_RATIO < values.len();
+            indices.push(i);
+        }
+        if !integral && !tabulate {
+            return Ok(false);
+        }
+    }
+    if integral {
+        out.push(b'i');
+        encode::integers(&integers, out)?;
+    } else {
+        out.push(b't');
+        out.extend_from_slice(
+            &u32::try_from(table.len())
+                .map_err(|_| unsupported("a real table index"))?
+                .to_le_bytes(),
+        );
+        for value in table {
+            out.extend_from_slice(&real_bytes(value, component));
+        }
+        encode::integers(&indices, out)?;
+    }
+    Ok(true)
 }
 
 /// The flat components of a value, as the crate stores them.

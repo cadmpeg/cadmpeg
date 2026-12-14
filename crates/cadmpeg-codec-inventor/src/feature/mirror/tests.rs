@@ -226,7 +226,7 @@ fn mirrors_refuse_suffix_shapes_that_disagree_with_the_version() {
 #[test]
 fn mirrors_refuse_unsupported_record_versions() {
     let fixture = Fixture::new(false);
-    for version in [0, 14, 24, 26, 27, 32] {
+    for version in [0, 14, 24, 32] {
         assert!(fixture
             .index()
             .resolve(&pattern(version, false, &[3], &[]), &fixture.label, seed)

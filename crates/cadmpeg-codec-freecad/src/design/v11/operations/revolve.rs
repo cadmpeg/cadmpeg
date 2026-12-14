@@ -62,6 +62,7 @@ pub(super) fn state(
             Limit::Amount(amount) => Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             limit => Span::Between {
                 start: Box::new(limit.clone()),

@@ -11,8 +11,6 @@
 //! shell of a withheld face states unstated members, and the face's part
 //! lists it as marked.
 
-use std::collections::HashMap;
-
 use super::annotations::IdPrefix;
 use super::{FastMap, FastSet};
 
@@ -97,9 +95,9 @@ impl WithheldRecord {
 pub(super) fn list_withheld(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     source: Option<(&[u8], bool)>,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
     format: IdFormat,
 ) -> Result<(), CodecError> {
@@ -123,7 +121,7 @@ pub(super) fn list_withheld(
         .filter_map(|emitted| entity.index(emitted))
         .collect::<FastSet<_>>();
     let mut withheld = Vec::new();
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         let i = i64::try_from(r.index)
             .map_err(|_| CodecError::malformed("ASM record index exceeds the i64 range"))?;
         if emitted.contains(&i) {
@@ -197,7 +195,7 @@ pub(super) fn list_withheld(
 fn withheld_cause(
     r: &Record,
     i: i64,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
 ) -> Option<(&'static str, Cause, &'static str)> {
     use Cause::{Undecoded, Unreadable};
@@ -302,7 +300,7 @@ fn withheld_cause(
 /// reaches, with their indices.
 fn face_children<'record>(
     face: &Record,
-    by_index: &HashMap<i64, &'record Record>,
+    by_index: &FastMap<i64, &'record Record>,
 ) -> Vec<(i64, &'record Record)> {
     let mut children = Children {
         by_index,
@@ -348,7 +346,7 @@ fn face_children<'record>(
 
 /// The records a face walk reaches, each once.
 struct Children<'a, 'record> {
-    by_index: &'a HashMap<i64, &'record Record>,
+    by_index: &'a FastMap<i64, &'record Record>,
     reached: Vec<(i64, &'record Record)>,
     seen: FastSet<i64>,
 }

@@ -17,6 +17,137 @@ pub struct Node<'r> {
 }
 
 impl<'a> PrimaryRecords<'a> {
+    /// Rebase previously checked fields in a replay. Read declarations afresh
+    /// and check the plan before using any saved widths of that kind. Repeated
+    /// markers and nonstandard headers use the ordinary reader.
+    pub(crate) fn replay(
+        stream: &'a [u8],
+        expected: &[crate::deltas::replay::WrittenNode],
+        plans: &std::collections::BTreeMap<u16, SchemaPlan>,
+    ) -> Option<Self> {
+        use super::{HeaderRead, Sequence, Step};
+        use crate::deltas::replay::FieldLayout;
+        let HeaderRead::Framed(header, start) = super::header(stream, Sequence::Transmit) else {
+            return None;
+        };
+        if header.version == BaseVersion::V11000 {
+            return None;
+        }
+        let mut view = View::over_retained(stream);
+        view.seek(start)?;
+        let mut schemas = std::collections::BTreeMap::new();
+        let mut records = Vec::with_capacity(expected.len());
+        for image in expected {
+            let start = view.position();
+            if let (Some(definition), Some(fields)) = (schemas.get(&image.kind), image.layout.get())
+            {
+                let payload = start.checked_add(std::mem::size_of::<u16>())?;
+                let identity_at =
+                    payload.checked_add(fields.count.map_or(0, |_| std::mem::size_of::<u32>()))?;
+                let mut at = identity_at.checked_add(fields.identity_width)?;
+                let mut ranges = Vec::with_capacity(fields.widths.len());
+                for width in &fields.widths {
+                    let end = at.checked_add(*width)?;
+                    ranges.push(at..end);
+                    at = end;
+                }
+                if at != image.end {
+                    return None;
+                }
+                view.seek(at)?;
+                records.push(PrimaryRecord {
+                    definition: std::rc::Rc::clone(definition),
+                    xmt: crate::xmt::NonNullXmt::try_from(image.xmt).ok()?,
+                    range: start..at,
+                    identity_at,
+                    variable_length: fields.count,
+                    fields: ranges,
+                });
+            } else {
+                let first = !schemas.contains_key(&image.kind);
+                let Step::Record(record) = super::step(&mut view, header, &mut schemas).ok()?
+                else {
+                    return None;
+                };
+                if record.range.end != image.end
+                    || record.definition.kind != image.kind
+                    || u32::from(record.xmt) != image.xmt
+                    || (first && record.definition.as_ref() != plans.get(&image.kind)?)
+                {
+                    return None;
+                }
+                if image.layout.get().is_none() {
+                    let layout = FieldLayout {
+                        count: record.variable_length,
+                        identity_width: record
+                            .fields
+                            .first()
+                            .map_or(record.range.end, |field| field.start)
+                            - record.identity_at,
+                        widths: record.fields.iter().map(ExactSizeIterator::len).collect(),
+                    };
+                    drop(image.layout.set(layout));
+                }
+                records.push(record);
+            }
+        }
+        let start = view.position();
+        if !matches!(
+            super::step(&mut view, header, &mut schemas).ok()?,
+            Step::Terminator
+        ) {
+            return None;
+        }
+        Some(Self {
+            source: stream,
+            version: header.version,
+            header,
+            schemas,
+            records,
+            end: PrimaryEnd::Terminated {
+                terminator: start..view.position(),
+                suffix: view.position()..stream.len(),
+            },
+            terminator_required: true,
+            assumed: header.assumed,
+        })
+    }
+
+    /// Keep every descriptor, array and wrapper used by the NURBS joins.
+    /// A duplicate or an absent field must still reach the lane reader.
+    pub(crate) fn nurbs_records(&self) -> Self {
+        use crate::records::node_type::{
+            BSPLINE_VERTICES, B_CURVE, B_SURFACE, KNOT_MULT, KNOT_SET, NURBS_CURVE, NURBS_SURF,
+        };
+        let records = self
+            .records
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.definition.kind,
+                    B_SURFACE
+                        | B_CURVE
+                        | NURBS_SURF
+                        | NURBS_CURVE
+                        | KNOT_MULT
+                        | KNOT_SET
+                        | BSPLINE_VERTICES
+                )
+            })
+            .cloned()
+            .collect();
+        Self {
+            source: self.source,
+            version: self.version,
+            header: self.header,
+            schemas: self.schemas.clone(),
+            records,
+            end: self.end.clone(),
+            terminator_required: self.terminator_required,
+            assumed: self.assumed,
+        }
+    }
+
     /// Framed nodes in stream order.
     pub fn nodes(&self) -> impl Iterator<Item = Node<'_>> {
         self.records.iter().map(|record| Node {
@@ -67,7 +198,6 @@ impl<'a> PrimaryRecords<'a> {
 }
 
 impl<'r> Node<'r> {
-    #[cfg(any(test, feature = "test-support"))]
     /// The encoded index of every transmitted pointer element, in field
     /// order; the null index is `1`.
     #[must_use]
@@ -107,6 +237,25 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn range(&self) -> Range<usize> {
         self.record.range.clone()
+    }
+
+    /// The framed field layout of this node, for fast replay without re-framing.
+    pub(crate) fn field_layout(&self) -> crate::deltas::replay::FieldLayout {
+        crate::deltas::replay::FieldLayout {
+            count: self.record.variable_length,
+            identity_width: self
+                .record
+                .fields
+                .first()
+                .map_or(self.record.range.end, |field| field.start)
+                - self.record.identity_at,
+            widths: self
+                .record
+                .fields
+                .iter()
+                .map(ExactSizeIterator::len)
+                .collect(),
+        }
     }
 
     /// The node's effective field list.

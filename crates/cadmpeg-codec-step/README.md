@@ -1,6 +1,6 @@
 # cadmpeg-codec-step
 
-Reads and writes ISO 10303-21 STEP Part 21 exchange files for AP203 (editions 1 and 2), AP214, and AP242 (editions 1 through 3) through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-step` reads and writes ISO 10303-21 STEP Part 21 exchange files for AP203 (editions 1 and 2), AP214, and AP242 (editions 1 through 3) through [`cadmpeg-ir`][ir].
 
 [`StepCodec`] implements both [`Codec`] and [`Encoder`], resolving the target [`StepSchema`] through `Encoder::plan`.
 
@@ -39,6 +39,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Decode transfers millimetre-normalized analytic and NURBS geometry, connected solid, sheet, and wire topology with pcurves, product definitions and occurrences, AP242 tessellation, layers, colors, visibility, and PMI. `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` header strings store as source attributes (see [specification][spec], section 6). Named opaque records retain identity and byte spans.
 
 ## Encode
+
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_codec_step::StepCodec;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::CadIr;
+
+fn write_step(ir: &CadIr, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = File::create(path)?;
+    StepCodec::default()
+        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("step:ap242-e2")))?
+        .write_to(&mut output)?;
+    Ok(())
+}
+```
 
 Plan and write through [`Encoder::plan`] to validate the target schema and receive both bytes and an [`ExportReport`][export-report].
 
@@ -87,7 +103,7 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
-[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step.md#6-header
+[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#step-part-21
 [`Codec`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/codec/trait.Codec.html
 [`Encoder`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/codec/write/trait.Encoder.html

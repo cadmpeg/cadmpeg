@@ -72,7 +72,8 @@ fn repro_cli_cuts_report_and_checks_normal_document_bundle() {
     else {
         panic!("fragment check expected");
     };
-    let result = crate::repro::check_fragment(&output, false, report.0.as_ref());
+    let report = report.into_report();
+    let result = crate::repro::check_fragment(&output, false, report.as_ref());
     assert_eq!(result.unwrap_err().exit_code(), 1);
     let envelope: serde_json::Value =
         json::from_slice(&std::fs::read(fragment_report).unwrap()).unwrap();

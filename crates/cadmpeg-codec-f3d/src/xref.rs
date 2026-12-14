@@ -916,6 +916,29 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
     Ok(occurrences)
 }
 
+/// The container reference that places the `Component Insert` `scope`: the one
+/// its construction selects, else the one whose placement source is the
+/// carrier that the relation of its unbound placement names in the same Design
+/// stream, when exactly one reference has that source.
+pub(crate) fn component_insert_scope_reference<'a>(
+    references: &'a [XrefReference],
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> Option<&'a XrefReference> {
+    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    if let Some(construction) = scope.component_insert_construction() {
+        return component_insert_reference(references, stream, construction);
+    }
+    let carrier = u64::from(scope.component_insert_placement()?.carrier_record_index?);
+    let mut matches = references.iter().filter(|reference| {
+        reference
+            .placement_source
+            .as_ref()
+            .is_some_and(|source| source.stream == stream && source.carrier_record_index == carrier)
+    });
+    let reference = matches.next()?;
+    matches.next().is_none().then_some(reference)
+}
+
 /// Return the occurrence bound to a construction carrier in its Design stream.
 /// A carrier that stores no equal matrix keeps its own placement, so only an
 /// equal repeated matrix requires the reference to carry the scope transform.
@@ -2053,10 +2076,22 @@ fn legacy_attributed_placement_generation(
     body: &[u8],
     leading_placement: bool,
 ) -> Option<LegacyExternalPlacementDetails<'_>> {
-    let first = legacy_external_placement_prefix(body)?;
-    let attributes = body.get(legacy_prefix::LEN..)?;
+    use crate::layout::pathless_attributed_external_placement_prefix as pathless;
+    let first = legacy_external_placement_prefix(body);
+    let prefix_len = if first.is_some() {
+        legacy_prefix::LEN
+    } else {
+        let (tag, _) = lp_ascii_strict(body, 0, 3..=3)?;
+        if !tag.as_bytes().iter().all(u8::is_ascii_digit)
+            || body.get(pathless::EMPTY_NAME..pathless::LEN)? != [0; 5]
+        {
+            return None;
+        }
+        pathless::LEN
+    };
+    let attributes = body.get(prefix_len..)?;
     let attributes_len = legacy_placement_attributes_len(attributes)?;
-    let members_start = legacy_prefix::LEN + attributes_len;
+    let members_start = prefix_len + attributes_len;
     let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
@@ -2118,9 +2153,16 @@ fn legacy_attributed_placement_generation(
     let mut repeated_end = member_offset(legacy_members::REPEATED_TARGET_REFERENCE);
     let repeated = take_legacy_occurrence_reference(members, &mut repeated_end)?;
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
-        || repeated.entity != first.entity
-        || repeated.source_occurrence_identity != first.source_occurrence_identity
-        || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        || repeated.entity == 0
+        || repeated.source_occurrence_identity == 0
+        || !repeated
+            .type_guid
+            .eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        || first.as_ref().is_some_and(|first| {
+            repeated.entity != first.entity
+                || repeated.source_occurrence_identity != first.source_occurrence_identity
+                || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        })
     {
         return None;
     }

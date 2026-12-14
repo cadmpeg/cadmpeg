@@ -106,7 +106,7 @@ pub(crate) struct TorusChart {
 
 impl TorusChart {
     /// The standard parameters of source parameters `(u, v)`.
-    fn standard(&self, u: f64, v: f64) -> (f64, f64) {
+    pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
         } else {
@@ -374,15 +374,26 @@ impl<'ir> NurbsChart<'ir> {
     }
 
     fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+        self.partials_with_hint(eval, u, v, &mut None)
+    }
+
+    fn partials_with_hint(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<Partials> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_partials_fast(
+            if let Some(fast) = super::column::nurbs_surface_partials_fast_with_hint(
                 eval,
                 self.surface,
                 u,
                 v,
                 self.domain,
                 self.placement,
+                span_hint,
             )? {
                 return Ok(fast);
             }
@@ -401,6 +412,33 @@ impl<'ir> NurbsChart<'ir> {
             du: placement.vector(local.du.get()),
             dv: placement.vector(local.dv.get()),
         })
+    }
+
+    fn point(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Point3> {
+        let [u, v] = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(fast) = super::column::nurbs_surface_point_fast(
+                eval,
+                self.surface,
+                u,
+                v,
+                self.domain,
+                self.placement,
+            )? {
+                return Ok(fast);
+            }
+        }
+        let local = eval
+            .work
+            .evaluate(eval.ctx, |admission| match self.evaluation {
+                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
+                    admission, eval.index, surface, u, v,
+                )
+                .map(|partials| partials.point),
+                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v)
+                    .map(|partials| partials.point),
+            })?;
+        Ok(self.placement.point(local.get()))
     }
 
     /// The point with its first and second partials at `(u, v)`; `None` for
@@ -454,7 +492,8 @@ impl<'ir> NurbsChart<'ir> {
         let resolution = [0, 1].map(|axis| {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
-        let mut partials = self.partials(eval, uv[0], uv[1])?;
+        let mut span_hint: Option<(usize, usize)> = None;
+        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
         let mut current_dist = partials.point.distance(point);
         if !current_dist.is_finite() {
             return Ok(None);
@@ -487,7 +526,8 @@ impl<'ir> NurbsChart<'ir> {
                     moved[axis] = next - uv[axis];
                     next_uv[axis] = next;
                 }
-                let next_partials = self.partials(eval, next_uv[0], next_uv[1])?;
+                let next_partials =
+                    self.partials_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
                 let next_dist = next_partials.point.distance(point);
                 if next_dist.is_finite()
                     && (next_dist <= current_dist
@@ -554,7 +594,8 @@ impl<'ir> NurbsChart<'ir> {
         let resolution = [0, 1].map(|axis| {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
-        let mut partials = self.partials(eval, uv[0], uv[1])?;
+        let mut span_hint: Option<(usize, usize)> = None;
+        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
         for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
             let (Some(du), Some(dv)) = (
                 FiniteVector3::new(partials.du),
@@ -579,7 +620,7 @@ impl<'ir> NurbsChart<'ir> {
                 moved[axis] = next - uv[axis];
                 uv[axis] = next;
             }
-            partials = self.partials(eval, uv[0], uv[1])?;
+            partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
             if moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1] {
                 break;
             }
@@ -854,6 +895,14 @@ impl Chart<'_> {
             analytic => analytic
                 .closed_partials(u, v)
                 .ok_or_else(|| no_value("the chart has no closed form")),
+        }
+    }
+
+    /// The model point at `(u, v)`.
+    pub(crate) fn point(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Point3> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.point(eval, u, v),
+            _ => Ok(self.partials(eval, u, v)?.point),
         }
     }
 

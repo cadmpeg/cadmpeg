@@ -14430,6 +14430,7 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#HoleProfile",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#HoleProfile",
           "owner": "fcstd:design:feature#HoleProfile",
@@ -14471,6 +14472,7 @@
         },
         {
           "id": "fcstd:design:sketch#RevolutionProfile",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#RevolutionProfile",
           "owner": "fcstd:design:feature#RevolutionProfile",

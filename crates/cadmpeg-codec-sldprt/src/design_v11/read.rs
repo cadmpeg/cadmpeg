@@ -55,6 +55,11 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The class each identity-hop tag of a lane names, by lane id.
+    pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {
+        self.hops.tag_classes()
+    }
+
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
         self.records.get(feature.native_ref.as_ref()?.as_str())

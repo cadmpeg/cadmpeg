@@ -1117,6 +1117,14 @@ face sense belongs to the state before the shell.
 
 **Need.** Save one unchanged asymmetric profile with the material along, opposite, and symmetric about its normal, keeping the thickness fixed. Compare the form fields, the signed thickness dimension, the section transform, and the ownership of the generated caps.
 
+### DE-49. Flange wall operand references
+
+**Question.** Which references bind flange attachment edges and dimension roles?
+
+**Known.** Class `952` form `0` defines a flange wall. Owner-bound dimensions can include unequal type-`1` lengths and unequal type-`9` distances. A type alone does not select height or relief. The affected-edge array states a roster, with no established attachment role. A type-`10` angle supplies the assumed bend sweep in degrees.
+
+**Need.** Save a flat wall with one flange. Change only its height, then only its attachment edge. Compare the dimension references in the feature production and the edge references against the affected-edge roster. Repeat with a sketched flange section and with a second attachment edge. Change only corner-relief size and compare its dimension reference. Change only bend radius, height datum, and bend direction in separate saves.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding
@@ -1841,3 +1849,11 @@ part.
 **Known.** A round's `edgs_affected` roster can list an identifier that no edge of the transferred body carries and that no `crv_array` topology row carries. The roster stores that identifier in its source order beside identifiers that the body or a topology row carries.
 
 **Need.** A stored state of the selected feature's input, or a stated join from the identifier to a face pair of the input body, that establishes each consumed edge without choosing by adjacency or order.
+
+### DE-50. Placement of a class-923 datum plane without a prototype
+
+**Question.** Which bytes place a class-923 datum plane whose `NovisGeom` plane row states no prototype or a prototype `local_sys` that the plane-frame rule does not admit, or whose feature owns no plane row?
+
+**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. These datums state no plane, and their parent references stay unread.
+
+**Need.** A model with one such datum, saved with its parent plane offset by a known distance and then by a second distance, so that the changed bytes show which field holds the offset and which row holds the placed plane.

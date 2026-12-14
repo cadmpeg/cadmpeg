@@ -6,11 +6,8 @@
 //! references an id it does not hold, the first such id, so that the checks
 //! of a delta read what the delta changes and the records that reach it.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{records, Arena, Located, Records};
@@ -20,71 +17,26 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::{FastBuildHasher, ModelIndex};
+use crate::index::FastBuildHasher;
 use crate::report::check::Finding;
 use crate::transform::Transform;
 
 mod compared;
+mod graph;
 
-/// What a walk reads besides the state.
-pub(super) struct Closure<'s, 'a, 'd, 'm> {
-    pub(super) ctx: &'s DecodeContext<'d>,
-    /// What the checks of resolved states read. Without it, a state keeps
-    /// only its records and their referrers: no record's outside reference
-    /// ([`State::open`]) and no seeds of the region of a delta
-    /// ([`Applied`]).
-    pub(super) checks: Option<Checks<'s, 'a, 'm>>,
-}
+pub(super) use graph::RefGraph;
+use graph::{Marks, Slots};
 
-/// What a reference check reads besides the state: the ids of every
-/// `Topology` of the document and the document's identities.
-pub(super) struct Checks<'s, 'a, 'm> {
-    pub(super) topology: &'s BTreeSet<&'a str>,
-    pub(super) ids: &'s ModelIndex<'m>,
-}
-
-impl Checks<'_, '_, '_> {
-    /// The first id that `located` references and that `records` does not
-    /// hold, where the id is a topology record of the document or no record
-    /// of it.
-    fn outside(
-        &self,
-        ctx: &DecodeContext<'_>,
-        located: Located<'_>,
-        records: &Records<'_>,
-    ) -> Result<Option<String>, CodecError> {
-        let mut outside = None;
-        located.visit_references(ctx, &mut |target| {
-            if outside.is_none()
-                && super::leaves_state(
-                    records.contains_key(target),
-                    target,
-                    self.topology,
-                    self.ids,
-                )
-            {
-                outside = Some(target.to_owned());
-            }
-            Ok(())
-        })?;
-        Ok(outside)
-    }
-}
-
-/// A key for an id that may be a record of no `Topology`.
-fn key(id: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// One change to a state, holding the value it replaced.
+/// One change to a state, holding the value it replaced: the slot of the
+/// record of an id, or none.
+#[derive(Clone)]
 enum Change<'a> {
-    Record(&'a str, Option<Located<'a>>),
+    Record(u32, Option<u32>),
     Entry(Entry<'a>),
 }
 
 /// A change to a state's tables other than its records.
+#[derive(Clone)]
 enum Entry<'a> {
     Name(&'a EntityRef, Option<&'a NameEntry>),
     Owner(&'a BodyId, Option<&'a ProductDefinitionId>),
@@ -96,38 +48,45 @@ enum Entry<'a> {
 }
 
 /// What applying one delta changed, read before the delta was applied.
-pub(super) struct Applied<'a> {
-    /// The ids whose record the delta replaces or removes, with the base's
-    /// record of each.
-    pub(super) base: HashMap<&'a str, Option<Located<'a>>, FastBuildHasher>,
+pub(super) struct Applied {
+    /// The ids whose record the delta replaces or removes, in id order, with
+    /// the slot of the base's record of each.
+    base: Vec<(u32, Option<u32>)>,
     /// The ids that the base's records of `base` reference and the records of
-    /// the base that reference them; empty in a walk without
-    /// [`Closure::checks`].
-    seeds: Vec<String>,
+    /// the base that reference them; empty in a walk without checks.
+    seeds: Vec<u32>,
 }
 
-/// A node of the reference graph of a state: a record, or an id that no
-/// record of the state holds.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Node<'a> {
-    Record(&'a str),
-    Missing(u64),
+impl Applied {
+    /// Whether the delta replaces or removes no record.
+    pub(super) fn is_empty(&self) -> bool {
+        self.base.is_empty()
+    }
+
+    /// The slot of the base's record of `id`: `now` where the delta neither
+    /// replaces nor removes it.
+    fn base_slot(&self, id: u32, now: Option<u32>) -> Option<u32> {
+        match self.base.binary_search_by_key(&id, |&(changed, _)| changed) {
+            Ok(at) => self.base[at].1,
+            Err(_) => now,
+        }
+    }
 }
 
-#[derive(Default)]
+#[derive(Clone)]
 pub(super) struct State<'a> {
-    pub(super) records: Records<'a>,
-    /// The records that reference each id, by the id's key, once per
-    /// reference.
-    referrers: HashMap<u64, Vec<&'a str>>,
+    graph: &'a RefGraph<'a>,
+    held: Slots,
+    count: usize,
+    vertices: usize,
     pub(super) names: BTreeMap<&'a EntityRef, &'a NameEntry>,
-    names_by_id: HashMap<&'a str, Vec<&'a EntityRef>>,
+    names_by_id: HashMap<&'a str, Vec<&'a EntityRef>, FastBuildHasher>,
     pub(super) owners: BTreeMap<&'a BodyId, &'a ProductDefinitionId>,
     pub(super) members: BTreeMap<&'a str, &'a ProductDefinitionId>,
     pub(super) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
     pub(super) poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     /// Each record that references an id the state does not hold, with the
-    /// first such id; empty in a walk without [`Closure::checks`].
+    /// first such id; empty in a walk without checks.
     pub(super) open: BTreeMap<&'a str, String>,
     /// The name entries that name no record of the state in their arena.
     pub(super) unheld: BTreeSet<&'a EntityRef>,
@@ -135,28 +94,57 @@ pub(super) struct State<'a> {
 }
 
 impl<'a> State<'a> {
+    /// The state that holds nothing.
+    pub(super) fn empty(graph: &'a RefGraph<'a>) -> Self {
+        Self {
+            graph,
+            held: Slots::default(),
+            count: 0,
+            vertices: 0,
+            names: BTreeMap::new(),
+            names_by_id: HashMap::default(),
+            owners: BTreeMap::new(),
+            members: BTreeMap::new(),
+            instance_bodies: BTreeMap::new(),
+            poses: BTreeMap::new(),
+            open: BTreeMap::new(),
+            unheld: BTreeSet::new(),
+            undo: Vec::new(),
+        }
+    }
+
+    /// The state that holds nothing, with the reference graph of this one.
+    pub(super) fn emptied(&self) -> Self {
+        Self::empty(self.graph)
+    }
+
     /// The state of `records`, their name entries `names`, and `poses`.
+    /// With `checks`, the state keeps what the checks of resolved states
+    /// read: each record's outside reference ([`State::open`]).
     pub(super) fn bottom(
-        closure: &Closure<'_, 'a, '_, '_>,
-        records: Records<'a>,
+        checks: bool,
+        graph: &'a RefGraph<'a>,
+        records: &Records<'a>,
         names: BTreeMap<&'a EntityRef, &'a NameEntry>,
         poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
-    ) -> Result<Self, CodecError> {
+    ) -> Self {
         let mut state = Self {
             poses,
-            ..Self::default()
+            ..Self::empty(graph)
         };
-        for (&id, &located) in &records {
-            state.refer(closure.ctx, id, located, true)?;
+        for located in records.values() {
+            state.vertices += usize::from(located.arena == Arena::Vertex);
+            state.put(graph.own(located.slot), Some(located.slot));
         }
-        if let Some(checks) = &closure.checks {
-            for (&id, &located) in &records {
-                if let Some(target) = checks.outside(closure.ctx, located, &records)? {
-                    state.open.insert(id, target);
+        if checks {
+            for located in records.values() {
+                if let Some(target) = state.outside(located.slot) {
+                    state
+                        .open
+                        .insert(graph.name(graph.own(located.slot)), target);
                 }
             }
         }
-        state.records = records;
         for (entity, entry) in names {
             state.index_name(entity, true);
             if !state.holds_entity(entity) {
@@ -164,18 +152,58 @@ impl<'a> State<'a> {
             }
             state.names.insert(entity, entry);
         }
-        Ok(state)
+        state
+    }
+
+    /// Whether the state holds no record.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The number of records the state holds.
+    pub(super) const fn len(&self) -> usize {
+        self.count
+    }
+
+    /// The slot of the record of `id` that the state holds.
+    fn slot(&self, id: u32) -> Option<u32> {
+        self.held.get(id)
+    }
+
+    /// The record of `id` that the state holds.
+    pub(super) fn get(&self, id: &str) -> Option<Located<'a>> {
+        let slot = self.slot(self.graph.id(id)?)?;
+        Some(self.graph.located(slot))
     }
 
     pub(super) fn holds(&self, arena: Arena, id: &str) -> bool {
-        self.records
-            .get(id)
-            .is_some_and(|located| located.arena == arena)
+        self.get(id).is_some_and(|located| located.arena == arena)
     }
 
     fn holds_entity(&self, entity: &EntityRef) -> bool {
         let (arena, id) = Arena::of_entity(entity);
         self.holds(arena, id)
+    }
+
+    /// The records of the state that reference `id`, by id, once per
+    /// reference.
+    fn referrers(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
+        self.graph.referrers(id).iter().filter_map(|&slot| {
+            let own = self.graph.own(slot);
+            (self.slot(own) == Some(slot)).then_some(own)
+        })
+    }
+
+    /// The first id that the record in `slot` references and that the state
+    /// does not hold, where the id is a topology record of the document or
+    /// no record of it.
+    fn outside(&self, slot: u32) -> Option<String> {
+        let graph = self.graph;
+        graph
+            .targets(slot)
+            .iter()
+            .find(|&&target| self.slot(target).is_none() && graph.leaves(target))
+            .map(|&target| graph.name(target).to_owned())
     }
 
     /// The length of the undo log, which [`Self::undo`] returns to.
@@ -185,59 +213,65 @@ impl<'a> State<'a> {
 
     /// Applies `delta`. With `report`, a record of the delta whose identity
     /// another record of the delta holds, or a base record of another arena
-    /// holds, is reported against the named record.
+    /// holds, is reported against the named record. Without `checks`, the
+    /// state keeps only its records: no record's outside reference
+    /// ([`State::open`]) and no seeds of the region of the delta.
     pub(super) fn apply(
         &mut self,
-        closure: &Closure<'_, 'a, '_, '_>,
+        checks: bool,
         delta: &'a StateDelta,
         mut report: Option<(&str, &mut Vec<Finding>)>,
-    ) -> Result<Applied<'a>, CodecError> {
-        let mut changed: Vec<&'a str> = Vec::new();
-        for removed in &delta.removed {
-            let (arena, id) = Arena::of_record(removed);
+    ) -> Result<Applied, CodecError> {
+        let graph = self.graph;
+        let first = graph.first_slot(&delta.records).ok_or_else(|| {
+            CodecError::malformed("a delta of a resolved state is outside its reference graph")
+        })?;
+        let inserted = records(&delta.records);
+        let mut changed: Vec<u32> = Vec::with_capacity(delta.removed.len() + inserted.len());
+        let mut removed = Vec::new();
+        for record in &delta.removed {
+            let (arena, id) = Arena::of_record(record);
             if self.holds(arena, id) {
-                changed.push(id);
+                if let Some(id) = graph.id(id) {
+                    changed.push(id);
+                    removed.push(id);
+                }
             }
         }
-        let inserted = records(&delta.records);
-        changed.extend(inserted.iter().map(|&(_, id, _)| id));
+        let slots = (first..).take(inserted.len());
+        changed.extend(slots.clone().map(|slot| graph.own(slot)));
+        let mut marks = Marks::new(graph.len());
+        let mut base = Vec::with_capacity(changed.len());
         let mut seeds = Vec::new();
-        let mut base = HashMap::with_hasher(FastBuildHasher::default());
         for &id in &changed {
-            let located = self.records.get(id).copied();
-            if base.insert(id, located).is_some() || closure.checks.is_none() {
+            if !marks.insert(id) {
                 continue;
             }
-            seeds.push(id.to_owned());
-            if let Some(located) = located {
-                located.visit_references(closure.ctx, &mut |target| {
-                    seeds.push(target.to_owned());
-                    Ok(())
-                })?;
+            let slot = self.slot(id);
+            base.push((id, slot));
+            if !checks {
+                continue;
             }
-            for referrer in self.referrers.get(&key(id)).into_iter().flatten() {
-                seeds.push((*referrer).to_owned());
+            seeds.push(id);
+            if let Some(slot) = slot {
+                seeds.extend_from_slice(graph.targets(slot));
+            }
+            seeds.extend(self.referrers(id));
+        }
+        base.sort_unstable_by_key(|&(id, _)| id);
+        for id in removed {
+            if self.slot(id).is_some() {
+                self.set_record(id, None);
             }
         }
-        for removed in &delta.removed {
-            let (arena, id) = Arena::of_record(removed);
-            if self.holds(arena, id) {
-                self.set_record(closure.ctx, id, None)?;
-            }
-        }
-        let mut repeated = BTreeSet::new();
-        for (arena, id, index) in inserted {
-            let previous = self.set_record(
-                closure.ctx,
-                id,
-                Some(Located {
-                    arena,
-                    topology: &delta.records,
-                    index,
-                }),
-            )?;
-            let repeated = !repeated.insert(id);
-            let clash = previous.filter(|previous| repeated || previous.arena != arena);
+        let mut repeated = Marks::new(if report.is_some() { graph.len() } else { 0 });
+        for ((arena, id, _), slot) in inserted.into_iter().zip(slots) {
+            let own = graph.own(slot);
+            let previous = self.set_record(own, Some(slot));
+            let repeated = report.is_some() && !repeated.insert(own);
+            let clash = previous
+                .map(|previous| graph.located(previous))
+                .filter(|previous| repeated || previous.arena != arena);
             if let (Some(previous), Some((evaluation, findings))) = (clash, report.as_mut()) {
                 super::super::error(
                     findings,
@@ -248,6 +282,9 @@ impl<'a> State<'a> {
                     ),
                 );
             }
+        }
+        if !checks {
+            return Ok(Applied { base, seeds });
         }
         for (entity, entry) in &delta.names {
             self.change(Entry::Name(entity, entry.as_ref()));
@@ -264,12 +301,16 @@ impl<'a> State<'a> {
         for (path, pose) in &delta.poses {
             self.change(Entry::Pose(path, pose.as_ref()));
         }
-        if let Some(checks) = &closure.checks {
-            self.reopen(closure.ctx, checks, base.keys().copied())?;
-        }
+        self.reopen(base.iter().map(|&(id, _)| id));
         let mut names: BTreeSet<&'a EntityRef> = delta.names.keys().collect();
-        for id in base.keys() {
-            names.extend(self.names_by_id.get(id).into_iter().flatten().copied());
+        for &(id, _) in &base {
+            names.extend(
+                self.names_by_id
+                    .get(graph.name(id))
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            );
         }
         for entity in names {
             let unheld = self.names.contains_key(entity) && !self.holds_entity(entity);
@@ -282,50 +323,61 @@ impl<'a> State<'a> {
 
     /// Recomputes the first outside reference of each record in `changed`
     /// and of each record that references one of them.
-    fn reopen(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        checks: &Checks<'_, 'a, '_>,
-        changed: impl Iterator<Item = &'a str>,
-    ) -> Result<(), CodecError> {
-        let mut affected: HashSet<&'a str, FastBuildHasher> = HashSet::default();
+    fn reopen(&mut self, changed: impl Iterator<Item = u32>) {
+        let graph = self.graph;
+        let mut marks = Marks::new(graph.len());
+        let mut affected = Vec::new();
         for id in changed {
-            affected.insert(id);
-            affected.extend(self.referrers.get(&key(id)).into_iter().flatten().copied());
+            if marks.insert(id) {
+                affected.push(id);
+            }
+            affected.extend(
+                self.referrers(id)
+                    .filter(|&referrer| marks.insert(referrer)),
+            );
         }
         for id in affected {
-            let outside = match self.records.get(id) {
-                Some(&located) => checks.outside(ctx, located, &self.records)?,
-                None => None,
-            };
-            if self.open.get(id) != outside.as_ref() {
-                self.change(Entry::Open(id, outside));
+            let outside = self.slot(id).and_then(|slot| self.outside(slot));
+            let name = graph.name(id);
+            if self.open.get(name) != outside.as_ref() {
+                self.change(Entry::Open(name, outside));
             }
         }
-        Ok(())
     }
 
     /// Undoes every change made since `mark`.
-    pub(super) fn undo(&mut self, ctx: &DecodeContext<'_>, mark: usize) -> Result<(), CodecError> {
+    pub(super) fn undo(&mut self, mark: usize) {
         while self.undo.len() > mark {
             let Some(change) = self.undo.pop() else {
                 break;
             };
-            self.set(ctx, change)?;
+            match change {
+                Change::Record(id, slot) => {
+                    self.put(id, slot);
+                }
+                Change::Entry(entry) => self.set_entry(entry),
+            }
         }
-        Ok(())
     }
 
-    fn set_record(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        id: &'a str,
-        located: Option<Located<'a>>,
-    ) -> Result<Option<Located<'a>>, CodecError> {
-        let previous = self.records.get(id).copied();
-        self.set(ctx, Change::Record(id, located))?;
+    /// Makes `slot` the record of `id`, logs the slot it replaces, and
+    /// returns that slot.
+    fn set_record(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
+        let previous = self.put(id, slot);
         self.undo.push(Change::Record(id, previous));
-        Ok(previous)
+        previous
+    }
+
+    /// Makes `slot` the record of `id` and returns the slot it replaces.
+    fn put(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
+        let previous = self.held.set(id, slot);
+        let is_vertex = |slot: Option<u32>| {
+            slot.is_some_and(|slot| self.graph.located(slot).arena == Arena::Vertex)
+        };
+        self.vertices =
+            self.vertices + usize::from(is_vertex(slot)) - usize::from(is_vertex(previous));
+        self.count = self.count + usize::from(slot.is_some()) - usize::from(previous.is_some());
+        previous
     }
 
     /// Makes `entry` and logs the value it replaces.
@@ -345,22 +397,6 @@ impl<'a> State<'a> {
         };
         self.set_entry(entry);
         self.undo.push(Change::Entry(previous));
-    }
-
-    fn set(&mut self, ctx: &DecodeContext<'_>, change: Change<'a>) -> Result<(), CodecError> {
-        match change {
-            Change::Record(id, located) => {
-                if let Some(previous) = self.records.remove(id) {
-                    self.refer(ctx, id, previous, false)?;
-                }
-                if let Some(located) = located {
-                    self.refer(ctx, id, located, true)?;
-                    self.records.insert(id, located);
-                }
-            }
-            Change::Entry(entry) => self.set_entry(entry),
-        }
-        Ok(())
     }
 
     fn set_entry(&mut self, entry: Entry<'a>) {
@@ -393,27 +429,6 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Adds, or with `add` false removes, the references of `located`, the
-    /// record `id`, to the index of referrers.
-    fn refer(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        id: &'a str,
-        located: Located<'a>,
-        add: bool,
-    ) -> Result<(), CodecError> {
-        let referrers = &mut self.referrers;
-        located.visit_references(ctx, &mut |target| {
-            let list = referrers.entry(key(target)).or_default();
-            if add {
-                list.push(id);
-            } else if let Some(at) = list.iter().position(|referrer| *referrer == id) {
-                list.swap_remove(at);
-            }
-            Ok(())
-        })
-    }
-
     fn index_name(&mut self, entity: &'a EntityRef, add: bool) {
         let list = self.names_by_id.entry(entity.id()).or_default();
         if add {
@@ -424,104 +439,94 @@ impl<'a> State<'a> {
     }
 
     /// The ids of the component of the changed records in the union of the
-    /// base's and this state's reference graphs: the records of the state it
-    /// holds, and the base's records that the state removes. Every other
-    /// record has the same record and the same neighbours in both states.
-    fn region(
-        &self,
-        ctx: &DecodeContext<'_>,
-        applied: &Applied<'a>,
-    ) -> Result<BTreeSet<&'a str>, CodecError> {
-        let node = |id: &str| match self.records.get_key_value(id) {
-            Some((&id, _)) => Node::Record(id),
-            None => Node::Missing(key(id)),
-        };
-        let mut seen: HashSet<Node<'a>> = HashSet::new();
-        let mut pending: Vec<Node<'a>> = applied.seeds.iter().map(|id| node(id)).collect();
+    /// base's and this state's reference graphs, in id order: the records of
+    /// the state it holds, and the base's records that the state removes.
+    /// Every other record has the same record and the same neighbours in
+    /// both states.
+    fn region(&self, applied: &Applied) -> Vec<u32> {
+        let graph = self.graph;
+        let mut seen = Marks::new(graph.len());
+        let mut pending = applied.seeds.clone();
         while let Some(at) = pending.pop() {
             if !seen.insert(at) {
                 continue;
             }
-            let id_key = match at {
-                Node::Record(id) => {
-                    if let Some(&located) = self.records.get(id) {
-                        located.visit_references(ctx, &mut |target| {
-                            pending.push(node(target));
-                            Ok(())
-                        })?;
-                    }
-                    key(id)
-                }
-                Node::Missing(id_key) => id_key,
-            };
-            pending.extend(
-                self.referrers
-                    .get(&id_key)
-                    .into_iter()
-                    .flatten()
-                    .map(|&referrer| Node::Record(referrer)),
-            );
+            if let Some(slot) = self.slot(at) {
+                pending.extend_from_slice(graph.targets(slot));
+            }
+            pending.extend(self.referrers(at));
         }
-        let mut region: BTreeSet<&'a str> = seen
-            .into_iter()
-            .filter_map(|node| match node {
-                Node::Record(id) => Some(id),
-                Node::Missing(_) => None,
-            })
-            .collect();
-        region.extend(
-            applied
-                .base
-                .iter()
-                .filter(|(_, located)| located.is_some())
-                .map(|(&id, _)| id),
-        );
-        Ok(region)
+        let mut region = Marks::new(graph.len());
+        for id in seen.iter() {
+            if self.slot(id).is_some() {
+                region.insert(id);
+            }
+        }
+        for &(id, slot) in &applied.base {
+            if slot.is_some() {
+                region.insert(id);
+            }
+        }
+        region.iter().collect()
     }
 
-    /// The region of the changed records as a `Topology` of the base and one
-    /// of this state, each with its records in id order.
-    pub(super) fn region_topologies(
-        &self,
-        ctx: &DecodeContext<'_>,
-        applied: &Applied<'a>,
-    ) -> Result<(Topology, Topology), CodecError> {
-        let region = self.region(ctx, applied)?;
-        let base = region.iter().filter_map(|id| match applied.base.get(id) {
-            Some(located) => *located,
-            None => self.records.get(id).copied(),
-        });
-        let state = region.iter().filter_map(|id| self.records.get(id).copied());
-        Ok((topology(base), topology(state)))
+    /// The records of the region of the changed records in the base and in
+    /// this state, each in id order.
+    pub(super) fn region_records(&self, applied: &Applied) -> RegionRecords<'a> {
+        let graph = self.graph;
+        let region = self.region(applied);
+        let base = region
+            .iter()
+            .filter_map(|&id| applied.base_slot(id, self.slot(id)))
+            .map(|slot| graph.located(slot))
+            .collect();
+        let state = region
+            .iter()
+            .filter_map(|&id| self.slot(id))
+            .map(|slot| graph.located(slot))
+            .collect();
+        RegionRecords { base, state }
     }
 
     /// The base and this state, each as a `Topology` with its records in id
     /// order.
-    pub(super) fn whole_topologies(&self, applied: &Applied<'a>) -> (Topology, Topology) {
-        let mut base = self.records.clone();
-        for (&id, located) in &applied.base {
-            match located {
-                Some(located) => base.insert(id, *located),
-                None => base.remove(id),
-            };
+    pub(super) fn whole_topologies(&self, applied: &Applied) -> (Topology, Topology) {
+        let graph = self.graph;
+        let mut base = self.held.clone();
+        for &(id, slot) in &applied.base {
+            base.set(id, slot);
         }
-        (topology(in_id_order(&base)), self.topology())
+        (
+            topology(base.iter().map(|(_, slot)| graph.located(slot))),
+            self.topology(),
+        )
     }
 
     /// The state as a `Topology` with its records in id order.
     pub(super) fn topology(&self) -> Topology {
-        topology(in_id_order(&self.records))
+        topology(self.records())
+    }
+
+    /// The records of the state, in id order.
+    fn records(&self) -> impl Iterator<Item = Located<'a>> + '_ {
+        self.held.iter().map(|(_, slot)| self.graph.located(slot))
     }
 }
 
-/// The records of `records` in id order.
-fn in_id_order<'a>(records: &Records<'a>) -> impl Iterator<Item = Located<'a>> {
-    let mut ordered: Vec<(&'a str, Located<'a>)> = records
-        .iter()
-        .map(|(&id, &located)| (id, located))
-        .collect();
-    ordered.sort_unstable_by_key(|&(id, _)| id);
-    ordered.into_iter().map(|(_, located)| located)
+/// The records of a region of a state and of its base, each in id order.
+pub(super) struct RegionRecords<'a> {
+    base: Vec<Located<'a>>,
+    state: Vec<Located<'a>>,
+}
+
+impl RegionRecords<'_> {
+    /// The base's and the state's records, each as a `Topology` of its own.
+    pub(super) fn topologies(self) -> (Topology, Topology) {
+        (
+            topology(self.base.into_iter()),
+            topology(self.state.into_iter()),
+        )
+    }
 }
 
 /// `records`, in their order, as a `Topology` of their own.

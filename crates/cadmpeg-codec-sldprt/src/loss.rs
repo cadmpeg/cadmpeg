@@ -203,9 +203,10 @@ pub(crate) enum SldprtLossCode {
     SketchRelationPointPlaceUnsettled,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
-    /// reference names, the Top plane its feature-input reference names, the
-    /// only frame of its legacy configuration lane, or the Front lane fallback
-    /// frame (SF-01).
+    /// reference names where neither its own object nor the plane object that
+    /// its `sgSketch` plane pointer names gives one, the Top plane its
+    /// feature-input reference names, the only frame of its legacy
+    /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
@@ -245,6 +246,7 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitSurfacePrefixConflict,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
+    FeatureImportedOptionsUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -289,9 +291,10 @@ pub(crate) enum SldprtLossCode {
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
-    /// A fillet or chamfer names its edges by the feature-local component paths
-    /// of the feature that made them; the sketch entities that generate those
-    /// edges are not established, so the selection keeps the paths.
+    /// A fillet or chamfer states edge picks that do not name the sketch
+    /// entities generating their faces: a pick that keeps its native
+    /// component path, a side face with no unique sketch generator, or a face
+    /// whose class has no established role.
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
@@ -448,6 +451,8 @@ pub(crate) enum SldprtLossCode {
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
+    /// A shell edge has fewer or more than two coedge uses.
+    TopologyShellEdgeUnpaired,
     /// Referenced FIN records have conflicting complete frames.
     TopologyFinRecordAmbiguous,
     /// A canonical edge whose FIN record is an unwalked boundary dummy lacks
@@ -932,6 +937,7 @@ impl SldprtLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1024,6 +1030,7 @@ impl SldprtLossCode {
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
+            Self::TopologyShellEdgeUnpaired => "topology.shell-edge-unpaired",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
@@ -1318,6 +1325,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1403,6 +1411,7 @@ impl SldprtLossCode {
             | Self::TopologyBodyHierarchyDerived
             | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
+            | Self::TopologyShellEdgeUnpaired
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
@@ -1714,7 +1723,8 @@ impl SldprtLossCode {
             Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved => LossTaxonomy::MaterialNotTransferred,
-            Self::TessellationFaceOwnershipUnresolved
+            Self::TopologyShellEdgeUnpaired
+            | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry => LossTaxonomy::ReferenceGraphNotClosed,
@@ -1789,6 +1799,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedOptionsUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2078,6 +2089,7 @@ mod tests {
                 "feature.split-surface-prefix-conflict",
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
+                "feature.imported-options-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
@@ -2167,6 +2179,7 @@ mod tests {
                 "topology.ownership-withheld",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
+                "topology.shell-edge-unpaired",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
                 "topology.fin-link-unpaired-assumed",
