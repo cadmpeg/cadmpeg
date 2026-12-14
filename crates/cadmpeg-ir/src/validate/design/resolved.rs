@@ -446,9 +446,9 @@ pub(super) fn check_resolved_states(
                 let rules = StateRules::new(ctx, ids.native_view());
                 let rule_workers = (workers * weight).div_ceil(total).clamp(1, workers);
                 let mut ruled = vec![Vec::new(); evaluations.len()];
-                let mut walked = Vec::new();
-                rules
+                let walked = rules
                     .run(rule_workers, &mut ruled, |checks| {
+                        let mut walked = Vec::new();
                         forest.walk_roots(
                             ctx,
                             state.clone(),
@@ -483,7 +483,8 @@ pub(super) fn check_resolved_states(
                                 walked.push((at, found, stored));
                                 Ok(())
                             },
-                        )
+                        )?;
+                        Ok(walked)
                     })
                     .ok()?;
                 let mut results = Vec::new();
