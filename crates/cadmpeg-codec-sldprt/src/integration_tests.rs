@@ -4,7 +4,6 @@
 mod cam;
 mod classless_history;
 mod construction_order;
-mod scan;
 mod sheet_metal;
 
 mod assembly_replay;

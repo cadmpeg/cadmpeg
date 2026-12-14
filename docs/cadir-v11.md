@@ -583,10 +583,10 @@ A `Strictness { pinned: bool, floor: Option<Severity>, codes: BTreeSet<NonBlankS
 - `--container-only` decodes the container only. `convert` then writes the target from what the document holds, as for any document below the depth its writer requests (§3.4, Inputs): a same-format output replays the source (§3.4, Paths), and any other writes what the document states that the target can hold, with `export:output.empty` where that is nothing.
 - `measure` measures what the document holds. Where the document's scope holds no `model` class, it reports no measured body and charges `measure:output.empty`, saying so. `measure --reject-empty` adds that code to the measurement's `Strictness`.
 - A binary format is written to standard output only under `--binary-stdout`; a conversion that names no output file for one is refused with `binary_stdout_rejected` at stage `plan`. This is a destination guard, as an existing output without `--force` is.
-- A writer failure (`EncodeError::Failed`) refuses with `encode_failed` at stage `plan`, exit 2. The report holds the decode and check reports.
+- A writer failure (`EncodeError::Failed`) refuses with `encode_failed` at stage `plan`, exit 2. The report has `status` `failed` and holds the decode and check reports.
 - `--missing-states=geometry-true|history-true` (default `geometry-true`) sets `EncodeInput.missing_states`: the form a writer to a target that holds no feature without its state gives features whose states the target needs and the document lacks (§3.4). Every other target ignores it.
 - A scope that excludes `model` or `design` prints a note; `process` left false beside `design` does not. `diff` reports `scope` and `unrepresented` changes. `PatchDeclined` reasons print once.
-- Exit codes: 0 success, 1 negative verdict, 2 operational error.
+- Exit codes: 0 success, 1 negative verdict or semantic refusal, 2 operational error. The command report's `status` states the same outcome: `ok` for exit 0, `refused` for exit 1, and `failed` for exit 2. A typed refusal that exits 2, such as `decode_failed`, `encode_failed`, or `resource_limit`, has `status` `failed` and its `refusal` object. `dump`, `convert`, and `edit` also write a `failed` report for an operational failure that has no typed refusal: `refusal` is `null` and `error` holds the failure message. A refusal of the report destination itself writes no report.
 
 ### 3.6 Version policy
 

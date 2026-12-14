@@ -68,6 +68,15 @@ Compare geometry between two files, such as a native part and its STEP export:
 cadmpeg diff part.f3d part.step --geometry
 ```
 
+List the parameters of a design, then change one and write a target file that keeps the design history:
+
+```sh
+cadmpeg query params corpus/f3d/join_absorbs_new_body.f3d
+cadmpeg edit corpus/f3d/join_absorbs_new_body.f3d --set d9=4mm -o join.sc --to solidcraft:json-v87
+```
+
+[`crates/cadmpeg/README.md`](crates/cadmpeg/README.md) documents every command.
+
 Measurement definitions, tolerances, and unavailable-quantity codes are specified in [`docs/measurement.md`](docs/measurement.md).
 
 ## Format support

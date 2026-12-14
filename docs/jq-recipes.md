@@ -1,16 +1,31 @@
 # jq recipes for CADIR documents
 
-Prefer `cadmpeg query` before dropping down to `jq`; see the [CLI README](../crates/cadmpeg/README.md) for full usage details.
+Prefer `cadmpeg query` before dropping down to `jq`; see the [CLI README](../crates/cadmpeg/README.md) for full usage details. `query` reads native CAD files as well as JSON artifacts. It decodes a native file at design depth, so no `dump` comes first. The CLI README names the inputs each view accepts.
 
 | Subcommand | Purpose | Notes |
 | --- | --- | --- |
 | `query summary FILE` | Identifies the artifact kind | Summarizes a document, report, or sidecar. |
 | `query counts FILE` | Lists present arenas | Reports entity counts per arena. |
-| `query item FILE ARENA [ID...] [--where PATH=VALUE ...] [--head N] [--fields a,b.c]` | Fetches records or projects TSV columns | `--where` uses typed equality and runs before `--head`; missing fields match nothing, including `null`. |
+| `query item FILE ARENA [ID...] [--where PATH=VALUE ...] [--head N] [--fields a,b.c]` | Fetches records or projects TSV columns | `--where` uses typed equality, returns every match, and runs before `--head`; missing fields match nothing, including `null`. A path that reaches no value in any record exits 2 and lists the fields. |
 | `query group FILE ARENA --by PATH [--where PATH=VALUE ...]` | Counts records by the value at `PATH` | Supports `--where` filtering. |
 | `query schema file FILE ARENA` | Prints inferred paths | Marks `--follow` paths and join keys with `relation=ref\|refs`. |
 | `query graph FILE ARENA [ID...] [--hops N] [--follow PATH,...] [--reverse]` | Traverses ID references | Walks forward or reverse across arenas. |
 | `query join FILE LEFT RIGHT --left-key PATH --right-key PATH` | Joins two arenas | Matches records on `PATH` keys. |
+| `query params FILE [--scope ID] [--config ID]` | Lists resolved parameters | Values in their unit, grouped by owner; `--json` rows carry numbers, Booleans, and `null`. |
+| `query features FILE [--scope ID] [--config ID]` | Lists timeline features | `suppressed` and the `status` of the state after each feature. |
+| `query history FILE [--scope ID] [--config ID]` | Lists current states and stored evaluations | `kind` is `current_state` or `evaluation`. |
+| `query assembly FILE [--scope ID] [--config ID] [--bom]` | Lists occurrence paths or a bill of materials | `path` is ` > `-joined in TSV and an array in JSON. |
+| `query dependents FILE --parameter ID \| --feature ID [--scope ID] [--upstream]` | Lists what reads a seed, or what it reads | Resolves expressions, state reads, and overrides; `query graph` walks raw ID fields only. |
+| `query lowering REPORT` | Lists the feature lowering of a `convert` or `edit` report | `--freeze-boundaries` lists the freeze boundaries. |
+
+Other commands that replace `jq` work:
+
+| Command | Purpose |
+| --- | --- |
+| `cadmpeg edit FILE --set PARAM=VALUE -o OUT` | Changes a parameter, or the active configuration with `--config`, then checks and writes as `convert` does. |
+| `cadmpeg diff A B --design` | Compares resolved parameters and features without entity IDs. |
+| `cadmpeg inspect features FILE` | Lists the bounded native feature scan of a Fusion file. Other formats use `query features`. |
+| `cadmpeg inspect cmp A B` | Compares the members of two ZIP or two CFB files, or raw bytes with `--bytes`. |
 
 Use `jq` for comparisons other than equality and for aggregations that `query group` does not cover.
 

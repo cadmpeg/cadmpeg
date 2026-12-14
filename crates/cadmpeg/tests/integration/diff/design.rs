@@ -58,7 +58,7 @@ fn design_diff_agree_exits_0_and_structural_diff_exits_1() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("design diff: agree\n"), "{text}");
+    assert!(text.ends_with("\nverdict: agree\n"), "{text}");
     assert!(text.contains(
         "note: semantic projection match only; verify behavioral equivalence with parameter edits and rebuilds"
     ));
@@ -96,9 +96,12 @@ fn design_diff_disagree_and_inconclusive_exit_1() {
         .unwrap();
     assert_eq!(renamed_run.status.code(), Some(1));
     let text = String::from_utf8(renamed_run.stdout).unwrap();
-    assert!(text.contains("design diff: inconclusive\n"), "{text}");
     assert!(
-        text.contains("inconclusive: ambiguous_feature_correspondence"),
+        text.contains("inconclusive design.ambiguous-feature: Extrude1, Pad1; "),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("\nverdict: inconclusive (design.ambiguous-feature)\n"),
         "{text}"
     );
 
@@ -111,10 +114,12 @@ fn design_diff_disagree_and_inconclusive_exit_1() {
     ]);
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(report["design"]["verdict"], "inconclusive");
-    assert_eq!(
-        report["design"]["inconclusive_reasons"][0],
-        "no_design_history"
-    );
+    let reason = &report["design"]["inconclusive_reasons"][0];
+    assert_eq!(reason["code"], "design.no-history");
+    assert_eq!(reason["subjects"], cadmpeg_core::json!([]));
+    assert!(reason["next_step"].as_str().unwrap().contains("--geometry"));
+    assert_eq!(report["verdict"], "inconclusive");
+    assert_eq!(report["different"], false);
 }
 
 #[test]
@@ -220,7 +225,7 @@ fn design_diff_of_one_part_agrees_with_itself() {
         "{text}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(text.contains("design diff: agree\n"), "{text}");
+    assert!(text.ends_with("\nverdict: agree\n"), "{text}");
 }
 
 fn part(side: &str, width: f64, feature: &str) -> CadIr {
@@ -354,4 +359,122 @@ fn definition_id(side: &str) -> ProductDefinitionId {
 
 fn container_id(side: &str) -> ContainerId {
     id(side, "container")
+}
+
+fn corpus_file(relative: &str) -> String {
+    crate::support::corpus(relative)
+        .to_str()
+        .expect("utf-8 path")
+        .to_owned()
+}
+
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
+fn params_rows(file: &str) -> usize {
+    let output = cadmpeg()
+        .args(["query", "params", file, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = cadmpeg_core::serde_erase::json::from_slice(&output.stdout).unwrap();
+    report["payload"].as_array().unwrap().len()
+}
+
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
+fn assert_agrees_with_itself(file: &str) {
+    let (code, report, _) = run(&["diff", file, file, "--design", "--json"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["verdict"], "agree", "{report:#}");
+    assert_eq!(report["different"], false);
+    let parameters = &report["design"]["parameters"];
+    assert_eq!(
+        parameters["matched"].as_array().unwrap().len(),
+        params_rows(file),
+        "{parameters:#}"
+    );
+    assert!(parameters["only_in_a"].as_array().unwrap().is_empty());
+    assert!(parameters["only_in_b"].as_array().unwrap().is_empty());
+}
+
+#[cfg(feature = "fcstd")]
+#[test]
+fn a_freecad_design_agrees_with_itself() {
+    assert_agrees_with_itself(&corpus_file("freecad_fcstd/fixtures/design_history.FCStd"));
+}
+
+#[cfg(feature = "alibre")]
+#[test]
+fn an_alibre_part_agrees_with_itself_under_unknown_suppression() {
+    let file = corpus_file("alibre/box.AD_PRT");
+    assert_agrees_with_itself(&file);
+    let (_, report, _) = run(&["diff", &file, &file, "--design", "--json"]);
+    let features = report["design"]["features"]["matched"].as_array().unwrap();
+    let extrude = features.iter().find(|row| row["name"] == "E1").unwrap();
+    assert_eq!(extrude["a_suppressed"], Value::Null);
+    assert_eq!(extrude["b_suppressed"], Value::Null);
+}
+
+#[cfg(feature = "sldprt")]
+#[test]
+fn a_reported_parameter_name_selects_that_parameter_in_edit() {
+    let file = corpus_file("sldprt/cut_blind_default.SLDPRT");
+    assert_agrees_with_itself(&file);
+    let (_, report, _) = run(&["diff", &file, &file, "--design", "--json"]);
+    let names: Vec<String> = report["design"]["parameters"]["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        names.iter().filter(|name| name.ends_with("D1")).count() >= 2,
+        "{names:?}"
+    );
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out.cadir.json");
+    let mut applied = 0;
+    for name in &names {
+        let output = cadmpeg()
+            .args([
+                "edit",
+                &file,
+                "-o",
+                out.to_str().unwrap(),
+                "--dry-run",
+                "--set",
+                &format!("{name}=7mm"),
+            ])
+            .output()
+            .unwrap();
+        applied += usize::from(output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!stderr.contains("no parameter matches"), "{name}: {stderr}");
+        assert!(!stderr.contains("ambiguous parameter"), "{name}: {stderr}");
+    }
+    assert!(applied > 0, "{names:?}");
+}
+
+#[cfg(feature = "step")]
+#[test]
+fn a_document_without_history_is_inconclusive_and_not_different() {
+    let file = corpus_file("alibre/box.stp");
+    let (code, report, _) = run(&["diff", &file, &file, "--design", "--json"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    assert_eq!(report["verdict"], "inconclusive");
+    assert_eq!(report["different"], false);
+    let reasons = report["design"]["inconclusive_reasons"].as_array().unwrap();
+    assert_eq!(reasons.len(), 1, "{reasons:#?}");
+    assert_eq!(reasons[0]["code"], "design.no-history");
+    assert!(!reasons[0]["next_step"].as_str().unwrap().is_empty());
+
+    let output = cadmpeg()
+        .args(["diff", &file, &file, "--design", "--geometry"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("\ngeometry verdict: agree"), "{text}");
+    assert!(
+        text.contains("\ndesign verdict: inconclusive (design.no-history)"),
+        "{text}"
+    );
+    assert!(text.ends_with("\nverdict: inconclusive\n"), "{text}");
 }

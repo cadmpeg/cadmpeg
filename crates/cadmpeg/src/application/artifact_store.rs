@@ -38,6 +38,13 @@ pub(crate) struct FileDestination {
 }
 
 impl FileDestination {
+    /// A file output at `path` that replaces an existing file when
+    /// `overwrite` is set.
+    #[must_use]
+    pub(crate) const fn new(path: PathBuf, overwrite: bool) -> Self {
+        Self { path, overwrite }
+    }
+
     /// Checks the file output against its source and overwrite policy.
     pub(crate) fn check(&self, input: &Path) -> Result<()> {
         check_output_path(input, &self.path, self.overwrite)
@@ -103,7 +110,8 @@ impl clap::Args for OptionalFileDestination {
                 clap::Arg::new("output")
                     .short('o')
                     .long("output")
-                    .help("Output file; omit to write to standard output")
+                    .value_name("FILE")
+                    .help("Output file; omit it or pass - for standard output")
                     .value_parser(clap::value_parser!(PathBuf)),
             )
             .arg(
@@ -128,7 +136,9 @@ fn file_from_matches(matches: &clap::ArgMatches, id: &str) -> Option<FileDestina
 
 impl clap::FromArgMatches for OptionalFileDestination {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
-        Ok(Self(file_from_matches(matches, "output")))
+        Ok(Self(
+            file_from_matches(matches, "output").filter(|file| file.path != Path::new("-")),
+        ))
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
@@ -137,12 +147,13 @@ impl clap::FromArgMatches for OptionalFileDestination {
     }
 }
 
-impl OptionalFileDestination {
-    /// `--report -` is standard output. Every other report path is a file.
-    #[must_use]
-    pub(crate) fn into_report(self) -> Option<ReportDestination> {
-        self.0.map(ReportDestination::from_file)
-    }
+/// The `--report FILE` argument. `-` is standard output.
+fn report_arg(help: &'static str) -> clap::Arg {
+    clap::Arg::new("report")
+        .long("report")
+        .value_name("FILE")
+        .help(help)
+        .value_parser(clap::value_parser!(PathBuf))
 }
 
 /// Primary and report files admitted under one overwrite policy.
@@ -156,12 +167,10 @@ pub(crate) struct OutputDestinations {
 
 impl clap::Args for OutputDestinations {
     fn augment_args(command: clap::Command) -> clap::Command {
-        OptionalFileDestination::augment_args(command).arg(
-            clap::Arg::new("report")
-                .long("report")
-                .help("Write a JSON report to this file. Pass - for standard output when the command's primary output is not standard output")
-                .value_parser(clap::value_parser!(PathBuf)),
-        )
+        OptionalFileDestination::augment_args(command).arg(report_arg(
+            "Write the JSON command report to this file; - writes it to standard output when \
+             no CAD output goes there",
+        ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -180,6 +189,52 @@ impl clap::FromArgMatches for OutputDestinations {
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
+    }
+}
+
+/// The report file of a command that prints its result on standard output,
+/// with its overwrite policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportFile(pub(crate) Option<ReportDestination>);
+
+impl clap::Args for ReportFile {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        command
+            .arg(report_arg("Write the JSON command report to this file"))
+            .arg(
+                clap::Arg::new("force")
+                    .long("force")
+                    .help("Replace an existing report file")
+                    .action(clap::ArgAction::SetTrue),
+            )
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl clap::FromArgMatches for ReportFile {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        Ok(Self(
+            file_from_matches(matches, "report").map(ReportDestination::from_file),
+        ))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+/// A codec error while reading `path`. An I/O error names the path once; any
+/// other error stays a [`CodecError`] for its classification.
+pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
+    match error {
+        CodecError::Io(error) => {
+            anyhow::Error::new(error).context(format!("reading {}", path.display()))
+        }
+        error => anyhow::Error::new(error),
     }
 }
 
@@ -298,16 +353,29 @@ pub(crate) fn check_distinct_output_paths(
     Ok(())
 }
 
+/// Refuse an output path whose directory cannot be opened.
+pub(crate) fn check_output_directory(output: &Path) -> Result<()> {
+    absolute_output_path(output).map(drop)
+}
+
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     let parent = parent_dir(output);
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
-        Ok(std::fs::canonicalize(parent)?.join(
-            output
-                .file_name()
-                .ok_or_else(|| anyhow!("output path has no filename"))?,
-        ))
+        Ok(std::fs::canonicalize(parent)
+            .with_context(|| {
+                format!(
+                    "the directory {} of {} cannot be opened",
+                    parent.display(),
+                    output.display()
+                )
+            })?
+            .join(
+                output
+                    .file_name()
+                    .ok_or_else(|| anyhow!("output path has no filename"))?,
+            ))
     }
 }
 
@@ -322,11 +390,10 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = parent_dir(destination);
-    output
-        .name
-        .as_ref()
-        .map_or_else(|| destination.to_owned(), |name| parent.join(name.as_str()))
+    output.name.as_ref().map_or_else(
+        || destination.to_owned(),
+        |name| destination.with_file_name(name.as_str()),
+    )
 }
 
 /// Refuse the outputs of a plan before any of them is written: an output at
@@ -686,7 +753,7 @@ mod tests {
     use std::fs::File;
     #[cfg(feature = "nx")]
     use std::io::Cursor;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use super::{
         check_distinct_output_paths, check_output_path, check_plan_outputs, load_matching_sidecar,
@@ -842,9 +909,12 @@ mod tests {
     }
 
     #[test]
-    fn a_report_dash_is_standard_output_and_an_output_dash_is_a_file() {
+    fn a_dash_is_standard_output_for_the_output_and_the_report() {
         use clap::Parser;
-        let crate::Command::Convert { destinations, .. } = crate::Cli::try_parse_from([
+        let crate::Command::Convert {
+            write: crate::WriteArgs { destinations, .. },
+            ..
+        } = crate::Cli::try_parse_from([
             "cadmpeg",
             "convert",
             "input.step",
@@ -860,10 +930,9 @@ mod tests {
         };
         assert_eq!(
             destinations.destination,
-            crate::application::transcoder::DestinationPolicy::File(FileDestination {
-                path: PathBuf::from("-"),
-                overwrite: false,
-            })
+            crate::application::transcoder::DestinationPolicy::Stdout {
+                allow_binary: false
+            }
         );
         assert_eq!(destinations.report, Some(ReportDestination::Stdout));
 
@@ -874,36 +943,41 @@ mod tests {
         else {
             panic!("expected check");
         };
-        assert_eq!(report.into_report(), Some(ReportDestination::Stdout));
+        assert_eq!(report.0, Some(ReportDestination::Stdout));
     }
 
     #[test]
     fn clap_pairs_each_output_with_the_shared_force_flag() {
         use clap::Parser;
-        for command in ["inspect", "check", "diff"] {
-            for flag in ["-o", "--output", "--report"] {
-                let mut args = vec!["cadmpeg", command, "input.step"];
-                if command == "diff" {
-                    args.push("other.step");
-                }
-                args.extend([flag, "report.json", "--force"]);
-                let report = match crate::Cli::try_parse_from(args).unwrap().command {
-                    crate::Command::Inspect(crate::inspect::InspectArgs::Summary(args)) => {
-                        args.report
-                    }
-                    crate::Command::Check { report, .. } | crate::Command::Diff { report, .. } => {
-                        report
-                    }
-                    _ => panic!("expected a report command"),
-                };
-                assert_eq!(
-                    report.0,
-                    Some(FileDestination {
-                        path: "report.json".into(),
-                        overwrite: true
-                    })
-                );
+        for command in ["inspect", "check", "diff", "measure"] {
+            let mut args = vec!["cadmpeg", command, "input.step"];
+            if command == "diff" {
+                args.push("other.step");
             }
+            args.extend(["--report", "report.json", "--force"]);
+            let report = match crate::Cli::try_parse_from(args).unwrap().command {
+                crate::Command::Inspect(crate::inspect::InspectArgs::Summary(args)) => args.report,
+                crate::Command::Check { report, .. }
+                | crate::Command::Diff { report, .. }
+                | crate::Command::Measure { report, .. } => report,
+                _ => panic!("expected a report command"),
+            };
+            assert_eq!(
+                report.0,
+                Some(ReportDestination::File(FileDestination {
+                    path: "report.json".into(),
+                    overwrite: true
+                }))
+            );
+            let mut output = vec!["cadmpeg", command, "input.step"];
+            if command == "diff" {
+                output.push("other.step");
+            }
+            output.extend(["-o", "report.json"]);
+            assert!(
+                crate::Cli::try_parse_from(output).is_err(),
+                "{command} takes no -o"
+            );
         }
         for command in ["dump", "convert"] {
             let destinations = match crate::Cli::try_parse_from([
@@ -920,7 +994,10 @@ mod tests {
             .command
             {
                 crate::Command::Dump { destinations, .. } => destinations,
-                crate::Command::Convert { destinations, .. } => {
+                crate::Command::Convert {
+                    write: crate::WriteArgs { destinations, .. },
+                    ..
+                } => {
                     let crate::application::transcoder::DestinationPolicy::File(file) =
                         destinations.destination
                     else {
