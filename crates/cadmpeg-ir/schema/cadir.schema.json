@@ -4130,7 +4130,7 @@
       ]
     },
     "BlockInstance": {
-      "description": "A block definition placed at its `Insertion` point.",
+      "description": "A block definition placed in host-sketch coordinates.",
       "type": "object",
       "properties": {
         "block": {
@@ -4144,6 +4144,10 @@
         "scale": {
           "description": "The scale.",
           "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+        },
+        "placement": {
+          "description": "The resolved planar placement in host-sketch coordinates.",
+          "$ref": "#/$defs/Transform2"
         }
       },
       "additionalProperties": false,
