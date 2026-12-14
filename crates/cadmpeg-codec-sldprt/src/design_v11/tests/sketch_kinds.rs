@@ -15,7 +15,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, Planar, SketchPlane, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, Operand, Planar, SketchPlane, SketchRelation,
+};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
@@ -274,6 +276,38 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             .unwrap(),
         ),
     ];
+    for (suffix, geometry, construction) in [
+        (
+            "point-ordinary",
+            Geometry::Point {
+                position: Point3::new(1.0, 2.0, 3.0),
+            },
+            Some(false),
+        ),
+        (
+            "point-unread",
+            Geometry::Point {
+                position: Point3::new(4.0, 5.0, 6.0),
+            },
+            None,
+        ),
+        (
+            "path-construction",
+            Geometry::Line {
+                start: Point3::new(1.0, 0.0, 0.0),
+                end: Point3::new(2.0, 0.0, 0.0),
+            },
+            Some(true),
+        ),
+    ] {
+        let mut entity = SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("{SPATIAL}:{suffix}")).unwrap(),
+            spatial.clone(),
+            SpatialSketchGeometry::try_from(geometry).unwrap(),
+        );
+        entity.construction = construction;
+        read.spatial_sketch_entities.push(entity);
+    }
     let constraint = |key: &str, kind: Kind| SpatialSketchConstraint {
         id: SpatialSketchConstraintId::mint(format!("sldprt:model:sketch-constraint#path:{key}"))
             .unwrap(),
@@ -334,14 +368,14 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     );
     assert!(in_timeline(&ir, &owner));
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
-    assert_eq!(ir.design.spatial_sketch_entities.len(), 3);
+    assert_eq!(ir.design.spatial_sketch_entities.len(), 6);
     assert_eq!(
         ir.design
             .spatial_sketch_entities
             .iter()
             .map(|entity| entity.construction)
             .collect::<Vec<_>>(),
-        vec![Some(false), Some(true), None]
+        vec![Some(false), Some(true), None, Some(false), None, Some(true)]
     );
     for entity in &ir.design.spatial_sketch_entities {
         assert!(matches!(entity.definition, EntityDefinition::Free(_)));
