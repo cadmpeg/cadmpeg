@@ -67,8 +67,10 @@ use super::surfaces::exact_surface_stitch_operation;
 use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
-use super::thread::exact_thread_construction;
-use super::thread::{thread_modeled_entries_loss, thread_modeled_flag_loss};
+use super::thread::{
+    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
+    thread_modeled_flag_loss,
+};
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
 };
@@ -931,7 +933,11 @@ fn read_streams(
                 }
             }
             {
-                let construction = exact_thread_construction(bytes, &scope, parameter_owners);
+                let construction = exact_thread_construction(bytes, &scope, parameter_owners)
+                    .map_err(|refusal| {
+                        losses.extend(thread_construction_loss(bytes, &scope, refusal));
+                    })
+                    .ok();
                 losses.extend(
                     construction
                         .as_ref()
