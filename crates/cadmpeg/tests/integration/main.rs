@@ -8,6 +8,7 @@ mod codec_conformance;
 mod convert;
 mod corpus_manifest;
 mod diff;
+mod discovery;
 mod dry_run;
 mod edit;
 #[cfg(all(feature = "f3d", feature = "fcstd"))]
