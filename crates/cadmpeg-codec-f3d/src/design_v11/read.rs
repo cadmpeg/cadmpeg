@@ -8,14 +8,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity, SketchPlane, Spatial,
+    SpatialCurve,
 };
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -117,6 +119,7 @@ pub(super) struct Index<'a> {
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    work_points: HashMap<FeatureId, FinitePoint3>,
     /// The features as the history left them.
     history: &'a [Feature],
     records: &'a Records,
@@ -132,9 +135,12 @@ pub(super) struct Read<'a> {
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
+    sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
+    spatial_entities_by_id: HashMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
+    spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     /// The document tolerances of the design.
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
 }
@@ -456,6 +462,21 @@ impl<'a> Index<'a> {
                 ))
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            work_points:
+                records
+                    .design_parameter_scopes
+                    .iter()
+                    .filter_map(|scope| {
+                        let crate::records::feature::scope::DesignScopePayload::WorkPoint(Some(
+                            stored,
+                        )) = scope.payload()
+                        else {
+                            return None;
+                        };
+                        let pt = crate::design::datum::position(stored)?;
+                        Some((crate::ids::neutral_feature_id(scope), pt))
+                    })
+                    .collect(),
         }
     }
 }
@@ -494,9 +515,30 @@ impl<'a> Read<'a> {
             unordered_profile_entities: BTreeSet::new(),
             sketch_entities: unique(planar.chain(spatial)),
             planar_entities: &sketches.entities,
+            sketch_planes: sketches
+                .records
+                .iter()
+                .map(|record| {
+                    let frame = match &record.plane {
+                        SketchPlane::Placed(placed) => placed.resolved.clone(),
+                        SketchPlane::Block => None,
+                    };
+                    (&record.id, frame)
+                })
+                .collect(),
+            spatial_entities_by_id: sketches
+                .spatial_entities
+                .iter()
+                .map(|entity| (&entity.id, entity))
+                .collect(),
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
             spatial_sketches: sketches.spatial.iter().map(|sketch| &sketch.id).collect(),
+            spatial_entity_ids: sketches
+                .spatial_entities
+                .iter()
+                .map(|entity| &entity.id)
+                .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
         }
     }
@@ -1319,8 +1361,11 @@ impl<'a> Read<'a> {
             return self.sketch_entity(&point.id);
         }
         let Some(secondary) = selection.secondary() else {
-            return match self.work_plane(scope, selection) {
-                Some(plane) => self.datum(plane).map(|pick| pick.target),
+            return match self
+                .work_plane(scope, selection)
+                .or_else(|| self.work_point(scope, selection))
+            {
+                Some(datum) => self.datum(datum).map(|pick| pick.target),
                 None => Some(principal(
                     self.origin_entity(scope, selection.primary_identity)?,
                 )),
@@ -1356,6 +1401,67 @@ impl<'a> Read<'a> {
             .checked_add(1)?;
         self.scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+    }
+
+    fn work_point(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignEntitySelectionOperand,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = u32::try_from(selection.primary_identity)
+            .ok()?
+            .checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|point| point.kind() == DesignFeatureKind::WorkPoint)
+    }
+
+    /// World position of a resolved terminal point pick (sketch point, spatial
+    /// sketch point, work point, or witnessed pick).
+    pub(super) fn point_position(&self, selection: &OrderedSelection) -> Option<FinitePoint3> {
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        let [pick] = picks.as_slice() else {
+            return None;
+        };
+        match &pick.target {
+            PickTarget::SketchEntity(entity_id) => {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| &entity.id == entity_id)?;
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                }?;
+                let PlanarCurve::Point(pt2) = curve else {
+                    return None;
+                };
+                let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+                let origin = frame.origin.get();
+                let x = frame.x_axis.as_raw();
+                let y = frame.y_axis.as_raw();
+                let pt2 = pt2.get();
+                FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    origin.x + pt2.u * x.x + pt2.v * y.x,
+                    origin.y + pt2.u * x.y + pt2.v * y.y,
+                    origin.z + pt2.u * x.z + pt2.v * y.z,
+                ))
+            }
+            PickTarget::SpatialSketchEntity(entity_id) => {
+                let entity = self.spatial_entities_by_id.get(entity_id)?;
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                }?;
+                let SpatialCurve::Point(pt3) = curve else {
+                    return None;
+                };
+                Some(*pt3)
+            }
+            PickTarget::Datum { feature, .. } => self.index.work_points.get(feature).copied(),
+            _ => pick.witness.as_ref().and_then(|witness| witness.point),
+        }
     }
 
     /// The pick of the operand at `record` of `scope`, which names the origin
@@ -1667,14 +1773,26 @@ impl<'a> Read<'a> {
         (!profiled).then(|| self.group(scope, DesignOperandRole::ROLE_0X43))?
     }
 
-    fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {
+    fn selected_profile<O: MemberOrder>(
+        &self,
+        profile: &DesignSelectedProfile,
+    ) -> Option<Selection<O>> {
+        self.selected_profile_with_member(profile, None)
+    }
+
+    fn selected_profile_with_member<O: MemberOrder>(
+        &self,
+        profile: &DesignSelectedProfile,
+        member_record: Option<u32>,
+    ) -> Option<Selection<O>> {
+        let single_pick = |target: PickTarget| match member_record {
+            Some(record) => named(target, record),
+            None => selections::picked(target),
+        };
         let picks = match profile {
             DesignSelectedProfile::Sketch(sketch) => {
                 let whole = PickTarget::Sketch(sketch.clone());
-                vec![self
-                    .sketches
-                    .contains(sketch)
-                    .then(|| selections::picked(whole))?]
+                vec![self.sketches.contains(sketch).then(|| single_pick(whole))?]
             }
             DesignSelectedProfile::Regions(regions) => self.selected_regions(regions)?,
             DesignSelectedProfile::Entities(entities) => entities
@@ -1684,6 +1802,31 @@ impl<'a> Read<'a> {
                     self.entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
+            DesignSelectedProfile::SpatialEntities(entities) => entities
+                .iter()
+                .map(|id| {
+                    let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
+                    self.spatial_entity_ids.contains(id).then(pick)
+                })
+                .collect::<Option<_>>()?,
+            DesignSelectedProfile::WithinSketch(sketch) => {
+                let within = PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(sketch.clone())),
+                };
+                vec![self
+                    .sketches
+                    .contains(sketch)
+                    .then(|| single_pick(within))?]
+            }
+            DesignSelectedProfile::WithinSpatialSketch(sketch) => {
+                let within = PickTarget::Native {
+                    within: Some(NativeOwner::SpatialSketch(sketch.clone())),
+                };
+                vec![self
+                    .spatial_sketches
+                    .contains(sketch)
+                    .then(|| single_pick(within))?]
+            }
         };
         selections::selection(picks).ok()
     }
@@ -1739,7 +1882,24 @@ impl<'a> Read<'a> {
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),
-            None => self.group_selection(scope, group),
+            None => {
+                if let Some(held) = scope
+                    .group_profiles
+                    .iter()
+                    .find(|held| held.group_record_index == group.record_index)
+                {
+                    let member = match group.members() {
+                        [member] => Some(member.value),
+                        _ => None,
+                    };
+                    if let Some(selection) =
+                        self.selected_profile_with_member(&held.selected, member)
+                    {
+                        return Some(selection);
+                    }
+                }
+                self.group_selection(scope, group)
+            }
         }
     }
 

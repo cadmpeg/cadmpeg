@@ -1634,6 +1634,7 @@ pub(crate) struct SourceSequences {
     surfaces: BTreeMap<SurfaceId, u32>,
     points: BTreeMap<PointId, u32>,
     body_neutral_forms: BTreeMap<BodyId, u32>,
+    consumed_dependencies: BTreeSet<u32>,
 }
 
 impl SourceSequences {
@@ -1648,6 +1649,14 @@ impl SourceSequences {
 
     pub(super) fn record_face(&mut self, id: &FaceId, sequence: u32) {
         self.faces.insert(id.clone(), sequence);
+    }
+
+    pub(super) fn record_consumed_dependency(&mut self, sequence: u32) {
+        self.consumed_dependencies.insert(sequence);
+    }
+
+    pub(crate) fn is_consumed_dependency(&self, sequence: u32) -> bool {
+        self.consumed_dependencies.contains(&sequence)
     }
 
     pub(super) fn record_curve(&mut self, id: &CurveId, sequence: u32) {

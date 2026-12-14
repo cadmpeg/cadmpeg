@@ -23,17 +23,17 @@ pub fn shrink(bundle: &Bundle, signature: &Signature, budget: Duration,
 
 ```sh
 cadmpeg check input.cadir.json --report report.json
-cadmpeg repro --from report.json --finding 0 -o bundle.json
+cadmpeg repro --report report.json --finding 0 -o bundle.json
 cadmpeg check --fragment bundle.json --json
 ```
 
-`check --report` records the canonical `input_path`, so the source file must remain intact until `repro` completes. `repro` verifies complete cuts against their signature, writes compact JSON to a new output path, logs any `incomplete_reason` to stderr, and succeeds unless `--require-reproduction` is passed. Report and bundle inputs are capped at 256 MiB.
+`check --report` records the canonical `input_path`, so the source file must remain intact until `repro` completes. `repro` verifies complete cuts against their signature, writes compact JSON to the output path (an existing file only with `--force`), logs any `incomplete_reason` to stderr, and succeeds unless `--require-reproduction` is passed. Report and bundle inputs are capped at 256 MiB.
 
 Passing `--shrink` reduces the written fragment while preserving signature reproduction (see [Shrinking](#shrinking)). It stops when `--shrink-budget` seconds elapse (default `10`, any finite positive number); the resulting fragment is not guaranteed to be minimal, and shrinking does not anonymize it. The command prints the original and shrunk byte and record counts, the reduction achieved, whether the signature reproduced, and the elapsed budget, or emits that summary as JSON on stdout when `--json` is passed.
 
 ```sh
-cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink
-cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
+cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink
+cadmpeg repro --report report.json --finding 0 -o bundle.json --shrink --shrink-budget 30
 ```
 
 ## Closure extraction

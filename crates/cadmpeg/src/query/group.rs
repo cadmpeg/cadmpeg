@@ -3,17 +3,20 @@
 //!
 //! A string, number, boolean, and JSON null stay in distinct groups. `1` and
 //! `1.0` share a number group. A missing field is `<missing>`. An array is
-//! `<array>`. An object is `<object>`.
+//! `<array>`. An object is `<object>`. A path through an array counts the
+//! record once in the group of each distinct value it reaches.
 
 use cadmpeg_core::decode::u64_from_index;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 use anyhow::{Context, Result};
 use clap::Args;
 use serde::Serialize;
 
-use super::item::{exact_integer, navigate, record_matches, ArenaTarget, FieldPath, WhereClause};
+use super::item::{
+    exact_integer, reach, record_matches, ArenaTarget, FieldPath, PathCheck, Reached, WhereClause,
+};
 use super::print_json;
 
 /// Input selection for `query group`.
@@ -29,13 +32,16 @@ pub(crate) struct GroupArgs {
     /// Dotted object-key path to group by.
     ///
     /// A missing field, JSON `null`, an array, and an object are separate
-    /// groups (`<missing>`, `null`, `<array>`, `<object>`).
+    /// groups (`<missing>`, `null`, `<array>`, `<object>`). A path through an
+    /// array (`members.kind`) counts the record once in the group of each
+    /// distinct value it reaches. A path that reaches no value in any record
+    /// is refused.
     #[arg(long, value_name = "PATH")]
     by: FieldPath,
     /// Keep records where PATH equals VALUE. Same predicates as `query item`.
     #[arg(long = "where", value_name = "PATH=VALUE")]
     where_clauses: Vec<WhereClause>,
-    /// Wrap the result in the JSON envelope.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.
@@ -50,7 +56,6 @@ enum ScalarKey {
     Bool(bool),
     Int(i128),
     Float(u64),
-    NumberText(String),
     String(String),
     Array,
     Object,
@@ -82,12 +87,23 @@ fn project(args: &GroupArgs, bytes: &[u8]) -> Result<()> {
     let target = ArenaTarget::parse(&args.arena)?;
     let document = super::document::CadirDocument::from_bytes(bytes, &args.file)?;
     let arena = document.require_arena(&target)?;
+    let mut paths = PathCheck::new(
+        std::iter::once(args.by.as_str()).chain(args.where_clauses.iter().map(WhereClause::path)),
+    );
+    for record in &arena.records {
+        paths.observe(record);
+    }
+    paths.finish(&target.dotted())?;
     let grouped = group_records(&arena.records, args.by.as_str(), &args.where_clauses);
     if args.json {
         print_json("group", grouped.payload(target.dotted(), args.by.as_str()))?;
-        return Ok(());
+    } else {
+        write_tsv(&grouped.groups)?;
     }
-    write_tsv(&grouped.groups)
+    if grouped.groups.is_empty() {
+        eprintln!("(no matching records)");
+    }
+    Ok(())
 }
 
 fn group_records(records: &[serde_json::Value], path: &str, clauses: &[WhereClause]) -> Grouped {
@@ -98,16 +114,21 @@ fn group_records(records: &[serde_json::Value], path: &str, clauses: &[WhereClau
             continue;
         }
         matched_records += 1;
-        let (key, value, display) = classify(record, path);
-        buckets
-            .entry(key.clone())
-            .or_insert_with(|| Accum {
-                key,
-                value,
-                display,
-                count: 0,
-            })
-            .count += 1;
+        let mut counted = HashSet::new();
+        for (key, value, display) in classify(record, path) {
+            if !counted.insert(key.clone()) {
+                continue;
+            }
+            buckets
+                .entry(key.clone())
+                .or_insert_with(|| Accum {
+                    key,
+                    value,
+                    display,
+                    count: 0,
+                })
+                .count += 1;
+        }
     }
     let mut groups: Vec<Accum> = buckets.into_values().collect();
     groups.sort_by(|left, right| {
@@ -124,33 +145,42 @@ fn group_records(records: &[serde_json::Value], path: &str, clauses: &[WhereClau
     }
 }
 
-fn classify(record: &serde_json::Value, path: &str) -> (ScalarKey, serde_json::Value, String) {
-    match navigate(record, path) {
-        None => (
+/// The group of each value at `path`, or `<missing>` when the path reaches none.
+fn classify(record: &serde_json::Value, path: &str) -> Vec<(ScalarKey, serde_json::Value, String)> {
+    let found = match reach(record, path) {
+        Reached::One(value) => value.into_iter().collect(),
+        Reached::Many(values) => values,
+    };
+    if found.is_empty() {
+        return vec![(
             ScalarKey::Missing,
             serde_json::Value::Null,
             "<missing>".to_owned(),
-        ),
-        Some(serde_json::Value::Null) => {
-            (ScalarKey::Null, serde_json::Value::Null, "null".to_owned())
-        }
-        Some(serde_json::Value::Bool(value)) => (
+        )];
+    }
+    found.into_iter().map(classify_value).collect()
+}
+
+fn classify_value(value: &serde_json::Value) -> (ScalarKey, serde_json::Value, String) {
+    match value {
+        serde_json::Value::Null => (ScalarKey::Null, serde_json::Value::Null, "null".to_owned()),
+        serde_json::Value::Bool(value) => (
             ScalarKey::Bool(*value),
             serde_json::Value::Bool(*value),
             if *value { "true" } else { "false" }.to_owned(),
         ),
-        Some(serde_json::Value::Number(number)) => classify_number(number),
-        Some(serde_json::Value::String(text)) => (
+        serde_json::Value::Number(number) => classify_number(number),
+        serde_json::Value::String(text) => (
             ScalarKey::String(text.clone()),
             serde_json::Value::String(text.clone()),
             text.clone(),
         ),
-        Some(serde_json::Value::Array(_)) => (
+        serde_json::Value::Array(_) => (
             ScalarKey::Array,
             serde_json::Value::Null,
             "<array>".to_owned(),
         ),
-        Some(serde_json::Value::Object(_)) => (
+        serde_json::Value::Object(_) => (
             ScalarKey::Object,
             serde_json::Value::Null,
             "<object>".to_owned(),
@@ -166,26 +196,12 @@ fn classify_number(number: &serde_json::Number) -> (ScalarKey, serde_json::Value
             value.to_string(),
         );
     }
-    let display = number.to_string();
-    match number.as_f64() {
-        Some(float) if float.is_finite() => {
-            let bits = if float == 0.0 {
-                0.0_f64.to_bits()
-            } else {
-                float.to_bits()
-            };
-            (
-                ScalarKey::Float(bits),
-                serde_json::Value::Number(number.clone()),
-                display,
-            )
-        }
-        _ => (
-            ScalarKey::NumberText(display.clone()),
-            serde_json::Value::Number(number.clone()),
-            display,
-        ),
-    }
+    let bits = number.as_f64().map_or(0, f64::to_bits);
+    (
+        ScalarKey::Float(bits),
+        serde_json::Value::Number(number.clone()),
+        number.to_string(),
+    )
 }
 
 fn integer_json(value: i128, original: &serde_json::Number) -> serde_json::Value {
@@ -203,7 +219,7 @@ fn rank(key: &ScalarKey) -> u8 {
         ScalarKey::Missing => 0,
         ScalarKey::Null => 1,
         ScalarKey::Bool(_) => 2,
-        ScalarKey::Int(_) | ScalarKey::Float(_) | ScalarKey::NumberText(_) => 3,
+        ScalarKey::Int(_) | ScalarKey::Float(_) => 3,
         ScalarKey::String(_) => 4,
         ScalarKey::Array => 5,
         ScalarKey::Object => 6,
@@ -214,16 +230,12 @@ fn kind_name(key: &ScalarKey) -> &'static str {
     match key {
         ScalarKey::Missing => "missing",
         ScalarKey::Null => "null",
-        ScalarKey::Bool(_) => "bool",
-        ScalarKey::Int(_) | ScalarKey::Float(_) | ScalarKey::NumberText(_) => "number",
+        ScalarKey::Bool(_) => "boolean",
+        ScalarKey::Int(_) | ScalarKey::Float(_) => "number",
         ScalarKey::String(_) => "string",
         ScalarKey::Array => "array",
         ScalarKey::Object => "object",
     }
-}
-
-fn present(key: &ScalarKey) -> bool {
-    !matches!(key, ScalarKey::Missing)
 }
 
 fn write_tsv(groups: &[Accum]) -> Result<()> {
@@ -255,7 +267,6 @@ impl Grouped {
                 .map(|group| GroupJson {
                     value: &group.value,
                     kind: kind_name(&group.key),
-                    present: present(&group.key),
                     count: group.count,
                 })
                 .collect(),
@@ -276,7 +287,6 @@ struct GroupPayload<'a> {
 struct GroupJson<'a> {
     value: &'a serde_json::Value,
     kind: &'static str,
-    present: bool,
     count: u64,
 }
 
@@ -323,14 +333,13 @@ mod tests {
         let grouped = group_records(&sample_rows(), "bucket", &[]);
         assert_eq!(grouped.total_records, 20);
         assert_eq!(grouped.matched_records, 20);
-        let rows: Vec<(&str, &str, bool, u64, serde_json::Value)> = grouped
+        let rows: Vec<(&str, &str, u64, serde_json::Value)> = grouped
             .groups
             .iter()
             .map(|group| {
                 (
                     group.display.as_str(),
                     super::kind_name(&group.key),
-                    super::present(&group.key),
                     group.count,
                     group.value.clone(),
                 )
@@ -339,24 +348,18 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                ("plane", "string", true, 5, cadmpeg_core::json!("plane")),
-                (
-                    "cylinder",
-                    "string",
-                    true,
-                    3,
-                    cadmpeg_core::json!("cylinder")
-                ),
-                ("<missing>", "missing", false, 2, serde_json::Value::Null),
-                ("1", "number", true, 2, cadmpeg_core::json!(1)),
-                ("null", "null", true, 1, serde_json::Value::Null),
-                ("true", "bool", true, 1, cadmpeg_core::json!(true)),
-                ("1", "string", true, 1, cadmpeg_core::json!("1")),
-                ("a\tb", "string", true, 1, cadmpeg_core::json!("a\tb")),
-                ("null", "string", true, 1, cadmpeg_core::json!("null")),
-                ("true", "string", true, 1, cadmpeg_core::json!("true")),
-                ("<array>", "array", true, 1, serde_json::Value::Null),
-                ("<object>", "object", true, 1, serde_json::Value::Null),
+                ("plane", "string", 5, cadmpeg_core::json!("plane")),
+                ("cylinder", "string", 3, cadmpeg_core::json!("cylinder")),
+                ("<missing>", "missing", 2, serde_json::Value::Null),
+                ("1", "number", 2, cadmpeg_core::json!(1)),
+                ("null", "null", 1, serde_json::Value::Null),
+                ("true", "boolean", 1, cadmpeg_core::json!(true)),
+                ("1", "string", 1, cadmpeg_core::json!("1")),
+                ("a\tb", "string", 1, cadmpeg_core::json!("a\tb")),
+                ("null", "string", 1, cadmpeg_core::json!("null")),
+                ("true", "string", 1, cadmpeg_core::json!("true")),
+                ("<array>", "array", 1, serde_json::Value::Null),
+                ("<object>", "object", 1, serde_json::Value::Null),
             ]
         );
     }

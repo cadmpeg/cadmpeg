@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Tokens {
     strings: BTreeSet<String>,
     fields: BTreeSet<String>,
+    /// Paths of `codec:name` strings, whose codec id survives redaction.
+    codec_names: BTreeSet<String>,
 }
 
 pub(super) fn strip(
@@ -167,6 +169,9 @@ fn collect_tokens(
         return;
     }
     if let Some(reference) = schema["$ref"].as_str() {
+        if reference.ends_with("/CodecName") && value.is_string() {
+            tokens.codec_names.insert(path.into());
+        }
         if seen.insert((path.into(), reference.into())) {
             if let Some(target) = reference
                 .strip_prefix('#')
@@ -263,14 +268,22 @@ fn sanitize(
             {
                 return;
             }
-            if let Some(replacement) = replacements.get(text) {
-                *text = replacement.clone();
-            } else {
-                let ordinal = replacements.len();
-                let replacement = format!("redacted{ordinal}");
-                replacements.insert(text.clone(), replacement.clone());
-                *text = replacement;
-            }
+            let codec = tokens
+                .codec_names
+                .contains(path)
+                .then(|| text.split_once(':').map(|(codec, _)| codec.to_owned()))
+                .flatten();
+            let ordinal = replacements.len();
+            let replacement = replacements
+                .entry(text.clone())
+                .or_insert_with(|| format!("redacted{ordinal}"))
+                .clone();
+            *text = match codec {
+                Some(codec) if !replacement.starts_with(&format!("{codec}:")) => {
+                    format!("{codec}:{replacement}")
+                }
+                _ => replacement,
+            };
         }
         Value::Array(values) => {
             for (index, value) in values.iter_mut().enumerate() {
