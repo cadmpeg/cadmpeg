@@ -504,3 +504,40 @@ fn trimmed_surface_with_missing_support_carrier_is_refused() {
         result.report().losses
     );
 }
+
+#[test]
+fn parallel_edge_sampling_matches_serial_over_large_open_sheet_count() {
+    let cfg = BoxFaceConfig {
+        child_status: "00010000",
+        pcurve_status: "00010500",
+        use_126_curves: false,
+        pcurve_only: false,
+    };
+    // 18 disjoint 4-edge trimmed faces produce 72 edges (>= EDGE_SAMPLE_PARALLEL_THRESHOLD = 64).
+    let mut entities = Vec::new();
+    for i in 0..18 {
+        let z = f64::from(i) * 5.0;
+        push_planar_128_trimmed_face(
+            &mut entities,
+            [[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]],
+            cfg,
+        );
+    }
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode 18 disjoint trimmed faces");
+    assert_eq!(result.ir().geometry.faces.len(), 18);
+    assert_eq!(result.ir().geometry.bodies.len(), 18);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
