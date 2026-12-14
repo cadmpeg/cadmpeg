@@ -848,8 +848,8 @@ fn a_rotated_side_face_is_the_selection() {
 #[test]
 fn offset_selection_reads_held_topologies_without_materialized_history() {
     use crate::history_records::{
-        AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalTopologyDelta,
-        AsmHistoricalTransition, AsmHistory,
+        AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalRowsDelta,
+        AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory,
     };
     let state = |state_id, transition| AsmDeltaState {
         id: format!("f3d:test:state#{state_id}"),
@@ -879,7 +879,7 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
                 Some(AsmHistoricalTransition {
                     geometry_unchanged: false,
                     previous_state_id: Some(1),
-                    records: Default::default(),
+                    records: AsmHistoricalEntityDelta::default(),
                     topology: AsmHistoricalTopologyDelta {
                         faces: AsmHistoricalEntityDelta {
                             updated: vec![10],
@@ -888,7 +888,7 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
                         ..Default::default()
                     },
                     record_revisions: Vec::new(),
-                    rows: Default::default(),
+                    rows: AsmHistoricalRowsDelta::default(),
                 }),
             ),
         ],
