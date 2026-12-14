@@ -69,6 +69,7 @@ fn span(stored: &DesignRevolveConstruction, source: &mut Source<'_>) -> Span<Ang
             return Span::Symmetric {
                 amount: Some(angle(travel, stored.angle_record_index, source)),
                 measure: Some(SymmetricMeasure::PerSide),
+                limit: None,
             }
         }
         (DesignRevolveTravel::Angle(travel), Some(second)) => (

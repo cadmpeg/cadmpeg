@@ -103,9 +103,17 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
 
 /// No seed list, and no sketch that a principal-plane component places.
 fn witnessed() -> super::Witnessed<'static> {
-    static NONE: LazyLock<(WalkedPatterns, PlaneBindings)> = LazyLock::new(Default::default);
-    let (patterns, planes) = &*NONE;
-    super::Witnessed { patterns, planes }
+    static NONE: LazyLock<(
+        WalkedPatterns,
+        PlaneBindings,
+        crate::resolved_features::profiles::ExactProfiles,
+    )> = LazyLock::new(Default::default);
+    let (patterns, planes, exact_profiles) = &*NONE;
+    super::Witnessed {
+        patterns,
+        planes,
+        exact_profiles,
+    }
 }
 
 /// The objects of `lanes`, with nothing [`witnessed`].
@@ -1193,7 +1201,15 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
+            Hops::read(
+                lanes,
+                &native.feature_histories,
+                witnessed().exact_profiles,
+                None,
+                no_ids(),
+                active,
+                &mut Vec::new(),
+            ),
             objects,
             ir.tolerances.angular.get(),
         ),
@@ -1655,6 +1671,24 @@ fn members_follow_the_features_they_pick() {
         "{:#?}",
         boss.definition.operation
     );
+}
+
+#[test]
+fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let dependency = picks(&timeline, "Boss", "Sketch1");
+    let id = |name| {
+        timeline.features[member_position(&timeline, name)]
+            .id
+            .clone()
+    };
+    let marked = [id("Boss"), id("Sketch1"), id("Fillet1"), id("Odd")];
+    super::order::regeneration_order(&mut timeline, &dependency, [&marked[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
+    assert!(member_position(&timeline, "Fillet1") < member_position(&timeline, "Odd"));
+    assert_eq!(timeline.features.len(), 5);
 }
 
 #[test]

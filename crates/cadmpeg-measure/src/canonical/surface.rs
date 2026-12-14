@@ -106,7 +106,7 @@ pub(crate) struct TorusChart {
 
 impl TorusChart {
     /// The standard parameters of source parameters `(u, v)`.
-    fn standard(&self, u: f64, v: f64) -> (f64, f64) {
+    pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
         } else {

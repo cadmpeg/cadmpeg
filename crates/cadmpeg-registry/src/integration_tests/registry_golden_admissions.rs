@@ -389,6 +389,7 @@ fn check_layer_set(
             if (primary.format() == "nx" && !cfg!(feature = "nx"))
                 || (primary.format() == "sldprt" && !cfg!(feature = "sldprt"))
                 || (primary.format() == "ironcad" && !cfg!(feature = "ironcad"))
+                || (primary.format() == "xt" && !cfg!(feature = "xt"))
             {
                 continue;
             }
@@ -453,6 +454,7 @@ fn classify_parasolid_layer(
         "sldprt" => cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
         #[cfg(feature = "ironcad")]
         "ironcad" => cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
+        #[cfg(feature = "xt")]
         "xt" => cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
         _ => {
             return Err(AdmissionViolation::new(
@@ -526,6 +528,7 @@ fn check_parasolid_capabilities(registry: &RegistryRows) -> Result<(), Admission
             "ironcad",
             cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
         ),
+        #[cfg(feature = "xt")]
         ("xt", cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
     ] {
         for dialect in verified {

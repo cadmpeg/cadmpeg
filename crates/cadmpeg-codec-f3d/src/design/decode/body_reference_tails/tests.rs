@@ -88,3 +88,26 @@ fn a_context_uuid_without_its_closing_brace_leaves_the_tail_untyped() {
         assert!(prefix(root.child(frame.start, frame.member_end).unwrap(), frame, 0).is_none());
     }
 }
+
+#[test]
+fn a_failing_tail_record_gives_up_its_frame() {
+    let (mut bytes, mut bad_frame) = frame(false, 8, 0);
+    // Replace entity_id 17 with 0 and nested local target 19 with 2 so `prefix`
+    // and `tail::parse` accept the frame while `DesignBodyReferenceTail::try_from`
+    // rejects `record_index == 0`.
+    let zero = 0u32.to_le_bytes();
+    bytes[7..11].copy_from_slice(&zero);
+    bytes[26..34].copy_from_slice(&2u64.to_le_bytes());
+    bytes[bad_frame.member_end + 7..bad_frame.member_end + 11].copy_from_slice(&zero);
+    bad_frame.entity_id = 0;
+
+    let meta = metadata(bad_frame, 1);
+    let source = archive(&bytes[..bad_frame.end], &meta);
+    crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::zip_fixture::with_scan(&source, |scan| {
+            let decoded = decode(ctx, scan).expect("recovered bad tail");
+            assert!(decoded.records.is_empty());
+            assert_eq!(decoded.given_up.len(), 1);
+        });
+    });
+}

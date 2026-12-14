@@ -12,7 +12,8 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, ProjectionDirection, SymmetricMeasure};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
 use cadmpeg_ir::units::UnitVector3;
@@ -20,8 +21,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
-    TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool,
+    SplitTool, Termination, TrimSide,
 };
 
 use super::selections::SketchData;
@@ -223,13 +224,37 @@ fn project(
                 }),
             )
         }
-        Operation::SplitFace { targets, plane } => body::split(
-            selections::native(targets)?,
-            body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
-            Some(body_ops::Kept::All {
-                form: Some(body_ops::PieceForm::Faces),
-            }),
-        ),
+        Operation::SplitFace { targets, tool } => {
+            let (tools, method) = match tool {
+                SplitFaceTool::Plane { plane } => (
+                    body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
+                    Some(body_ops::SplitMethod::Intersect),
+                ),
+                SplitFaceTool::Sketch { native, curves } => (
+                    body_ops::SplitTool::Geometry {
+                        tools: selections::grouped(
+                            curves
+                                .iter()
+                                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
+                                .collect(),
+                            native,
+                        )?,
+                        extend: None,
+                    },
+                    Some(body_ops::SplitMethod::Project(Box::new(
+                        ProjectionDirection::SketchNormal,
+                    ))),
+                ),
+            };
+            body::split_with_method(
+                selections::native(targets)?,
+                tools,
+                method,
+                Some(body_ops::Kept::All {
+                    form: Some(body_ops::PieceForm::Faces),
+                }),
+            )
+        }
         Operation::MoveBody {
             bodies,
             translation,
@@ -264,6 +289,21 @@ fn project(
             op,
             solid,
         } => return extrude(profile, *direction, origin, extent, *op, *solid, sketches),
+        Operation::Coil {
+            profile,
+            helix,
+            op,
+            options,
+        } => FeatureOperation::HelicalSweep(Box::new(new::HelicalSweep {
+            section: new::HelicalSection::Profile(selections::state_profile(
+                Some(profile),
+                sketches,
+            )?),
+            helix: (**helix).clone(),
+            output: swept::output(*op, Some(true)),
+            native_options: options.clone(),
+            source_settings: BTreeMap::default(),
+        })),
         Operation::Revolve {
             profile,
             origin,
@@ -282,6 +322,7 @@ fn project(
                         Angle::new(angle.get()).ok_or("the angle is invalid")?,
                     )),
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 }
             } else {
                 Span::Between {
@@ -370,8 +411,16 @@ fn project(
             direction,
             overrides,
         } => dressup::shell(removed, *thickness, *direction, overrides)?,
-        Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
-        Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
+        Operation::Thicken {
+            faces,
+            thickness,
+            controls,
+        } => dressup::thicken(faces, *thickness, *controls)?,
+        Operation::OffsetFaces {
+            faces,
+            distance,
+            unread_controls,
+        } => dressup::offset(faces, *distance, *unread_controls)?,
         Operation::MoveFaces {
             faces,
             direction,
@@ -404,6 +453,8 @@ fn project(
         )?)),
         Operation::Contour { .. }
         | Operation::Wall { .. }
+        | Operation::WallWithUnreadAttachment { .. }
+        | Operation::BendWithUnreadLine { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
         | Operation::CornerSeam { .. }
@@ -411,7 +462,7 @@ fn project(
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches, nodes)?,
-            native_options: BTreeMap::default(),
+            native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
@@ -508,6 +559,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
             Limit::Amount(amount) => Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             Limit::ThroughAll => Span::Between {
                 start: Box::new(Limit::ThroughAll),

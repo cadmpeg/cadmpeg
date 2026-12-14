@@ -4,6 +4,29 @@
 
 Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
 
+## Selected state
+
+`cadmpeg measure` measures the geometry the file holds. `--evaluation ID` measures a stored evaluation: an exact id or a unique id suffix. `--config CONFIG` measures that configuration: an exact id, a unique name, or a unique id suffix. `--scope SCOPE` names the configuration's product definition when more than one scope matches. `--evaluation` and `--config` conflict. Each of `--evaluation`, `--config`, and `--reject-stale` loads the file at design depth. A measure that passes none of them loads at geometry depth.
+
+`--evaluation` and `--config` add `measure.state`:
+
+| Member | Meaning |
+| --- | --- |
+| `kind` | `evaluation` or `configuration`. |
+| `id` | The resolved evaluation id or configuration id. |
+| `scope` | The product definition of the state. |
+| `status` | `current`, `stale`, `failed`, or `none`. |
+
+Text output prints `state: {kind} {id} ({status})` before the measurement. TSV output keeps its columns. The default measure omits `measure.state`.
+
+A status other than `current` writes this warning to standard error and exits 0:
+
+```
+warning: measured state {id} has status {status}; geometry may not reflect the selected state
+```
+
+`--reject-stale` exits 1 with refusal code `stale_state_rejected` when that status is not `current`. With neither `--evaluation` nor `--config`, `--reject-stale` exits 1 when any current state of a scope is not `current`.
+
 ## Value object
 
 Each body row's `visible` is its effective display state. The body and each
@@ -14,8 +37,9 @@ A hidden gate sets `visible` to `false`. Hidden bodies remain in the report
 and contribute to its geometric totals.
 
 In model space a body shared by several instances is visible when at least
-one instance is visible. With `--occurrence`, visibility uses the complete
-path from the root through the selected occurrence and its descendants.
+one instance is visible. With `--occurrence` or `--instances`, visibility
+uses the complete path from the root to the placed instance (and through
+its descendants for `--occurrence`).
 An unplaced body uses its definition-space display state. An explicit hidden
 body remains hidden. A visibility resolution error gives `null` for other
 bodies unless another instance establishes visibility.
@@ -163,7 +187,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.signature-unplaced` | Signature pair has no vertices on either side (position-independent). |
 | `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
 | `compare.incomplete-decode` | A decode report records omitted geometry, topology, components, or placements. |
-| `compare.surface-unverified` | A trimmed surface mesh could not be verified. |
+| `compare.surface-unverified` | A trimmed surface mesh could not be verified. The report names each refused, exhausted, or unusable face and the reason. |
 
 ## Rings and boundaries
 
@@ -234,9 +258,11 @@ Face `orientation` compares `declared_normal` against `loop_normal` (`consistent
 
 ## Placement space
 
-Rows carry `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, or `{"space": "stored"}`.
+Rows carry `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, `{"space": "instance", "chain": [ID, ...]}`, or `{"space": "stored"}`.
 
-In occurrence space (`--occurrence [PARENT...] TARGET`), bodies place via `T(top) o ... o T(TARGET) o Body.transform` (respecting nested occurrence transform overrides) across the target prototype and its subtree. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `occurrence-scale`, `prototype-unresolved`, `non-finite`, `occurrence-body-repeated`, `occurrence-empty`). `diff --geometry` always runs in model space.
+In occurrence space (`--occurrence [PARENT...] TARGET`), bodies place via `T(top) o ... o T(TARGET) o Body.transform` (respecting nested occurrence transform overrides) across the target prototype and its subtree. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `occurrence-scale`, `prototype-unresolved`, `non-finite`, `occurrence-body-repeated`, `occurrence-empty`).
+
+With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), places each body by `T(top) o ... o T(occurrence) o Body.transform` (respecting nested overrides and `instance_bodies`), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (more than 2^20 instances). `diff --geometry` always runs in model space.
 
 ## Shells, volume, centroid, and mass properties
 
@@ -269,8 +295,24 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
 - **Body rows:** compares `area`, `volume`, `centroid`, `area_centroid`, `length`, `bbox` (`equal` for two `tight` boxes, else `containment` using lower bounds), `closed`, and non-null `orientation.consistent`. Bodies with no numeric quantities compare signatures (kind, entity counts, `vertex_box`, reason codes).
 - **Classes and verdict:** pairwise-compatible bodies pair in ID order (`compare.ambiguous-class` for non-transitive classes; `compare.unmeasured-body` if no comparable quantity). Verdict is `disagree` on any mismatch or unmatched body, `inconclusive` if any cause applies, else `agree`.
 - **Signature pairs:** bodies the classes leave unmatched pair by signature (`pairing` `signature`; class pairs are `compatible`). A body's signature is its kind, face, edge and vertex counts, and face count per surface kind; a body with no face stays unmatched. A group of equal signatures with one body per document pairs them; in a larger group, two bodies pair when each is the other's strictly least distance, repeated until no pair forms. The distance sums `|a - b| / max(|a|, |b|)` over `area` and `volume` and the largest corner offset over the larger box diagonal (`bbox`, else `vertex_box`), measured on both sides; no shared quantity means no distance, and a tie pairs neither. A signature pair with no disagreeing row is inconclusive (`compare.signature-pair`).
-- **Surface distance:** Tessellate each paired body’s trimmed faces in model space. Compare vertices and triangle centroids in both directions to the nearest triangle. The tolerance is twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal. A failed or exhausted tessellation gives `compare.surface-unverified`. This sampled check can miss differences between sample points.
+- **Surface distance:** Tessellate each paired body's trimmed faces in model space. Compare vertices and triangle centroids in both directions to the nearest triangle. The tolerance is twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal. A refused face, an exhausted refinement, a mesh that cannot be placed, or a mesh with no triangle gives `compare.surface-unverified`. `geometry.surface_diagnostics` names each such face (`a`, `b`, `side`, `body`, `face`, `status`, `reason`). This sampled check can miss differences between sample points.
 - **Work cap:** candidate pair evaluations are filtered by signature/box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
+
+## Tessellation diagnostics
+
+`cadmpeg measure --mesh` tessellates each face of each body in scope and writes `measure.mesh`.
+
+`--chord FLOAT` sets the chord deviation in model length units. The default is `0.01`. `--angle FLOAT` sets the largest angle in radians. The default is `0.25`. Both flags require `--mesh`. A value that is not finite and greater than `0` exits `2`.
+
+`--body` limits the bodies. `--occurrence` limits them to that occurrence. `--instances` limits them to the bodies the pass placed. A face, edge, or surface selector leaves the bodies in scope.
+
+Each face row has `body`, `face`, `status`, `triangles`, `vertices`, and, when the tessellator returns a mesh, `max_boundary_deviation`. `status` is `meshed`, `exhausted`, or `refused`. A refused face has `triangles` 0, `vertices` 0, and `reason` set to the tessellator's refusal. An exhausted face has `reason` `refinement stopped before the chord or angle limits were verified`. A meshed face has no `reason`.
+
+`measure.mesh.summary` has `total_faces`, `meshed`, `exhausted`, `refused`, `total_triangles`, and `total_vertices`. `measure.mesh.chord` and `measure.mesh.angle` record the tolerances. `angle` is in radians.
+
+The command exits `0` when a face is refused. `measure` is not a verdict. `--tsv` prints the measure table. The mesh section is in the text output and in the JSON report.
+
+`diff --geometry` records each refused or exhausted face of a paired body, and each face whose mesh cannot be placed, in `geometry.surface_diagnostics`. The comparison cause remains `compare.surface-unverified`. A mesh that places no triangle has that cause and no face row. The chord of this comparison is `0.001` of the larger body-box diagonal, or of `10` when that diagonal is `0`, clamped to `[0.001, 1]`. The angle is `0.25` radians.
 
 ## Numerical caveats and before/after checks
 
@@ -299,9 +341,11 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 | `pcurve_order` | coedge | face | Coedge pcurve uses chain end-to-start (`boundary.pcurve-order`). |
 | `orientation` | face | owned pole edge (if any) | Face sense disagrees with loop winding, loops disagree, or declared sphere region excludes an owned pole. |
 | `orientation` | body | conflicting faces/shell | Closed body fails volume with `volume.orientation-conflict` or `volume.closure-flux`. |
-| `measurement_incomplete` | none | none | `info`: findings allowance exhausted before checking all items (message gives unchecked counts). |
+| `measurement_incomplete` | none | none | `info`: counts faces and bodies with checks skipped because the pass allowance or an item slice ran out. |
 
 The findings pass resolves face boundaries/regions/witnesses, integrates areas and volume/closure fluxes on closed shells (using closed-form `h A / 3` and `n A` on planes), and uses the measurement pass allowance (`MAX_FACE_MEASURE_WORK` per face, `MAX_EDGE_MEASURE_WORK` per edge). Session resource refusals fail at stage `check`.
+
+Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a NURBS surface periodic only in `v` has no supported region rule. The pass can check ring and pcurve order, but the loop normal and the face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
 
 ### Declared geometry quantities
 

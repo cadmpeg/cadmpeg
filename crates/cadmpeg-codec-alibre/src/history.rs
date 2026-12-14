@@ -19,6 +19,7 @@ const CM_TO_MM: f64 = 10.0;
 /// The absolute tolerance, and the relative one for lengths, with which the
 /// weights and points of a circular arc agree.
 const ARC_TOLERANCE: f64 = 1.0e-6;
+const SKETCH_DISTANCE_TOLERANCE_MM: f64 = 1.0e-6;
 
 fn bad(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
@@ -155,9 +156,15 @@ pub(crate) enum SketchAxis {
     Y,
 }
 
-/// A decoded `CONSTRAINTPAIRUV` record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A decoded sketch constraint.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Constraint {
+    Distance {
+        record: u32,
+        a: u32,
+        b: u32,
+        value: f64,
+    },
     /// Two sketch points coincide.
     Coincident { record: u32, a: u32, b: u32 },
     /// A primitive line is parallel to a reference axis of the sketch.
@@ -248,9 +255,17 @@ pub(crate) enum Operation {
         /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
+    Chamfer {
+        first: usize,
+        second: Option<usize>,
+        angle: Option<usize>,
+        edge_signatures: Vec<String>,
+        attributes: Vec<Value>,
+    },
     Hole {
         sketch: usize,
         diameter: usize,
+        head: Option<(usize, usize)>,
         end: End,
     },
     Loft {
@@ -281,6 +296,10 @@ pub(crate) struct History {
     /// of the list, which is the state number the face records of
     /// `AUTOGRAPH_DATA` give.
     pub(crate) indexed: BTreeMap<u32, usize>,
+    /// The number of features read before the first state that does not
+    /// read, if one does not; the features from that position on may follow
+    /// an operation the history does not hold.
+    pub(crate) first_unread: Option<usize>,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -682,10 +701,12 @@ impl<'a> Reader<'a> {
             match self.constraint(constraint, &out, &owner_of, &axes)? {
                 Read::Mapped(constraint) => out.constraints.push(constraint),
                 Read::Implied => {}
-                Read::Unmapped => self.history.losses.push(
+                Read::Unmapped(reason) => self.history.losses.push(
                     AlibreLossCode::HistoryConstraintUnmapped.note(format!(
-                        "sketch {} holds the constraint record #{constraint}, which the history does not map",
-                        out.name
+                        "sketch {} holds the constraint record #{constraint} ({}, kind {:?}), which the history does not map: {reason}",
+                        out.name,
+                        self.part.get(constraint).map_or("missing", |record| record.name.as_str()),
+                        self.part.get(constraint).and_then(|record| record.arg(2)).and_then(Value::as_int)
                     )),
                 ),
             }
@@ -976,17 +997,40 @@ impl<'a> Reader<'a> {
         owner_of: &BTreeMap<u32, u32>,
         axes: &[(u32, SketchAxis); 2],
     ) -> Result<Read, CodecError> {
-        let pair = self.get(
-            record,
-            "CONSTRAINTPAIRUV",
-            "a constraint is not a CONSTRAINTPAIRUV",
-        )?;
+        let pair = self.get_any(record)?;
+        if pair.name == "CONSTRAINTDISTANCEUV" {
+            let members = pair.arg(0).and_then(Value::refs).unwrap_or_default();
+            let value = pair.arg(2).and_then(Value::as_real);
+            if let ([a, b], Some(value)) = (members.as_slice(), value) {
+                let point = |id| sketch.points.iter().find(|point| point.record == id);
+                if let (Some(pa), Some(pb)) = (point(*a), point(*b)) {
+                    let value = value * CM_TO_MM;
+                    let measured =
+                        (pb.position[0] - pa.position[0]).hypot(pb.position[1] - pa.position[1]);
+                    if value.is_finite() && (measured - value).abs() <= SKETCH_DISTANCE_TOLERANCE_MM
+                    {
+                        return Ok(Read::Mapped(Constraint::Distance {
+                            record,
+                            a: *a,
+                            b: *b,
+                            value,
+                        }));
+                    }
+                }
+            }
+            return Ok(Read::Unmapped("CONSTRAINTDISTANCEUV needs two decoded point entities and a finite aligned distance that agrees with their separation"));
+        }
+        if pair.name != "CONSTRAINTPAIRUV" {
+            return Ok(Read::Unmapped("the constraint class has no reader"));
+        }
         let members = pair
             .arg(0)
             .and_then(Value::refs)
             .ok_or_else(|| bad("a CONSTRAINTPAIRUV has no members"))?;
         let (Some(kind), [a, b]) = (pair.arg(2).and_then(Value::as_int), members.as_slice()) else {
-            return Ok(Read::Unmapped);
+            return Ok(Read::Unmapped(
+                "the pair kind or operands have no mapped relation",
+            ));
         };
         let point = |id: u32| sketch.points.iter().find(|point| point.record == id);
         let axis_of = |id: u32| {
@@ -1009,23 +1053,29 @@ impl<'a> Reader<'a> {
             }
             2 | 6 if binds(*a, *b) || binds(*b, *a) => Read::Implied,
             4 => match (axis_of(*a), axis_of(*b)) {
-                (Some(axis), None) => owner_of.get(b).map_or(Read::Unmapped, |line| {
-                    Read::Mapped(Constraint::Parallel {
-                        record,
-                        line: *line,
-                        axis,
-                    })
-                }),
-                (None, Some(axis)) => owner_of.get(a).map_or(Read::Unmapped, |line| {
-                    Read::Mapped(Constraint::Parallel {
-                        record,
-                        line: *line,
-                        axis,
-                    })
-                }),
-                _ => Read::Unmapped,
+                (Some(axis), None) => owner_of.get(b).map_or(
+                    Read::Unmapped("the pair kind or operands have no mapped relation"),
+                    |line| {
+                        Read::Mapped(Constraint::Parallel {
+                            record,
+                            line: *line,
+                            axis,
+                        })
+                    },
+                ),
+                (None, Some(axis)) => owner_of.get(a).map_or(
+                    Read::Unmapped("the pair kind or operands have no mapped relation"),
+                    |line| {
+                        Read::Mapped(Constraint::Parallel {
+                            record,
+                            line: *line,
+                            axis,
+                        })
+                    },
+                ),
+                _ => Read::Unmapped("the pair kind or operands have no mapped relation"),
             },
-            _ => Read::Unmapped,
+            _ => Read::Unmapped("the pair kind or operands have no mapped relation"),
         })
     }
 }
@@ -1034,7 +1084,7 @@ enum Read {
     Mapped(Constraint),
     /// The point roles of the primitives state the constraint.
     Implied,
-    Unmapped,
+    Unmapped(&'static str),
 }
 
 /// Reads the feature history, or `None` where the stream names another schema
@@ -1119,6 +1169,10 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
                 // An unreadable state holds no index to check, and takes no
                 // position among the indexed states it may have held.
                 unread.push(format!("record #{id} at position {at}: {reason}"));
+                reader
+                    .history
+                    .first_unread
+                    .get_or_insert(reader.history.features.len());
             }
             Err(error) => return Err(error),
         }
@@ -1200,6 +1254,20 @@ impl<'a> Reader<'a> {
             .get(&record)
             .copied()
             .ok_or_else(|| bad("an operation names a sketch that no state defines"))
+    }
+
+    fn sweep_sketch(&mut self, record: u32, role: &str) -> Result<usize, CodecError> {
+        self.sketch_feature(record).inspect_err(|_| {
+            let class = self
+                .part
+                .get(record)
+                .map_or("missing record", |item| item.name.as_str());
+            self.history
+                .losses
+                .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
+                    "sweep {role} record #{record} ({class}) has no decoded sketch state"
+                )));
+        })
     }
 
     fn feature(&mut self, state: &Instance, operation: &Instance) -> Result<Feature, CodecError> {
@@ -1382,25 +1450,81 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
+            "CHAMFERDDOPERATION" => {
+                let first = self.parameter(record(2, "a chamfer has no first distance")?)?;
+                let second = operation
+                    .arg(3)
+                    .and_then(Value::as_ref)
+                    .map(|id| self.parameter(id))
+                    .transpose()?;
+                let angle = operation
+                    .arg(4)
+                    .and_then(Value::as_ref)
+                    .map(|id| self.parameter(id))
+                    .transpose()?;
+                let mut edge_signatures = Vec::new();
+                for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                    let proxy = self.get(
+                        edge,
+                        "OPERATIONTARGETPROXY",
+                        "a chamfer edge is not an OPERATIONTARGETPROXY",
+                    )?;
+                    let target = self.get(
+                        reference(proxy, 1, "a proxy has no target")?,
+                        "TOPOLOGYSIGNATURE",
+                        "a chamfer target is not a TOPOLOGYSIGNATURE",
+                    )?;
+                    edge_signatures.push(
+                        target
+                            .arg(0)
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| bad("a chamfer signature has no text"))?
+                            .to_owned(),
+                    );
+                }
+                self.history.losses.push(AlibreLossCode::HistoryChamferSettingsUnmapped.note(
+                    format!("state {name} retains chamfer attributes with unresolved side and control semantics"),
+                ));
+                Operation::Chamfer {
+                    first,
+                    second,
+                    angle,
+                    edge_signatures,
+                    attributes: operation.args.clone(),
+                }
+            }
             "HOLEOPERATION" => {
                 let sketch = self.sketch_feature(record(2, "a hole has no sketch")?)?;
-                let shape = self.get(
-                    record(3, "a hole has no shape")?,
-                    "SIMPLEHOLE",
-                    "a hole shape is not a SIMPLEHOLE",
-                )?;
+                let shape = self.get_any(record(3, "a hole has no shape")?)?;
+                if !matches!(shape.name.as_str(), "SIMPLEHOLE" | "COUNTERBOREDHOLE") {
+                    return Err(bad(&format!(
+                        "a hole shape is {}: its diameter and extent fields are not mapped",
+                        shape.name
+                    )));
+                }
                 let diameters = shape
                     .arg(1)
                     .and_then(Value::refs)
                     .ok_or_else(|| bad("a SIMPLEHOLE has no diameter"))?;
-                let [diameter] = diameters.as_slice() else {
-                    return Err(bad("a SIMPLEHOLE does not hold one diameter"));
+                let (diameter, head) = match (shape.name.as_str(), diameters.as_slice()) {
+                    ("SIMPLEHOLE", [diameter]) => (self.parameter(*diameter)?, None),
+                    ("COUNTERBOREDHOLE", [diameter, head_diameter, head_depth]) => {
+                        let diameter = self.parameter(*diameter)?;
+                        let head = (
+                            self.parameter(*head_diameter)?,
+                            self.parameter(*head_depth)?,
+                        );
+                        self.history.losses.push(AlibreLossCode::HistoryHoleShapeAssumed.note(
+                            "COUNTERBOREDHOLE parameter list is read as bore diameter, recess diameter, and recess depth in list order"));
+                        (diameter, Some(head))
+                    }
+                    _ => return Err(bad("a hole shape has an unsupported parameter list")),
                 };
-                let diameter = self.parameter(*diameter)?;
                 let end = self.end(reference(shape, 2, "a SIMPLEHOLE has no end condition")?)?;
                 Operation::Hole {
                     sketch,
                     diameter,
+                    head,
                     end,
                 }
             }
@@ -1418,13 +1542,14 @@ impl<'a> Reader<'a> {
                 Operation::Loft { sections }
             }
             "SWEEPSKETCHOPERATION" => {
-                let profile = self.sketch_feature(record(2, "a sweep has no profile sketch")?)?;
+                let profile =
+                    self.sweep_sketch(record(2, "a sweep has no profile sketch")?, "profile")?;
                 let path = operation
                     .arg(3)
                     .and_then(Value::refs)
                     .ok_or_else(|| bad("a sweep has no path sketches"))?
                     .into_iter()
-                    .map(|sketch| self.sketch_feature(sketch))
+                    .map(|sketch| self.sweep_sketch(sketch, "path"))
                     .collect::<Result<Vec<_>, _>>()?;
                 if path.is_empty() {
                     return Err(bad("a sweep names no path sketch"));
@@ -1520,6 +1645,79 @@ mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::report::Severity;
+
+    #[test]
+    fn a_sweep_names_the_record_class_of_an_unread_path() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(
+            &ctx,
+            b"DATA; #1=DESIGNSKETCHXYZ($); #2=DESIGNSKETCH($); ENDSEC;",
+        )
+        .unwrap();
+        let mut reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::from([(2, 3)]),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        assert_eq!(reader.sweep_sketch(2, "profile").unwrap(), 3);
+        assert!(reader.history.losses.is_empty());
+        assert!(reader.sweep_sketch(1, "path").is_err());
+        let [loss] = reader.history.losses.as_slice() else {
+            panic!("one unresolved sketch");
+        };
+        assert_eq!(
+            loss.code,
+            AlibreLossCode::HistorySweepSketchUnresolved.kind()
+        );
+        assert_eq!(
+            loss.message,
+            "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
+        );
+    }
+
+    #[test]
+    fn another_constraint_entity_keeps_the_sketch_readable() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part =
+            crate::part21::parse(&ctx, b"DATA; #1=OTHERCONSTRAINTUV(($),2); ENDSEC;").unwrap();
+        let reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        let sketch = Sketch {
+            record: 2,
+            name: "S".to_owned(),
+            frame: Frame {
+                origin: [0.0; 3],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+                z: [0.0, 0.0, 1.0],
+            },
+            support: Support::Plane(0),
+            primitives: Vec::new(),
+            points: Vec::new(),
+            constraints: Vec::new(),
+        };
+        let axes = [(3, SketchAxis::X), (4, SketchAxis::Y)];
+        assert!(matches!(
+            reader
+                .constraint(1, &sketch, &BTreeMap::new(), &axes)
+                .unwrap(),
+            Read::Unmapped(_)
+        ));
+        assert!(reader
+            .constraint(99, &sketch, &BTreeMap::new(), &axes)
+            .is_err());
+    }
 
     /// The arc of the complex instance #9 over the control points
     /// `(3,0) (4,0) (4,1)` in centimetres, with the given replacements.
@@ -1706,6 +1904,7 @@ mod tests {
         let history = read_states(&[("A", 0), ("B", 0), ("C", 0)], Some(1));
         let names: Vec<_> = history.features.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["A", "C"]);
+        assert_eq!(history.first_unread, Some(1));
         let notes = charged_as(&history, AlibreLossCode::HistoryStateUnread);
         let [note] = notes.as_slice() else {
             panic!("one loss");
@@ -1740,5 +1939,108 @@ mod tests {
     #[test]
     fn an_empty_dimension_list_charges_nothing() {
         assert!(charged(b"DATA;#1=REVOLVESKETCHOPERATION(());ENDSEC;").is_empty());
+    }
+    #[test]
+    fn counterbore_reads_its_three_parameters() {
+        let text = b"DATA;
+#1=DESIGNSTATE('Hole',1,#2);
+#2=HOLEOPERATION((),1,#10,#3);
+#3=COUNTERBOREDHOLE((0,1,2),(#4,#5,#6),#7);
+#4=DOUBLEPARAMETER('bore','','',$,$,0,$,$,$,$,$,0.5);
+#5=DOUBLEPARAMETER('head','','',$,$,0,$,$,$,$,$,1.2);
+#6=DOUBLEPARAMETER('depth','','',$,$,0,$,$,$,$,$,0.3);
+#7=THROUGHALLENDCONDITION();
+#8=DESIGNSTATE('Chamfer',2,#9);
+#9=FILLETOPERATION((),(),$,(#4),(#6),.F.,.F.);
+ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let mut reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::from([(10, 0)]),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        let (_, _, hole) = reader.state(1).unwrap();
+        let Operation::Hole {
+            diameter,
+            head: Some((head, depth)),
+            end: End::ThroughAll,
+            ..
+        } = hole.operation
+        else {
+            panic!("counterbore");
+        };
+        for (at, expected) in [(diameter, 5.0), (head, 12.0), (depth, 3.0)] {
+            assert!((reader.history.parameters[at].value - expected).abs() < 1.0e-9);
+        }
+        let (_, _, fillet) = reader.state(8).unwrap();
+        assert!(
+            matches!(fillet.operation, Operation::Fillet { radius, end_radius, .. } if radius == diameter && end_radius == Some(depth))
+        );
+        assert_eq!(
+            charged_as(&reader.history, AlibreLossCode::HistoryHoleShapeAssumed).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn point_distance_reads_centimetres_and_checks_the_operands() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, b"DATA;#1=CONSTRAINTDISTANCEUV((#2,#3),$,5.,$,$,$);#4=CONSTRAINTDISTANCEUV((#2,#3),$,6.,$,$,$);#5=OTHERCONSTRAINT();ENDSEC;").unwrap();
+        let reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        let sketch = Sketch {
+            record: 10,
+            name: "Sketch".to_owned(),
+            frame: Frame {
+                origin: [0.0; 3],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+                z: [0.0, 0.0, 1.0],
+            },
+            support: Support::Plane(0),
+            primitives: Vec::new(),
+            points: vec![
+                SketchPoint {
+                    record: 2,
+                    position: [0.0, 0.0],
+                    owner: None,
+                },
+                SketchPoint {
+                    record: 3,
+                    position: [30.0, 40.0],
+                    owner: None,
+                },
+            ],
+            constraints: Vec::new(),
+        };
+        let axes = [(20, SketchAxis::X), (21, SketchAxis::Y)];
+        let owners = BTreeMap::new();
+        let Read::Mapped(Constraint::Distance {
+            value, a: 2, b: 3, ..
+        }) = reader.constraint(1, &sketch, &owners, &axes).unwrap()
+        else {
+            panic!("distance");
+        };
+        assert!((value - 50.0).abs() < 1.0e-9);
+        assert!(matches!(
+            reader.constraint(4, &sketch, &owners, &axes).unwrap(),
+            Read::Unmapped(_)
+        ));
+        assert!(matches!(
+            reader.constraint(5, &sketch, &owners, &axes).unwrap(),
+            Read::Unmapped(_)
+        ));
     }
 }

@@ -531,3 +531,224 @@ fn bounded_face_chamfer_identity_keeps_an_undetermined_loop_edge_with_a_loss() {
         [crate::loss::F3dLossCode::HistoricalEdgeContinuityAssumedSharp.kind()]
     );
 }
+
+fn state_change_chain_fixture() -> crate::history_records::AsmHistory {
+    use crate::history_records::{AsmDeltaState, AsmEntityVersion};
+
+    let delta_state = |state_id, faces: &[i64], edges: &[i64], versions: &[(i64, i64)]| {
+        (
+            AsmDeltaState {
+                id: format!("state-{state_id}"),
+                parent: "history".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref: None,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology {
+                faces: faces.to_vec(),
+                edges: edges.to_vec(),
+                ..Default::default()
+            }),
+            versions
+                .iter()
+                .map(|&(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .collect(),
+        )
+    };
+    crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            delta_state(3, &[10], &[20], &[(10, 110), (20, 220)]),
+            delta_state(
+                2,
+                &[10, 11],
+                &[20, 21],
+                &[(10, 110), (11, 11), (20, 220), (21, 21)],
+            ),
+            delta_state(
+                1,
+                &[10, 11],
+                &[20, 21],
+                &[(10, 10), (11, 11), (20, 20), (21, 21)],
+            ),
+        ],
+    )
+}
+
+#[test]
+fn state_chain_change_walkers_aggregate_consistent_intervals() {
+    use crate::history::face_boundaries::{
+        edge_changes_across_state_chain, face_changes_across_state_chain, EdgeChanges,
+    };
+    use std::collections::HashSet;
+
+    let history = state_change_chain_fixture();
+    let newest = &history.states()[0];
+    let middle = &history.states()[1];
+    assert_eq!(
+        face_changes_across_state_chain(&history, newest, 1),
+        Some(HashSet::from([10, 11]))
+    );
+    assert_eq!(
+        face_changes_across_state_chain(&history, newest, 2),
+        Some(HashSet::from([11]))
+    );
+    assert_eq!(
+        face_changes_across_state_chain(&history, middle, 1),
+        Some(HashSet::from([10]))
+    );
+    assert_eq!(
+        face_changes_across_state_chain(&history, middle, 2),
+        Some(HashSet::new())
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&history, newest, 1),
+        Some(EdgeChanges {
+            deleted: HashSet::from([21]),
+            updated: HashSet::from([20]),
+        })
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&history, newest, 2),
+        Some(EdgeChanges {
+            deleted: HashSet::from([21]),
+            updated: HashSet::new(),
+        })
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&history, middle, 2),
+        Some(EdgeChanges {
+            deleted: HashSet::new(),
+            updated: HashSet::new(),
+        })
+    );
+}
+
+#[test]
+fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
+    use crate::history::face_boundaries::{
+        edge_changes_across_state_chain, face_changes_across_state_chain,
+    };
+    use crate::history_records::AsmTransitionError;
+
+    type BrokenChain = (
+        AsmTransitionError,
+        fn(&mut crate::history_records::AsmHistory),
+    );
+    let base = state_change_chain_fixture();
+    let cases: &[BrokenChain] = &[
+        // Acyclic skip: transition.previous_state_id skips state 2 while next_ref still links 3 -> 2 -> 1.
+        (AsmTransitionError::PreviousState, |history| {
+            history.states_mut()[0]
+                .transition
+                .as_mut()
+                .unwrap()
+                .previous_state_id = Some(1);
+        }),
+        // Mismatched header link: next_ref skips state 2 while previous_state_id still names state 2.
+        (AsmTransitionError::Chain, |history| {
+            history.states_mut()[0].next_ref = Some(1);
+        }),
+        // Cycle in transition.previous_state_id.
+        (AsmTransitionError::PreviousState, |history| {
+            history.states_mut()[1]
+                .transition
+                .as_mut()
+                .unwrap()
+                .previous_state_id = Some(3);
+        }),
+        // Cycle in next_ref.
+        (AsmTransitionError::Chain, |history| {
+            history.states_mut()[2].next_ref = Some(3);
+        }),
+        // Missing intermediate state.
+        (AsmTransitionError::Chain, |history| {
+            history.states_mut().remove(1);
+        }),
+        // Missing transition.
+        (AsmTransitionError::MissingTransition, |history| {
+            history.states_mut()[1].transition = None;
+        }),
+    ];
+    for &(expected_error, mutate) in cases {
+        let mut invalid = base.clone();
+        mutate(&mut invalid);
+        assert_eq!(invalid.check_transitions(), Err(expected_error));
+        let newest = &invalid.states()[0];
+        assert_eq!(face_changes_across_state_chain(&invalid, newest, 1), None);
+        assert_eq!(edge_changes_across_state_chain(&invalid, newest, 1), None);
+        assert_eq!(face_changes_across_state_chain(&invalid, newest, 3), None);
+        assert_eq!(edge_changes_across_state_chain(&invalid, newest, 3), None);
+    }
+
+    // Duplicate state_id across distinct node_index values.
+    let mut duplicate_ids = base.clone();
+    duplicate_ids.states_mut()[1].state_id = 1;
+    duplicate_ids.states_mut()[0]
+        .transition
+        .as_mut()
+        .unwrap()
+        .previous_state_id = Some(1);
+    assert_eq!(
+        face_changes_across_state_chain(&duplicate_ids, &duplicate_ids.states()[0], 1),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&duplicate_ids, &duplicate_ids.states()[0], 1),
+        None
+    );
+
+    // Reversed, missing target, foreign state, and unbound history.
+    assert_eq!(
+        face_changes_across_state_chain(&base, &base.states()[2], 3),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&base, &base.states()[2], 3),
+        None
+    );
+    assert_eq!(
+        face_changes_across_state_chain(&base, &base.states()[0], 99),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&base, &base.states()[0], 99),
+        None
+    );
+    let foreign = base.clone();
+    assert_eq!(
+        face_changes_across_state_chain(&base, &foreign.states()[0], 1),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&base, &foreign.states()[0], 1),
+        None
+    );
+    let mut unbound = base;
+    for state in unbound.states_mut() {
+        state.transition = None;
+    }
+    assert_eq!(
+        face_changes_across_state_chain(&unbound, &unbound.states()[0], 1),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&unbound, &unbound.states()[0], 1),
+        None
+    );
+}

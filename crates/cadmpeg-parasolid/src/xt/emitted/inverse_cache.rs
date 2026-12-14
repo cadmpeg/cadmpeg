@@ -360,6 +360,11 @@ impl ser::SerializeStructVariant for &mut Bits {
     }
 }
 
+/// Whether the decode on the current thread holds a cache.
+pub(crate) fn active() -> bool {
+    CACHE.with(|cache| cache.borrow().is_some())
+}
+
 /// The result of `solve`, reused from an earlier query with the same key.
 /// `key` runs only on a thread whose decode holds a cache, so a query
 /// elsewhere does not serialize its inputs.
@@ -368,8 +373,7 @@ fn reuse<V: Copy>(
     select: impl Fn(&mut Cache) -> &mut Memo<V>,
     solve: impl FnOnce() -> Result<V, CodecError>,
 ) -> Result<V, CodecError> {
-    let cached = CACHE.with(|cache| cache.borrow().is_some());
-    let Some(key) = cached.then(key).flatten() else {
+    let Some(key) = active().then(key).flatten() else {
         return solve();
     };
     let hit = CACHE.with(|cache| {

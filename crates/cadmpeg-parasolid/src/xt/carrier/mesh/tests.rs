@@ -37,7 +37,8 @@ fn a_partial_triangle_is_refused() {
 #[test]
 fn a_null_psm_mesh_is_received_from_the_following_mesh_file() {
     let (transmit, mesh_file) = crate::test_support::mesh::received_pair();
-    let parsed = super::parse(&transmit, Some(&mesh_file));
+    let records = super::PrimaryRecords::read(&transmit).unwrap().unwrap();
+    let parsed = super::parse(&records, Some(&mesh_file));
     assert!(parsed.refusals.is_empty());
     let [surface] = parsed.surfaces.as_slice() else {
         panic!("one received mesh surface");
@@ -56,7 +57,8 @@ fn a_null_psm_mesh_is_received_from_the_following_mesh_file() {
 #[test]
 fn a_received_mesh_without_its_mesh_file_is_refused() {
     let (transmit, _) = crate::test_support::mesh::received_pair();
-    let parsed = super::parse(&transmit, None);
+    let records = super::PrimaryRecords::read(&transmit).unwrap().unwrap();
+    let parsed = super::parse(&records, None);
     assert!(parsed.surfaces.is_empty());
     let [refusal] = parsed.refusals.as_slice() else {
         panic!("one refused mesh");

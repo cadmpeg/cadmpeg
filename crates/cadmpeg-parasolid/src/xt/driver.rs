@@ -98,7 +98,7 @@ use crate::xt::project::{
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
-use crate::xt::transfer::extras::primary_extras;
+use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
 use crate::xt::{project, XtDecode, XtKind, XtRefused, XtStream};
 
@@ -452,6 +452,7 @@ fn classify_shell_roles(
             evidence.push((scope, shell_evidence(graph, &kinds)));
         }
     }
+    let mut reported = BTreeSet::new();
     for (scope, evidence) in evidence {
         let unresolved = classify_native_shells(
             &mut ir.geometry.regions,
@@ -462,6 +463,16 @@ fn classify_shell_roles(
         )?;
         for (region, proven) in unresolved {
             host.hooks.shell_roles_unresolved(&region, &proven);
+            reported.insert(region);
+        }
+    }
+    for region in &ir.geometry.regions {
+        if matches!(
+            region.unstated,
+            Some(cadmpeg_ir::topology::RegionUnstated::Unclassified { .. })
+        ) && !reported.contains(&region.id)
+        {
+            host.hooks.shell_roles_unresolved(&region.id, &[]);
         }
     }
     Ok(())
@@ -611,9 +622,38 @@ pub fn decode(
     streams: &[XtStream<'_>],
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    let parsed = ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, streams, host, parsed)
+}
+
+/// Decode a replayed partition from its checked record sequence.
+///
+/// # Errors
+///
+/// Returns the same refusals as [`decode`], or a malformed input error if
+/// the records belong to a different stream.
+pub fn decode_partition<'a>(
+    ctx: &DecodeContext<'_>,
+    stream: &XtStream<'a>,
+    records: crate::records::PrimaryRecords<'a>,
+    host: &mut XtHost<'_>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    if stream.kind != XtKind::Partition || !std::ptr::eq(stream.bytes, records.source()) {
+        return Err(CodecError::malformed(
+            "XT records do not frame this partition",
+        ));
+    }
+    let parsed = ParsedStreams::partition(records, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, std::slice::from_ref(stream), host, parsed)
+}
+
+fn decode_parsed<'a>(
+    ctx: &DecodeContext<'_>,
+    streams: &[XtStream<'a>],
+    host: &mut XtHost<'_>,
+    mut parsed: ParsedStreams<'a>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed =
-        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -1511,7 +1551,11 @@ fn emit_curves(
         }
     }
 
-    let polylines = polyline::parse(view.source);
+    let polylines = view
+        .primary
+        .as_ref()
+        .map(polyline::parse)
+        .unwrap_or_default();
     for refusal in polylines.refusals {
         native_facts.push(XtLoss::CarrierPolylineNotTransferred {
             stream: si,
@@ -2306,7 +2350,11 @@ fn emit_meshes(
     let StreamCarriers {
         surfaces_by_xmt, ..
     } = carriers;
-    let meshes = mesh::parse(view.source, stream.mesh_file);
+    let meshes = view
+        .primary
+        .as_ref()
+        .map(|records| mesh::parse(records, stream.mesh_file))
+        .unwrap_or_default();
     for refusal in meshes.refusals {
         native_facts.push(XtLoss::CarrierMeshNotTransferred {
             stream: si,
@@ -2532,9 +2580,8 @@ fn project_stream_topology(
     adaptive_geometry_budget.clear_blend_frame_cache();
     completion_geometry_budget.clear_blend_frame_cache();
     let framed: BTreeSet<u32> = if projection_host.stored_ownership {
-        crate::records::PrimaryRecords::read(view.source)
-            .ok()
-            .flatten()
+        view.primary
+            .as_ref()
             .map(|records| records.nodes().map(|node| node.index()).collect())
             .unwrap_or_default()
     } else {
@@ -2677,6 +2724,7 @@ fn complete_stream_lanes(
                 raises: completion_ledger,
                 endpoint_witnesses: &mut completed_endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )?;
     // A lane whose chart route failed takes its opposite completed lane
@@ -3245,7 +3293,10 @@ fn transfer_stream_extras(
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
-        let extras = primary_extras(parsed.stream(*si).source);
+        let extras = parsed
+            .primary(*si)
+            .map(extras_from_records)
+            .unwrap_or_default();
         attach_faceless_solid_regions(ir, profiles, *ordinal, &extras.faceless_solid_regions)?;
         if let Some(wire) = stream_wire(parsed, *si, *ordinal, &extras, profiles, layout)? {
             wires.push((source_stream.clone(), wire));
@@ -3538,14 +3589,22 @@ fn bind_trims_and_surface_curves(
     bindings: &mut CarrierBindings<'_>,
     pass: SupportPass,
 ) {
-    let curve_indices: BTreeMap<CurveId, usize> = ir
+    let curve_indices: std::collections::HashMap<
+        CurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let surface_indices: BTreeMap<SurfaceId, usize> = ir
+    let surface_indices: std::collections::HashMap<
+        SurfaceId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .surfaces
         .iter()
@@ -3553,7 +3612,11 @@ fn bind_trims_and_surface_curves(
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect();
     let parameter_maps = SupportParameterMaps::default();
-    let pcurve_indices: BTreeMap<PcurveId, usize> = ir
+    let pcurve_indices: std::collections::HashMap<
+        PcurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .pcurves
         .iter()
@@ -3571,7 +3634,9 @@ fn bind_trims_and_surface_curves(
                     .and_then(|index| ir.geometry.curves.get(*index))
                     .and_then(|curve| {
                         let geometry = match curve.geometry.solved() {
-                            Some(cache) => {
+                            Some(cache)
+                                if matches!(curve.geometry, CurveGeometry::Procedural { .. }) =>
+                            {
                                 std::borrow::Cow::Owned(CurveGeometry::Solved(cache.clone()))
                             }
                             _ => std::borrow::Cow::Borrowed(&curve.geometry),

@@ -5,22 +5,33 @@ use super::body_closures::stable_ref;
 use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use std::collections::{BTreeMap, HashSet};
 
-pub(super) fn face_changes_across_state_chain<'a>(
+fn state_chain_transitions<'a>(
+    history: &'a AsmHistory,
     state: &'a AsmDeltaState,
     previous_state_id: i64,
-    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
+) -> Option<&'a [usize]> {
+    let order = history.validated_state_chain()?;
+    let start = order
+        .iter()
+        .position(|&index| std::ptr::eq(&raw const history.states()[index], state))?;
+    let end = order[start..]
+        .iter()
+        .position(|&index| history.states()[index].state_id == previous_state_id)?;
+    Some(&order[start..start + end])
+}
+
+pub(super) fn face_changes_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
 ) -> Option<HashSet<i64>> {
-    let mut current = state;
-    let mut visited = HashSet::new();
+    let slice = state_chain_transitions(history, state, previous_state_id)?;
     let mut changed = HashSet::new();
-    while current.state_id != previous_state_id {
-        if !visited.insert(current.state_id) {
-            return None;
-        }
-        let transition = current.transition.as_ref()?;
+    for &index in slice {
+        let transition = history.states()[index].transition.as_ref()?;
         for face in transition
             .topology
             .faces
@@ -30,10 +41,6 @@ pub(super) fn face_changes_across_state_chain<'a>(
         {
             changed.insert(*face);
         }
-        let previous = transition
-            .previous_state_id
-            .and_then(|id| states.get(&id).copied().flatten())?;
-        current = previous;
     }
     Some(changed)
 }
@@ -44,30 +51,22 @@ pub(super) struct EdgeChanges {
     pub(super) updated: HashSet<i64>,
 }
 
-pub(super) fn edge_changes_across_state_chain<'a>(
-    state: &'a AsmDeltaState,
+pub(super) fn edge_changes_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
     previous_state_id: i64,
-    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
 ) -> Option<EdgeChanges> {
-    let mut current = state;
-    let mut visited = HashSet::new();
+    let slice = state_chain_transitions(history, state, previous_state_id)?;
     let mut deleted = HashSet::new();
     let mut updated = HashSet::new();
-    while current.state_id != previous_state_id {
-        if !visited.insert(current.state_id) {
-            return None;
-        }
-        let transition = current.transition.as_ref()?;
+    for &index in slice {
+        let transition = history.states()[index].transition.as_ref()?;
         for edge in &transition.topology.edges.deleted {
             deleted.insert(*edge);
         }
         for edge in &transition.topology.edges.updated {
             updated.insert(*edge);
         }
-        let previous = transition
-            .previous_state_id
-            .and_then(|id| states.get(&id).copied().flatten())?;
-        current = previous;
     }
     Some(EdgeChanges { deleted, updated })
 }

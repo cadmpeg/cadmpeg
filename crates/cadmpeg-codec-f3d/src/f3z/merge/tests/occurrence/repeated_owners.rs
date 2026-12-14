@@ -140,6 +140,7 @@ fn check_repeated_owners(placements: usize) {
         scan: &scan,
         archive,
         session: &session,
+        design: true,
         decoded: &mut std::collections::BTreeMap::new(),
         stack: vec!["root.f3d".to_owned()],
         members: std::collections::BTreeMap::new(),

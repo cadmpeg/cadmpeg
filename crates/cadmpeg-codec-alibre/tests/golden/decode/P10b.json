@@ -330,7 +330,11 @@
                 "guides": [],
                 "limits": {},
                 "native_options": {},
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "path": {
                   "at": {
                     "kind": "input"
@@ -782,6 +786,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#161",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#192",
           "plane": {
@@ -849,6 +854,7 @@
         },
         {
           "id": "alibre:step:sketch#162",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#193",
           "plane": {
@@ -3348,7 +3354,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f7cf9a82ba8026bb7fd6d84d2a83d895da94e60e084544b0fda3eb142a5a856a",
+    "content_digest": "76f0922686b93301fd2df6c1c025c3e8d723fbbfa767f0c1aa9998d0ea9ef3ba",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

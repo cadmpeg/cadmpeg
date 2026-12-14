@@ -22,7 +22,7 @@ use crate::design::ids::{ContainerId, ProcessParameterId, PublicationId};
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::design::names::{
     Base64Bytes, GenerationRole, Generator, HoleFaceRole, InstanceIndex, NameEntry, NameKind,
-    NameTable, NativeName, NativeNameValue, TopoName,
+    NameTable, NativeName, NativeNameValue, SplitSide, TopoName,
 };
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::{
@@ -78,6 +78,10 @@ pub(super) fn real(value: f64) -> FiniteReal {
 
 pub(super) fn positive_length(value: f64) -> PositiveLength {
     PositiveLength::new(value).unwrap()
+}
+
+pub(super) fn point2(x: f64, y: f64) -> crate::units::FinitePoint2 {
+    crate::units::FinitePoint2::new(crate::math::Point2::new(x, y)).unwrap()
 }
 
 pub(super) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
@@ -235,6 +239,7 @@ pub(super) fn topo_names() -> Vec<TopoName> {
             feature: Some(feature(7)),
             from: Box::new(leaf.clone()),
             piece: Some(1),
+            side: None,
         },
         TopoName::Merged {
             feature: None,
@@ -284,6 +289,17 @@ pub(super) fn hole_face_roles() -> Vec<HoleFaceRole> {
         HoleFaceRole::HeadWall,
         HoleFaceRole::HeadFloor,
         HoleFaceRole::HeadCone,
+    ]
+}
+
+pub(super) fn split_sides() -> Vec<SplitSide> {
+    vec![
+        SplitSide::Positive,
+        SplitSide::Negative,
+        SplitSide::Inside,
+        SplitSide::Outside,
+        SplitSide::Left,
+        SplitSide::Right,
     ]
 }
 
@@ -377,7 +393,7 @@ pub(super) fn pick_domains() -> Vec<PickDomain> {
             start: Some(Box::new(picked(8))),
             end: None,
         },
-        PickDomain::Fragment(Fragment { index: 1, count: 3 }),
+        PickDomain::Fragment(Fragment::of(1, 3)),
         PickDomain::Containing(point(1.0, 1.0, 0.0)),
     ]
 }
@@ -430,19 +446,17 @@ pub(super) fn principal_entities() -> Vec<PrincipalEntity> {
 pub(super) fn sketch_region() -> SketchRegion {
     SketchRegion {
         outer: vec![
+            BoundaryUse::whole(id("sketch-entity", 1)),
             BoundaryUse {
-                entity: id("sketch-entity", 1),
-                fragment: None,
-            },
-            BoundaryUse {
+                reversed: Some(true),
                 entity: id("sketch-entity", 2),
-                fragment: Some(Fragment { index: 0, count: 2 }),
+                fragment: Some(Fragment {
+                    ends: Some([point2(1.0, 0.0), point2(1.0, 2.0)]),
+                    ..Fragment::of(0, 2)
+                }),
             },
         ],
-        holes: vec![vec![BoundaryUse {
-            entity: id("sketch-entity", 3),
-            fragment: None,
-        }]],
+        holes: vec![vec![BoundaryUse::whole(id("sketch-entity", 3))]],
     }
 }
 
@@ -459,6 +473,11 @@ pub(super) fn pick_targets() -> Vec<PickTarget> {
         PickTarget::SketchRegion {
             sketch: id("sketch", 1),
             region: sketch_region(),
+        },
+        PickTarget::SketchLoopRegion {
+            sketch: id("sketch", 1),
+            outer: 0,
+            holes: vec![2, 1],
         },
         PickTarget::SketchFrame {
             sketch: id("sketch", 1),

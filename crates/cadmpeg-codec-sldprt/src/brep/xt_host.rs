@@ -7,6 +7,7 @@
 //! the rest of the codec reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -16,6 +17,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
+use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
@@ -27,7 +29,7 @@ use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
-use cadmpeg_parasolid::xt::transfer::extras::primary_extras;
+use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
@@ -128,22 +130,24 @@ pub(crate) fn decode_bodies(
 /// Propagates the driver's resource and semantic refusals.
 pub(crate) fn decode_records_with_solves(
     ctx: &DecodeContext<'_>,
-    records: &cadmpeg_parasolid::records::PrimaryRecords<'_>,
+    records: cadmpeg_parasolid::records::PrimaryRecords<'_>,
     header: &StreamHeader,
     stream: &StreamName,
-    solves: Option<&ReplaySolves>,
+    solves: &ReplaySolves,
 ) -> Result<Brep, CodecError> {
-    decode_site(
-        ctx,
-        &[(records.source(), header, stream.clone())],
-        stream,
-        solves,
-        SiteRead::StoredState,
-    )
+    solves.with_projections(|| {
+        decode_site(
+            ctx,
+            &[(records.source(), header, stream.clone())],
+            stream,
+            Some(solves),
+            Some(records),
+        )
+    })
 }
 
-/// Decode one site's body streams through the shared XT driver, reusing the
-/// solves of `solves` where the site's saved states repeat them.
+/// Share repeated support projections within this site. Only a site with
+/// saved states keeps its solves for replay.
 ///
 /// # Errors
 ///
@@ -154,7 +158,11 @@ pub(crate) fn decode_bodies_with_solves(
     stream: &StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, CodecError> {
-    decode_site(ctx, bodies, stream, solves, SiteRead::Current)
+    let decode = || decode_site(ctx, bodies, stream, solves, None);
+    match solves {
+        Some(solves) => solves.with_projections(decode),
+        None => Arc::new(Projections::default()).scope(decode),
+    }
 }
 
 /// What one decode of a site's streams reads.
@@ -170,15 +178,20 @@ enum SiteRead {
     StoredState,
 }
 
-/// Decode one site's body streams through the shared XT driver as `read`
-/// states.
-fn decode_site(
+/// Framed records select the stored-state identity and projection rules.
+/// Current sites supply their body streams directly.
+fn decode_site<'a>(
     ctx: &DecodeContext<'_>,
-    bodies: &[BodyStream<'_>],
+    bodies: &[BodyStream<'a>],
     stream: &StreamName,
     solves: Option<&ReplaySolves>,
-    read: SiteRead,
+    records: Option<cadmpeg_parasolid::records::PrimaryRecords<'a>>,
 ) -> Result<Brep, CodecError> {
+    let read = if records.is_some() {
+        SiteRead::StoredState
+    } else {
+        SiteRead::Current
+    };
     for (payload, header, _) in bodies {
         crate::parasolid::header_body(payload, header)?;
     }
@@ -218,14 +231,23 @@ fn decode_site(
         profile: &ParasolidFixedLayout,
         hooks: &mut host,
     };
-    let decode = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
+    let result = match records {
+        Some(records) => {
+            cadmpeg_parasolid::xt::driver::decode_partition(ctx, &streams[0], records, &mut xt_host)
+        }
+        None => cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host),
+    };
+    let decode = match result? {
         Ok(decode) => decode,
         Err(refused) => {
             if host.extras.stats.source_entity_records == 0 {
                 host.extras.stats.source_entity_records = bodies
                     .iter()
                     .map(|(payload, header, _)| {
-                        stream_entity_facts(payload, header.body_offset).entity_count
+                        let records =
+                            cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(payload);
+                        stream_entity_facts(payload, header.body_offset, records.as_ref())
+                            .entity_count
                     })
                     .sum();
             }
@@ -270,10 +292,11 @@ fn decode_site(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
         ctx,
         &mut decode.ir,
         &decode.completed_rail_orders,
+        solves,
     )?;
     let facts = &decode.losses;
     extras
@@ -509,7 +532,8 @@ impl XtHostHooks for SldprtXtHost {
                 }
             }
             if let Some(input) = self.inputs.get(index).filter(|input| !input.deltas) {
-                let mut facts = stream_entity_facts(stream.source, input.body_offset);
+                let mut facts =
+                    stream_entity_facts(stream.source, input.body_offset, parsed.primary(index));
                 for color in &mut facts.face_colors {
                     color.stream_order = index;
                 }
@@ -518,7 +542,10 @@ impl XtHostHooks for SldprtXtHost {
             if self.read != SiteRead::Current {
                 continue;
             }
-            let extras = primary_extras(stream.source);
+            let extras = parsed
+                .primary(index)
+                .map(extras_from_records)
+                .unwrap_or_default();
             if !extras.groups.is_empty() {
                 self.groups.push(stream_groups(graph, index, &extras));
             }
@@ -596,6 +623,11 @@ impl XtHostHooks for SldprtXtHost {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let proven = if proven.is_empty() {
+            "no shell role".to_owned()
+        } else {
+            proven
+        };
         self.notes.push(
             crate::loss::SldprtLossCode::TopologyShellRoleUnstated.note(format!(
                 "{region} keeps its shells in source order with unresolved roles. Stored face chains prove {proven}."
@@ -741,16 +773,18 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
 }
 
 /// The `SolidWorks` attribute facts of one partition or plain stream.
-fn stream_entity_facts(payload: &[u8], body_offset: usize) -> entity::Facts {
+fn stream_entity_facts(
+    payload: &[u8],
+    body_offset: usize,
+    records: Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>,
+) -> entity::Facts {
     let body = payload.get(body_offset..).unwrap_or_default();
-    let records = cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(payload);
+    let records = records.filter(|records| records.is_terminated());
     let attributes = records
-        .as_ref()
         .and_then(attrib::Records::from_nodes)
         .unwrap_or_else(|| attrib::Records::scan(body));
-    let entities = records
-        .as_ref()
-        .and_then(|records| entity::NodeEntities::from_nodes(records, body_offset));
+    let entities =
+        records.and_then(|records| entity::NodeEntities::from_nodes(records, body_offset));
     entity::metadata(body, false, &attributes, entities)
 }
 

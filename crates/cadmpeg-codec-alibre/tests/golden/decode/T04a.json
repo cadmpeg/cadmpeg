@@ -343,7 +343,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -1999,6 +2003,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#270",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#311",
           "plane": {
@@ -2066,6 +2071,7 @@
         },
         {
           "id": "alibre:step:sketch#271",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#314",
           "plane": {
@@ -2150,6 +2156,7 @@
         },
         {
           "id": "alibre:step:sketch#272",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#316",
           "plane": {
@@ -9605,7 +9612,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "26894939a2a965b742d36721c03a0e12f141c48471ef1f12a7ae772ec6be4669",
+    "content_digest": "b942791b30a2029bb35cc9f2191abcfde1e2f60af3bef2c2a275b9ad8ab7895f",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},

@@ -57,11 +57,7 @@ pub(super) fn validate_dimension_recipe_records<'a>(
             record.prefix_offset,
         );
         for reference in &mut decoded_references {
-            design::decode::dimension_frames::bind_recipe_reference_candidates(
-                reference,
-                &native.persistent_subentity_tags,
-                Some(&record.id),
-            );
+            ctx.recipe_tags.bind(reference, &record.id);
         }
         let references_match = decoded_references == record.references;
         let edge_operands_match =
@@ -160,6 +156,10 @@ pub(super) fn validate_dimension_locus_pairs<'a>(
     let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
+    let by_offset = design::decode::dimension_frames::DimensionOwners::new(
+        &native.design_parameter_owners,
+        &native.design_parameters,
+    );
     let mut locus_pair_indices = HashSet::new();
     let mut locus_pair_companions = HashSet::new();
     for pair in &native.design_dimension_locus_pairs {
@@ -188,13 +188,8 @@ pub(super) fn validate_dimension_locus_pairs<'a>(
                     parameter.kind() == records::parameters::DesignParameterKind::Dimension
                 })
         });
-        let governs_following_dimension =
-            design::decode::dimension_frames::following_dimension_companion_record_index(
-                &pair.id,
-                pair.paired_byte_offset(),
-                &native.design_parameter_owners,
-                &native.design_parameters,
-            ) == Some(pair.governing_companion_record_index);
+        let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
+            == Some(pair.governing_companion_record_index);
         let valid = companion_contains_frame
             && dimension_companion
             && governs_following_dimension
@@ -572,6 +567,10 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
     let owners_by_index = &ctx.owners_by_index;
     let companions_by_index = &ctx.companions_by_index;
     let sketch_geometry_indices = &ctx.sketch_geometry_indices;
+    let by_offset = design::decode::dimension_frames::DimensionOwners::new(
+        &native.design_parameter_owners,
+        &native.design_parameters,
+    );
     let mut null_locus_pair_indices = HashSet::new();
     let mut null_locus_pair_companions = HashSet::new();
     for pair in &native.design_dimension_null_locus_pairs {
@@ -600,13 +599,8 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
                     parameter.kind() == records::parameters::DesignParameterKind::Dimension
                 })
         });
-        let governs_following_dimension =
-            design::decode::dimension_frames::following_dimension_companion_record_index(
-                &pair.id,
-                pair.paired_byte_offset(),
-                &native.design_parameter_owners,
-                &native.design_parameters,
-            ) == Some(pair.governing_companion_record_index);
+        let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
+            == Some(pair.governing_companion_record_index);
         let companion_has_typed_frame = locus_pair_companions
             .contains(&(native_stream, pair.companion_record_index))
             || locus_group_companions.contains(&(native_stream, pair.companion_record_index));
