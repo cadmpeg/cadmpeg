@@ -739,22 +739,29 @@ fn container_only_is_rejected() {
 
 #[cfg(feature = "step")]
 #[test]
-fn report_flag_aliases() {
+fn report_flag_names_the_report_file() {
     let dir = tempdir().unwrap();
     let plate = fixture("measure_plane_hole.p21");
-    for flag in ["-o", "--output", "--report"] {
-        let report = dir.path().join(format!("report{flag}.json"));
+    let report = dir.path().join("report--report.json");
+    cadmpeg()
+        .arg("measure")
+        .arg(&plate)
+        .arg("--report")
+        .arg(&report)
+        .assert()
+        .success();
+    let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(value["command"], "measure");
+    assert_eq!(value["status"], "ok");
+    assert!(value["measure"]["bodies"].is_array());
+    for flag in ["-o", "--output"] {
         cadmpeg()
             .arg("measure")
             .arg(&plate)
             .arg(flag)
-            .arg(&report)
+            .arg(dir.path().join("other.json"))
             .assert()
-            .success();
-        let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
-        assert_eq!(value["command"], "measure");
-        assert_eq!(value["status"], "ok");
-        assert!(value["measure"]["bodies"].is_array());
+            .code(2);
     }
     let report = dir.path().join("tsv.json");
     let output = cadmpeg()

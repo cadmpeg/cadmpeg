@@ -479,7 +479,7 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
         .args([
             "check",
             input.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .output()

@@ -697,7 +697,7 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     cadmpeg()
         .arg("check")
         .arg(&model)
-        .arg("-o")
+        .arg("--report")
         .arg(&report)
         .assert()
         .success()
@@ -742,7 +742,7 @@ fn query_projects_a_real_check_report_end_to_end() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
@@ -1654,7 +1654,7 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
