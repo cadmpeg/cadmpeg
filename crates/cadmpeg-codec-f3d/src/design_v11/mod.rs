@@ -677,9 +677,6 @@ pub(crate) fn project_with_states(
             },
         );
         read.tolerances = ir.tolerances;
-        if let Some(walk) = walk {
-            read.bind_model_faces(&ir.geometry.faces, walk.scope_histories);
-        }
         read.unordered_sketches.extend(
             scope_sketches
                 .records
@@ -706,7 +703,6 @@ pub(crate) fn project_with_states(
             },
             losses,
         )?;
-        read.report_face_assumptions(losses);
         marks.extend(body_projected.marks);
         incomplete.extend(body_projected.incomplete);
         bound_move_faces.extend(body_projected.bound_move_faces);
