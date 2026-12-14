@@ -1215,44 +1215,75 @@ fn a_hole_notes_what_its_sizes_are_read_from() {
     assert!(repeated.stated().noted(independent));
 }
 
-#[test]
-fn a_hole_with_extent_control_1_and_no_saved_depth_keeps_its_termination_unknown() {
-    let control = || DesignHoleExtent {
-        extent_control: Some(1),
-        ..extent()
-    };
-    let unresolved = F3dLossCode::HoleTerminationUnresolved;
-    let without_depth = Document::new([hole_scope(control())])
-        .parameter("HoleDiameter", LENGTH, number(4.0))
-        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
-    for document in [without_depth, document(control())] {
-        let stated = document.stated();
-        assert_eq!(
-            hole(&stated).extent,
-            Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-                "f3d:hole_extent"
-            )))
-        );
-        assert!(stated.noted(unresolved));
-    }
-    assert!(!document(extent()).stated().noted(unresolved));
+/// Whether a loss of the hole names its extent.
+fn extent_lost(stated: &Stated) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("the extent"))
 }
 
 #[test]
-fn a_hole_whose_extent_is_native_names_it() {
+fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
+    let mut document = Document::new([hole_scope(extent())]);
+    document.records.design_face_operands.push(face());
+    let stated = document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(118f64.to_radians()))
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(matches!(
+        hole(&stated).extent,
+        Some(Limit::Amount(Dimension::Parameter(_)))
+    ));
+    assert!(matches!(
+        bore(&stated).bottom,
+        Some(HoleBottom::DrillPoint {
+            angle: Some(Dimension::Parameter(_)),
+            depth_to: Some(DepthTo::Shoulder),
+        })
+    ));
+}
+
+/// A control-1 hole without the saved-depth property keeps its `HoleDepth`
+/// beside its role-0x5 body; the depth does not bound it.
+#[test]
+fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
+    let build = |saved: Option<f64>| {
+        Document::new([hole_scope(DesignHoleExtent {
+            extent_control: Some(1),
+            saved_non_distance_depth: saved.map(|depth| located(FiniteReal::new(depth).unwrap())),
+            ..extent()
+        })])
+        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(118f64.to_radians()))
+        .stated()
+    };
+    let through = build(None);
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    assert!(!extent_lost(&through), "{:?}", through.losses);
+    let both = build(Some(1.0));
+    assert_eq!(hole(&both).extent, Some(Limit::Unread));
+    assert!(extent_lost(&both));
+}
+
+/// A control-1 hole whose face operands can name an extent face states no
+/// extent of its own kind: it stays unread under a named loss.
+#[test]
+fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
     let stated = document(DesignHoleExtent {
         extent_control: Some(1),
         ..extent()
     })
     .stated();
-    assert_eq!(
-        hole(&stated).extent,
-        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:hole_extent"
-        )))
-    );
-    assert!(stated.native("extent"));
-    assert!(!document(extent()).stated().native("extent"));
+    assert_eq!(hole(&stated).extent, Some(Limit::Unread));
+    assert!(stated.lost("the extent"));
+    assert!(stated.noted(F3dLossCode::HoleTerminationUnresolved));
+    assert!(!stated.native("extent"));
+    assert!(!extent_lost(&document(extent()).stated()));
 }
 
 /// A hole whose face selection is a record of its own, with the face slot that
