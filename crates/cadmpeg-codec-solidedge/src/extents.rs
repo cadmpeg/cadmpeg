@@ -266,6 +266,7 @@ fn extrude(
             Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }
         } else {
             Span::Between {
@@ -426,6 +427,7 @@ fn revolve(
                 Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
             )),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         }
     } else {
         let sign = if is(side, SIDE_ALONG) {

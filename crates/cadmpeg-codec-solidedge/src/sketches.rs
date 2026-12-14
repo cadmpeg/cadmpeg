@@ -558,41 +558,46 @@ pub(crate) fn project(
                 )));
                 continue;
             }
-            let profile = match read_profile(cluster, types, profile_id) {
-                Ok(profile) => profile,
-                Err(reason) => {
-                    losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                        "profile object {profile_id:#x} of feature object {:#x} does not read: \
-                         {reason}; no sketch is stated",
-                        entry.object
-                    )));
-                    continue;
-                }
-            };
-            if profile.unread > 0 {
-                losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
-                    "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
-                     are not stated",
-                    profile.unread
-                )));
-            }
-            unstated = unstated
-                .checked_add(profile.unstated)
-                .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
-            ctx.charge_entities(1, "project Solid Edge sketch")?;
-            let id = sketch_id(profile_id);
-            sketches.push(Sketch {
-                id: id.clone(),
-                owner: feature_id(entry.object),
-                name: None,
-                plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-                    resolved: Some(profile.frame),
-                    ..construction::empty()
-                })),
-                solve: SketchSolve {
-                    state: None,
-                    status: EvaluationStatus::Current,
-                },
+        }
+        if profile.unread > 0 {
+            losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
+                "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
+                 are not stated",
+                profile.unread
+            )));
+        }
+        unstated = unstated
+            .checked_add(profile.unstated)
+            .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
+        ctx.charge_entities(1, "project Solid Edge sketch")?;
+        let id = sketch_id(profile_id);
+        sketches.push(Sketch {
+            loops: Vec::new(),
+            id: id.clone(),
+            owner: feature_id(entry.object),
+            name: None,
+            plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+                resolved: Some(profile.frame),
+                ..construction::empty()
+            })),
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        });
+        for (member_id, curve) in profile.curves {
+            ctx.charge_entities(1, "project Solid Edge sketch entity")?;
+            entities.push(SketchEntity::<Planar> {
+                id: entity_id(member_id),
+                sketch: id.clone(),
+                definition: EntityDefinition::Free(curve),
+                roles: Vec::new(),
+                construction: None,
+                centerline: None,
+                native: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
                 native_ref: None,

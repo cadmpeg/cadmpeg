@@ -189,7 +189,7 @@ pub(super) fn read<'a>(
         .map_err(|e| Error::Decode(e.to_string()))?;
         let home = Rehome::new(&part.ir, tail);
         let rescope = |source: &str| Ok(home.map(source));
-        let mut ir = rescope_home(ctx, &part.ir, &home)?;
+        let mut ir = rescope_cadir(ctx, &part.ir, &home)?;
         if model.ir.source.is_none() {
             model.ir.source.clone_from(&ir.source);
         }
@@ -227,7 +227,17 @@ pub(super) fn read<'a>(
                 }
             }
         }
+        let nested_file_keys: BTreeSet<String> = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| is_component_file(definition))
+            .filter_map(|definition| definition_key(definition.id.as_str()).map(str::to_owned))
+            .collect();
         for body in &ir.geometry.bodies {
+            if id_qualifier(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
+                continue;
+            }
             single_bodies
                 .entry(eid.to_owned())
                 .and_modify(|body| *body = None)
@@ -239,6 +249,14 @@ pub(super) fn read<'a>(
                     .or_insert_with(|| Some(body.id.clone()));
             }
         }
+        let existing_definitions: BTreeSet<ProductDefinitionId> = model
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|definition| definition.id.clone())
+            .collect();
+        strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
         for definition in &mut ir.model.product_definitions {
             if definition.is_root() {
                 definition.storage =
@@ -470,23 +488,58 @@ fn release_bound_bodies(definitions: &mut [ProductDefinition], studios: usize) {
 /// tail; every other record is read from the studio's file, so its scope
 /// begins with that definition's key and `@` (CADIR §2.2, §3.1). A studio
 /// with no source file is embedded, and all its ids take the key tail.
-struct Rehome {
+pub(super) struct Rehome {
     definition: Option<String>,
-    tail: cadmpeg_ir::ids::IdentityKeyTail,
+    target_definition: Option<String>,
+    retained_definitions: BTreeSet<String>,
+    tail: Option<cadmpeg_ir::ids::IdentityKeyTail>,
     key: Option<String>,
+}
+
+pub(super) fn id_qualifier(id: &str) -> Option<&str> {
+    let scope = id.split(':').nth(1)?;
+    scope.split_once('@').map(|(key, _)| key)
+}
+
+fn definition_key(id: &str) -> Option<&str> {
+    id.split_once('#').map(|(_, key)| key)
+}
+
+fn is_component_file(definition: &ProductDefinition) -> bool {
+    matches!(
+        definition.storage,
+        Storage::File {
+            source: Some(_),
+            ..
+        }
+    )
+}
+
+fn retained_definition_ids(home: &cadmpeg_ir::document::CadIr) -> BTreeSet<String> {
+    home.model
+        .product_definitions
+        .iter()
+        .filter(|definition| is_component_file(definition))
+        .map(|definition| definition.id.as_str().to_owned())
+        .collect()
+}
+
+fn single_root_definition_id(home: &cadmpeg_ir::document::CadIr) -> Option<String> {
+    let mut roots = home
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| definition.is_root());
+    match (roots.next(), roots.next()) {
+        (Some(root), None) => Some(root.id.as_str().to_owned()),
+        _ => None,
+    }
 }
 
 impl Rehome {
     fn new(home: &cadmpeg_ir::document::CadIr, tail: cadmpeg_ir::ids::IdentityKeyTail) -> Self {
-        let mut roots = home
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| definition.is_root());
-        let definition = match (roots.next(), roots.next()) {
-            (Some(root), None) => Some(root.id.as_str().to_owned()),
-            _ => None,
-        };
+        let definition = single_root_definition_id(home);
+        let retained_definitions = retained_definition_ids(home);
         let key = definition
             .as_deref()
             .filter(|_| home.source.is_some())
@@ -498,62 +551,281 @@ impl Rehome {
             });
         Self {
             definition,
-            tail,
+            target_definition: None,
+            retained_definitions,
+            tail: Some(tail),
             key,
         }
     }
 
-    fn map(&self, text: &str) -> String {
+    pub(super) fn for_definition(
+        home: &cadmpeg_ir::document::CadIr,
+        target: &ProductDefinitionId,
+    ) -> Result<Self, Error> {
+        let definition = single_root_definition_id(home).ok_or_else(|| {
+            Error::Decode("a derived Part Studio has no unique root definition".to_owned())
+        })?;
+        let key = cadmpeg_ir::ids::Identity::new(target.as_str().to_owned())
+            .map_err(|e| Error::Decode(e.to_string()))?
+            .key()
+            .as_str()
+            .to_owned();
+        if key.is_empty()
+            || key.contains(|c: char| matches!(c, ':' | '@' | '#') || c.is_whitespace())
+        {
+            return Err(Error::Decode(
+                "derived Part Studio definition key cannot qualify component records".to_owned(),
+            ));
+        }
+        Ok(Self {
+            definition: Some(definition),
+            target_definition: Some(target.as_str().to_owned()),
+            retained_definitions: retained_definition_ids(home),
+            tail: None,
+            key: Some(key),
+        })
+    }
+
+    pub(super) fn map(&self, text: &str) -> String {
         let Ok(id) = cadmpeg_ir::ids::Identity::new(text.to_owned()) else {
             return text.to_owned();
         };
-        match &self.key {
-            Some(key) if self.definition.as_deref() != Some(text) => {
+        if let Some(target) = &self.target_definition {
+            if self.definition.as_deref() == Some(text) {
+                return target.clone();
+            }
+        }
+        if self.retained_definitions.contains(text) || id_qualifier(text).is_some() {
+            return text.to_owned();
+        }
+        match (&self.key, &self.tail) {
+            (Some(key), _) if self.definition.as_deref() != Some(text) => {
                 // Admission guarantees `format:scope:kind#key`.
                 let (format, rest) = text.split_once(':').unwrap_or((text, ""));
                 format!("{format}:{key}@{rest}")
             }
-            _ => id.with_key_tail(&self.tail).as_str().to_owned(),
+            (_, Some(tail)) => id.with_key_tail(tail).as_str().to_owned(),
+            _ => text.to_owned(),
         }
     }
 }
 
-fn rescope_home<T: serde::Serialize + serde::de::DeserializeOwned>(
+pub(super) fn strip_existing_components(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    annotations: &mut cadmpeg_ir::annotations::Annotations,
+    existing: &BTreeSet<ProductDefinitionId>,
+) {
+    use cadmpeg_ir::schema::ArenaRecord;
+    let mut stripped_keys = BTreeSet::new();
+    ir.model.product_definitions.retain(|definition| {
+        if is_component_file(definition) && existing.contains(&definition.id) {
+            if let Some(key) = definition_key(definition.id.as_str()) {
+                stripped_keys.insert(key.to_owned());
+            }
+            return false;
+        }
+        true
+    });
+    if stripped_keys.is_empty() {
+        return;
+    }
+    let keep_id = |id: &str| id_qualifier(id).is_none_or(|key| !stripped_keys.contains(key));
+    macro_rules! retain_arenas {
+        ($home:expr, $($field:ident),* $(,)?) => {
+            $( $home.$field.retain(|record| keep_id(record.record_identity())); )*
+        };
+    }
+    retain_arenas!(
+        ir.geometry,
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+    );
+    retain_arenas!(
+        ir.model,
+        assets,
+        product_definitions,
+        occurrences,
+        drawings,
+        tessellations,
+        appearances,
+        appearance_bindings,
+        attributes,
+        pmi,
+        presentation_layers,
+        physical_materials,
+        mass_properties,
+        rigid_bodies,
+        colliders,
+        articulations,
+        physics_scenes,
+        solver_settings,
+        declared_measures,
+        point_clouds,
+    );
+    retain_arenas!(
+        ir.design,
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+    );
+    let mut names = ir.design.names.entries().clone();
+    names.retain(|entity, _| keep_id(entity.id()));
+    ir.design.names = names.into();
+    if ir.native.namespace("onshape").is_some() {
+        for records in ir
+            .native
+            .namespace_mut(cadmpeg_ir::codec_id!("onshape"))
+            .arenas_mut()
+            .values_mut()
+        {
+            records.retain(|record| keep_id(record.id()));
+        }
+    }
+    annotations.retain_entities(|id| keep_id(id));
+}
+
+fn json_record_key<'a>(record: &'a Value, key: &str) -> Option<&'a str> {
+    record
+        .get(key)
+        .or_else(|| record.get("value").and_then(|value| value.get(key)))
+        .and_then(Value::as_str)
+}
+
+fn sort_arena_by_key(records: &mut [Value], key: &str) {
+    records.sort_by(|left, right| {
+        let left_id = json_record_key(left, key);
+        let right_id = json_record_key(right, key);
+        left_id.cmp(&right_id)
+    });
+}
+
+fn visit_rescope_value(
+    ctx: &DecodeContext<'_>,
+    value: &mut Value,
+    rehome: &Rehome,
+) -> Result<(), Error> {
+    let _depth = ctx.enter_nested("Onshape nested home identities")?;
+    let rescope = |text: &str| rehome.map(text);
+    match value {
+        Value::String(text) => *text = rescope(text),
+        Value::Array(values) => {
+            for value in values {
+                visit_rescope_value(ctx, value, rehome)?;
+            }
+        }
+        Value::Object(values) => {
+            for (key, mut value) in std::mem::take(values) {
+                let skip_string = matches!(
+                    key.as_str(),
+                    "name" | "label" | "source_name" | "description" | "expression"
+                );
+                if !(skip_string && value.is_string()) {
+                    visit_rescope_value(ctx, &mut value, rehome)?;
+                }
+                values.insert(rescope(&key), value);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn rescope_cadir(
+    ctx: &DecodeContext<'_>,
+    home: &cadmpeg_ir::document::CadIr,
+    rehome: &Rehome,
+) -> Result<cadmpeg_ir::document::CadIr, Error> {
+    let mut trimmed = home.clone();
+    let names: Vec<_> = trimmed
+        .design
+        .names
+        .entries()
+        .iter()
+        .map(|(entity, entry)| (entity.clone(), entry.clone()))
+        .collect();
+    trimmed.design.names = cadmpeg_ir::design::names::NameTable::default();
+    let mut value =
+        cadmpeg_ir::schema::structural::project(ctx, &trimmed, "Onshape home projection")?;
+    visit_rescope_value(ctx, &mut value, rehome)?;
+    for home_key in ["geometry", "model", "design", "process"] {
+        if let Some(Value::Object(arenas)) = value.get_mut(home_key) {
+            for (arena_name, arena_value) in arenas {
+                if let Value::Array(records) = arena_value {
+                    let key = if home_key == "design" && arena_name == "scopes" {
+                        "definition"
+                    } else {
+                        "id"
+                    };
+                    sort_arena_by_key(records, key);
+                }
+            }
+        }
+    }
+    if let Some(Value::Object(namespaces)) = value.get_mut("native") {
+        for namespace in namespaces.values_mut() {
+            if let Some(Value::Object(arenas)) = namespace.get_mut("arenas") {
+                for records in arenas.values_mut() {
+                    if let Value::Array(records) = records {
+                        sort_arena_by_key(records, "id");
+                    }
+                }
+            } else if let Some(arenas) = namespace.as_object_mut() {
+                for records in arenas.values_mut() {
+                    if let Value::Array(records) = records {
+                        sort_arena_by_key(records, "id");
+                    }
+                }
+            }
+        }
+    }
+    let mut rescoped: cadmpeg_ir::document::CadIr =
+        json::from_value(value).map_err(|e| Error::Decode(e.to_string()))?;
+    let rescoped_names: BTreeMap<_, _> = rescope_home(ctx, &names, rehome)?.into_iter().collect();
+    rescoped.design.names = rescoped_names.into();
+    Ok(rescoped)
+}
+
+pub(super) fn rescope_home<T: serde::Serialize + serde::de::DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     home: &T,
     rehome: &Rehome,
 ) -> Result<T, Error> {
-    fn visit(ctx: &DecodeContext<'_>, value: &mut Value, rehome: &Rehome) -> Result<(), Error> {
-        let _depth = ctx.enter_nested("Onshape nested home identities")?;
-        let rescope = |text: &str| rehome.map(text);
-        match value {
-            Value::String(text) => *text = rescope(text),
-            Value::Array(values) => {
-                for value in values {
-                    visit(ctx, value, rehome)?;
-                }
-            }
-            Value::Object(values) => {
-                for (key, mut value) in std::mem::take(values) {
-                    if !matches!(
-                        key.as_str(),
-                        "name" | "label" | "source_name" | "description" | "expression"
-                    ) {
-                        visit(ctx, &mut value, rehome)?;
-                    }
-                    values.insert(rescope(&key), value);
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
     let mut value = cadmpeg_ir::schema::structural::project(ctx, home, "Onshape home projection")?;
-    visit(ctx, &mut value, rehome)?;
+    visit_rescope_value(ctx, &mut value, rehome)?;
     json::from_value(value).map_err(|e| Error::Decode(e.to_string()))
 }
 
-fn merge_design(target: &mut cadmpeg_ir::document::Design, source: cadmpeg_ir::document::Design) {
+pub(super) fn merge_design(
+    target: &mut cadmpeg_ir::document::Design,
+    source: cadmpeg_ir::document::Design,
+) {
     macro_rules! append {
         ($($field:ident),* $(,)?) => {{
             let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;

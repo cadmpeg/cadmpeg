@@ -2218,7 +2218,10 @@ fn read_faces(
         }
         if present != 0 {
             for face in &mut result {
-                face.color = Some(child.array::<4>()?);
+                let color = child.array::<4>()?;
+                if color != [255, 255, 255, 255] {
+                    face.color = Some(color);
+                }
             }
         }
     }

@@ -197,6 +197,27 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
 }
 
 #[test]
+fn only_shared_content_keys_survive_a_delta() {
+    let first = snapshot(state("A", &[("1", 1.0), ("2", 2.0)]), Resolved::default());
+    let second = snapshot(state("B", &[("1", 2.0), ("2", 3.0)]), first.resolved);
+    let keys = &second.resolved.keys.0;
+    assert!(!keys.contains_key("fcstd:model:point#A:1"));
+    assert!(keys.contains_key("fcstd:model:point#A:2"));
+    assert!(!keys.contains_key("fcstd:model:point#B:2"));
+    let third = snapshot(state("C", &[("1", 3.0), ("2", 2.0)]), second.resolved);
+    assert!(third.records.points.is_empty());
+    assert!(third.removed.is_empty());
+    assert_eq!(
+        third.id_map["fcstd:model:point#C:1"],
+        "fcstd:model:point#B:2"
+    );
+    assert_eq!(
+        third.id_map["fcstd:model:point#C:2"],
+        "fcstd:model:point#A:2"
+    );
+}
+
+#[test]
 fn an_empty_base_shares_nothing() {
     let empty = Resolved::default();
     let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
@@ -491,12 +512,8 @@ fn current_and_drained_states_close_over_a_shared_point() {
     }));
     geometry.bodies.extend(member.bodies);
     geometry.vertices.extend(member.vertices);
-    let carriers = super::Carriers::of(&geometry);
-    let mut drained = super::drain(&mut geometry, &std::collections::HashSet::from([key]));
-    super::close_carriers(&ctx, &mut geometry, &carriers).unwrap();
-    for records in drained.values_mut() {
-        super::close_carriers(&ctx, records, &carriers).unwrap();
-    }
+    let mut drained = super::drain(&mut geometry, &[key].into_iter().collect());
+    super::close_carriers(&ctx, &mut geometry, &mut drained).unwrap();
     assert_eq!(geometry.points[0].id, shared);
     assert_eq!(drained[key].points[0].id, shared);
 }
@@ -543,7 +560,9 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::close_carriers(&ctx, &mut member, &super::Carriers::of(&ir.geometry)).unwrap();
+    let mut drained = [("member", member)].into_iter().collect();
+    super::close_carriers(&ctx, &mut ir.geometry, &mut drained).unwrap();
+    let member = drained.remove("member").unwrap();
     let snapshot = snapshot(member, base.resolved);
     assert_eq!(snapshot.records.points.len(), 1);
     for vertex in &snapshot.records.vertices {

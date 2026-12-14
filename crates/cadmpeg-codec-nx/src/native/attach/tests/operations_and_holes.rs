@@ -740,7 +740,7 @@ fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
             source: BodyOperand::Unread,
         }
     );
-    assert_eq!(labeled("SKIN"), Definition::Loft);
+    assert_eq!(labeled("SKIN"), native());
     assert_eq!(labeled("Studio Surface"), Definition::FreeformSurface);
     assert_eq!(labeled("POINT"), Definition::Datum(DatumKind::Point));
     assert_eq!(labeled("DRAFT"), Definition::Draft);

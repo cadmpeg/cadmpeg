@@ -1690,3 +1690,29 @@ fn a_call_reports_the_assumption_that_it_makes() {
     let both = std::array::from_fn(|flag| flag == 1 || flag == 2);
     assert_eq!(work.assumed_flags(), both);
 }
+
+#[test]
+fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
+    let tolerance = 1.0e-5;
+    let curve = |weight| {
+        SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:id#curve").unwrap(),
+            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+                    Some(vec![1.0, weight]),
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    let positive = curve(1.0e12);
+    let bounds = super::Bounds::entity(&positive, tolerance).unwrap();
+    assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
+    assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
+    assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
+}

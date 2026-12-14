@@ -630,12 +630,6 @@ pub(super) fn validate_body_bindings(
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Ok(None) | Err(_) => false,
             }
-        } else if binding.history_only {
-            !native.body_native_keys.iter().any(|key| {
-                ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
-                    && key.source_brep.as_deref() == Some(binding.blob_name())
-                    && key.asm_body_key == Some(binding.asm_body_key)
-            })
         } else {
             true
         };

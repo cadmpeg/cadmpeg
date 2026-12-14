@@ -46,10 +46,10 @@ const DIMSTYLE_TABLE: u32 = 0x1000_0020;
 const HATCH_PATTERN_TABLE: u32 = 0x1000_0022;
 const LINETYPE_TABLE: u32 = 0x1000_0023;
 const TEXTURE_MAPPING_TABLE: u32 = 0x1000_0025;
-const MATERIAL: Uuid = Uuid::from_canonical([
+pub(crate) const MATERIAL: Uuid = Uuid::from_canonical([
     0x60, 0xb5, 0xdb, 0xbc, 0xe6, 0x60, 0x11, 0xd3, 0xbf, 0xe4, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ]);
-const PHYSICALLY_BASED_MATERIAL_USERDATA: Uuid = Uuid::from_canonical([
+pub(crate) const PHYSICALLY_BASED_MATERIAL_USERDATA: Uuid = Uuid::from_canonical([
     0x56, 0x94, 0xe1, 0xac, 0x40, 0xe6, 0x44, 0xf4, 0x9c, 0xa9, 0x3b, 0x6d, 0x0e, 0x8c, 0x44, 0x40,
 ]);
 pub(crate) const OPENNURBS6_APPLICATION: Uuid = Uuid::from_canonical([

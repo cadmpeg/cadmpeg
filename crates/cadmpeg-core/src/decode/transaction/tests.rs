@@ -560,3 +560,52 @@ fn captured_and_accepted_traces_join_the_enclosing_charge_group() {
     assert_eq!(ctx.budget.state().entities, 12);
     assert_eq!(ctx.budget.state().depth, 0);
 }
+
+#[test]
+fn a_recording_holds_the_events_that_record_builds_from_the_same_operations() {
+    use crate::decode::ResourceDimension::{
+        DecompressedBytes, Entities, InputBytes, RecursionDepth, RetainedBytes,
+    };
+    let mut cases = Cases(0x6f70_656e_5f67_7270);
+    for _ in 0..20_000 {
+        let trace = super::Trace::default();
+        trace.replace(Some(Vec::new()));
+        let mut expected = Vec::new();
+        for _ in 0..cases.below(24) {
+            let amount = match cases.below(6) {
+                0 => u64::MAX,
+                1 => u64::MAX - 1,
+                _ => cases.below(4),
+            };
+            let event = match cases.below(11) {
+                0 => super::Event::Charge(RecursionDepth, amount, "enter"),
+                1 | 2 => super::Event::Leave,
+                3 => super::Event::Charge(Entities, amount, "entities"),
+                4 => super::Event::Charge(RetainedBytes, amount, "retained"),
+                5 => super::Event::Charge(DecompressedBytes, amount, "decompressed"),
+                6 => super::Event::Charge(InputBytes, amount, "input"),
+                7 => super::Event::Available(amount),
+                8 => super::Event::Batch(cases.group()),
+                9 => super::Event::Batch(super::Charges {
+                    amounts: [amount, 0, amount],
+                    ..super::Charges::default()
+                }),
+                _ => {
+                    let held = trace.take().unwrap_or_default();
+                    assert_eq!(format!("{held:?}"), format!("{expected:?}"));
+                    trace.record(super::Event::Leave);
+                    trace.replace(Some(held));
+                    continue;
+                }
+            };
+            trace.record(event);
+            super::record(&mut expected, event);
+        }
+        assert_eq!(
+            format!("{:?}", trace.take().unwrap_or_default()),
+            format!("{expected:?}")
+        );
+        trace.record(super::Event::Leave);
+        assert!(trace.take().is_none());
+    }
+}

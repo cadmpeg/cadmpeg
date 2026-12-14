@@ -340,11 +340,7 @@ pub(super) fn valid_vertex_recipe(
         vertex.recipe_prefix_offset(),
     );
     for reference in &mut expected_references {
-        design::decode::dimension_frames::bind_recipe_reference_candidates(
-            reference,
-            &native.persistent_subentity_tags,
-            Some(&scope.id),
-        );
+        ctx.recipe_tags.bind(reference, &scope.id);
     }
     let prefix_length = u64::try_from(vertex.recipe_prefix_bytes.len()).ok();
     let family_name_length = u64::try_from(design::construction_recipe_family_name_len(
