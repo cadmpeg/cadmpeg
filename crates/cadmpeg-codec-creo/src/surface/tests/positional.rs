@@ -1162,3 +1162,181 @@ fn positional_frames_admit_by_the_ir_orthonormal_frame_measurement() {
         PositionalFrame::new([f64::INFINITY, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]).is_none()
     );
 }
+
+struct TestArcZ<'a> {
+    center: [f64; 3],
+    radius: f64,
+    end1: [f64; 3],
+    end2: [f64; 3],
+    t0: &'a [u8],
+    t1: &'a [u8],
+    z_vec: &'a [u8],
+}
+
+fn push_arc_z_record(out: &mut Vec<u8>, arc: &TestArcZ<'_>) {
+    let push_scalar = |buf: &mut Vec<u8>, val: f64| {
+        if val == 0.0 {
+            buf.push(0x18);
+        } else {
+            buf.push(0xed);
+            buf.extend_from_slice(&val.to_be_bytes());
+        }
+    };
+    out.extend_from_slice(&[0xf6, 0x0f, 0xe2, 0x01]);
+    for c in arc.center {
+        push_scalar(out, c);
+    }
+    push_scalar(out, arc.radius);
+    for c in arc.end1 {
+        push_scalar(out, c);
+    }
+    for c in arc.end2 {
+        push_scalar(out, c);
+    }
+    out.extend_from_slice(arc.t0);
+    out.extend_from_slice(arc.t1);
+    out.extend_from_slice(arc.z_vec);
+}
+
+#[test]
+fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion() {
+    let mut payload = vec![7, 0x2a, 4, 0x01, 0, 0];
+    // Identity local_sys (compact unit matrix + [0, 0, 0] origin)
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
+    // height = 10.0
+    payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
+    // curve_1: radius 5 centered at (0,0,0) from (5,0,0) to (0,5,0), t in [0, pi/2], z = +Z
+    push_arc_z_record(
+        &mut payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 0.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 0.0],
+            end2: [0.0, 5.0, 0.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    payload.push(0xe3);
+    // curve_2: radius 5 centered at (0,0,10) from (5,0,10) to (0,5,10), t in [0, pi/2], z = +Z
+    push_arc_z_record(
+        &mut payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 10.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 10.0],
+            end2: [0.0, 5.0, 10.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    payload.push(0xe3);
+
+    let records = parameter_records(&payload);
+    let [record] = records.as_slice() else {
+        panic!("expected one positional 0x2a parameter record");
+    };
+    assert_eq!(record.boundary, SurfaceBodyBoundary::CompoundClose);
+    assert!(record.tabulated_cylinder_frame().is_none());
+    let ruled = record
+        .ruled_arc_z_frame()
+        .expect("positional 0x2a ruled_srf arc_z carrier");
+    assert_eq!(ruled.height, 10.0);
+    assert_eq!(
+        ruled.first.center.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        ruled.second.center.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
+    );
+    assert_eq!(ruled.first.radius.get(), 5.0);
+    assert_eq!(ruled.second.radius.get(), 5.0);
+    assert_eq!(ruled.first.t0, 0.0);
+    assert!((ruled.first.t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert_eq!(
+        *ruled.first.axis.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert_eq!(
+        *ruled.first.ref_direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+    );
+
+    // Leading envelope + non-identity local_sys (+1, -1, 0) rotated and translated to (1, 2, 3)
+    let mut placed_payload = vec![8, 0x2a, 4, 0x01, 0, 0];
+    // dummy envelope closed by 0xe3
+    placed_payload.extend_from_slice(&[0x18, 0x0f, 0x12, 0x18, 0x0f, 0xe3]);
+    // rotated local_sys: x=(0,1,0), y=(-1,0,0), z=(0,0,1), origin=(1,2,3) -> columns stored in explicit 12 slots:
+    // row0=[0, -1, 0], row1=[1, 0, 0], row2=[0, 0, 1], origin=[1, 2, 3]
+    placed_payload.extend_from_slice(&[0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18, 0x0f]);
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&1.0_f64.to_be_bytes());
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&2.0_f64.to_be_bytes());
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&3.0_f64.to_be_bytes());
+    // height = 0.0 followed by e3
+    placed_payload.extend_from_slice(&[0x18, 0xe3]);
+    push_arc_z_record(
+        &mut placed_payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 0.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 0.0],
+            end2: [0.0, 5.0, 0.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    placed_payload.push(0xe3);
+    push_arc_z_record(
+        &mut placed_payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 10.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 10.0],
+            end2: [0.0, 5.0, 10.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    placed_payload.push(0xe3);
+
+    let placed_records = parameter_records(&placed_payload);
+    let placed_frame = placed_records[0]
+        .ruled_arc_z_frame()
+        .expect("placed local_sys ruled_srf arc_z carrier");
+    assert_eq!(
+        placed_frame.first.center.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(
+        placed_frame.second.center.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 13.0)
+    );
+    assert_eq!(
+        *placed_frame.first.ref_direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
+    );
+
+    // Linear extrusion 0x2a row (0x00 0x0c 0x9a directrix frame) remains Tabulated
+    let mut linear_payload = vec![9, 0x2a, 4, 0x01, 0, 0];
+    linear_payload.extend_from_slice(&[
+        0x0f, 0x0f, 0xe4, // direction [0, 0, 1]
+        0x00, 0x0c, 0x9a, // tabulated directrix marker
+        0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
+        0x4a, 0x10, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix end [4, 0, 0]
+        0xe3,
+    ]);
+    let linear_records = parameter_records(&linear_payload);
+    let [linear_record] = linear_records.as_slice() else {
+        panic!("expected one linear extrusion 0x2a record");
+    };
+    assert!(linear_record.ruled_arc_z_frame().is_none());
+    assert!(linear_record.tabulated_cylinder_frame().is_some());
+}
