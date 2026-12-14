@@ -87,6 +87,7 @@ pub(super) fn record(
         Some(Span::Symmetric {
             amount: Some(value),
             measure: Some(measure),
+            limit: None,
         }) if !reversed => {
             extent["distance"] = json!(dim(value)?);
             extent["direction"] = json!("symmetric");
@@ -162,6 +163,109 @@ pub(super) fn record(
     Ok(result)
 }
 
+fn is_single_closed_non_analytic_sketch(
+    ir: &CadIr,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+) -> bool {
+    let mut drawn = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == *sketch
+                && entity.construction != Some(true)
+                && entity.centerline != Some(true)
+        })
+        .map(|entity| match &entity.definition {
+            EntityDefinition::Free(curve) => Some(curve),
+            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+        })
+        .filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))));
+    let Some(Some(only)) = drawn.next() else {
+        return false;
+    };
+    if drawn.next().is_some() {
+        return false;
+    }
+    matches!(
+        only,
+        PlanarCurve::Ellipse { range: None, .. } | PlanarCurve::Nurbs(_)
+    )
+}
+
+fn whole_sketch_profiles(
+    ir: &CadIr,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    entity_map: &super::sketch::SketchEntityMap,
+    profile: &cadmpeg_ir::design::options::ProfileRef,
+    native_absent: bool,
+) -> Result<Value, CodecError> {
+    let from_solidcraft = ir
+        .source
+        .as_ref()
+        .is_some_and(|source| source.format() == "solidcraft");
+    if from_solidcraft && native_absent {
+        return Ok(json!({"type": "all"}));
+    }
+    let arrangement = Arrangement::new(&ir.design.sketch_entities, sketch).map_err(refuse)?;
+    let taken = match arrangement.taken(profile) {
+        Ok(taken) => taken,
+        Err(_) if is_single_closed_non_analytic_sketch(ir, sketch) => {
+            return Ok(json!({"type": "all"}));
+        }
+        Err(error) => return Err(refuse(error)),
+    };
+    let faces = match arrangement.faces() {
+        Ok(faces) => faces,
+        Err(_) if is_single_closed_non_analytic_sketch(ir, sketch) => {
+            return Ok(json!({"type": "all"}));
+        }
+        Err(error) => return Err(refuse(error)),
+    };
+    let selected_count = taken.iter().flatten().count();
+    if native_absent && selected_count > 0 && selected_count == faces.faces().len() {
+        Ok(json!({"type": "all"}))
+    } else {
+        profile_selection(ir, sketch, entity_map, profile)
+    }
+}
+
+fn picked_ellipse<'a>(
+    ir: &CadIr,
+    map: &'a super::sketch::SketchEntityMap,
+    pick: &cadmpeg_ir::design::selection::Picked,
+) -> Option<&'a str> {
+    if pick.context.is_some() || pick.domain.is_some() {
+        return None;
+    }
+    let id = match &pick.target {
+        PickTarget::SketchEntity(id) => id,
+        PickTarget::SketchRegion { region, .. } if region.holes.is_empty() => {
+            let [usage] = region.outer.as_slice() else {
+                return None;
+            };
+            if usage.fragment.is_some() {
+                return None;
+            }
+            &usage.entity
+        }
+        _ => return None,
+    };
+    let curve = map.0.get(id)?.curve_id.as_deref()?;
+    let entity = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id == *id)?;
+    (entity.construction != Some(true)
+        && entity.centerline != Some(true)
+        && matches!(
+            entity.definition,
+            EntityDefinition::Free(PlanarCurve::Ellipse { range: None, .. })
+        ))
+    .then_some(curve)
+}
+
 pub(super) fn profile<'a>(
     ir: &'a CadIr,
     lineage: &Lineage,
@@ -193,7 +297,9 @@ pub(super) fn profile<'a>(
             && pick.context.is_none()
             && pick.domain.is_none()
         {
-            json!({"type": "all"})
+            whole_sketch_profiles(ir, sketch, entity_map, profile, pick.native.is_none())?
+        } else if let Some(curve) = picked_ellipse(ir, entity_map, pick) {
+            json!({"type":"curves","loops":[[curve]]})
         } else {
             profile_selection(ir, sketch, entity_map, profile)?
         }

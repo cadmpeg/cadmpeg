@@ -110,6 +110,34 @@ pub fn nurbs_surface_parameter_near_point(
     })
 }
 
+/// The parameters [`nurbs_surface_parameter_near_point`] gives for `point`
+/// and the point [`nurbs_surface_point`] gives there. Where the decode on
+/// this thread holds no inverse cache, one search gives both, at the charges
+/// of the two queries.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_surface_parameter_and_point_near_point(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+) -> Result<Option<(cadmpeg_ir::units::FinitePoint2, FinitePoint3)>, CodecError> {
+    if !super::inverse_cache::active() {
+        return Ok(
+            cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                ctx, surface, point, seed,
+            )?,
+        );
+    }
+    let Some(parameters) = nurbs_surface_parameter_near_point(ctx, surface, point, seed)? else {
+        return Ok(None);
+    };
+    let at = parameters.get();
+    Ok(nurbs_surface_point(ctx, surface, at.u, at.v)?.map(|found| (parameters, found)))
+}
+
 /// The point and first partials of one B-spline surface at `(u, v)`.
 ///
 /// # Errors

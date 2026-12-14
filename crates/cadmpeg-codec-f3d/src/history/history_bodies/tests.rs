@@ -224,7 +224,7 @@ fn run(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
     let mut allowance = u64::MAX;
-    let history = super::super::decode(
+    let mut history = super::super::decode(
         &ctx,
         bytes,
         "test",
@@ -234,6 +234,7 @@ fn run(
     )
     .unwrap()
     .unwrap();
+    history.retain_state_headers();
     let feature = FeatureId::mint("f3d:model:feature#base").unwrap();
     let wants = (0..count)
         .map(|_| Want {
@@ -433,7 +434,7 @@ fn invalid_body_topology_reports_the_undecoded_body() {
         versions.insert(1, 11);
         versions.insert(3, 12);
         let table = cadmpeg_asm::history::materialize_record_table(&versions, |revision| {
-            archive.get(&revision)
+            archive.get(revision)
         })
         .expect("complete historical record table");
         let subtypes = archive_subtypes(&archive, header.metadata.save_format_version);
@@ -574,7 +575,10 @@ fn subtype_references_follow_archive_byte_order_across_revisions() {
             tokens: tokens.into(),
         }
     }
-    let archive = HashMap::from([(20, definition(9, 100, 0.0)), (10, definition(1, 200, 1.0))]);
+    let archive = crate::history::HistoricalRecordArchive::from([
+        (20, definition(9, 100, 0.0)),
+        (10, definition(1, 200, 1.0)),
+    ]);
     let table = archive_subtypes(&archive, None);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (reference, expected_z) in [(0, 0.0), (1, 10.0)] {

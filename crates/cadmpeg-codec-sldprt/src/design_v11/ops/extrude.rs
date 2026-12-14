@@ -524,6 +524,7 @@ impl Reader<'_> {
                 return Span::Symmetric {
                     amount,
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 };
             }
             Some(Termination::ThroughAllBoth) => {
@@ -619,6 +620,7 @@ impl Reader<'_> {
             return Span::Symmetric {
                 amount,
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             };
         }
         if condition == "ThroughAllBoth" {

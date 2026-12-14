@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::document::{
     CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
 };
-use crate::native::{Native, NativeConvertError, NativeRecord};
+use crate::native::{Native, NativeConvertError, NativeRecord, Nesting};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
 
@@ -455,14 +455,7 @@ struct NormalizedDocument<'a, 'input> {
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
     process: SortedProcess<'a>,
-    native: BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>>,
-}
-
-/// Serializes one native arena in `NormalizedDocument.native.<format>.<arena>`,
-/// byte for byte as `serde_json::Serializer::pretty` writes it.
-struct DigestNativeArena<'a, 'input> {
-    ctx: &'a DecodeContext<'input>,
-    records: Vec<&'a NativeRecord>,
+    native: BTreeMap<&'a str, BTreeMap<&'a str, PrettyRecords<'a, 'input>>>,
 }
 
 pub(crate) struct RawJsonChunk<'a>(pub(crate) &'a str);
@@ -476,13 +469,13 @@ impl Serialize for RawJsonChunk<'_> {
     }
 }
 
-impl Serialize for DigestNativeArena<'_, '_> {
-    /// A large arena formats its records' pretty text in chunks on worker
-    /// threads and writes each chunk as raw text in order. A chunk with a
-    /// record that [`DigestNativeRecord`] writes through the record's own
-    /// `Serialize`, and every record under a probe, writes as
-    /// [`DigestNativeRecord`] writes it.
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+impl PrettyRecords<'_, '_> {
+    fn serialize_on<R: std::borrow::Borrow<NativeRecord> + Sync, S: serde::Serializer>(
+        &self,
+        records: &[R],
+        serializer: S,
+        workers: usize,
+    ) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
 
         /// The fewest records, or bytes of stored text, of an arena whose
@@ -495,22 +488,21 @@ impl Serialize for DigestNativeArena<'_, '_> {
         /// The most bytes of formatted text that wait for the walk.
         const WAITING_BYTES: usize = 64 << 20;
 
-        let records = self.records.as_slice();
-        let workers = cadmpeg_core::parallelism();
-        let stored: usize = records.iter().map(|record| record.text_len()).sum();
         let mut seq = serializer.serialize_seq(Some(records.len()))?;
-        let serial = |seq: &mut S::SerializeSeq, records: &[&NativeRecord]| {
-            records.iter().try_for_each(|&record| {
+        let serial = |seq: &mut S::SerializeSeq, records: &[R]| {
+            records.iter().try_for_each(|record| {
                 seq.serialize_element(&DigestNativeRecord {
-                    ctx: Some(self.ctx),
-                    record,
+                    ctx: self.ctx,
+                    record: record.borrow(),
                 })
             })
         };
         if workers <= 1
+            || cfg!(target_arch = "wasm32")
             || records.len() < 2
-            || (records.len() < PARALLEL_RECORDS && stored < PARALLEL_BYTES)
             || crate::bounds::probe::probing()
+            || (records.len() < PARALLEL_RECORDS
+                && records.iter().map(|r| r.borrow().text_len()).sum::<usize>() < PARALLEL_BYTES)
         {
             serial(&mut seq, records)?;
             return seq.end();
@@ -518,13 +510,15 @@ impl Serialize for DigestNativeArena<'_, '_> {
         let mut chunks = Vec::new();
         let (mut first, mut bytes) = (0, 0);
         for (at, record) in records.iter().enumerate() {
-            if at > first && (at - first == CHUNK_RECORDS || bytes >= CHUNK_BYTES) {
+            let size = record.borrow().text_len();
+            if at > first && (at - first == CHUNK_RECORDS || bytes + size > CHUNK_BYTES) {
                 chunks.push(first..at);
                 (first, bytes) = (at, 0);
             }
-            bytes += record.text_len();
+            bytes += size;
         }
         chunks.push(first..records.len());
+        let workers = workers.min(chunks.len());
         let mut written = Ok(());
         cadmpeg_core::parallelism::stream(
             chunks.len(),
@@ -538,8 +532,15 @@ impl Serialize for DigestNativeArena<'_, '_> {
             |at, chunk| {
                 let records = &records[chunks[at].clone()];
                 written = match chunk {
-                    Some(chunk) => chunk.write(&mut seq, self.ctx, records.len()),
-                    None => serial(&mut seq, records),
+                    Some(chunk)
+                        if self.ctx.is_none_or(|ctx| {
+                            cadmpeg_core::decode::u64_from_index(chunk.nesting.levels)
+                                <= ctx.nesting_headroom()
+                        }) =>
+                    {
+                        chunk.write(&mut seq, self.ctx, records.len())
+                    }
+                    _ => serial(&mut seq, records),
                 };
                 written.is_ok()
             },
@@ -559,10 +560,13 @@ struct NativeChunk {
 impl NativeChunk {
     /// The chunk of `records`; `None` where one of them nests too deep for
     /// [`DigestNativeRecord`] to write its stored text.
-    fn format(records: &[&NativeRecord]) -> Option<Self> {
+    fn format<R: std::borrow::Borrow<NativeRecord>>(records: &[R]) -> Option<Self> {
+        if records.first()?.borrow().text_len() > 1 << 20 {
+            return None;
+        }
         let reserve: usize = records
             .iter()
-            .map(|record| record.text_len().min(usize::MAX / 4) * 2 + 12)
+            .map(|record| record.borrow().text_len() * 2 + 12)
             .sum();
         let mut text = String::with_capacity(reserve);
         let mut nesting = Nesting {
@@ -575,7 +579,7 @@ impl NativeChunk {
                 text.extend(std::iter::repeat_n(' ', 2 * NATIVE_RECORD_INDENT_LEVEL));
             }
             let record = pretty_format_compact_json(
-                &record.full_text(),
+                &record.borrow().full_text(),
                 NATIVE_RECORD_INDENT_LEVEL,
                 &mut text,
             );
@@ -594,14 +598,16 @@ impl NativeChunk {
     fn write<Q: serde::ser::SerializeSeq>(
         &self,
         seq: &mut Q,
-        ctx: &DecodeContext<'_>,
+        ctx: Option<&DecodeContext<'_>>,
         count: usize,
     ) -> Result<(), Q::Error> {
         let mut held = Vec::new();
-        for _ in 2..self.nesting.levels {
-            held.push(ctx.enter_nested("walk document digest").map_err(|_| {
-                serde::ser::Error::custom("canonical JSON resource admission refused")
-            })?);
+        if let Some(ctx) = ctx {
+            for _ in 2..self.nesting.levels {
+                held.push(ctx.enter_nested("walk document digest").map_err(|_| {
+                    serde::ser::Error::custom("canonical JSON resource admission refused")
+                })?);
+            }
         }
         crate::bounds::note_records(self.text.len(), self.nesting.containers, count);
         let written = seq.serialize_element(&RawJsonChunk(&self.text));
@@ -672,22 +678,13 @@ struct PrettyRecords<'a, 'input> {
 
 impl Serialize for PrettyRecords<'_, '_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self
-            .records
-            .windows(2)
-            .all(|pair| pair[0].id() <= pair[1].id())
-        {
-            serializer.collect_seq(self.records.iter().map(|record| DigestNativeRecord {
-                ctx: self.ctx,
-                record,
-            }))
+        let workers = cadmpeg_core::parallelism();
+        if self.records.is_sorted_by(|a, b| a.id() <= b.id()) {
+            self.serialize_on(self.records, serializer, workers)
         } else {
-            let mut sorted: Vec<&NativeRecord> = self.records.iter().collect();
+            let mut sorted: Vec<_> = self.records.iter().collect();
             sorted.sort_by(|left, right| left.id().cmp(right.id()));
-            serializer.collect_seq(sorted.into_iter().map(|record| DigestNativeRecord {
-                ctx: self.ctx,
-                record,
-            }))
+            self.serialize_on(&sorted, serializer, workers)
         }
     }
 }
@@ -750,14 +747,10 @@ fn push_line(out: &mut String, comma: bool, level: usize) {
     }
 }
 
-/// The nesting of one value that [`pretty_format_compact_json`] wrote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Nesting {
-    /// The deepest serializer level inside the value: its containers and its
-    /// scalar leaves.
-    levels: usize,
-    /// The deepest container nesting of the value (§2.5).
-    containers: usize,
+/// Preformatted records supply their own read depth. Measure the text
+/// independently for the canonical writer.
+pub(crate) fn compact_nesting(text: &str) -> Nesting {
+    pretty_format_compact_json(text, 0, &mut Discarded)
 }
 
 /// Format canonical compact JSON text into `serde_json::ser::PrettyFormatter`
@@ -879,71 +872,78 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             static PRETTY_SCRATCH: RefCell<String> = const { RefCell::new(String::new()) };
         }
 
-        // `RawValue` serialization itself enters 2 levels (`serialize_struct` +
-        // `serialize_str`); enter any remaining levels on `ctx` to enforce the
-        // exact same recursion-depth ceiling.
-        PRETTY_SCRATCH.with(|scratch| {
-            let mut buf = scratch.borrow_mut();
-            buf.clear();
-            let text = self.record.full_text();
-            let text = &*text;
-            let probing = crate::bounds::probe::probing();
-            let nesting = if probing {
-                pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut Discarded)
-            } else {
-                let reserve = text.len().min(usize::MAX / 2) * 2;
-                if buf.capacity() < reserve {
-                    buf.reserve(reserve);
-                }
-                pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut *buf)
+        let nesting = self.record.nesting();
+        let max_depth = nesting.levels;
+        let probing = crate::bounds::probe::probing();
+        // A deep record needs the full walk only to write its text or to
+        // locate a refusal that can interrupt the record.
+        if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH
+            && (!probing
+                || self.ctx.is_some_and(|ctx| {
+                    cadmpeg_core::decode::u64_from_index(max_depth) > ctx.nesting_headroom()
+                }))
+        {
+            return self.record.serialize(serializer);
+        }
+        // The raw struct and its string each consume a serializer level.
+        if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
+            let extra = max_depth - 2;
+            let enter = || {
+                ctx.enter_nested("walk document digest").map_err(|_| {
+                    serde::ser::Error::custom("canonical JSON resource admission refused")
+                })
             };
-            let max_depth = nesting.levels;
-            if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
-                drop(buf);
-                return self.record.serialize(serializer);
-            }
-            if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
-                let extra = max_depth - 2;
-                let enter = || {
-                    ctx.enter_nested("walk document digest").map_err(|_| {
-                        serde::ser::Error::custom("canonical JSON resource admission refused")
-                    })
-                };
-                match extra {
-                    1 => {
-                        let _g1 = enter()?;
-                    }
-                    2 => {
-                        let _g1 = enter()?;
-                        let _g2 = enter()?;
-                    }
-                    3 => {
-                        let _g1 = enter()?;
-                        let _g2 = enter()?;
-                        let _g3 = enter()?;
-                    }
-                    4 => {
-                        let _g1 = enter()?;
-                        let _g2 = enter()?;
-                        let _g3 = enter()?;
-                        let _g4 = enter()?;
-                    }
-                    _ => {
-                        let mut guards = Vec::with_capacity(extra);
-                        for _ in 0..extra {
-                            guards.push(enter()?);
-                        }
+            match extra {
+                1 => {
+                    let _g1 = enter()?;
+                }
+                2 => {
+                    let _g1 = enter()?;
+                    let _g2 = enter()?;
+                }
+                3 => {
+                    let _g1 = enter()?;
+                    let _g2 = enter()?;
+                    let _g3 = enter()?;
+                }
+                4 => {
+                    let _g1 = enter()?;
+                    let _g2 = enter()?;
+                    let _g3 = enter()?;
+                    let _g4 = enter()?;
+                }
+                _ => {
+                    let mut guards = Vec::with_capacity(extra);
+                    for _ in 0..extra {
+                        guards.push(enter()?);
                     }
                 }
             }
-            let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
-            let written = if probing { text } else { buf.as_str() };
-            crate::bounds::note_balanced(written.len(), nesting.containers);
-            let written = state.serialize_field("$serde_json::private::RawValue", written);
+        }
+        let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
+        let mut write = |text: &str| {
+            crate::bounds::note_balanced(text.len(), nesting.containers);
+            let written = state.serialize_field("$serde_json::private::RawValue", text);
             crate::bounds::clear_balanced();
-            written?;
-            state.end()
-        })
+            written
+        };
+        if probing {
+            write("")?;
+        } else {
+            PRETTY_SCRATCH.with(|scratch| {
+                let mut buf = scratch.borrow_mut();
+                buf.clear();
+                let text = self.record.full_text();
+                buf.reserve(text.len() + 128);
+                pretty_format_compact_json(&text, NATIVE_RECORD_INDENT_LEVEL, &mut *buf);
+                let result = write(&buf);
+                if buf.capacity() > 64 * 1024 {
+                    *buf = String::new();
+                }
+                result
+            })?;
+        }
+        state.end()
     }
 }
 
@@ -956,12 +956,10 @@ fn normalized_native<'a, 'input>(
     format: &'a str,
     unknowns: &'a [NativeRecord],
     carried: &[&str],
-) -> BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>> {
-    let wrap = |records: &'a [NativeRecord]| -> DigestNativeArena<'a, 'input> {
-        DigestNativeArena {
-            ctx,
-            records: sorted_records(records),
-        }
+) -> BTreeMap<&'a str, BTreeMap<&'a str, PrettyRecords<'a, 'input>>> {
+    let wrap = |records: &'a [NativeRecord]| PrettyRecords {
+        ctx: Some(ctx),
+        records,
     };
     let mut namespaces = BTreeMap::new();
     for (name, namespace) in &native.0 {
@@ -973,34 +971,14 @@ fn normalized_native<'a, 'input>(
             arenas.insert(arena.as_str(), wrap(records));
         }
         if name == format {
-            arenas.insert(
-                "unknowns",
-                DigestNativeArena {
-                    ctx,
-                    records: unknowns.iter().collect(),
-                },
-            );
+            arenas.insert("unknowns", wrap(unknowns));
         }
         namespaces.insert(name.as_str(), arenas);
     }
-    if !namespaces.contains_key(format) {
-        let mut arenas = BTreeMap::new();
-        arenas.insert(
-            "unknowns",
-            DigestNativeArena {
-                ctx,
-                records: unknowns.iter().collect(),
-            },
-        );
-        namespaces.insert(format, arenas);
-    }
     namespaces
-}
-
-fn sorted_records(records: &[NativeRecord]) -> Vec<&NativeRecord> {
-    let mut refs = records.iter().collect::<Vec<_>>();
-    refs.sort_by(|left, right| left.id().cmp(right.id()));
-    refs
+        .entry(format)
+        .or_insert_with(|| BTreeMap::from([("unknowns", wrap(unknowns))]));
+    namespaces
 }
 
 /// Borrowed bytes displayed and serialized as two lowercase hexadecimal digits per byte.
@@ -1996,6 +1974,62 @@ mod tests {
     }
 
     #[test]
+    fn pretty_records_replay_the_exact_depth_refusal() {
+        use super::finite_json::admission::CanonicalAdmission;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        struct Arena<'a, 'input>(super::PrettyRecords<'a, 'input>, usize);
+        impl serde::Serialize for Arena<'_, '_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.serialize_on(self.0.records, serializer, self.1)
+            }
+        }
+        let records: Vec<_> = (0..1050)
+            .map(|at| {
+                let nested = if at == 800 {
+                    cadmpeg_core::json!([[[[1]]]])
+                } else {
+                    cadmpeg_core::json!([])
+                };
+                let value =
+                    cadmpeg_core::json!({"id":format!("test:model:item#{at}"), "nested":nested});
+                let record = NativeRecord::from_typed(&value).unwrap();
+                assert_eq!(
+                    record.nesting(),
+                    super::compact_nesting(&record.full_text())
+                );
+                record
+            })
+            .collect();
+        let run = |workers, depth| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = depth;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let mut out = Vec::new();
+            let records = Arena(
+                super::PrettyRecords {
+                    ctx: Some(&ctx),
+                    records: &records,
+                },
+                workers,
+            );
+            let result = super::finite_json::write_canonical_json_erased(
+                CanonicalAdmission::limited(&ctx, "walk document digest"),
+                &mut out,
+                &|serializer| serde::Serialize::serialize(&[[[&records]]], serializer),
+            );
+            (result.is_ok(), ctx.resource_refusal(), out)
+        };
+        for depth in [5, 7, 10, 256] {
+            let serial = run(1, depth);
+            let parallel = run(4, depth);
+            assert_eq!((serial.0, &serial.1), (parallel.0, &parallel.1));
+            assert!(serial.2 == parallel.2, "different bytes at depth {depth}");
+            assert_eq!(serial.1.is_some(), depth < 8);
+        }
+    }
+
+    #[test]
     fn parallel_digest_native_arena_matches_canonical_pretty_json() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
         let arena = DecodeArena::new();
@@ -2051,6 +2085,10 @@ mod tests {
         ir.finalize();
         let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
         digest.unwrap();
+        let (walked, probed) = super::measured_bounds(&ctx, &ir);
+        walked.unwrap();
+        assert_eq!(measured.records, probed.records);
+        assert_eq!(measured.outside, probed.outside);
         assert_eq!(
             measured.records.into_iter().collect::<Vec<_>>(),
             [(

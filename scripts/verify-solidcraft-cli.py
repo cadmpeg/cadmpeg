@@ -5,14 +5,17 @@
 The default smoke check evaluates generated designs and their edits, then
 proves the split-face model through neutral CADIR, a saved SolidCraft
 container, and Fusion-shaped CADIR. Use --convert INPUT to convert a design,
-compare its saved geometry, and check optional parameter edits. Select
-binaries with --cli and --cadmpeg.
+compare its saved geometry, and check optional parameter edits. Use
+--edit-reopen to edit a parametric rectangle, including a SolidCraft
+container, strip any cached B-rep, and rebuild the solid in solidcraft-cli.
+Select binaries with --cli and --cadmpeg.
 """
 
 import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,7 +28,14 @@ DEFAULT_CLIS = [
     Path.home() / "Dev" / "solidcraft" / "target" / "ci" / "solidcraft-cli.exe",
     Path("C:/Program Files/SolidCraft/solidcraft-cli.exe"),
 ]
-DEFAULT_CLI = next((path for path in DEFAULT_CLIS if path.exists()), DEFAULT_CLIS[0])
+def default_cli() -> Path:
+    installed = next((path for path in DEFAULT_CLIS if path.exists()), None)
+    if installed is not None:
+        return installed
+    found = shutil.which("solidcraft-cli")
+    if found:
+        return Path(found)
+    return DEFAULT_CLIS[0]
 # The container's block has holes whose volume does not scale with the
 # extent, so its ratio sits a little over 35/20.
 VOLUME_TOLERANCE = 0.1
@@ -895,22 +905,132 @@ def verify_split_face_routes(cli: Path, cadmpeg: Path, folder: Path) -> list[str
     return failures
 
 
+def cargo_env(**extra: str) -> dict[str, str]:
+    env = dict(os.environ)
+    env["CARGO_INCREMENTAL"] = "0"
+    env.update(extra)
+    return env
+
+
+def cache_members(path: Path) -> list[str]:
+    with zipfile.ZipFile(path) as archive:
+        return [name for name in archive.namelist() if name.startswith("cache/")]
+
+
+def strip_cache(source: Path, dest: Path) -> None:
+    with zipfile.ZipFile(source) as archive, zipfile.ZipFile(dest, "w") as stripped:
+        for entry in archive.infolist():
+            if not entry.filename.startswith("cache/"):
+                stripped.writestr(entry, archive.read(entry))
+
+
+def one_volume(result: dict, label: str, expected: float) -> list[str]:
+    bodies = result.get("bodies", [])
+    if len(bodies) != 1:
+        return [f"{label}: expected one body, got {len(bodies)}"]
+    actual = bodies[0].get("volume_mm3")
+    if not isinstance(actual, (int, float)) or abs(actual - expected) > 1e-3:
+        return [f"{label}: volume {actual}, expected {expected}"]
+    return []
+
+
+def verify_edit_reopen(cli: Path, cadmpeg: Path, folder: Path) -> list[str]:
+    """Cache-free reopen after `cadmpeg edit --set` and `cadmpeg edit --config`."""
+    source = folder / "slice.f3d"
+    cadir = folder / "multi_config.cadir.json"
+    source_sc = folder / "part.sc"
+    subprocess.run(
+        [
+            "cargo", "test", "-q", "-p", "cadmpeg", "--test", "integration",
+            "f3d_solidcraft::emit_edit_reopen_fixtures", "--", "--ignored", "--nocapture",
+        ],
+        cwd=ROOT,
+        env=cargo_env(
+            CADMPEG_F3D_SLICE_OUT=str(source),
+            CADMPEG_EDIT_REOPEN_CADIR_OUT=str(cadir),
+            CADMPEG_EDIT_REOPEN_SC_OUT=str(source_sc),
+        ),
+        check=True,
+    )
+    subprocess.run(
+        ["cargo", "build", "-q", "--bin", "cadmpeg"],
+        cwd=ROOT,
+        env=cargo_env(),
+        check=True,
+    )
+    failures: list[str] = []
+    edited = folder / "edited.sc"
+    baseline = folder / "baseline.sc"
+    switched = folder / "switched.sc"
+    base = folder / "base.sc"
+    sc_edited = folder / "sc-edited.sc"
+    for label, args, output in (
+        ("set", ["edit", str(source), "--set", "w=30mm", "-o", str(edited)], edited),
+        ("baseline", ["convert", str(source), "-o", str(baseline), "--force"], baseline),
+        ("wide", ["edit", str(cadir), "--config", "Wide", "-o", str(switched)], switched),
+        ("base", ["edit", str(cadir), "--config", "Base", "-o", str(base)], base),
+        ("sc-set", ["edit", str(source_sc), "--set", "w=30mm", "-o", str(sc_edited)], sc_edited),
+    ):
+        result = subprocess.run([str(cadmpeg), *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            failures.append(f"{label}: cadmpeg exited {result.returncode}")
+            continue
+        try:
+            cached = cache_members(output)
+        except (OSError, zipfile.BadZipFile):
+            failures.append(f"{label}: output is not a SolidCraft container")
+            continue
+        if cached:
+            failures.append(f"{label}: container stores cached B-rep")
+        cold = folder / f"{label}-cold.sc"
+        strip_cache(output, cold)
+        try:
+            report = evaluate(cli, cold, folder / f"{label}-cold.json")
+        except subprocess.CalledProcessError:
+            failures.append(f"{label}: solidcraft-cli rebuild failed")
+            continue
+        failures += check_report(report, label)
+        expected = {
+            "set": 19500.0,
+            "baseline": 9000.0,
+            "wide": 26250.0,
+            "base": 9000.0,
+            "sc-set": 19500.0,
+        }[label]
+        failures += one_volume(report, label, expected)
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--convert", type=Path, metavar="INPUT_FILE")
     parser.add_argument("--cadmpeg", type=Path, default=ROOT / "target/debug/cadmpeg")
     parser.add_argument("--edit", action="append", default=[], metavar="NAME=EXPR")
+    parser.add_argument(
+        "--edit-reopen",
+        action="store_true",
+        help="rebuild a parameter edit of a Fusion-shaped file and of a SolidCraft container, and a configuration edit, without a cached B-rep",
+    )
     args = parser.parse_args()
     if args.edit and not args.convert:
         parser.error("--edit requires --convert")
+    if args.edit_reopen and (args.convert or args.edit):
+        parser.error("--edit-reopen does not combine with --convert")
     if any("=" not in edit or not all(edit.split("=", 1)) for edit in args.edit):
         parser.error("--edit requires NAME=EXPR")
-    cli = args.cli or Path(os.environ.get("SOLIDCRAFT_CLI", DEFAULT_CLI))
+    cli = args.cli or Path(os.environ.get("SOLIDCRAFT_CLI", default_cli()))
     if not cli.exists():
         print(f"solidcraft-cli not found at {cli}", file=sys.stderr)
         return 2
     version = subprocess.run([str(cli), "--version"], check=True, capture_output=True, text=True)
+    if args.edit_reopen:
+        with tempfile.TemporaryDirectory() as folder:
+            failures = verify_edit_reopen(cli, args.cadmpeg, Path(folder))
+        for failure in failures:
+            print(f"FAIL {failure}", file=sys.stderr)
+        print("solidcraft edit reopen:", "failed" if failures else "ok")
+        return 1 if failures else 0
     if version.stdout.strip() != "solidcraft-cli 0.60.2":
         print(f"unexpected solidcraft-cli version: {version.stdout.strip()}", file=sys.stderr)
         return 2

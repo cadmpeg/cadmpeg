@@ -331,6 +331,7 @@ fn type_scalars_from_archive(
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
+    exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
     if walk.status == crate::carchive::Status::End {
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
     }

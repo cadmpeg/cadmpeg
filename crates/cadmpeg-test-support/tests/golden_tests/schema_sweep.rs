@@ -371,7 +371,132 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             "turning limits and a neutral process expression",
             process_limits_document(),
         ),
+        (
+            "hole with points centers",
+            design_document(
+                "features",
+                json!({
+                    "definition": {
+                        "operation": {
+                            "kind": "hole",
+                            "value": {
+                                "native_options": {},
+                                "positions": {
+                                    "kind": "points",
+                                    "value": {
+                                        "centers": ["points", "circles"],
+                                        "points": {
+                                            "at": {"kind": "input"},
+                                            "picks": {"kind": "unread"},
+                                        },
+                                    },
+                                },
+                                "series": [],
+                                "shape": {"kind": "bore"},
+                                "source_settings": {},
+                            },
+                        },
+                    },
+                    "id": "test:sweep:feature#0",
+                }),
+            ),
+        ),
+        (
+            "hole with points_and_placed centers",
+            design_document(
+                "features",
+                json!({
+                    "definition": {
+                        "operation": {
+                            "kind": "hole",
+                            "value": {
+                                "native_options": {},
+                                "positions": {
+                                    "kind": "points_and_placed",
+                                    "value": {
+                                        "centers": ["points", "circles"],
+                                        "placed": [],
+                                        "points": {
+                                            "at": {"kind": "input"},
+                                            "picks": {"kind": "unread"},
+                                        },
+                                    },
+                                },
+                                "series": [],
+                                "shape": {"kind": "bore"},
+                                "source_settings": {},
+                            },
+                        },
+                    },
+                    "id": "test:sweep:feature#0",
+                }),
+            ),
+        ),
+        (
+            "corner seam with a butt seam and a round relief",
+            corner_seam_document(
+                json!({"kind": "butt", "value": {"gap": {"kind": "literal", "value": 0.5}}}),
+                Some(
+                    json!({"kind": "round", "value": {"diameter": {"kind": "literal", "value": 2.0}}}),
+                ),
+            ),
+        ),
+        (
+            "corner seam with an overlap seam and a square relief",
+            corner_seam_document(
+                json!({"kind": "overlap", "value": {"gap": {"kind": "literal", "value": 0.0}, "over": "second"}}),
+                Some(
+                    json!({"kind": "square", "value": {"width": {"kind": "literal", "value": 2.0}}}),
+                ),
+            ),
+        ),
+        (
+            "corner seam with a native seam and no stated relief",
+            corner_seam_document(json!({"kind": "native", "value": "test:seam"}), None),
+        ),
+        (
+            "corner seam with a trim-to-bend relief",
+            corner_seam_document(
+                json!({"kind": "overlap", "value": {}}),
+                Some(json!({"kind": "trim_to_bend"})),
+            ),
+        ),
     ]
+}
+
+/// A design whose one feature is a two-corner seam with `seam` and, where
+/// given, `relief`.
+fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
+    let edge = |key: u32| {
+        json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
+        })
+    };
+    let mut value = json!({
+        "corners": [[edge(1), edge(2)], [edge(3), edge(4)]],
+        "rule": "test:sweep:sheet-metal-rule#0",
+    });
+    value["seam"] = seam;
+    if let Some(relief) = relief {
+        value["relief"] = relief;
+    }
+    design_document(
+        "features",
+        json!({
+            "definition": {
+                "operation": {
+                    "kind": "sheet_metal",
+                    "value": {
+                        "kind": {"kind": "corner_seam", "value": value},
+                        "native_options": {},
+                        "source_settings": {},
+                    },
+                },
+            },
+            "id": "test:sweep:feature#0",
+        }),
+    )
 }
 
 /// Heights, radial limits, axial limits, a tool guid, and a neutral process

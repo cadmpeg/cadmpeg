@@ -20,8 +20,8 @@ use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
-        CensusBasis, EntityCensus, ExportReport, FidelityResolution, ReplayFidelity,
-        SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
+        CensusBasis, EntityCensus, ExportReport, FidelityResolution, LoweringReport,
+        ReplayFidelity, SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
@@ -78,6 +78,32 @@ pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
 
+/// How a target encoder handles parametric edits.
+///
+/// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+/// `export:evaluation.stale` for each current state whose status is `Stale`
+/// or `Failed` and whose bodies or poses are not empty. The target writes
+/// that geometry and stores no stale mark. [`EditSupport::UnverifiedHistory`]
+/// and [`EditSupport::VerifiedHistory`] report that loss from `plan_resolved`
+/// when the encoder writes such a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditSupport {
+    /// Writes evaluated geometry or a scene (`step`, `iges`, `rhino`, `xt`, `usd`).
+    /// Refuses `--set`. Admits `--config` when every exported state is current.
+    /// [`Encoder::plan`] charges `export:evaluation.stale` for a `Stale` or
+    /// `Failed` current state that holds bodies or poses.
+    EvaluatedOnly,
+    /// Writes construction history. Cache-free edit reopen is unverified, so
+    /// `edit` refuses the target. A current-state `export:evaluation.stale`
+    /// loss is one [`EncoderBackend::plan_resolved`] records.
+    UnverifiedHistory,
+    /// Writes construction history with verified cache-free edit reopen, or
+    /// writes neutral CADIR. Admits `--set` and `--config`. A current-state
+    /// `export:evaluation.stale` loss is one [`EncoderBackend::plan_resolved`]
+    /// records.
+    VerifiedHistory,
+}
+
 /// Implementation surface for one output format.
 ///
 /// Backends declare one target domain and receive only a request already
@@ -100,8 +126,20 @@ pub trait EncoderBackend {
     /// same-format source was synthesized.
     const REUSES_SOURCE: bool;
 
-    /// Whether the wrapper reports stale current states for this target.
-    const REPORT_STALE_CURRENT: bool = true;
+    /// How this encoder handles parametric edits.
+    ///
+    /// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+    /// `export:evaluation.stale` for each current state whose status is
+    /// `Stale` or `Failed` and whose bodies or poses are not empty.
+    /// [`EditSupport::UnverifiedHistory`] and [`EditSupport::VerifiedHistory`]
+    /// report that loss from [`EncoderBackend::plan_resolved`] when the
+    /// encoder writes such a state.
+    const EDIT_SUPPORT: EditSupport;
+
+    /// Whether the writer compares a document that its caller states
+    /// unedited ([`EncodeInput::unedited`]) with the digests its decode
+    /// recorded. Where it does not, the caller's decode records no digest.
+    const COMPARES_UNEDITED: bool = true;
 
     /// Whether the writer writes an instance of a definition that the source
     /// deactivates as it writes a suppressed one (§4, §8.1).
@@ -158,6 +196,12 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// What this encoder plans from, [`EncoderBackend::DEMAND`].
     fn demand(&self) -> DecodeDemand;
 
+    /// [`EncoderBackend::COMPARES_UNEDITED`].
+    fn compares_unedited(&self) -> bool;
+
+    /// [`EncoderBackend::EDIT_SUPPORT`].
+    fn edit_support(&self) -> EditSupport;
+
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
     /// states no root definition. The caller names each one in
@@ -189,6 +233,14 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn demand(&self) -> DecodeDemand {
         E::DEMAND
+    }
+
+    fn compares_unedited(&self) -> bool {
+        E::COMPARES_UNEDITED
+    }
+
+    fn edit_support(&self) -> EditSupport {
+        E::EDIT_SUPPORT
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -277,6 +329,7 @@ fn plan_output<E: EncoderBackend>(
         native,
         losses: body_losses,
         mut notes,
+        lowering,
         synthesis_cause,
         written_row,
         annotations,
@@ -409,7 +462,7 @@ fn plan_output<E: EncoderBackend>(
     if E::NAME != CadirEncoder::NAME {
         losses.extend(unhomed_members::<E>(input.ir));
     }
-    if E::REPORT_STALE_CURRENT {
+    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
         let states = input.ir.design.scopes.iter().flat_map(|scope| {
@@ -456,23 +509,22 @@ fn plan_output<E: EncoderBackend>(
             E::DEMAND.depth()
         ));
     }
-    let unread: Vec<&Omitted> = input
-        .ir
-        .omitted()
-        .iter()
-        .filter(|omitted| match omitted {
-            Omitted::Product(product) => E::DEMAND.wants(*product),
-            Omitted::Unknown(_) => true,
-        })
-        .collect();
+    let mut unread = Vec::new();
+    for omitted in input.ir.omitted().iter() {
+        match omitted {
+            Omitted::Product(product) if !E::DEMAND.wants(*product) => {
+                losses.push(loss::ExportLossCode::ProductOmitted.note(format!(
+                    "the {} write does not represent `{product}`, which the decode skipped",
+                    E::FORMAT
+                )));
+            }
+            _ => unread.push(omitted.name()),
+        }
+    }
     if !unread.is_empty() {
         notes.push(format!(
             "the document omits {}; the {} writer plans from what it holds",
-            unread
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
+            unread.join(", "),
             E::FORMAT
         ));
     }
@@ -513,6 +565,7 @@ fn plan_output<E: EncoderBackend>(
         Some(target) => ExportReport::native(target, census, write_path, losses, notes),
     };
     report.synthesis_cause = synthesis_cause;
+    report.lowering = lowering;
     Ok((report, coverage, payload, annotations))
 }
 
@@ -649,7 +702,9 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. The encode refuses where no
+/// `target.*` loss names the output it charges. Where one written output
+/// reports a lowering and another reports none, the report keeps the reported
+/// rows and notes each output that reports none. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -679,6 +734,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
+    let mut unreported_lowering = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -717,6 +773,7 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
+        let reports_no_lowering = report.lowering.is_none();
         match &mut planned {
             None => {
                 let mut report = report;
@@ -724,6 +781,15 @@ fn plan_encode_set<E: EncoderBackend>(
                 planned = Some((report, coverage));
             }
             Some((merged, _)) => merge_output(merged, &output, report)?,
+        }
+        if reports_no_lowering {
+            unreported_lowering.push(
+                output
+                    .name
+                    .as_ref()
+                    .map_or("", NonBlankString::as_str)
+                    .to_owned(),
+            );
         }
         if output.definition == root {
             root_annotations = annotations;
@@ -737,6 +803,14 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
+    if report.lowering.is_some() {
+        for name in unreported_lowering {
+            report.notes.push(format!(
+                "the output {name:?} reports no lowering, and the lowering states the rows of \
+                 the outputs that report one"
+            ));
+        }
+    }
     report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
@@ -800,7 +874,7 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
 
 /// Adds the report of `output`, an output other than the root's, to
 /// `merged`: its losses and notes, its census where both count on one basis,
-/// and a note naming the output and its write path.
+/// its lowering rows, and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -813,6 +887,7 @@ fn merge_output(
             .notes
             .push(format!("the output {name:?} was synthesized: {cause}"));
     }
+    let lowering = report.lowering;
     if merged.census.basis == report.census.basis {
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
@@ -830,6 +905,14 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
+    if let Some(lowering) = lowering {
+        if let Some(kept) = &mut merged.lowering {
+            kept.features.extend(lowering.features);
+            kept.freeze_boundaries.extend(lowering.freeze_boundaries);
+        } else {
+            merged.lowering = Some(lowering);
+        }
+    }
     Ok(())
 }
 
@@ -1396,6 +1479,8 @@ pub struct ExportBody {
     pub losses: Vec<LossNote>,
     /// Free-form notes.
     pub notes: Vec<String>,
+    /// Per-feature lowering outcomes. The wrapper copies this onto the report.
+    pub lowering: Option<LoweringReport>,
     /// Why a writer with a patch or replay path synthesized a file of a
     /// same-format source. The wrapper reports it only for such a writer and
     /// such a file. Where this is `None`, it states the source-dialect
@@ -1432,6 +1517,7 @@ impl ExportBody {
             native,
             losses: Vec::new(),
             notes: Vec::new(),
+            lowering: None,
             synthesis_cause: None,
             written_row: None,
             annotations: None,
@@ -1459,6 +1545,13 @@ impl ExportBody {
             coverage,
             native,
         )
+    }
+
+    /// Reports `lowering` on the export.
+    #[must_use]
+    pub fn with_lowering(mut self, lowering: LoweringReport) -> Self {
+        self.lowering = Some(lowering);
+        self
     }
 }
 
@@ -1713,7 +1806,7 @@ impl EncoderBackend for CadirEncoder {
     /// faithful CADIR document.
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,
@@ -2064,7 +2157,7 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// fields of `ir`, its `fragment` flag, scope, omissions, source metadata, tolerances
 /// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
@@ -2073,6 +2166,7 @@ fn without_records(ir: &CadIr) -> CadIr {
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;
     empty.set_scope(ir.scope());
+    empty.omitted_mut().clone_from(ir.omitted());
     empty
 }
 

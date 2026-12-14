@@ -180,6 +180,19 @@ pub(crate) struct CachedLaneContext<'cache, 'frames> {
     pub(crate) cache: Option<&'cache LaneScanCache<'cache>>,
     pub(crate) plane_frames:
         Option<&'frames HashMap<usize, HashMap<u32, super::curves::SketchPlaneFrame>>>,
+    /// The archive walk readings of each lane, with its `sgSketch` plane
+    /// pointers.
+    pub(crate) exact: Option<&'frames super::profiles::ExactProfiles>,
+}
+
+impl CachedLaneContext<'_, '_> {
+    /// The `sgSketch` plane pointers the archive walk of `lane` read.
+    pub(crate) fn sketch_planes(
+        &self,
+        lane: &FeatureInputLane,
+    ) -> &[crate::carchive::reader::SketchPlanePointer] {
+        self.exact.map_or(&[], |exact| exact.planes(&lane.id))
+    }
 }
 
 /// Feature input lanes paired with optional cached scans and plane frames.
