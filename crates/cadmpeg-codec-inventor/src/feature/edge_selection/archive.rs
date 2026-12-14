@@ -128,15 +128,9 @@ pub(super) fn records(
 ) -> Result<(Vec<sab::Record>, bool), CodecError> {
     let header = carrier.header.as_deref().map_err(CodecError::malformed)?;
     let bytes = carrier.bytes.window();
-    let (branch, start) = match carrier.family {
-        KernelFamily::Asm => (
-            &ASM,
-            asm_header::record_stream_start_with_header(bytes, header),
-        ),
-        KernelFamily::Acis => (
-            &ACIS,
-            acis_header::record_stream_start_with_header(bytes, header),
-        ),
+    let start = match carrier.family {
+        KernelFamily::Asm => asm_header::record_stream_start_with_header(bytes, header),
+        KernelFamily::Acis => acis_header::record_stream_start_with_header(bytes, header),
     };
     let start = start.ok_or_else(|| CodecError::malformed("Inventor kernel record start"))?;
     branch_records(
@@ -145,29 +139,32 @@ pub(super) fn records(
         start,
         header.width,
         header.metadata.has_history_partition(),
-        branch,
     )
 }
 
 /// The solved records of a carrier window followed by its archive records.
 /// The archive records continue the record indexes of the solved records.
-/// The flag states that the archive frames from the history preamble of the
-/// branch to its end record, or that the carrier has no history partition.
+/// The stored history preamble selects the branch: an `ACIS BinaryFile`
+/// carrier can store the ASM preamble, and the archive then uses the ASM
+/// section and end records. The flag states that the archive frames from the
+/// history preamble of the branch to its end record, or that the carrier has
+/// no history partition.
 fn branch_records(
     ctx: &DecodeContext<'_>,
     carrier: View<'_>,
     start: usize,
     width: RefWidth,
     has_history: bool,
-    branch: &Branch,
 ) -> Result<(Vec<sab::Record>, bool), CodecError> {
     let bytes = carrier.window();
     let mut records = sab::frame_history(ctx, bytes, start, bytes.len(), width, None)
         .map_err(|error| error.into_codec_error(ctx, CodecError::malformed))?;
-    let Some(preamble) = records
-        .last()
-        .filter(|record| record.name == branch.preamble)
-    else {
+    let Some((preamble, branch)) = records.last().and_then(|record| {
+        [&ASM, &ACIS]
+            .into_iter()
+            .find(|branch| record.name == branch.preamble)
+            .map(|branch| (record, branch))
+    }) else {
         let complete = !has_history
             && records
                 .last()
@@ -323,34 +320,49 @@ mod tests {
         assert!(!wrapped_snapshot(&bytes, 0, Some(&unnamed), ASM.wrapper));
     }
 
-    /// A synthetic ACIS-branch record window: one solved record, the ACIS
-    /// history preamble, an empty state, a wrapped edge snapshot, and the
-    /// ACIS end record.
-    fn acis_window() -> Vec<u8> {
+    /// A synthetic record window: one solved record, the history preamble of
+    /// `preamble`, an empty state, an edge snapshot wrapped by the section
+    /// chain of `section`, and the end record of `section`.
+    fn window(preamble: &Branch, section: &Branch) -> Vec<u8> {
+        let kernel = |branch: &Branch| {
+            if branch.end == ACIS.end {
+                "ACIS"
+            } else {
+                "ASM"
+            }
+        };
         let mut bytes = b"\x0d\x04body".to_vec();
         for reference in [-1_i32, 1] {
             bytes.push(0x0c);
             bytes.extend_from_slice(&reference.to_le_bytes());
         }
         bytes.push(0x11);
-        bytes.extend_from_slice(b"\x0e\x05Begin\x0e\x02of\x0e\x04ACIS\x0e\x07History\x0d\x04Data");
+        let name = kernel(preamble);
+        bytes.extend_from_slice(b"\x0e\x05Begin\x0e\x02of\x0e");
+        bytes.push(u8::try_from(name.len()).expect("name length"));
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(b"\x0e\x07History\x0d\x04Data");
         bytes.push(0x04);
         bytes.extend_from_slice(&3_i32.to_le_bytes());
         bytes.push(0x11);
         bytes.extend_from_slice(&empty_state());
-        bytes.extend_from_slice(ACIS.wrapper);
+        bytes.extend_from_slice(section.wrapper);
         bytes.extend_from_slice(b"\x0d\x04edge");
         for reference in [-1_i32, 5, -1, 6] {
             bytes.push(0x0c);
             bytes.extend_from_slice(&reference.to_le_bytes());
         }
         bytes.push(0x11);
-        bytes.extend_from_slice(b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0d\x04data");
+        let name = kernel(section);
+        bytes.extend_from_slice(b"\x0e\x03End\x0e\x02of\x0e");
+        bytes.push(u8::try_from(name.len()).expect("name length"));
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(b"\x0d\x04data");
         bytes
     }
 
     #[test]
-    fn an_acis_archive_continues_the_solved_record_indexes() {
+    fn the_stored_preamble_selects_the_archive_branch() {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(
             &[],
@@ -358,22 +370,26 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("context");
-        let bytes = acis_window();
-        let window = View::over_retained(&bytes);
-        let (records, complete) =
-            branch_records(&ctx, window, 0, RefWidth::Four, true, &ACIS).expect("ACIS archive");
-        assert!(complete);
-        let named = records
-            .iter()
-            .map(|record| (record.index, record.name.as_str()))
-            .collect::<Vec<_>>();
-        assert_eq!(named, [(0, "body"), (1, "edge")]);
-        assert_eq!(records[1].ref_at(1), Some(5));
-        // The ASM branch does not open the ACIS preamble.
-        let (records, complete) =
-            branch_records(&ctx, window, 0, RefWidth::Four, true, &ASM).expect("solved records");
-        assert!(!complete);
-        assert_eq!(records.len(), 2);
+        for branch in [&ACIS, &ASM] {
+            let bytes = window(branch, branch);
+            let (records, complete) =
+                branch_records(&ctx, View::over_retained(&bytes), 0, RefWidth::Four, true)
+                    .expect("archive");
+            assert!(complete, "{}", branch.preamble);
+            let named = records
+                .iter()
+                .map(|record| (record.index, record.name.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(named, [(0, "body"), (1, "edge")]);
+            assert_eq!(records[1].ref_at(1), Some(5));
+        }
+        // The section and end records belong to the branch of the preamble.
+        for (preamble, section) in [(&ASM, &ACIS), (&ACIS, &ASM)] {
+            let bytes = window(preamble, section);
+            assert!(
+                branch_records(&ctx, View::over_retained(&bytes), 0, RefWidth::Four, true).is_err()
+            );
+        }
     }
 
     #[test]

@@ -167,6 +167,8 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             &mut scopes,
             &crate::design::swept_selections::OperandSources {
                 groups: &[],
+                faces: &[],
+                profiles: &std::collections::HashMap::new(),
                 placements: &placements,
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
@@ -214,6 +216,51 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     );
     assert_eq!(one_region([true, true]), None);
     assert_eq!(one_region([false, false]), None);
+
+    let mut holed = operand.clone();
+    let selection = holed.region_selection.as_mut().expect("region selection");
+    for (region, hole) in selection.regions.iter_mut().zip([false, true]) {
+        region.region_ordinal = 0;
+        region.hole = hole;
+    }
+    let mut extrude = [scopes(&holed)[0].clone()];
+    let placements = [super::placement()];
+    crate::design::swept_selections::bind_operand_regions(
+        &mut extrude,
+        &crate::design::swept_selections::OperandSources {
+            groups: &[],
+            faces: &[],
+            profiles: &std::collections::HashMap::new(),
+            placements: &placements,
+            curves: &curves,
+            sketches: std::slice::from_ref(&source),
+            entities: &sketch_entities,
+            arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+        },
+    );
+    let [bound] = extrude[0].profile_regions.as_slice() else {
+        panic!("expected the regions of the Extrude operand")
+    };
+    let [region] = bound.selected.regions.as_slice() else {
+        panic!("expected one region")
+    };
+    let entities = |ring: &[cadmpeg_ir::design::selection::BoundaryUse]| {
+        ring.iter()
+            .map(|usage| usage.entity.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        entities(&region.outer),
+        std::slice::from_ref(&second_entity)
+    );
+    assert_eq!(
+        region
+            .holes
+            .iter()
+            .map(|hole| entities(hole))
+            .collect::<Vec<_>>(),
+        [[first_entity.clone()]]
+    );
 
     let mut mixed_region = operand.clone();
     mixed_region

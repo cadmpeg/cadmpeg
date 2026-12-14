@@ -2,7 +2,7 @@
 
 use crate::design::decode::operands::face_sources::{
     face_source_carrier_spec, face_source_record_is_registered, parse_face_source_carrier_prefix,
-    FaceSourceType,
+    source_profile, FaceSourceReferenceHeader, FaceSourceType,
 };
 use crate::test_support::write_marked_reference;
 
@@ -165,4 +165,60 @@ fn base_face_projects_a_registered_source_and_owned_rule() {
         };
         assert!(FaceSourceType::Scope.matches(&registration));
     }
+}
+
+#[test]
+fn a_source_pair_profile_member_is_framed_at_its_scope_reference_header() {
+    let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (archive, _, headers, entities) =
+        crate::test_support::multiple_profiles::fixture_with_curve_region_operands(
+            1,
+            Some(([0, 0], 93)),
+            Some(&[(11, 0, true), (12, 0, false)]),
+            [0, 1, 1],
+        );
+    let header = headers
+        .iter()
+        .find(|header| header.record_index == 100)
+        .unwrap();
+    let references = [
+        None,
+        Some(FaceSourceReferenceHeader {
+            record_index: 100,
+            byte_offset: usize::try_from(header.byte_offset).unwrap(),
+            class_tag: header.class_tag.as_str(),
+        }),
+    ];
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let entry = scan
+            .design_stream_entry_for_scope(
+                cadmpeg_core::container::ContainerRole::Bulkstream,
+                stream,
+            )
+            .unwrap();
+        let bytes = scan.entry_bytes(&entry.name).unwrap();
+        let scope = format!("{stream}:design-parameter-scope#7");
+        let profile = source_profile(bytes, (stream, &scope), &references, (1, 100), &entities)
+            .expect("the profile member at its scope reference");
+        assert_eq!(profile.record_index, 100);
+        assert_eq!(profile.scope_reference_ordinal, 1);
+        let members = profile
+            .region_selection
+            .as_ref()
+            .expect("region selection")
+            .regions
+            .iter()
+            .flat_map(|region| &region.members)
+            .map(|member| member.curve_primary_id.get())
+            .collect::<Vec<_>>();
+        assert_eq!(members, [11, 12]);
+        assert!(source_profile(
+            bytes,
+            (stream, &scope),
+            &references[..1],
+            (1, 100),
+            &entities
+        )
+        .is_none());
+    });
 }
