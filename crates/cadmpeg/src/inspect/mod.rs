@@ -101,14 +101,16 @@ pub(crate) enum ByteCommand {
     /// List native features under the scan budget.
     ///
     /// Writes the detected format, the scanned count, and one row per admitted
-    /// feature: ordinal, kind, suppression, and operand state. A scan that
-    /// stops on a ceiling or a partial record keeps the admitted rows and
-    /// states the stop reason.
+    /// feature: ordinal and native kind. Fusion files have a bounded scan. A
+    /// scan that stops on a ceiling or a partial record keeps the admitted
+    /// rows and states the stop reason. A format with no bounded scan exits 2
+    /// and names `query features`. `--limits` sets the input, expansion,
+    /// retention, feature-count, and nesting ceilings of the scan.
     ///
     /// `query features` reads the decoded design: timeline order, configuration
     /// state, and dependencies.
     #[command(after_help = "Examples:\n  \
-        cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+        cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
         cadmpeg query features corpus/alibre/box.stp")]
     Features(features::FeaturesArgs),

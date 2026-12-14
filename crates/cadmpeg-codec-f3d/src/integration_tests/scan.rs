@@ -6,7 +6,7 @@ use crate::test_support::archive_session::deflated_archive;
 use crate::test_support::{lp_ascii, streams_fixture::design_metastream_with_records};
 use crate::F3dCodec;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::scan::{ManualClock, ScanClock, ScanLimits, StopReason, Suppressed};
+use cadmpeg_core::scan::{ManualClock, ScanClock, ScanLimits, StopReason};
 
 const FIRST: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const SECOND: &str = "D1728651-3640-4CCF-8083-AF7703013978";
@@ -80,7 +80,6 @@ fn scan_f3d_source_order_and_complete_table() {
     );
     assert_eq!(census.rows[0].ordinal, 0);
     assert_eq!(census.rows[1].ordinal, 1);
-    assert_eq!(census.rows[0].suppressed, Suppressed::Unknown);
 }
 
 #[test]
