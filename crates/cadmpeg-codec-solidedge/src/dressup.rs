@@ -24,6 +24,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
@@ -525,7 +526,11 @@ fn hole(
             extent: Some(extent),
             standard: None,
             thread: None,
-            targets: None,
+            targets: Some(Targets::Selected(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
             series: Vec::new(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
