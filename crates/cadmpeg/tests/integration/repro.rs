@@ -303,3 +303,44 @@ fn repro_shrink_help_states_the_signature_limit() {
     assert!(help.contains("does not make the fragment anonymous"));
     assert!(help.contains("10"));
 }
+
+/// A SolidWorks design keeps source role codes as `codec:code` generation
+/// roles; the redacted fragment must still read as CADIR.
+#[cfg(feature = "sldprt")]
+#[test]
+fn repro_cuts_every_finding_of_a_solidworks_design() {
+    let dir = tempdir().unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT");
+    let report = dir.path().join("report.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["check", source.to_str().unwrap(), "--report"])
+        .arg(&report)
+        .assert()
+        .success();
+    let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let findings = value["check_report"]["findings"]
+        .as_array()
+        .expect("findings")
+        .len();
+    assert!(findings > 0);
+    for index in 0..findings {
+        let bundle = dir.path().join(format!("bundle{index}.json"));
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(["repro", "--from", report.to_str().unwrap(), "--finding"])
+            .arg(index.to_string())
+            .arg("-o")
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "finding {index}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bundle: Bundle = json::from_slice(&fs::read(&bundle).unwrap()).unwrap();
+        assert!(bundle.document.fragment);
+    }
+}
