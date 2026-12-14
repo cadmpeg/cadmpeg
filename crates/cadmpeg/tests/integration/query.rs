@@ -680,7 +680,54 @@ fn a_non_json_file_is_an_operational_error() {
         .args(["query", "summary", stray.to_str().unwrap()])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("not a JSON object"));
+        .stderr(predicate::str::contains("unrecognized format"));
+}
+
+#[test]
+fn check_and_summary_report_the_limits_of_a_partial_document() {
+    use cadmpeg_core::decode::{ContentScope, Product};
+    let dir = tempdir().unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.set_scope(ContentScope::design());
+    let complete = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(json::to_value(&complete).unwrap().get("coverage").is_none());
+    ir.omitted_mut().insert(Product::ModelingHistory);
+    let model = crate::support::fixture(dir.path(), "partial.json", &ir);
+    let report = dir.path().join("report.json");
+    cadmpeg()
+        .arg("check")
+        .arg(&model)
+        .arg("-o")
+        .arg(&report)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "check: OK (partial — not checked: modeling_history)",
+        ));
+    let output = cadmpeg()
+        .args(["query", "summary", "--json"])
+        .arg(&report)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let summary: serde_json::Value = json::from_slice(&output).unwrap();
+    assert_eq!(summary["payload"]["check_coverage"], "partial");
+    assert_eq!(
+        summary["payload"]["check_omitted"],
+        cadmpeg_core::json!(["modeling_history"])
+    );
+
+    let mut shallow = cadmpeg_ir::CadIr::empty();
+    shallow.set_scope(ContentScope::geometry());
+    let coverage = cadmpeg_ir::validate::validate_neutral(&shallow)
+        .unwrap()
+        .coverage;
+    assert_eq!(
+        json::to_value(&coverage).unwrap(),
+        cadmpeg_core::json!({"excluded_classes": ["design", "process"]})
+    );
 }
 
 #[test]

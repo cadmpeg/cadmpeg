@@ -264,6 +264,21 @@ fn project(
             op,
             solid,
         } => return extrude(profile, *direction, origin, extent, *op, *solid, sketches),
+        Operation::Coil {
+            profile,
+            helix,
+            op,
+            options,
+        } => FeatureOperation::HelicalSweep(Box::new(new::HelicalSweep {
+            section: new::HelicalSection::Profile(selections::state_profile(
+                Some(profile),
+                sketches,
+            )?),
+            helix: (**helix).clone(),
+            output: swept::output(*op, Some(true)),
+            native_options: options.clone(),
+            source_settings: BTreeMap::default(),
+        })),
         Operation::Revolve {
             profile,
             origin,
@@ -282,6 +297,7 @@ fn project(
                         Angle::new(angle.get()).ok_or("the angle is invalid")?,
                     )),
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 }
             } else {
                 Span::Between {
@@ -370,8 +386,16 @@ fn project(
             direction,
             overrides,
         } => dressup::shell(removed, *thickness, *direction, overrides)?,
-        Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
-        Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
+        Operation::Thicken {
+            faces,
+            thickness,
+            controls,
+        } => dressup::thicken(faces, *thickness, *controls)?,
+        Operation::OffsetFaces {
+            faces,
+            distance,
+            unread_controls,
+        } => dressup::offset(faces, *distance, *unread_controls)?,
         Operation::MoveFaces {
             faces,
             direction,
@@ -404,6 +428,8 @@ fn project(
         )?)),
         Operation::Contour { .. }
         | Operation::Wall { .. }
+        | Operation::WallWithUnreadAttachment { .. }
+        | Operation::BendWithUnreadLine { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
         | Operation::CornerSeam { .. }
@@ -411,7 +437,7 @@ fn project(
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches, nodes)?,
-            native_options: BTreeMap::default(),
+            native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
@@ -508,6 +534,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
             Limit::Amount(amount) => Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             Limit::ThroughAll => Span::Between {
                 start: Box::new(Limit::ThroughAll),

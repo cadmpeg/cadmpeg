@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower planar sketch geometry to `SolidCraft` records.
 
+mod offset;
+mod pattern;
+
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -8,9 +11,11 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
     SketchRelation,
 };
-use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane,
+};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +44,57 @@ impl Points {
             let index = self.0.len();
             self.0.push(point);
             index
+        }
+    }
+
+    fn weld(
+        &mut self,
+        welds: &BTreeMap<usize, usize>,
+        entities: &mut SketchEntityMap,
+        curves: &mut [Value],
+    ) {
+        if welds.is_empty() {
+            return;
+        }
+        let mut indices = Vec::with_capacity(self.0.len());
+        let mut kept = 0;
+        self.0.retain(|_| {
+            if let Some(&earlier) = welds.get(&indices.len()) {
+                indices.push(indices[earlier]);
+                false
+            } else {
+                indices.push(kept);
+                kept += 1;
+                true
+            }
+        });
+        for entity in entities.0.values_mut() {
+            for index in [
+                &mut entity.point,
+                &mut entity.start,
+                &mut entity.end,
+                &mut entity.center,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                *index = indices[*index];
+            }
+        }
+        let remap = |value: &mut Value| {
+            if let Some(index) = indexed_point(value) {
+                *value = json!(indices[index]);
+            }
+        };
+        for curve in curves {
+            for key in ["a", "b", "c", "m"] {
+                if let Some(value) = curve.get_mut(key) {
+                    remap(value);
+                }
+            }
+            if let Some(points) = curve.get_mut("pts").and_then(Value::as_array_mut) {
+                points.iter_mut().for_each(remap);
+            }
         }
     }
 }
@@ -141,6 +197,67 @@ pub(super) struct EntityIndices {
     pub(super) start: Option<usize>,
     pub(super) end: Option<usize>,
     pub(super) center: Option<usize>,
+}
+
+struct Construct<'a> {
+    ir: &'a CadIr,
+    names: &'a super::expr::Names,
+    map: &'a SketchEntityMap,
+    curves: &'a [Value],
+    points: &'a [[f64; 2]],
+}
+
+// A count edit can delete a copy. A distance edit moves chain endpoints.
+// Neither edit may move or delete a point of an unrelated curve.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Driver {
+    Offset(usize),
+    Copy(usize, usize),
+}
+
+fn check_output_points(
+    outputs: &BTreeMap<&SketchEntityId, Driver>,
+    map: &SketchEntityMap,
+    curves: &[Value],
+    fixed: &BTreeSet<usize>,
+) -> Result<(), CodecError> {
+    let mut owners = BTreeMap::new();
+    for (id, indices) in &map.0 {
+        let driver = outputs.get(id).copied();
+        let mut claim = |point: usize, owner: Option<Driver>| {
+            if (owner.is_some() && fixed.contains(&point))
+                || owners.insert(point, owner).is_some_and(|old| old != owner)
+            {
+                return Err(refuse("has a shared or fixed output point"));
+            }
+            Ok(())
+        };
+        if let (Some(p), Some(owner)) = (indices.point, driver) {
+            claim(p, Some(owner))?;
+        }
+        let Some(index) = indices.curve else {
+            continue;
+        };
+        let curve = &curves[index];
+        if driver.is_some() && curve["fixed"] == true {
+            return Err(refuse("has a fixed offset or pattern output"));
+        }
+        for key in ["a", "b", "c", "m"] {
+            if let Some(point) = indexed_point(&curve[key]) {
+                let owner = match (driver, key) {
+                    (Some(Driver::Offset(_)), "c") => None,
+                    _ => driver,
+                };
+                claim(point, owner)?;
+            }
+        }
+        if let Some(points) = curve["pts"].as_array() {
+            for point in points.iter().filter_map(indexed_point) {
+                claim(point, driver)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl SketchEntityMap {
@@ -807,9 +924,45 @@ fn axis_line_angle(
     Some((map.curve(a)?, offset - value, false))
 }
 
+fn point_id(index: usize) -> String {
+    if index == 0 {
+        "origin".to_owned()
+    } else {
+        format!("p{}", index + 1)
+    }
+}
+
 fn push_named(constraints: &mut Vec<Value>, mut value: Value) {
     value["id"] = json!(format!("k{}", constraints.len() + 1));
     constraints.push(value);
+}
+
+fn cached_number(value: &ParameterValue) -> Option<f64> {
+    match value {
+        ParameterValue::Number(value) => Some(value.get()),
+        ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::Text(_) => None,
+    }
+}
+
+fn configured_number(ir: &CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> Option<f64> {
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)?;
+    let configuration = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == parameter.scope)?
+        .active_configuration
+        .as_ref()?;
+    ir.configured_parameters(&parameter.scope, configuration)
+        .ok()?
+        .get(id)?
+        .value
+        .as_ref()
+        .and_then(cached_number)
 }
 
 fn scalar<T: Copy>(
@@ -823,15 +976,14 @@ fn scalar<T: Copy>(
     match value {
         Dimension::Literal(value) => Ok((get(*value), None)),
         Dimension::Parameter(id) => {
-            let cached = ir
+            let parameter = ir
                 .design
                 .parameters
                 .iter()
-                .find(|p| p.id == *id)
-                .and_then(|p| p.value.as_ref())
-                .and_then(|v| match v {
-                    ParameterValue::Number(v) => Some(v.get()),
-                    _ => None,
+                .find(|parameter| &parameter.id == id);
+            let cached = configured_number(ir, id)
+                .or_else(|| {
+                    parameter.and_then(|parameter| parameter.value.as_ref().and_then(cached_number))
                 })
                 .ok_or_else(|| refuse("dimension has no cached value"))?;
             Ok((cached, Some(expression)))
@@ -1079,6 +1231,207 @@ fn agrees(left: [f64; 3], right: [f64; 3]) -> bool {
         .all(|(left, right)| (left - right).abs() <= EMITTED_FRAME_AGREEMENT)
 }
 
+#[derive(Default)]
+struct OmittedText<'a> {
+    ids: BTreeSet<&'a str>,
+    whole_sketch: Option<Value>,
+}
+
+impl OmittedText<'_> {
+    // A sketch feature and a whole-sketch pick share the same tagged value.
+    // Only the latter occurs as the target of a pick.
+    fn check(&self, value: &Value) -> Result<(), CodecError> {
+        match value {
+            Value::String(id) if self.ids.contains(id.as_str()) => {
+                Err(refuse(&format!("references sketch text {id}")))
+            }
+            Value::Array(items) => items.iter().try_for_each(|item| self.check(item)),
+            Value::Object(fields) => {
+                if self
+                    .whole_sketch
+                    .as_ref()
+                    .is_some_and(|pick| fields.get("target") == Some(pick))
+                {
+                    return Err(refuse("whole-sketch pick includes omitted text"));
+                }
+                fields.values().try_for_each(|item| self.check(item))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn inspect(&self, value: impl serde::Serialize) -> Result<(), CodecError> {
+        let record = cadmpeg_core::serde_erase::json::to_value(value)
+            .map_err(|_| refuse("cannot check sketch text references"))?;
+        self.check(&record)
+    }
+}
+
+fn check_text_references(ir: &CadIr, text: &OmittedText<'_>) -> Result<(), CodecError> {
+    for entity in &ir.design.sketch_entities {
+        if entity
+            .roles
+            .iter()
+            .any(|role| text.ids.contains(role.of.as_str()))
+        {
+            return Err(refuse("has a point role on sketch text"));
+        }
+        if !text.ids.contains(entity.id.as_str()) {
+            text.inspect((&entity.native_options, &entity.source_settings))?;
+        }
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            text.inspect(form)?;
+        }
+    }
+    for entry in &ir.design.sketch_constraints {
+        text.inspect((
+            &entry.relation,
+            &entry.native_options,
+            &entry.source_settings,
+        ))?;
+    }
+    for entry in &ir.design.spatial_sketch_constraints {
+        text.inspect((
+            &entry.relation,
+            &entry.native_options,
+            &entry.source_settings,
+        ))?;
+    }
+    for entity in &ir.design.spatial_sketch_entities {
+        text.inspect((&entity.native_options, &entity.source_settings))?;
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            text.inspect(form)?;
+        }
+    }
+    for sketch in &ir.design.sketches {
+        text.inspect((
+            &sketch.plane,
+            &sketch.native_options,
+            &sketch.source_settings,
+        ))?;
+    }
+    for sketch in &ir.design.spatial_sketches {
+        text.inspect((&sketch.native_options, &sketch.source_settings))?;
+    }
+    for parameter in &ir.design.parameters {
+        text.inspect(parameter)?;
+    }
+    for program in &ir.design.programs {
+        text.inspect(program)?;
+    }
+    for config in &ir.design.configurations {
+        text.inspect(&config.materials)?;
+    }
+    for feature in &ir.design.features {
+        text.inspect((&feature.definition, &feature.placement))?;
+    }
+    let configurations = ir.design.configurations.iter().map(|c| &c.overrides);
+    let arrangements = ir.design.arrangements.iter().map(|a| &a.overrides);
+    for overrides in configurations.chain(arrangements) {
+        for state in overrides.features.values() {
+            if let Some(definition) = &state.definition {
+                text.inspect(definition)?;
+            }
+        }
+    }
+    for publication in &ir.design.publications {
+        text.inspect(&publication.target)?;
+    }
+    Ok(())
+}
+
+fn principal_plane(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<PrincipalEntity> {
+    use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
+        return None;
+    }
+    let [input] = plane.inputs.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        input.role.as_ref(),
+        Some(role)
+            if role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident)
+    ) {
+        return None;
+    }
+    if input.value.is_some() || input.reversed == Some(true) {
+        return None;
+    }
+    let InputReference::Picks(selection) = input.reference.as_ref()? else {
+        return None;
+    };
+    if selection.at != Anchor::Input || selection.native.is_some() {
+        return None;
+    }
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let [pick] = picks.as_slice() else {
+        return None;
+    };
+    if pick.context.is_some() || pick.domain.is_some() {
+        return None;
+    }
+    let PickTarget::Principal {
+        entity,
+        container: None,
+    } = &pick.target
+    else {
+        return None;
+    };
+    Some(*entity)
+}
+
+fn principal_origin_plane(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<Value> {
+    let name = match principal_plane(plane)? {
+        PrincipalEntity::XyPlane => "XY",
+        PrincipalEntity::XzPlane => "XZ",
+        PrincipalEntity::YzPlane => "YZ",
+        PrincipalEntity::XAxis
+        | PrincipalEntity::YAxis
+        | PrincipalEntity::ZAxis
+        | PrincipalEntity::Origin
+        | PrincipalEntity::Frame => return None,
+    };
+    Some(json!({"type": "origin", "name": name}))
+}
+
+pub(super) fn sketch_plane_frame(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<([f64; 3], [f64; 3])> {
+    if let Some(frame) = &plane.resolved {
+        let origin = frame.origin.get();
+        let normal = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+        return Some((
+            [origin.x, origin.y, origin.z],
+            [normal.x, normal.y, normal.z],
+        ));
+    }
+    let normal = match principal_plane(plane)? {
+        PrincipalEntity::XyPlane => [0.0, 0.0, 1.0],
+        PrincipalEntity::XzPlane => [0.0, 1.0, 0.0],
+        PrincipalEntity::YzPlane => [1.0, 0.0, 0.0],
+        PrincipalEntity::XAxis
+        | PrincipalEntity::YAxis
+        | PrincipalEntity::ZAxis
+        | PrincipalEntity::Origin
+        | PrincipalEntity::Frame => return None,
+    };
+    Some(([0.0, 0.0, 0.0], normal))
+}
+
 pub(super) fn record(
     ir: &CadIr,
     id: &SketchId,
@@ -1098,63 +1451,74 @@ pub(super) fn record(
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return Err(refuse("has no plane"));
     };
-    let frame = plane
-        .resolved
-        .as_ref()
-        .ok_or_else(|| refuse("has an unresolved plane"))?;
     let mut plane_ref = None;
-    for input in &plane.inputs {
-        if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
-            &input.reference
-        {
-            if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
-                if let [pick] = picks.as_slice() {
-                    if let cadmpeg_ir::design::selection::PickTarget::Datum { feature, .. } =
-                        &pick.target
-                    {
-                        if let Some(target) = lineage.datum_planes.get(feature) {
-                            let origin = frame.origin.get();
-                            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-                            let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-                            let matching =
-                                lineage
-                                    .datum_plane_frames
-                                    .get(feature)
-                                    .is_some_and(|datum| {
-                                        agrees(datum.origin, [origin.x, origin.y, origin.z])
-                                            && agrees(datum.x_axis, [x.x, x.y, x.z])
-                                            && agrees(datum.normal, [z.x, z.y, z.z])
-                                    });
-                            if matching {
-                                plane_ref =
-                                    Some(json!({"type": "construction", "feature": target}));
+    if let Some(frame) = plane.resolved.as_ref() {
+        for input in &plane.inputs {
+            if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
+                &input.reference
+            {
+                if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
+                    if let [pick] = picks.as_slice() {
+                        if let cadmpeg_ir::design::selection::PickTarget::Datum {
+                            feature, ..
+                        } = &pick.target
+                        {
+                            if let Some(target) = lineage.datum_planes.get(feature) {
+                                let origin = frame.origin.get();
+                                let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+                                let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                                let matching =
+                                    lineage
+                                        .datum_plane_frames
+                                        .get(feature)
+                                        .is_some_and(|datum| {
+                                            agrees(datum.origin, [origin.x, origin.y, origin.z])
+                                                && agrees(datum.x_axis, [x.x, x.y, x.z])
+                                                && agrees(datum.normal, [z.x, z.y, z.z])
+                                        });
+                                if matching {
+                                    plane_ref =
+                                        Some(json!({"type": "construction", "feature": target}));
+                                }
                             }
+                        } else if matches!(
+                            pick.target,
+                            cadmpeg_ir::design::selection::PickTarget::Entity(_)
+                        ) {
+                            if non_root_component {
+                                return Err(refuse(
+                                    "cannot attach a sketch to a face in a non-root component",
+                                ));
+                            }
+                            let face =
+                                super::references::resolve_face(ir, lineage, pick, Some(frame))?;
+                            plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
                         }
-                    } else if matches!(
-                        pick.target,
-                        cadmpeg_ir::design::selection::PickTarget::Entity(_)
-                    ) {
-                        if non_root_component {
-                            return Err(refuse(
-                                "cannot attach a sketch to a face in a non-root component",
-                            ));
-                        }
-                        let face = super::references::resolve_face(ir, lineage, pick, Some(frame))?;
-                        plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
                     }
                 }
             }
         }
+    } else {
+        plane_ref =
+            Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
     }
-    let origin = frame.origin.get();
-    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-    let y = cadmpeg_ir::math::Vector3::from(frame.y_axis);
     let mut points = Points(vec![[0.0, 0.0]], true);
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
+    let mut text = OmittedText::default();
     for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
         let geometry = match &entity.definition {
             EntityDefinition::Free(geometry) => geometry,
+            EntityDefinition::Defined { form, solved: None }
+                if matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text")
+                    && entity.roles.is_empty() =>
+            {
+                text.ids.insert(entity.id.as_str());
+                if entity.construction != Some(true) {
+                    text.whole_sketch = Some(json!(PickTarget::Sketch(id.clone())));
+                }
+                continue;
+            }
             EntityDefinition::Defined { .. } => {
                 return Err(refuse(
                     "has a defined entity which cannot yet be serialized",
@@ -1191,6 +1555,9 @@ pub(super) fn record(
         item["construction"] = json!(entity.construction.unwrap_or(false));
         item["centerline"] = json!(entity.centerline.unwrap_or(false));
         curves.push(item);
+    }
+    if !text.ids.is_empty() {
+        check_text_references(ir, &text)?;
     }
     let mut claimed = BTreeSet::new();
     for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
@@ -1256,32 +1623,98 @@ pub(super) fn record(
         );
     }
     let origin_index = 0;
-    let fixed_points: BTreeSet<usize> = ir
-        .design
-        .sketch_constraints
-        .iter()
-        .filter(|entry| {
-            entry.sketch == *id && !matches!(entry.active, Some(Dimension::Literal(false)))
-        })
-        .filter_map(|entry| match &entry.relation {
-            SketchRelation::Fixed { of } => entities.point(of, origin_index),
-            _ => None,
-        })
-        .collect();
-    snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
-    let mut constraints = Vec::new();
-    for entry in ir
+    let mut fixed_points = BTreeSet::new();
+    let mut offsets = Vec::new();
+    let mut outputs = BTreeMap::new();
+    let mut relations = Vec::new();
+    for (index, entry) in ir
         .design
         .sketch_constraints
         .iter()
         .filter(|c| c.sketch == *id)
+        .enumerate()
     {
         match &entry.active {
             Some(Dimension::Literal(false)) => continue,
             None | Some(Dimension::Literal(true)) => {}
             _ => return Err(refuse("has parameterized constraint activity")),
         }
-        if let SketchRelation::Equal { members } = &entry.relation {
+        match &entry.relation {
+            SketchRelation::Fixed { of } => {
+                if let Some(curve) = entities.curve(of) {
+                    curves[curve]["fixed"] = json!(true);
+                    continue;
+                }
+                if let Some(point) = entities.point(of, origin_index) {
+                    fixed_points.insert(point);
+                }
+            }
+            SketchRelation::Offset(offset) => {
+                if offset
+                    .pairs
+                    .iter()
+                    .any(|[_, out]| outputs.insert(out, Driver::Offset(offsets.len())).is_some())
+                {
+                    return Err(refuse("offset output has more than one driver"));
+                }
+                offsets.push(offset);
+                continue;
+            }
+            SketchRelation::Pattern(pattern) => {
+                for (instance, copy) in pattern.instances.iter().enumerate() {
+                    let driver = Driver::Copy(index, instance);
+                    if copy
+                        .entities
+                        .iter()
+                        .any(|out| outputs.insert(out, driver).is_some())
+                    {
+                        return Err(refuse("pattern output has more than one driver"));
+                    }
+                }
+            }
+            SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:circular_pattern" => {
+                return Err(refuse(
+                    "circular pattern lacks seed groups and angular spacing",
+                ));
+            }
+            _ => {}
+        }
+        relations.push(&entry.relation);
+    }
+    if !outputs.is_empty() {
+        check_output_points(&outputs, &entities, &curves, &fixed_points)?;
+    }
+    snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
+    let mut constraints = Vec::new();
+    let mut welds = BTreeMap::new();
+    let offsets = offset::lower_all(
+        &Construct {
+            ir,
+            names,
+            map: &entities,
+            curves: &curves,
+            points: &points.0,
+        },
+        &offsets,
+        &outputs,
+        &mut welds,
+        &mut constraints,
+    )?;
+    points.weld(&welds, &mut entities, &mut curves);
+    let mut patterns = Vec::new();
+    for relation in relations {
+        if let SketchRelation::Pattern(pattern) = relation {
+            let ctx = Construct {
+                ir,
+                names,
+                map: &entities,
+                curves: &curves,
+                points: &points.0,
+            };
+            patterns.push(pattern::lower(&ctx, pattern, &mut constraints)?);
+            continue;
+        }
+        if let SketchRelation::Equal { members } = relation {
             if members.len() < 2 {
                 return Err(refuse("equal constraint needs two curves"));
             }
@@ -1296,13 +1729,7 @@ pub(super) fn record(
             }
             continue;
         }
-        if let SketchRelation::Fixed { of } = &entry.relation {
-            if let Some(index) = entities.curve(of) {
-                curves[index]["fixed"] = json!(true);
-                continue;
-            }
-        }
-        if let SketchRelation::Tangent { a, b, contact } = &entry.relation {
+        if let SketchRelation::Tangent { a, b, contact } = relation {
             let left = entities
                 .curve(a)
                 .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
@@ -1351,8 +1778,7 @@ pub(super) fn record(
             }
             continue;
         }
-        if let Some(records) =
-            line_line_distance(ir, names, &entities, origin_index, id, &entry.relation)?
+        if let Some(records) = line_line_distance(ir, names, &entities, origin_index, id, relation)?
         {
             for record in records {
                 push_named(&mut constraints, record);
@@ -1363,7 +1789,7 @@ pub(super) fn record(
             kind,
             operands,
             values,
-        } = &entry.relation
+        } = relation
         {
             if kind.as_str() == "f3d:coincident" {
                 if !values.is_empty() {
@@ -1376,7 +1802,7 @@ pub(super) fn record(
                 continue;
             }
         }
-        if let Some(mut value) = constraint(ir, names, &entities, origin_index, &entry.relation)? {
+        if let Some(mut value) = constraint(ir, names, &entities, origin_index, relation)? {
             value["id"] = json!(format!("k{}", constraints.len() + 1));
             constraints.push(value);
         }
@@ -1389,13 +1815,39 @@ pub(super) fn record(
             if i == 0 {
                 json!({"id": "origin", "pos": p, "fixed": true})
             } else {
-                json!({"id": format!("p{}", i + 1), "pos": p})
+                json!({"id": point_id(i), "pos": p})
             }
         })
         .collect();
-    let plane_ref = plane_ref.unwrap_or_else(|| json!({"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}));
+    let plane_ref = match plane_ref {
+        Some(plane_ref) => plane_ref,
+        None => {
+            let frame = plane
+                .resolved
+                .as_ref()
+                .ok_or_else(|| refuse("has an unresolved plane"))?;
+            let origin = frame.origin.get();
+            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+            let y = cadmpeg_ir::math::Vector3::from(frame.y_axis);
+            json!({"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}})
+        }
+    };
+    let mut data = json!({"points": points, "curves": curves, "constraints": constraints});
+    if !offsets.is_empty() {
+        data["offsets"] = Value::Array(offsets);
+    }
+    if !patterns.is_empty() {
+        data["patterns"] = Value::Array(patterns);
+    }
+    for entity in text.ids {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterSketchTextOmitted.note(format!(
+                "The writer omits unreferenced sketch text {entity} in sketch {id}."
+            )),
+        );
+    }
     Ok((
-        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": {"points": points, "curves": curves, "constraints": constraints}}),
+        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": data}),
         entities,
     ))
 }
@@ -1456,6 +1908,321 @@ mod tests {
             &super::super::lower::Lineage::default(),
         )?
         .0)
+    }
+
+    #[test]
+    fn a_principal_plane_without_a_resolved_frame_is_an_origin_plane() {
+        use cadmpeg_ir::design::construction::{
+            ConstructionInput, InputReference, InputRole, Relation, Subject,
+        };
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::line([0.0, 0.0], [1.0, 0.0])],
+        );
+        let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+            panic!("placed sketch");
+        };
+        plane.resolved = None;
+        plane.inputs = vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(design::picked(
+                PickTarget::Principal {
+                    entity: PrincipalEntity::XyPlane,
+                    container: None,
+                },
+            ))),
+            value: None,
+            reversed: None,
+        }];
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
+    }
+
+    #[test]
+    fn a_non_coincident_or_qualified_principal_plane_without_a_resolved_frame_is_refused() {
+        use cadmpeg_ir::design::construction::{
+            ConstructionInput, InputReference, InputRole, Relation, Subject,
+        };
+        use cadmpeg_ir::design::selection::{
+            Anchor, DefinitionRef, Members, OrderedSelection, PickContext, Picked, Picks,
+            PrincipalEntity,
+        };
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        fn principal_input(relation: Relation, context: Option<PickContext>) -> ConstructionInput {
+            ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation,
+                }),
+                reference: Some(InputReference::Picks(OrderedSelection {
+                    at: Anchor::Input,
+                    picks: Picks::Named(
+                        Members::new(vec![Picked {
+                            target: PickTarget::Principal {
+                                entity: PrincipalEntity::XyPlane,
+                                container: None,
+                            },
+                            context,
+                            native: None,
+                            domain: None,
+                            witness: None,
+                            resolved: None,
+                        }])
+                        .unwrap(),
+                    ),
+                    native: None,
+                })),
+                value: None,
+                reversed: None,
+            }
+        }
+
+        fn place(relation: Relation, context: Option<PickContext>, solution: Option<u32>) -> CadIr {
+            let mut ir = design::cube();
+            design::push_sketch(
+                &mut ir,
+                "Sketch",
+                design::frame(UnitVector3::Z_AXIS),
+                vec![design::line([0.0, 0.0], [1.0, 0.0])],
+            );
+            let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+                panic!("placed sketch");
+            };
+            plane.resolved = None;
+            plane.solution = solution;
+            plane.inputs = vec![principal_input(relation, context)];
+            ir
+        }
+
+        let perpendicular = place(Relation::Perpendicular, None, None);
+        assert!(
+            refused(&perpendicular).contains("unresolved plane"),
+            "{}",
+            refused(&perpendicular)
+        );
+        let definition = perpendicular.design.scopes[0].definition.clone();
+        let qualified = place(
+            Relation::Coincident,
+            Some(PickContext::Definition(DefinitionRef {
+                definition,
+                configuration: None,
+            })),
+            None,
+        );
+        assert!(
+            refused(&qualified).contains("unresolved plane"),
+            "{}",
+            refused(&qualified)
+        );
+        let solved = place(Relation::Coincident, None, Some(1));
+        assert!(
+            refused(&solved).contains("unresolved plane"),
+            "{}",
+            refused(&solved)
+        );
+    }
+
+    #[test]
+    fn a_dimension_uses_the_active_configuration_cache() {
+        use std::collections::BTreeSet;
+
+        use cadmpeg_ir::design::configuration::{
+            DesignConfiguration, Overrides, ParameterOverride,
+        };
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ids::ConfigurationId;
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::parameter::ParameterValue;
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::{FiniteReal, Length};
+        use cadmpeg_test_support::design;
+
+        let mut ir = line_sketch(Vec::new());
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "end",
+            PlanarCurve::Point(design::point(20.0, 0.0)),
+        ));
+        let Dimension::Parameter(width) =
+            design::push_length::<Length>(&mut ir, "Sketch", "w", 20.0)
+        else {
+            panic!("parameter");
+        };
+        let configuration: ConfigurationId = "test:sketch:configuration#wide".try_into().unwrap();
+        let mut overrides = Overrides::default();
+        overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration {
+            id: configuration.clone(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides,
+            active_arrangements: BTreeSet::new(),
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.scopes[0].active_configuration = Some(configuration);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "width",
+            SketchRelation::Distance {
+                a: Operand::Frame(PrincipalEntity::Origin),
+                b: Operand::Entity(design::entity_id("end")),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: Dimension::Parameter(width.clone()),
+            },
+        );
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(width, "w".to_owned());
+        let value = record(
+            &ir,
+            &design::sketch_id("Sketch"),
+            1,
+            "Sketch",
+            false,
+            false,
+            &lineage,
+        )
+        .unwrap()
+        .0;
+        let constraint = value["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|constraint| constraint["param"] == "w")
+            .unwrap();
+        assert_eq!(constraint["value"], json!(35.0));
+    }
+
+    #[test]
+    fn an_active_arrangement_override_reaches_the_sketch_constraint() {
+        use std::collections::BTreeSet;
+
+        use cadmpeg_ir::design::configuration::{
+            Arrangement, ArrangementKind, DesignConfiguration, Overrides, ParameterOverride,
+        };
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::parameter::ParameterValue;
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::{FiniteReal, Length};
+        use cadmpeg_test_support::design;
+
+        let mut ir = line_sketch(Vec::new());
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "end",
+            PlanarCurve::Point(design::point(20.0, 0.0)),
+        ));
+        let Dimension::Parameter(width) =
+            design::push_length::<Length>(&mut ir, "Sketch", "w", 20.0)
+        else {
+            panic!("parameter");
+        };
+        let configuration: ConfigurationId = "test:sketch:configuration#wide".try_into().unwrap();
+        let arrangement_id: ArrangementId =
+            "test:sketch:arrangement#positional".try_into().unwrap();
+        let mut configuration_overrides = Overrides::default();
+        configuration_overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+            },
+        );
+        let mut arrangement_overrides = Overrides::default();
+        arrangement_overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(42.0).unwrap())),
+            },
+        );
+        let mut active_arrangements = BTreeSet::new();
+        active_arrangements.insert(arrangement_id.clone());
+        ir.design.configurations.push(DesignConfiguration {
+            id: configuration.clone(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides: configuration_overrides,
+            active_arrangements,
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.arrangements.push(Arrangement {
+            id: arrangement_id,
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            kind: Some(ArrangementKind::Positional),
+            configuration: Some(configuration.clone()),
+            overrides: arrangement_overrides,
+            appearances: Vec::new(),
+            moves: Vec::new(),
+            nested: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.scopes[0].active_configuration = Some(configuration);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "width",
+            SketchRelation::Distance {
+                a: Operand::Frame(PrincipalEntity::Origin),
+                b: Operand::Entity(design::entity_id("end")),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: Dimension::Parameter(width.clone()),
+            },
+        );
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(width, "w".to_owned());
+        let value = record(
+            &ir,
+            &design::sketch_id("Sketch"),
+            1,
+            "Sketch",
+            false,
+            false,
+            &lineage,
+        )
+        .unwrap()
+        .0;
+        let constraint = value["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|constraint| constraint["param"] == "w")
+            .unwrap();
+        assert_eq!(constraint["value"], json!(42.0));
     }
 
     fn arc_with_start(drift: f64) -> CadIr {
@@ -1823,6 +2590,320 @@ mod tests {
             Err(CodecError::NotImplemented(message)) => message,
             Ok(value) => panic!("accepted {value}"),
             Err(error) => panic!("{error}"),
+        }
+    }
+
+    fn annotated_sketch() -> CadIr {
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![design::circle([0.0, 0.0], 10.0)]);
+        let mut text = design::entity(
+            &design::sketch_id("Sketch"),
+            "label",
+            PlanarCurve::Point(design::point(1.0, 1.0)),
+        );
+        text.definition = EntityDefinition::Defined {
+            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:text"
+            ))),
+            solved: None,
+        };
+        ir.design.sketch_entities.push(text);
+        ir
+    }
+
+    #[test]
+    fn an_omitted_annotation_cannot_be_used_by_a_later_region() {
+        use cadmpeg_ir::design::options::Boolean;
+        use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+        use cadmpeg_test_support::design;
+        let mut ir = annotated_sketch();
+        let record = write_sketch(&ir, "Sketch").unwrap();
+        assert_eq!(record["sketch"]["curves"].as_array().unwrap().len(), 1);
+        design::push_extrusion(&mut ir, "Solid", "Sketch", Boolean::NewBody, 3.0);
+        refused(&ir);
+        design::extrude(&mut ir, "Solid").profile = design::picked(PickTarget::SketchRegion {
+            sketch: design::sketch_id("Sketch"),
+            region: SketchRegion {
+                outer: vec![BoundaryUse {
+                    entity: design::entity_id("Sketch-0"),
+                    fragment: None,
+                }],
+                holes: vec![vec![BoundaryUse {
+                    entity: design::entity_id("label"),
+                    fragment: None,
+                }]],
+            },
+        });
+        refused(&ir);
+    }
+
+    #[test]
+    fn an_omitted_annotation_cannot_be_referenced_by_a_parameter_or_native_option() {
+        use cadmpeg_ir::design::expr::{
+            Expression, Measure, MeasureKind, MeasureTarget, Neutral, Node,
+        };
+        use cadmpeg_ir::design::options::NativeOption;
+        use cadmpeg_ir::design::parameter::ParameterDefinition;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+
+        let ir = annotated_sketch();
+        let label = design::entity_id("label");
+
+        let mut native_option = ir.clone();
+        native_option.design.sketch_entities[0]
+            .native_options
+            .insert(
+                cadmpeg_ir::codec_name!("f3d:annotation_ref"),
+                NativeOption::Selection(design::picked(PickTarget::SketchEntity(label.clone()))),
+            );
+        refused(&native_option);
+
+        let mut parameter = ir;
+        design::push_length::<Length>(&mut parameter, "Sketch", "measured", 1.0);
+        parameter.design.parameters.last_mut().unwrap().definition =
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Measure(Box::new(
+                Measure {
+                    kind: MeasureKind::Length,
+                    of: MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
+                    cached: None,
+                },
+            )))));
+        refused(&parameter);
+    }
+
+    #[test]
+    fn a_full_turn_divides_the_circle_by_the_count_including_the_seed() {
+        use cadmpeg_ir::design::names::InstanceIndex;
+        use cadmpeg_ir::design::ops::shared::Spacing;
+        use cadmpeg_ir::design::ops::sketch::{
+            SketchPattern, SketchPatternInstance, SketchPatternLayout,
+        };
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(
+            [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
+                .map(|p| design::circle(p, 1.0))
+                .to_vec(),
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "turn",
+            SketchRelation::Pattern(Box::new(SketchPattern {
+                seeds: vec![design::entity_id("Sketch-0")],
+                layout: SketchPatternLayout::Circular {
+                    center: Operand::Frame(PrincipalEntity::Origin),
+                    spacing: Spacing::Fit {
+                        count: Some(Dimension::Literal(4)),
+                    },
+                    sides: None,
+                },
+                instances: (1..=3)
+                    .map(|i| SketchPatternInstance {
+                        index: InstanceIndex(vec![i]),
+                        entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                        suppressed: None,
+                    })
+                    .collect(),
+            })),
+        );
+        let record = write_sketch(&ir, "Sketch").unwrap();
+        let kind = &record["sketch"]["patterns"][0]["kind"];
+        assert_eq!(kind["angle"], 360.0);
+        assert_eq!(kind["center"], "origin");
+        assert_eq!(kind["count"], 4);
+        let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
+            unreachable!()
+        };
+        pattern.instances[0].suppressed = Some(true);
+        refused(&ir);
+    }
+
+    fn offset_sketch(curves: Vec<PlanarCurve>) -> CadIr {
+        use cadmpeg_ir::design::ops::sketch::SketchOffset;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        let n = curves.len() / 2;
+        let mut ir = line_sketch(curves);
+        let id = |i| design::entity_id(&format!("Sketch-{i}"));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "chain",
+            SketchRelation::Offset(SketchOffset {
+                pairs: (0..n).map(|i| [id(i), id(i + n)]).collect(),
+                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+            }),
+        );
+        ir
+    }
+
+    #[test]
+    fn offsets_refuse_a_cycle_even_when_the_stored_radii_agree() {
+        use cadmpeg_ir::design::ops::sketch::SketchOffset;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        let mut ir = offset_sketch(vec![
+            design::circle([0.0, 0.0], 10.0),
+            design::circle([0.0, 0.0], 9.0),
+        ]);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "back",
+            SketchRelation::Offset(SketchOffset {
+                pairs: vec![[design::entity_id("Sketch-1"), design::entity_id("Sketch-0")]],
+                distance: Dimension::Literal(Length::new(-1.0).unwrap()),
+            }),
+        );
+        refused(&ir);
+    }
+
+    #[test]
+    fn offset_distance_must_be_below_the_native_coordinate_limit() {
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design::circle;
+        let mut ir = offset_sketch(vec![
+            circle([0.0, 0.0], 1.0e9 + 1.0),
+            circle([0.0, 0.0], 1.0),
+        ]);
+        let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
+            unreachable!()
+        };
+        offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
+        refused(&ir);
+    }
+
+    #[test]
+    fn separate_offset_point_roles_share_the_joint_before_constraints_are_written() {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_test_support::design::{self, entity_id, line};
+        let mut ir = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            line([10.0, 0.0], [10.0, 10.0]),
+            line([0.0, 1.0], [9.0, 1.0]),
+            line([9.0, 1.0], [9.0, 10.0]),
+        ]);
+        push_points(&mut ir, "Sketch", &[[9.0, 1.0], [9.0, 1.0]]);
+        for (index, role) in [(2, DefiningRole::End), (3, DefiningRole::Start)] {
+            ir.design.sketch_entities[index + 2].roles.push(EntityRole {
+                of: entity_id(&format!("Sketch-{index}")),
+                role,
+            });
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "join",
+            SketchRelation::Coincident {
+                a: Operand::Entity(entity_id("p0")),
+                b: Operand::Entity(entity_id("p1")),
+            },
+        );
+        ir.design.sketch_constraints.reverse();
+        let doc = write_sketch(&ir, "Sketch").unwrap();
+        let sketch = &doc["sketch"];
+        assert_eq!(sketch["curves"][2]["b"], sketch["curves"][3]["a"]);
+        assert_eq!(sketch["constraints"].as_array().unwrap().len(), 1);
+        assert_eq!(sketch["constraints"][0]["type"], "offset_distance");
+
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "lock",
+            SketchRelation::Fixed {
+                of: Operand::Entity(entity_id("p1")),
+            },
+        );
+        refused(&ir);
+        ir.design.sketch_constraints.pop();
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "external",
+            line([9.0, 1.0], [8.0, 5.0]),
+        ));
+        refused(&ir);
+    }
+
+    #[test]
+    fn an_open_offset_follows_the_line_and_the_tangent_arc() {
+        use cadmpeg_test_support::design::{arc, line};
+        use std::f64::consts::FRAC_PI_2;
+        let ir = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            arc([10.0, 5.0], 5.0, -FRAC_PI_2, 0.0),
+            line([0.0, 1.0], [10.0, 1.0]),
+            arc([10.0, 5.0], 4.0, -FRAC_PI_2, 0.0),
+        ]);
+        let doc = write_sketch(&ir, "Sketch").unwrap();
+        let chain = &doc["sketch"]["offsets"][0];
+        assert_eq!(chain["closed"], false);
+        assert_eq!(chain["sources"], json!([["c1", true], ["c2", true]]));
+        assert_eq!(chain["outputs"], json!(["c3", "c4"]));
+        assert_eq!(chain["distance"], 1.0);
+    }
+
+    #[test]
+    fn an_open_offset_trims_each_round_at_the_near_intersection() {
+        use cadmpeg_test_support::design::{arc, line};
+        use std::f64::consts::FRAC_PI_2;
+        let corner = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            arc([5.0, 0.0], 5.0, 0.0, FRAC_PI_2),
+            line([0.0, 1.0], [5.0 + 15.0_f64.sqrt(), 1.0]),
+            arc([5.0, 0.0], 4.0, 0.25_f64.asin(), FRAC_PI_2),
+        ]);
+        let x = 5.0_f64.midpoint(7.0_f64.sqrt());
+        let angle = (5.0 - x).atan2(x);
+        let rounds = offset_sketch(vec![
+            arc([0.0, 0.0], 5.0, -FRAC_PI_2, 0.0),
+            arc([5.0, 5.0], 5.0, -FRAC_PI_2, 0.0),
+            arc([0.0, 0.0], 4.0, -FRAC_PI_2, angle),
+            arc([5.0, 5.0], 4.0, -FRAC_PI_2 - angle, 0.0),
+        ]);
+        for ir in [corner, rounds] {
+            let doc = write_sketch(&ir, "Sketch").unwrap();
+            assert_eq!(doc["sketch"]["offsets"][0]["closed"], false);
+        }
+    }
+
+    #[test]
+    fn offsets_refuse_branching_disconnected_reversed_and_unsupported_pairs() {
+        use cadmpeg_test_support::design::line;
+        let a = line([0.0, 0.0], [10.0, 0.0]);
+        let b = line([10.0, 0.0], [10.0, 10.0]);
+        let x = line([0.0, 1.0], [9.0, 1.0]);
+        let y = line([9.0, 1.0], [9.0, 10.0]);
+        let branch = vec![
+            a.clone(),
+            b.clone(),
+            line([10.0, 0.0], [20.0, 0.0]),
+            x.clone(),
+            y.clone(),
+            line([10.0, 1.0], [20.0, 1.0]),
+        ];
+        let disconnected = vec![
+            a.clone(),
+            line([11.0, 0.0], [11.0, 10.0]),
+            line([0.0, 1.0], [10.0, 1.0]),
+            line([10.0, 0.0], [10.0, 10.0]),
+        ];
+        let reversed = vec![
+            a.clone(),
+            b.clone(),
+            x.clone(),
+            line([9.0, 10.0], [9.0, 1.0]),
+        ];
+        let wrong = vec![a, b, line([1.0, 1.0], [9.0, 1.0]), y];
+        let ellipse = |a, b| PlanarCurve::Ellipse {
+            center: cadmpeg_test_support::design::point(0.0, 0.0),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [a, b].map(|r| cadmpeg_ir::scalar::PositiveLength::new(r).unwrap()),
+            range: None,
+        };
+        let unsupported = vec![ellipse(10.0, 5.0), ellipse(9.0, 4.0)];
+        for curves in [branch, disconnected, reversed, wrong, unsupported] {
+            refused(&offset_sketch(curves));
         }
     }
 

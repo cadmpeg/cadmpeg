@@ -130,7 +130,7 @@ pub(crate) fn decode_bodies(
 /// Propagates the driver's resource and semantic refusals.
 pub(crate) fn decode_records_with_solves(
     ctx: &DecodeContext<'_>,
-    records: &cadmpeg_parasolid::records::PrimaryRecords<'_>,
+    records: cadmpeg_parasolid::records::PrimaryRecords<'_>,
     header: &StreamHeader,
     stream: &StreamName,
     solves: &ReplaySolves,
@@ -141,7 +141,7 @@ pub(crate) fn decode_records_with_solves(
             &[(records.source(), header, stream.clone())],
             stream,
             Some(solves),
-            SiteRead::StoredState,
+            Some(records),
         )
     })
 }
@@ -158,7 +158,7 @@ pub(crate) fn decode_bodies_with_solves(
     stream: &StreamName,
     solves: Option<&ReplaySolves>,
 ) -> Result<Brep, CodecError> {
-    let decode = || decode_site(ctx, bodies, stream, solves, SiteRead::Current);
+    let decode = || decode_site(ctx, bodies, stream, solves, None);
     match solves {
         Some(solves) => solves.with_projections(decode),
         None => Arc::new(Projections::default()).scope(decode),
@@ -178,15 +178,20 @@ enum SiteRead {
     StoredState,
 }
 
-/// Decode one site's body streams through the shared XT driver as `read`
-/// states.
-fn decode_site(
+/// Framed records select the stored-state identity and projection rules.
+/// Current sites supply their body streams directly.
+fn decode_site<'a>(
     ctx: &DecodeContext<'_>,
-    bodies: &[BodyStream<'_>],
+    bodies: &[BodyStream<'a>],
     stream: &StreamName,
     solves: Option<&ReplaySolves>,
-    read: SiteRead,
+    records: Option<cadmpeg_parasolid::records::PrimaryRecords<'a>>,
 ) -> Result<Brep, CodecError> {
+    let read = if records.is_some() {
+        SiteRead::StoredState
+    } else {
+        SiteRead::Current
+    };
     for (payload, header, _) in bodies {
         crate::parasolid::header_body(payload, header)?;
     }
@@ -226,7 +231,13 @@ fn decode_site(
         profile: &ParasolidFixedLayout,
         hooks: &mut host,
     };
-    let decode = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
+    let result = match records {
+        Some(records) => {
+            cadmpeg_parasolid::xt::driver::decode_partition(ctx, &streams[0], records, &mut xt_host)
+        }
+        None => cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host),
+    };
+    let decode = match result? {
         Ok(decode) => decode,
         Err(refused) => {
             if host.extras.stats.source_entity_records == 0 {
@@ -612,6 +623,11 @@ impl XtHostHooks for SldprtXtHost {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let proven = if proven.is_empty() {
+            "no shell role".to_owned()
+        } else {
+            proven
+        };
         self.notes.push(
             crate::loss::SldprtLossCode::TopologyShellRoleUnstated.note(format!(
                 "{region} keeps its shells in source order with unresolved roles. Stored face chains prove {proven}."

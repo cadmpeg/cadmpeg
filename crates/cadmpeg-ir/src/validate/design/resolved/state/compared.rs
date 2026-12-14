@@ -113,7 +113,7 @@ impl<'a> State<'a> {
                 }
             }
         }
-        let mut reached: HashSet<&'a str> = HashSet::new();
+        let mut reached: HashSet<&'a str, super::FastBuildHasher> = HashSet::default();
         while let Some(id) = geometry.pop() {
             if !reached.insert(id) {
                 continue;
@@ -127,7 +127,7 @@ impl<'a> State<'a> {
             }
         }
         let mut edges: Vec<Located<'a>> = Vec::new();
-        let mut expanded: HashSet<&'a str> = HashSet::new();
+        let mut expanded = HashSet::with_hasher(super::FastBuildHasher::default());
         while let Some((id, located)) = topology.pop() {
             match located.arena {
                 Arena::Vertex => edges.extend(self.edges_at(id).map(|(_, edge)| edge)),
@@ -219,7 +219,7 @@ impl<'a> State<'a> {
                 }
             }
         }
-        let mut reached: HashSet<&'a str> = HashSet::new();
+        let mut reached: HashSet<&'a str, super::FastBuildHasher> = HashSet::default();
         while let Some(id) = geometry.pop() {
             if !reached.insert(id) {
                 continue;
@@ -250,9 +250,6 @@ impl<'a> State<'a> {
 
     /// The number of vertices the state holds.
     pub(in crate::validate::design::resolved) fn vertex_count(&self) -> usize {
-        self.records
-            .values()
-            .filter(|located| located.arena == Arena::Vertex)
-            .count()
+        self.vertices
     }
 }

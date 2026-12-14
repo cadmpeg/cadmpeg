@@ -9,11 +9,13 @@
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::ArenaHome;
+use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
 use super::item::ArenaTarget;
 use super::{cell, print_json};
+use crate::application::refusal::ApplicationError;
 
 /// Target selection for `query schema`.
 #[derive(Debug, Args)]
@@ -35,12 +37,15 @@ enum SchemaTarget {
         /// every neutral arena.
         arena: Option<String>,
     },
-    /// Infer arena fields from a CADIR document.
+    /// Infer arena fields from a CADIR document or a native CAD file.
     File {
-        /// CADIR document path or `-` for standard input.
+        /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
         file: String,
         /// Arena to describe.
         arena: Option<String>,
+        /// Native decode selection.
+        #[command(flatten)]
+        decode: super::load::QueryDecodeArgs,
     },
     /// Describe the decode sidecar type.
     Sidecar,
@@ -49,14 +54,18 @@ enum SchemaTarget {
 const SHAPE: &str = "the generated schema does not have the expected shape";
 
 /// Runs `query schema`.
-pub(super) fn run(args: &SchemaArgs) -> Result<()> {
+pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), ApplicationError> {
     match &args.target {
-        None => compile_run(None, args.json),
-        Some(SchemaTarget::Types { arena }) => compile_run(arena.as_deref(), args.json),
-        Some(SchemaTarget::File { file, arena }) => {
-            super::schema_infer::run(file, arena.as_deref(), args.json)
+        None => compile_run(None, args.json).map_err(ApplicationError::from),
+        Some(SchemaTarget::Types { arena }) => {
+            compile_run(arena.as_deref(), args.json).map_err(ApplicationError::from)
         }
-        Some(SchemaTarget::Sidecar) => sidecar(args.json),
+        Some(SchemaTarget::File {
+            file,
+            arena,
+            decode,
+        }) => super::schema_infer::run(inputs, file, arena.as_deref(), args.json, decode),
+        Some(SchemaTarget::Sidecar) => sidecar(args.json).map_err(ApplicationError::from),
     }
 }
 

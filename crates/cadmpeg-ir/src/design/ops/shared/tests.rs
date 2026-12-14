@@ -514,10 +514,17 @@ pub(in crate::design::ops) fn span_length_samples() -> Vec<Span<Length>> {
         Span::Symmetric {
             amount: Some(lit(length(-1.5))),
             measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
         },
         Span::Symmetric {
             amount: Some(lit(length(-1.5))),
             measure: None,
+            limit: None,
+        },
+        Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(Box::new(Limit::ThroughAll)),
         },
     ]
 }
@@ -641,6 +648,7 @@ fn each_shared_enum_has_its_tag_form() {
     refuses::<JointKind>(r#"{"kind": "coincident", "value": {"offset": null}}"#);
     refuses::<TextContent>(r#"{"content": "A", "font": null}"#);
     refuses::<TextContent>(r#"{"content": "A", "size": 1.0}"#);
+    refuses::<Span<Length>>(r#"{"kind": "symmetric", "limit": null}"#);
 }
 
 /// §2.5: each value has one spelling, so a unit variant of an adjacently

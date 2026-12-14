@@ -1044,6 +1044,10 @@ pub struct NativeNamespace {
     arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
 }
 
+pub(crate) fn sort_records(records: &mut [NativeRecord]) {
+    records.sort_by(|left, right| left.id().cmp(right.id()));
+}
+
 impl NativeNamespace {
     /// Admit codec-owned aggregate state from this raw namespace.
     pub fn admit<'a, T>(&'a self) -> Result<T, NativeConvertError>
@@ -1176,7 +1180,7 @@ impl NativeNamespace {
         mut records: Vec<NativeRecord>,
     ) -> Result<(), NativeConvertError> {
         let name = arena_name(name.as_ref())?;
-        records.sort_by(|left, right| left.id().cmp(right.id()));
+        sort_records(&mut records);
         self.arenas.insert(name, records);
         Ok(())
     }
@@ -1225,6 +1229,88 @@ impl NativeNamespace {
             for record in records {
                 typed.push(read_record(ctx, arena.as_str(), record)?);
             }
+        }
+        Ok(typed)
+    }
+
+    /// Deserialize independent records on workers. Admission and errors
+    /// follow arena order. Deserialization must be repeatable.
+    pub fn arena_as_for_decode_par<T: DeserializeOwned + Send>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        name: &str,
+    ) -> Result<Vec<T>, NativeConvertError> {
+        self.arena_as_on(ctx, name, cadmpeg_core::parallelism())
+    }
+
+    fn arena_as_on<T: DeserializeOwned + Send>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        name: &str,
+        workers: usize,
+    ) -> Result<Vec<T>, NativeConvertError> {
+        const ROWS: usize = 64;
+        const BYTES: usize = 256 << 10;
+        let Some(records) = self.arenas.get(name) else {
+            return Ok(Vec::new());
+        };
+        if workers <= 1
+            || records.len() < 2 * ROWS
+            || cfg!(target_arch = "wasm32")
+            || privacy::capturing()
+        {
+            return self.arena_as_for_decode(ctx, name);
+        }
+
+        let mut chunks = Vec::new();
+        let mut start = 0;
+        let mut bytes = 0;
+        for (at, record) in records.iter().enumerate() {
+            let size = record.text_len();
+            if at > start && (at - start == ROWS || bytes + size > BYTES) {
+                chunks.push((&records[start..at], bytes));
+                start = at;
+                bytes = 0;
+            }
+            bytes += size;
+        }
+        chunks.push((&records[start..], bytes));
+        let checkpoint = ctx.checkpoint();
+        let workers = workers.min(chunks.len());
+        let mut typed = Vec::new();
+        cadmpeg_core::parallelism::stream(
+            chunks.len(),
+            workers,
+            cadmpeg_core::parallelism::Window {
+                items: 2 * workers,
+                weight: 32 << 20,
+            },
+            |at| {
+                let (rows, bytes) = chunks[at];
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = checkpoint.resume(&arena);
+                let values = rows
+                    .iter()
+                    .map(|row| row.to_typed::<T>(&local))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                let weight = bytes.checked_add(std::mem::size_of_val(values.as_slice()))?;
+                Some((values, local.take_trace(), weight))
+            },
+            |result| result.as_ref().map_or(0, |(_, _, weight)| *weight),
+            |_, result| {
+                let Some((values, trace, _)) = result else {
+                    return false;
+                };
+                if !ctx.accept_trace(&trace) {
+                    return false;
+                }
+                typed.extend(values);
+                true
+            },
+        );
+        for record in &records[typed.len()..] {
+            typed.push(read_record(ctx, name, record)?);
         }
         Ok(typed)
     }
@@ -1532,7 +1618,7 @@ impl Native {
     pub(crate) fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
-                records.sort_by(|left, right| left.id().cmp(right.id()));
+                sort_records(records);
             }
         }
     }
@@ -1562,6 +1648,94 @@ mod tests;
 mod parallel_tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+    #[test]
+    fn native_arena_reads_keep_privacy_probes_on_the_collecting_thread() {
+        #[derive(Deserialize)]
+        enum Kind {
+            Line,
+        }
+        #[derive(Deserialize)]
+        struct Row {
+            #[serde(rename = "kind")]
+            _kind: Kind,
+        }
+
+        let rows: Vec<_> = (0..256)
+            .map(|at| {
+                cadmpeg_core::json!({
+                    "id": format!("test:model:item#{at:04}"), "kind": "Line",
+                })
+            })
+            .collect();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena(&test_ctx(), "items", &rows).unwrap();
+        let capture = |limit| {
+            privacy::collect(limit, || {
+                let values = ns.arena_as_on::<Row>(&test_ctx(), "items", 4)?;
+                assert_eq!(values.len(), rows.len());
+                Ok(())
+            })
+        };
+        assert_eq!(capture(rows.len()).unwrap().len(), rows.len());
+        assert!(capture(rows.len() - 1).is_err());
+    }
+
+    #[test]
+    fn native_arena_reads_replay_depth_and_the_first_bad_row_in_order() {
+        #[derive(Debug, Deserialize, PartialEq)]
+        struct Row {
+            id: String,
+            number: u32,
+        }
+
+        let mut ns = NativeNamespace::default();
+        let mut rows: Vec<_> = (0..260)
+            .map(|at| {
+                cadmpeg_core::json!({
+                    "id": format!("test:model:item#{at:04}"), "number": at,
+                })
+            })
+            .collect();
+        rows[149]["nested"] = cadmpeg_core::json!([[[1]]]);
+        let read = |ns: &NativeNamespace, workers, depth| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = depth;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let result = ns
+                .arena_as_on::<Row>(&ctx, "items", workers)
+                .map_err(|err| err.to_string());
+            (
+                result,
+                ctx.resource_refusal(),
+                ctx.nesting_headroom(),
+                ctx.retained_bytes_available(),
+            )
+        };
+        ns.set_arena(&test_ctx(), "items", &rows).unwrap();
+        let serial = read(&ns, 1, 16);
+        assert_eq!(serial.0.as_ref().unwrap()[149].number, 149);
+        assert_eq!(serial, read(&ns, 4, 16));
+        assert_eq!(
+            serial.0.unwrap(),
+            ns.arena_as_for_decode_par::<Row>(&test_ctx(), "items")
+                .unwrap()
+        );
+        assert!(ns
+            .arena_as_for_decode_par::<Row>(&test_ctx(), "absent")
+            .unwrap()
+            .is_empty());
+        let refused = read(&ns, 1, 2);
+        assert!(refused.1.is_some());
+        assert_eq!(refused, read(&ns, 4, 2));
+        rows[130]["number"] = Value::Null;
+        ns.set_arena(&test_ctx(), "items", &rows).unwrap();
+        let bad = read(&ns, 1, 2);
+        assert!(bad.0.as_ref().unwrap_err().contains("0130"));
+        assert!(bad.1.is_none());
+        assert_eq!(bad, read(&ns, 4, 2));
+    }
 
     #[test]
     fn native_arena_admits_in_order_before_replacing_records() {

@@ -116,7 +116,7 @@ pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
 }
 
 /// `picks` under the native record that groups them.
-fn grouped<O: MemberOrder>(picks: Vec<Picked>, group: &str) -> Projected<Selection<O>> {
+pub(super) fn grouped<O: MemberOrder>(picks: Vec<Picked>, group: &str) -> Projected<Selection<O>> {
     let mut value = selection(picks)?;
     value.native = Some(
         vec![group.to_owned()]

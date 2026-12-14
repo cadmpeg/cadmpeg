@@ -339,6 +339,7 @@ fn length_spans() -> Vec<Span<Length>> {
         Span::Symmetric {
             amount: Some(lit(length(10.0))),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
     ]
 }
