@@ -26,12 +26,23 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let Some(Dimension::Parameter(radius)) = &rule.bend.radius else {
         panic!("parameter reference");
     };
-    for (id, name) in [(thickness, "Thickness"), (radius, "D1")] {
+    for (id, name, expected) in [(thickness, "Thickness", 1.3), (radius, "D1", 3.7)] {
         let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
         assert!(parameter
             .name
             .as_ref()
             .is_some_and(|stored| *stored == name));
+        assert_eq!(
+            parameter.kind,
+            Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                cadmpeg_ir::design::units::Quantity::LENGTH
+            ))
+        );
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value
+        else {
+            panic!("numeric length");
+        };
+        assert!((value.get() - expected).abs() < 1.0e-12);
     }
     let feature = ir
         .design

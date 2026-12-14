@@ -6,7 +6,7 @@ use super::fillets::{
     revolve_face_group_role_admitted, revolve_profile_face_admitted,
 };
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
-use super::{design_stream, push_constant_finding, Ctx};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::{design, history, ids, records};
 use cadmpeg_core::decode::u64_from_index;
@@ -106,13 +106,9 @@ pub(super) fn validate_face_operands<'a>(
             .filter(|value| *value >= 0)
             .into_iter()
             .flat_map(|design_reference| {
-                native
-                    .persistent_subentity_tags
-                    .iter()
-                    .filter(move |tag| {
-                        crate::ids::same_native_occurrence(&tag.id, &operand.id)
-                            && tag.design_references.contains(&design_reference)
-                    })
+                ctx.recipe_tags
+                    .matching(design_reference)
+                    .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
                     .filter_map(|tag| match &tag.target {
                         cadmpeg_ir::attributes::AttributeTarget::Face(id) => Some(id),
                         _ => None,
@@ -127,11 +123,7 @@ pub(super) fn validate_face_operands<'a>(
         );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                design::decode::dimension_frames::bind_recipe_reference_candidates(
-                    reference,
-                    &native.persistent_subentity_tags,
-                    Some(&operand.id),
-                );
+                ctx.recipe_tags.bind(reference, &operand.id);
             }
         }
         let recipe_design_reference = recipe
@@ -401,19 +393,9 @@ pub(super) fn validate_face_operands<'a>(
                                         && group.members().len() == 1
                                 }) && operand.is_terminal_face_recipe()
                             }
-                            Some(design::DesignFeatureFamily::Draft) => {
-                                group.is_some_and(|group| match group.role() {
-                                    DesignOperandRole::ROLE_0X10 => {
-                                        operand.recipe_kind
-                                            == records::recipes::ConstructionRecipeKind::BoundedFace
-                                    }
-                                    DesignOperandRole::ROLE_0X21 => {
-                                        operand.recipe_kind
-                                            == records::recipes::ConstructionRecipeKind::Face
-                                    }
-                                    _ => false,
-                                })
-                            }
+                            Some(design::DesignFeatureFamily::Draft) => group.is_some_and(|group| {
+                                draft_face_recipe_admitted(group.role(), operand.recipe_kind)
+                            }),
                             Some(design::DesignFeatureFamily::Revolve) => {
                                 group.is_some_and(|group| {
                                     revolve_face_group_role_admitted(group.role())
@@ -701,7 +683,7 @@ pub(super) fn validate_face_group_member_resolution(
                     member.0, member.1, member.2
                 )
             };
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design Extrude face group has an unresolved recipe operand",
@@ -714,7 +696,7 @@ pub(super) fn validate_face_group_member_resolution(
 /// Validate retained Face source carriers and their persistent identities.
 pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     use design::decode::operands::face_sources::{
-        face_source_carrier_spec, face_source_profile_pair_count, face_source_record_is_registered,
+        face_source_carrier_spec, face_source_profile_members, face_source_record_is_registered,
         FaceSourceType,
     };
     let native = ctx.native;
@@ -742,11 +724,23 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
                     scope.class_tag.as_str(),
                     FaceSourceType::Scope,
                 )
-                && face_source_profile_pair_count(&native.design_types, scope, |record| {
+                && face_source_profile_members(&native.design_types, scope, |record| {
                     ctx.records_by_index
                         .get(&(native_stream, record))
                         .map(|header| header.class_tag.as_str())
-                }) == Some(group.source_members.len())
+                })
+                .is_some_and(|members| {
+                    members.len() == group.source_members.len()
+                        && (group.source_profiles.is_empty()
+                            || group.source_profiles.iter().zip(&members).all(
+                                |(profile, (ordinal, record))| {
+                                    profile.as_ref().is_none_or(|profile| {
+                                        profile.record_index == *record
+                                            && profile.scope_reference_ordinal == *ordinal
+                                    })
+                                },
+                            ))
+                })
                 && carrier_ordinal
                     .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
                     == Some(&group.carrier_record_index)
@@ -862,5 +856,20 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
                 Some(group.id.clone()),
             );
         }
+    }
+}
+
+/// Whether a Draft face run of `role` admits a face recipe of `kind`: the
+/// drafted faces are bounded faces, and the neutral plane is a face or a
+/// bounded face.
+pub(super) fn draft_face_recipe_admitted(
+    role: DesignOperandRole,
+    kind: records::recipes::ConstructionRecipeKind,
+) -> bool {
+    use records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    match role {
+        DesignOperandRole::ROLE_0X10 => kind == BoundedFace,
+        DesignOperandRole::ROLE_0X21 => matches!(kind, Face | BoundedFace),
+        _ => false,
     }
 }

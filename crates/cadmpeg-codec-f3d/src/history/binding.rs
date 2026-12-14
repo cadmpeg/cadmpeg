@@ -2,23 +2,24 @@
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
-use super::{
-    archived_active_record_count, decode_record_archive_with_preframed,
-    insert_only_active_record_count, walk_entity_versions_hashed, HistoricalRecordArchive,
-};
+use super::HistoricalRecordArchive;
 use crate::clock::Instant;
+use crate::history_records::CachedRecordArchive;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
+use cadmpeg_asm::history::DeltaStateView;
+#[cfg(test)]
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 /// Fast non-cryptographic hasher for internal bounded slot-index tables.
 #[derive(Default)]
-pub(super) struct SlotHasher(u64);
+pub(crate) struct SlotHasher(u64);
 
 impl SlotHasher {
     #[inline]
@@ -53,13 +54,14 @@ impl Hasher for SlotHasher {
     }
 }
 
-pub(super) type FastBuildHasher = BuildHasherDefault<SlotHasher>;
-pub(super) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+pub(crate) type FastBuildHasher = BuildHasherDefault<SlotHasher>;
+pub(crate) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 mod indexed;
 pub(crate) mod transition_geometry;
 use indexed::IndexedTopology;
+use transition_geometry::SlotVersions;
 
 /// Local work cap for historical topology binding, in history records
 /// decoded, shared by the history streams of one decode. A delta that the
@@ -69,10 +71,6 @@ use indexed::IndexedTopology;
 /// without historical topology.
 // resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
-
-/// Maximum number of concurrent binders for one stream.
-// resource-cap: MAX_BINDING_WORKERS = N
-pub(crate) const MAX_BINDING_WORKERS: usize = 6;
 
 #[derive(Debug, Default)]
 pub(crate) struct Statistics {
@@ -91,63 +89,85 @@ pub(crate) fn bind(
     width: RefWidth,
     work: &WorkBudget,
 ) -> Result<Statistics, cadmpeg_core::CodecError> {
-    bind_with_cache_and_preframed(ctx, states, bytes, width, work, None).map(|(stats, _)| stats)
-}
-
-pub(crate) fn bind_with_cache_and_preframed(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &mut [AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-    work: &WorkBudget,
-    preframed: Option<&mut HashMap<usize, Record>>,
-) -> Result<
-    (
-        Statistics,
-        Option<crate::history_records::CachedRecordArchive>,
-    ),
-    cadmpeg_core::CodecError,
-> {
-    let started = Instant::now();
-    let mut stats = Statistics::default();
-    let Some(archive) = decode_record_archive_with_preframed(ctx, states, bytes, width, preframed)?
-    else {
-        return Ok((stats, None));
+    let Some(archive) = super::decode_record_archive(ctx, states, bytes, width)? else {
+        return Ok(Statistics::default());
     };
-    let archived_ids: Vec<_> = states
+    let views = super::delta_state_views(states);
+    let Some(active_count) = super::archived_active_record_count(states)?
+        .or_else(|| super::insert_only_active_record_count(states))
+        .and_then(|n| i64::try_from(n).ok())
+    else {
+        return Ok(Statistics::default());
+    };
+    let archived_ids = views
         .iter()
         .flat_map(|state| &state.records)
-        .filter_map(|record| record.revision_id)
+        .filter_map(|r| r.revision_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let Some(active_count) = archived_active_record_count(states)?
-        .or_else(|| insert_only_active_record_count(states))
-        .and_then(|count| i64::try_from(count).ok())
-    else {
-        return Ok((stats, None));
+    let subtypes = super::history_bodies::archive_subtypes(
+        &archive,
+        cadmpeg_asm::asm_header::parse(bytes).and_then(|h| h.metadata.save_format_version),
+    );
+    let cached = CachedRecordArchive {
+        archive,
+        active_count,
+        archived_ids,
+        subtypes,
     };
+    let views = views
+        .into_iter()
+        .map(|v| DeltaStateView {
+            records: Vec::new(),
+            ..v
+        })
+        .collect::<Vec<_>>();
+    bind_with_views(
+        ctx,
+        states,
+        &views,
+        bytes,
+        &cached,
+        work,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+pub(super) fn bind_with_views(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    states: &mut [AsmDeltaState],
+    views: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    cached: &CachedRecordArchive,
+    work: &WorkBudget,
+    workers: usize,
+) -> Result<Statistics, cadmpeg_core::CodecError> {
+    let started = Instant::now();
+    let mut stats = Statistics::default();
+    let archive = &cached.archive;
+    let active_count = cached.active_count;
+    let archived_ids = cached.archived_ids.as_slice();
+    let source_subtypes = &cached.subtypes;
     let parsed_header = cadmpeg_asm::asm_header::parse(bytes).map(|header| header.metadata);
     let saved_limit = parsed_header
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    let mut serialized_records: Vec<_> = archive.values().collect();
-    serialized_records.sort_by_key(|record| record.offset);
-    let version = parsed_header
-        .as_ref()
-        .and_then(|header| header.save_format_version);
-    let source_subtypes =
-        cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&serialized_records)
-            .with_save_format_version(version);
-    drop(serialized_records);
-    let workers = cadmpeg_core::parallelism().min(MAX_BINDING_WORKERS);
-    if states.len() > 1 {
+    // Each step can decode at most one record table and one container
+    // subset. When even that upper bound fits, a serial walk needs no
+    // separate planning pass to predict budget exhaustion.
+    let parallel = workers > 1 && states.len() >= 16 && bytes.len() >= 4 << 20;
+    let upper = states
+        .len()
+        .checked_mul(work_units(archive.0.len()))
+        .and_then(|units| units.checked_mul(2));
+    if states.len() > 1 && (parallel || upper.is_none_or(|units| units > work.remaining())) {
         let env = ParallelBindEnv {
-            archive: &archive,
+            archive,
             active_count,
-            archived_ids: &archived_ids,
-            source_subtypes: &source_subtypes,
+            archived_ids,
+            source_subtypes,
             header: parsed_header.as_ref(),
             saved_limit,
             bytes,
@@ -155,53 +175,44 @@ pub(crate) fn bind_with_cache_and_preframed(
             workers,
             started,
         };
-        let bound = match plan_steps(states, &env) {
+        let bound = match plan_steps(views, &env) {
             // The serial walk would charge at least the planned work and
             // drop every transition once the charge is refused.
             Planned::OverBudget => {
                 work.exhaust();
                 Some(std::mem::take(&mut stats))
             }
-            planned if workers > 1 => try_bind_parallel(ctx, states, &env, planned),
-            _ => None,
+            planned => try_bind_parallel(ctx, states, &env, planned),
         };
         if let Some(stats) = bound {
-            return Ok((
-                stats,
-                Some(crate::history_records::CachedRecordArchive {
-                    archive,
-                    subtypes: source_subtypes,
-                }),
-            ));
+            return Ok(stats);
         }
     }
-    let mut binder = Binder::new(&archive, saved_limit, work);
-    binder.source_subtypes = Some(&source_subtypes);
+    let mut binder = Binder::new(archive, saved_limit, work);
+    binder.source_subtypes = Some(source_subtypes);
     binder.header = parsed_header.as_ref();
     let mut newer_index: Option<usize> = None;
     let mut current = IndexedTopology::default();
     let mut newer_versions = FastMap::default();
     let mut transitions = Vec::new();
-    let mut complete = true;
     let mut failure = None;
-    let walked =
-        walk_entity_versions_hashed(states, active_count, &archived_ids, |ordinal, versions| {
-            if !complete {
-                return;
-            }
+    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+        views,
+        active_count,
+        archived_ids,
+        |ordinal, versions| {
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
-                states[newer_index]
-                    .bulletin_boards
+                views[newer_index]
+                    .changes
                     .iter()
-                    .flat_map(|board| &board.changes)
                     .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
                     .filter(|slot| {
                         match (
                             binder.live.table.get(slot),
                             versions
                                 .get(slot)
-                                .and_then(|revision| archive.get(revision)),
+                                .and_then(|revision| archive.get(*revision)),
                         ) {
                             (Some(current), Some(next)) => !std::ptr::eq(*current, next),
                             (None, None) => false,
@@ -224,13 +235,11 @@ pub(crate) fn bind_with_cache_and_preframed(
                 ) {
                     Ok(Some(rows)) => rows,
                     Ok(None) => {
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                     Err(error) => {
                         failure = Some(error);
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                 };
                 let Some(mut transition) = transition_for_changes(
@@ -242,32 +251,24 @@ pub(crate) fn bind_with_cache_and_preframed(
                     &newer_versions,
                     &changed,
                 ) else {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 };
-                transition.geometry_unchanged = transition_geometry::unchanged(
-                    &transition,
-                    versions,
-                    &newer_versions,
-                    &archive,
-                );
+                transition.geometry_unchanged =
+                    transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
                 transitions.push((index, transition));
             } else {
                 if binder.update(&changed, versions).is_none() {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
                 match binder.full(ctx, bytes, &mut stats) {
                     Ok(Some(topology)) => current = topology.into(),
                     Ok(None) => {
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                     Err(error) => {
                         failure = Some(error);
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                 }
             }
@@ -279,19 +280,15 @@ pub(crate) fn bind_with_cache_and_preframed(
                 }
             }
             newer_index = Some(ordinal);
-        });
+            ControlFlow::Continue(())
+        },
+    );
     drop(binder);
     if let Some(error) = failure {
         return Err(error);
     }
-    if !walked || !complete {
-        return Ok((
-            stats,
-            Some(crate::history_records::CachedRecordArchive {
-                archive,
-                subtypes: source_subtypes,
-            }),
-        ));
+    if walked != ControlFlow::Continue(true) {
+        return Ok(stats);
     }
     if let Some(ordinal) = newer_index {
         let topology = current.materialize();
@@ -304,13 +301,7 @@ pub(crate) fn bind_with_cache_and_preframed(
                 versions: &final_versions,
             },
         ) else {
-            return Ok((
-                stats,
-                Some(crate::history_records::CachedRecordArchive {
-                    archive,
-                    subtypes: source_subtypes,
-                }),
-            ));
+            return Ok(stats);
         };
         transitions.push((ordinal, transition));
     }
@@ -318,31 +309,29 @@ pub(crate) fn bind_with_cache_and_preframed(
         states[ordinal].transition = Some(transition);
     }
     stats.elapsed = started.elapsed();
-    Ok((
-        stats,
-        Some(crate::history_records::CachedRecordArchive {
-            archive,
-            subtypes: source_subtypes,
-        }),
-    ))
+    Ok(stats)
 }
 
-fn transition_for_changes(
+fn transition_for_changes<V: SlotVersions>(
     older_state_id: i64,
     old_topology: &AsmHistoricalTopology,
-    older_versions: &FastMap<i64, i64>,
+    older_versions: &V,
     newer_state_id: i64,
     new_topology: &AsmHistoricalTopology,
-    newer_versions: &FastMap<i64, i64>,
+    newer_versions: &V,
     changed: &Slots,
 ) -> Option<AsmHistoricalTransition> {
     let mut slots = old_topology.slots();
     slots.extend(new_topology.slots());
     slots.extend(changed);
-    let project = |versions: &FastMap<i64, i64>| -> BTreeMap<_, _> {
+    let project = |versions: &V| -> BTreeMap<_, _> {
         slots
             .iter()
-            .filter_map(|slot| versions.get(slot).map(|revision| (*slot, *revision)))
+            .filter_map(|slot| {
+                versions
+                    .revision_of(*slot)
+                    .map(|revision| (*slot, revision))
+            })
             .collect()
     };
     let old_versions = project(older_versions);
@@ -431,6 +420,7 @@ type Parts = FastSet<Part>;
 /// the input of a decode that keys the part, but do not make the part a
 /// neighbour of the head or of its sibling loops. An unchanged `chain` keeps
 /// every loop reachable, so a step can rebuild the parts it touches alone.
+#[derive(PartialEq)]
 struct FaceUnit {
     parts: BTreeMap<i64, FastSlots>,
     context: Slots,
@@ -520,6 +510,19 @@ impl Units {
         self.faces.insert(face, unit);
     }
 
+    /// Gives each of the `rebuilt` faces its unit of `next`, or none where
+    /// `next` has none. A face whose unit is unchanged keeps its index
+    /// entries.
+    fn replace(&mut self, rebuilt: &FastSlots, mut next: FastMap<i64, FaceUnit>) {
+        for face in rebuilt {
+            match next.remove(face) {
+                Some(unit) if self.faces.get(face) == Some(&unit) => {}
+                Some(unit) => self.insert(*face, unit),
+                None => self.remove(*face),
+            }
+        }
+    }
+
     fn own(&self, (face, anchor): &Part) -> Option<&FastSlots> {
         self.faces.get(face)?.parts.get(anchor)
     }
@@ -552,7 +555,14 @@ impl Units {
     }
 
     fn neighbours(&self, parts: &Parts) -> Parts {
-        self.touching(&self.slots(parts))
+        parts
+            .iter()
+            .filter_map(|part| self.own(part))
+            .flatten()
+            .filter_map(|slot| self.reverse.get(slot))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     /// Another face's walk that reaches a split face's loop competes for it,
@@ -577,7 +587,65 @@ struct Live<'a> {
     kinds: FastMap<&'a str, FastSet<i64>>,
     attributes: FastMap<i64, FastSet<i64>>,
     incoming: FastMap<i64, FastSet<i64>>,
+    /// The owners in `incoming` that a partial decode of the target can
+    /// depend on, per target. See [`Binder::global_dependency`].
+    readers: FastMap<i64, Readers>,
     subtype_references: FastMap<i64, Vec<Option<usize>>>,
+}
+
+/// The owners of one slot that read it in a way that a partial decode of
+/// the slot can miss.
+#[derive(Default)]
+struct Readers {
+    /// Edges whose field 3, 5 or 8 refers to the slot.
+    edges: Vec<i64>,
+    /// Vertices with a reference to the slot.
+    vertices: Vec<i64>,
+    /// Records whose field 0 refers to the slot.
+    first_field: Vec<i64>,
+}
+
+/// Which list of [`Readers`] holds an owner.
+#[derive(Clone, Copy)]
+enum Reader {
+    Edge,
+    Vertex,
+    FirstField,
+}
+
+impl Readers {
+    fn list(&mut self, reader: Reader) -> &mut Vec<i64> {
+        match reader {
+            Reader::Edge => &mut self.edges,
+            Reader::Vertex => &mut self.vertices,
+            Reader::FirstField => &mut self.first_field,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.edges.is_empty() && self.vertices.is_empty() && self.first_field.is_empty()
+    }
+}
+
+/// The slots that `record` reads as an owner of [`Readers`].
+fn reader_links(record: &Record) -> impl Iterator<Item = (Reader, i64)> + '_ {
+    let edge = matches!(record.head(), "edge" | "tedge");
+    let vertex = matches!(record.head(), "vertex" | "tvertex");
+    let edges = [3, 5, 8]
+        .into_iter()
+        .filter(move |_| edge)
+        .filter_map(|field| record.ref_at(field))
+        .map(|target| (Reader::Edge, target));
+    let vertices = record
+        .tokens
+        .iter()
+        .filter(move |_| vertex)
+        .filter_map(|token| match token {
+            Token::Ref(target) if *target >= 0 => Some((Reader::Vertex, *target)),
+            _ => None,
+        });
+    let first_field = record.ref_at(0).map(|target| (Reader::FirstField, target));
+    edges.chain(vertices).chain(first_field)
 }
 
 impl<'a> Live<'a> {
@@ -587,6 +655,7 @@ impl<'a> Live<'a> {
             kinds: FastMap::default(),
             attributes: FastMap::default(),
             incoming: FastMap::default(),
+            readers: FastMap::default(),
             subtype_references: FastMap::default(),
         }
     }
@@ -610,12 +679,19 @@ impl<'a> Live<'a> {
                     }
                 }
             }
+            for (reader, target) in reader_links(record) {
+                if let Some(readers) = self.readers.get_mut(&target) {
+                    readers.list(reader).retain(|&owner| owner != slot);
+                    if readers.is_empty() {
+                        self.readers.remove(&target);
+                    }
+                }
+            }
             self.subtype_references.remove(&slot);
         }
     }
 
     fn insert(&mut self, slot: i64, record: &'a Record, references: Vec<Option<usize>>) {
-        self.remove(slot);
         self.table.insert(slot, record);
         self.kinds.entry(record.head()).or_default().insert(slot);
         if record.name.ends_with("-attrib") {
@@ -629,6 +705,13 @@ impl<'a> Live<'a> {
                     self.incoming.entry(*reference).or_default().insert(slot);
                 }
             }
+        }
+        for (reader, target) in reader_links(record) {
+            self.readers
+                .entry(target)
+                .or_default()
+                .list(reader)
+                .push(slot);
         }
         if !references.is_empty() {
             self.subtype_references.insert(slot, references);
@@ -696,6 +779,28 @@ fn face_unit(live: &Live<'_>, face: i64) -> FaceUnit {
     close_carriers(table, &mut unit, carriers);
     close_attributes(live, &mut unit);
     FaceUnit::whole(face, unit, reached_edges)
+}
+
+/// The units of the `faces` that are live face records, built on worker
+/// threads when there are many.
+fn face_units(live: &Live<'_>, faces: &FastSlots) -> FastMap<i64, FaceUnit> {
+    let faces: Vec<i64> = faces
+        .iter()
+        .copied()
+        .filter(|face| {
+            live.table
+                .get(face)
+                .is_some_and(|record| record.head() == "face")
+        })
+        .collect();
+    let build = |at: usize| (faces[at], face_unit(live, faces[at]));
+    let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+        faces.len(),
+        build,
+        || Some(()),
+        |(), at| build(at),
+    );
+    built.serial.into_iter().chain(built.parallel).collect()
 }
 
 /// The loop chain of a face when every link is a distinct loop owned by the
@@ -829,32 +934,24 @@ fn close_carriers(table: &Table<'_>, unit: &mut FastSlots, mut carriers: Vec<i64
 /// attributes whose owner chain reaches an emitted entity. The owner index
 /// reverses it.
 fn close_attributes(live: &Live<'_>, unit: &mut FastSlots) {
-    let mut pending = unit
-        .iter()
-        .copied()
-        .map(|slot| (slot, false))
-        .collect::<Vec<_>>();
-    let mut attributes = FastSet::default();
-    while let Some((slot, attribute)) = pending.pop() {
-        if !attributes.insert((slot, attribute)) {
-            continue;
+    // Every seed is already in the unit and is visited once. Only the
+    // subsequent attribute walk needs a cycle guard.
+    let mut pending = Vec::new();
+    for slot in unit.iter() {
+        pending.extend(live.table.get(slot).and_then(|record| record.ref_at(0)));
+        pending.extend(live.attributes.get(slot).into_iter().flatten().copied());
+    }
+    let mut attributes = FastSlots::default();
+    while let Some(slot) = pending.pop() {
+        if attributes.insert(slot) {
+            unit.insert(slot);
+            pending.extend(
+                live.table
+                    .get(&slot)
+                    .and_then(|record| attribute_next(record)),
+            );
+            pending.extend(live.attributes.get(&slot).into_iter().flatten().copied());
         }
-        unit.insert(slot);
-        if let Some(record) = live.table.get(&slot) {
-            let next = if attribute {
-                attribute_next(record)
-            } else {
-                record.ref_at(0)
-            };
-            pending.extend(next.map(|slot| (slot, true)));
-        }
-        pending.extend(
-            live.attributes
-                .get(&slot)
-                .into_iter()
-                .flatten()
-                .map(|&slot| (slot, true)),
-        );
     }
 }
 
@@ -948,10 +1045,6 @@ fn container_rows(
     slots: &[i64],
     bytes: &[u8],
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    use cadmpeg_asm::brep::{
-        emit::{emit_attributes, emit_containers, ContainerInputs},
-        AsmBrep, Reachable, WireShellTopology,
-    };
     let records: Vec<_> = slots
         .iter()
         .filter_map(|slot| live.table.get(slot))
@@ -961,44 +1054,20 @@ fn container_rows(
                 "body" | "lump" | "region" | "shell" | "subshell" | "face"
             ) || record.name.ends_with("-attrib")
         })
-        .map(|record| (*record).clone())
+        .copied()
         .collect();
-    let by_index: HashMap<_, _> = records
+    let kept_faces = records
         .iter()
-        .filter_map(|record| {
-            i64::try_from(record.index)
-                .ok()
-                .map(|index| (index, record))
-        })
-        .collect();
-    let mut reach = Reachable::default();
-    reach.faces = by_index
-        .iter()
-        .filter(|(_, record)| {
+        .filter(|record| {
             record.head() == "face"
                 && record.ref_at(5).is_some()
                 && record
                     .ref_at(7)
                     .is_some_and(|surface| live.table.contains_key(&surface))
         })
-        .map(|(&slot, _)| slot)
-        .collect();
-    let mut out = AsmBrep::default();
-    emit_containers(
-        ctx,
-        &mut out,
-        ContainerInputs {
-            records: &records,
-            shell_bytes: Some(bytes),
-            by_index: &by_index,
-            reach: &reach,
-            wire: &WireShellTopology::default(),
-            stream: "",
-            format: crate::ids::ID_FORMAT,
-        },
-    )?;
-    emit_attributes(&mut out, &records, &by_index, &reach, crate::ids::ID_FORMAT)?;
-    Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
+        .filter_map(|record| i64::try_from(record.index).ok())
+        .collect::<Vec<_>>();
+    container_rows_precollected(ctx, &records, &kept_faces, bytes)
 }
 
 fn container_rows_precollected(
@@ -1011,9 +1080,9 @@ fn container_rows_precollected(
         emit::{emit_attributes, emit_containers, ContainerInputs},
         AsmBrep, Reachable, WireShellTopology,
     };
-    let owned: Vec<Record> = records.iter().map(|record| (*record).clone()).collect();
-    let by_index: HashMap<_, _> = owned
+    let by_index: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> = records
         .iter()
+        .copied()
         .filter_map(|record| {
             i64::try_from(record.index)
                 .ok()
@@ -1026,8 +1095,8 @@ fn container_rows_precollected(
     emit_containers(
         ctx,
         &mut out,
-        ContainerInputs {
-            records: &owned,
+        &ContainerInputs {
+            records,
             shell_bytes: Some(bytes),
             by_index: &by_index,
             reach: &reach,
@@ -1036,7 +1105,7 @@ fn container_rows_precollected(
             format: crate::ids::ID_FORMAT,
         },
     )?;
-    emit_attributes(&mut out, &owned, &by_index, &reach, crate::ids::ID_FORMAT)?;
+    emit_attributes(&mut out, records, &by_index, &reach, crate::ids::ID_FORMAT)?;
     Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
@@ -1047,8 +1116,7 @@ fn decode_record_refs(
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    let owned: Vec<Record> = records.iter().map(|record| (*record).clone()).collect();
-    let result = crate::brep::decode_history_with_subtypes(ctx, &owned, bytes, header, subtypes);
+    let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
     let decoded = match result {
         Ok(decoded) => decoded,
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
@@ -1141,15 +1209,33 @@ enum ParallelStepOutput {
     },
 }
 
-struct FullTransitionJob {
+struct TransitionJob {
     newer_ordinal: usize,
     older_state_id: i64,
     topology: AsmHistoricalTopology,
-    older_versions: FastMap<i64, i64>,
     newer_state_id: i64,
     prior: AsmHistoricalTopology,
-    newer_versions: FastMap<i64, i64>,
     changed: Slots,
+}
+
+/// A slot may refer to an unchanged vertex outside the projected topology.
+/// Keep its revision at each edit, in walk order, for independent comparisons.
+struct StepVersions<'a> {
+    initial: &'a FastMap<i64, i64>,
+    edits: &'a FastMap<i64, Vec<(usize, Option<i64>)>>,
+    step: usize,
+}
+
+impl SlotVersions for StepVersions<'_> {
+    fn revision_of(&self, slot: i64) -> Option<i64> {
+        if let Some(edits) = self.edits.get(&slot) {
+            let end = edits.partition_point(|(step, _)| *step < self.step);
+            if let Some((_, revision)) = edits[..end].last() {
+                return *revision;
+            }
+        }
+        self.initial.get(&slot).copied()
+    }
 }
 
 struct ParallelBindEnv<'a> {
@@ -1180,9 +1266,15 @@ enum Planned<'a> {
     Unplanned,
 }
 
+/// A step's plan costs more than the work left.
+struct OverBudget;
+
+/// The plan of one step, or that its plan costs more than the work left.
+type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
+
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
-fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planned<'a> {
+fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let ParallelBindEnv {
         archive,
         active_count,
@@ -1202,28 +1294,27 @@ fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planne
     let mut plans: Vec<ParallelStepPlan<'_>> = Vec::with_capacity(states.len());
     let mut initial_versions: FastMap<i64, i64> = FastMap::default();
     let mut newer_index: Option<usize> = None;
-    let mut complete = true;
     let work_left = work.remaining();
-    let mut total_work = Some(0_usize);
+    let mut total_work = 0_usize;
+    let mut over_budget = false;
 
-    let walked =
-        walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
-            if !complete {
-                return;
-            }
+    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+        states,
+        active_count,
+        archived_ids,
+        |ordinal, versions| {
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
                 states[newer_index]
-                    .bulletin_boards
+                    .changes
                     .iter()
-                    .flat_map(|board| &board.changes)
                     .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
                     .filter(|slot| {
                         match (
                             binder.live.table.get(slot),
                             versions
                                 .get(slot)
-                                .and_then(|revision| archive.get(revision)),
+                                .and_then(|revision| archive.get(*revision)),
                         ) {
                             (Some(current), Some(next)) => !std::ptr::eq(*current, next),
                             (None, None) => false,
@@ -1234,56 +1325,238 @@ fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planne
             } else {
                 versions.keys().copied().collect()
             };
-            if let Some(index) = newer_index {
+            // What the plans so far leave of the work.
+            let left = work_left - total_work;
+            let cost = if let Some(index) = newer_index {
                 stats.steps += 1;
                 let diff: Vec<(i64, Option<i64>)> = changed
                     .iter()
                     .map(|&slot| (slot, versions.get(&slot).copied()))
                     .collect();
-                let Some(plan) = binder.plan_incremental(ordinal, index, changed, versions, diff)
-                else {
-                    complete = false;
-                    return;
-                };
-                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
-                plans.push(plan);
+                match binder.plan_incremental(ordinal, index, changed, versions, diff, left) {
+                    Some(Ok(plan)) => {
+                        let cost = plan.work_cost();
+                        plans.push(plan);
+                        Some(cost)
+                    }
+                    Some(Err(OverBudget)) => None,
+                    None => return ControlFlow::Break(()),
+                }
             } else {
                 if binder.update(&changed, versions).is_none() {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
-                let mut ordered: Vec<i64> = binder.live.table.keys().copied().collect();
-                ordered.sort_unstable();
-                let records: Vec<&Record> = ordered
-                    .iter()
-                    .filter_map(|slot| binder.live.table.get(slot).copied())
-                    .collect();
-                initial_versions.clone_from(versions);
-                let plan = ParallelStepPlan::Initial { ordinal, records };
-                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
-                plans.push(plan);
-            }
-            if total_work.is_none_or(|total| total > work_left) {
-                complete = false;
+                let cost = work_units(binder.live.table.len());
+                (cost <= left).then(|| {
+                    initial_versions.clone_from(versions);
+                    plans.push(ParallelStepPlan::Initial {
+                        ordinal,
+                        records: binder.ordered_records(),
+                    });
+                    cost
+                })
+            };
+            match cost.filter(|&cost| cost <= left) {
+                Some(cost) => total_work += cost,
+                None => {
+                    over_budget = true;
+                    return ControlFlow::Break(());
+                }
             }
             newer_index = Some(ordinal);
-        });
+            ControlFlow::Continue(())
+        },
+    );
     drop(binder);
 
-    match total_work {
-        Some(total_work) if total_work <= work_left => {
-            if !walked || !complete || plans.is_empty() {
-                return Planned::Unplanned;
+    if over_budget {
+        return Planned::OverBudget;
+    }
+    if walked != ControlFlow::Continue(true) || plans.is_empty() {
+        return Planned::Unplanned;
+    }
+    Planned::Fits {
+        plans,
+        initial_versions,
+        stats,
+        total_work,
+    }
+}
+
+/// The fork of one step's decode.
+type StepFork = cadmpeg_core::decode::Forked<Option<ParallelStepOutput>>;
+
+/// Decoded steps folded, in plan order, into the topology of the newest
+/// state, and the transitions between states that they make.
+struct Fold<'s> {
+    states: &'s [AsmDeltaState],
+    current: IndexedTopology,
+    /// Per slot, the revision each step gives it, by step.
+    edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
+    jobs: Vec<TransitionJob>,
+    transitions: Vec<(usize, AsmHistoricalTransition)>,
+    last_ordinal: Option<usize>,
+    stats: Statistics,
+}
+
+impl Fold<'_> {
+    /// Folds the outputs of `steps`, the forks of `plans`, and queues the
+    /// transitions they make. Returns the forks, which hold the charges.
+    fn steps(
+        &mut self,
+        plans: Vec<ParallelStepPlan<'_>>,
+        mut steps: Vec<StepFork>,
+    ) -> Option<Vec<StepFork>> {
+        let states = self.states;
+        for (plan, step) in plans.into_iter().zip(&mut steps) {
+            self.stats.decoded_records += plan.decoded_record_count();
+            let output = step.value.take()?;
+            if let ParallelStepPlan::ReplaceFull { diff, .. }
+            | ParallelStepPlan::Incremental { diff, .. } = &plan
+            {
+                let step = self.jobs.len();
+                for &(slot, revision) in diff {
+                    self.edits.entry(slot).or_default().push((step, revision));
+                }
             }
-            Planned::Fits {
-                plans,
-                initial_versions,
-                stats,
-                total_work,
+            match (plan, output) {
+                (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
+                    self.current = (*topology).into();
+                    self.last_ordinal = Some(ordinal);
+                }
+                (
+                    ParallelStepPlan::ReplaceFull {
+                        ordinal,
+                        newer_ordinal,
+                        changed,
+                        reason,
+                        ..
+                    },
+                    ParallelStepOutput::Full(topology),
+                ) => {
+                    let topology = *topology;
+                    *self.stats.fallbacks.entry(reason).or_default() += 1;
+                    let prior =
+                        std::mem::replace(&mut self.current, topology.clone().into()).materialize();
+                    self.jobs.push(TransitionJob {
+                        newer_ordinal,
+                        older_state_id: states[ordinal].state_id,
+                        topology,
+                        newer_state_id: states[newer_ordinal].state_id,
+                        prior,
+                        changed,
+                    });
+                    self.last_ordinal = Some(ordinal);
+                }
+                (
+                    ParallelStepPlan::Incremental {
+                        ordinal,
+                        newer_ordinal,
+                        changed,
+                        restamped,
+                        container,
+                        ordered_keys,
+                        ordered_container_keys,
+                        ..
+                    },
+                    ParallelStepOutput::Incremental {
+                        part,
+                        container_part,
+                    },
+                ) => {
+                    if matches!(container, ParallelContainerPlan::Complex { .. }) {
+                        *self
+                            .stats
+                            .fallbacks
+                            .entry("container-complex-decode")
+                            .or_default() += 1;
+                    }
+                    let ordered_shown = if restamped.is_empty() {
+                        None
+                    } else {
+                        let mut shown: FastSlots = ordered_keys.iter().copied().collect();
+                        shown.extend(&restamped);
+                        Some(sorted_slots(&shown))
+                    };
+                    let ordered_shown_containers = if restamped.is_empty() {
+                        None
+                    } else {
+                        let mut shown_containers: FastSlots =
+                            ordered_container_keys.iter().copied().collect();
+                        shown_containers.extend(&restamped);
+                        Some(sorted_slots(&shown_containers))
+                    };
+                    let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
+                    let shown_containers_slice = ordered_shown_containers
+                        .as_deref()
+                        .unwrap_or(&ordered_container_keys);
+                    let current = &mut self.current;
+                    let mut prior = current.project(shown_slice, false);
+                    let containers = current.project(shown_containers_slice, true);
+                    append_containers(&mut prior, containers);
+                    current.replace(*part, &ordered_keys, false);
+                    if let Some(cpart) = container_part {
+                        current.replace(*cpart, &ordered_container_keys, true);
+                    }
+                    let mut older = current.project(shown_slice, false);
+                    append_containers(&mut older, current.project(shown_containers_slice, true));
+                    self.jobs.push(TransitionJob {
+                        newer_ordinal,
+                        older_state_id: states[ordinal].state_id,
+                        topology: older,
+                        newer_state_id: states[newer_ordinal].state_id,
+                        prior,
+                        changed,
+                    });
+                    self.last_ordinal = Some(ordinal);
+                }
+                _ => return None,
             }
         }
-        _ => Planned::OverBudget,
+        Some(steps)
+    }
+
+    /// Computes the queued transitions on up to `workers` threads.
+    fn transitions(
+        &mut self,
+        workers: usize,
+        initial_versions: &FastMap<i64, i64>,
+        archive: &HistoricalRecordArchive,
+    ) -> Option<()> {
+        let jobs = &self.jobs;
+        let edits = &self.edits;
+        let compute = |index: usize| {
+            let job: &TransitionJob = &jobs[index];
+            let versions = |step| StepVersions {
+                initial: initial_versions,
+                edits,
+                step,
+            };
+            let older = versions(index + 1);
+            let newer = versions(index);
+            let mut transition = transition_for_changes(
+                job.older_state_id,
+                &job.topology,
+                &older,
+                job.newer_state_id,
+                &job.prior,
+                &newer,
+                &job.changed,
+            )?;
+            transition.geometry_unchanged =
+                transition_geometry::unchanged(&transition, &older, &newer, archive);
+            Some((job.newer_ordinal, transition))
+        };
+        let computed = cadmpeg_core::parallelism::Schedule {
+            workers,
+            ..Default::default()
+        }
+        .ordered(jobs.len(), compute, || Some(()), |(), index| compute(index));
+        for item in computed.serial.into_iter().chain(computed.parallel) {
+            self.transitions.push(item?);
+        }
+        Some(())
     }
 }
 
@@ -1293,8 +1566,6 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let ParallelBindEnv {
         archive,
         bytes,
@@ -1308,16 +1579,22 @@ fn try_bind_parallel(
     let Planned::Fits {
         plans,
         initial_versions,
-        mut stats,
+        stats,
         total_work,
     } = planned
     else {
         return None;
     };
 
-    // Nested state decoders draw on the same pool as the history runs.
-    // Keep the charges pending until all the transitions can be installed.
-    let mut steps = ctx.fork_each(workers, &plans, |local, plan| {
+    if plans.len() < 16 || bytes.len() < 4 * 1024 * 1024 {
+        return None;
+    }
+    if workers < 2 {
+        return None;
+    }
+    let workers = workers.min(plans.len());
+    let decode_step = |local: &cadmpeg_core::decode::DecodeContext<'_>,
+                       plan: &ParallelStepPlan<'_>| {
         let decode = |records: &[&Record]| {
             decode_record_refs(local, records, bytes, header, source_subtypes)
                 .ok()
@@ -1352,236 +1629,53 @@ fn try_bind_parallel(
             }
         };
         Some(Some(output))
-    });
+    };
+
+    // Nested state decoders draw on the same pool as the history runs.
+    // Keep the charges pending until all the transitions can be installed.
+    let steps = ctx.fork_each_with(
+        cadmpeg_core::decode::ForkOptions {
+            workers,
+            max_inflight_weight: None,
+        },
+        &plans,
+        |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+        decode_step,
+    );
     if steps.len() != plans.len() {
         return None;
     }
+    let mut fold = Fold {
+        states,
+        current: IndexedTopology::default(),
+        edits: FastMap::default(),
+        jobs: Vec::with_capacity(plans.len()),
+        transitions: Vec::with_capacity(plans.len()),
+        last_ordinal: None,
+        stats,
+    };
+    let traces = fold.steps(plans, steps)?;
+    fold.transitions(workers, &initial_versions, archive)?;
+    let Fold {
+        current,
+        edits,
+        mut transitions,
+        last_ordinal,
+        mut stats,
+        ..
+    } = fold;
 
-    let mut current = IndexedTopology::default();
     let mut newer_versions = initial_versions;
-    let mut older_versions = newer_versions.clone();
-    let mut transitions = Vec::with_capacity(plans.len());
-    let mut full_transition_jobs: Vec<FullTransitionJob> = Vec::new();
-    let mut last_ordinal = None;
-
-    for (plan, step) in plans.into_iter().zip(&mut steps) {
-        stats.decoded_records += plan.decoded_record_count();
-        let output = step.value.take()?;
-        match (plan, output) {
-            (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
-                current = (*topology).into();
-                last_ordinal = Some(ordinal);
+    for (slot, changes) in edits {
+        match changes.last()?.1 {
+            Some(revision) => {
+                newer_versions.insert(slot, revision);
             }
-            (
-                ParallelStepPlan::ReplaceFull {
-                    ordinal,
-                    newer_ordinal,
-                    changed,
-                    reason,
-                    diff,
-                    ..
-                },
-                ParallelStepOutput::Full(topology),
-            ) => {
-                let topology = *topology;
-                *stats.fallbacks.entry(reason).or_default() += 1;
-                for &(slot, rev) in &diff {
-                    if let Some(rev) = rev {
-                        older_versions.insert(slot, rev);
-                    } else {
-                        older_versions.remove(&slot);
-                    }
-                }
-                let prior = std::mem::replace(&mut current, topology.clone().into()).materialize();
-                full_transition_jobs.push(FullTransitionJob {
-                    newer_ordinal,
-                    older_state_id: states[ordinal].state_id,
-                    topology,
-                    older_versions: older_versions.clone(),
-                    newer_state_id: states[newer_ordinal].state_id,
-                    prior,
-                    newer_versions: newer_versions.clone(),
-                    changed,
-                });
-                for (slot, rev) in diff {
-                    if let Some(rev) = rev {
-                        newer_versions.insert(slot, rev);
-                    } else {
-                        newer_versions.remove(&slot);
-                    }
-                }
-                last_ordinal = Some(ordinal);
+            None => {
+                newer_versions.remove(&slot);
             }
-            (
-                ParallelStepPlan::Incremental {
-                    ordinal,
-                    newer_ordinal,
-                    changed,
-                    restamped,
-                    container,
-                    ordered_keys,
-                    ordered_container_keys,
-                    diff,
-                    ..
-                },
-                ParallelStepOutput::Incremental {
-                    part,
-                    container_part,
-                },
-            ) => {
-                if matches!(container, ParallelContainerPlan::Complex { .. }) {
-                    *stats
-                        .fallbacks
-                        .entry("container-complex-decode")
-                        .or_default() += 1;
-                }
-                for &(slot, rev) in &diff {
-                    if let Some(rev) = rev {
-                        older_versions.insert(slot, rev);
-                    } else {
-                        older_versions.remove(&slot);
-                    }
-                }
-                let ordered_shown = if restamped.is_empty() {
-                    None
-                } else {
-                    let mut shown: FastSlots = ordered_keys.iter().copied().collect();
-                    shown.extend(&restamped);
-                    Some(sorted_slots(&shown))
-                };
-                let ordered_shown_containers = if restamped.is_empty() {
-                    None
-                } else {
-                    let mut shown_containers: FastSlots =
-                        ordered_container_keys.iter().copied().collect();
-                    shown_containers.extend(&restamped);
-                    Some(sorted_slots(&shown_containers))
-                };
-                let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
-                let shown_containers_slice = ordered_shown_containers
-                    .as_deref()
-                    .unwrap_or(&ordered_container_keys);
-                let mut prior = current.project(shown_slice, false);
-                let containers = current.project(shown_containers_slice, true);
-                append_containers(&mut prior, containers);
-                current.replace(*part, &ordered_keys, false);
-                if let Some(cpart) = container_part {
-                    current.replace(*cpart, &ordered_container_keys, true);
-                }
-                let mut older = current.project(shown_slice, false);
-                append_containers(&mut older, current.project(shown_containers_slice, true));
-                let mut transition = transition_for_changes(
-                    states[ordinal].state_id,
-                    &older,
-                    &older_versions,
-                    states[newer_ordinal].state_id,
-                    &prior,
-                    &newer_versions,
-                    &changed,
-                )?;
-                transition.geometry_unchanged = transition_geometry::unchanged(
-                    &transition,
-                    &older_versions,
-                    &newer_versions,
-                    archive,
-                );
-                transitions.push((newer_ordinal, transition));
-                for (slot, rev) in diff {
-                    if let Some(rev) = rev {
-                        newer_versions.insert(slot, rev);
-                    } else {
-                        newer_versions.remove(&slot);
-                    }
-                }
-                last_ordinal = Some(ordinal);
-            }
-            _ => return None,
         }
     }
-
-    if !full_transition_jobs.is_empty() {
-        let computed = if full_transition_jobs.len() == 1 || workers <= 1 {
-            full_transition_jobs
-                .into_iter()
-                .map(|job| {
-                    let mut transition = transition_for_changes(
-                        job.older_state_id,
-                        &job.topology,
-                        &job.older_versions,
-                        job.newer_state_id,
-                        &job.prior,
-                        &job.newer_versions,
-                        &job.changed,
-                    )?;
-                    transition.geometry_unchanged = transition_geometry::unchanged(
-                        &transition,
-                        &job.older_versions,
-                        &job.newer_versions,
-                        archive,
-                    );
-                    Some((job.newer_ordinal, transition))
-                })
-                .collect::<Vec<_>>()
-        } else {
-            let job_cursor = AtomicUsize::new(0);
-            let jobs_ref = &full_transition_jobs;
-            let cursor_ref = &job_cursor;
-            let num_threads = workers.min(full_transition_jobs.len());
-            let mut results: Vec<Option<(usize, AsmHistoricalTransition)>> =
-                (0..full_transition_jobs.len()).map(|_| None).collect();
-            let batches = crate::scoped::scope(|scope| {
-                let handles: Vec<_> = (0..num_threads)
-                    .map(|_| {
-                        scope.spawn(move || {
-                            let mut local = Vec::new();
-                            loop {
-                                let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                                let Some(job) = jobs_ref.get(idx) else {
-                                    break;
-                                };
-                                let item = transition_for_changes(
-                                    job.older_state_id,
-                                    &job.topology,
-                                    &job.older_versions,
-                                    job.newer_state_id,
-                                    &job.prior,
-                                    &job.newer_versions,
-                                    &job.changed,
-                                )
-                                .map(|mut transition| {
-                                    transition.geometry_unchanged = transition_geometry::unchanged(
-                                        &transition,
-                                        &job.older_versions,
-                                        &job.newer_versions,
-                                        archive,
-                                    );
-                                    (job.newer_ordinal, transition)
-                                });
-                                local.push((idx, item));
-                            }
-                            local
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().ok())
-                    .collect::<Vec<_>>()
-            });
-            for batch in batches {
-                let local = batch?;
-                for (idx, item) in local {
-                    results[idx] = item;
-                }
-            }
-            results
-        };
-        for item in computed {
-            let pair = item?;
-            transitions.push(pair);
-        }
-    }
-
     if let Some(ordinal) = last_ordinal {
         let topology = current.materialize();
         let final_versions: BTreeMap<i64, i64> = newer_versions.into_iter().collect();
@@ -1599,10 +1693,10 @@ fn try_bind_parallel(
     // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
-    if !steps.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
+    if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
         return None;
     }
-    for step in &steps {
+    for step in &traces {
         if !ctx.commit_fork(step) {
             return None;
         }
@@ -1661,13 +1755,22 @@ fn decode_ordered_slots(
         return Ok(None);
     }
     stats.decoded_records += records.len();
-    let records: Vec<Record> = records.into_iter().cloned().collect();
-    let result = match env.subtypes {
-        Some(table) => {
-            crate::brep::decode_history_with_subtypes(ctx, &records, bytes, env.header, table)
+    let parsed;
+    let local;
+    let (header, subtypes) = match env.subtypes {
+        Some(table) => (env.header, table),
+        None => {
+            parsed = cadmpeg_asm::asm_header::parse(bytes).map(|header| header.metadata);
+            local = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&records)
+                .with_save_format_version(
+                    parsed
+                        .as_ref()
+                        .and_then(|header| header.save_format_version),
+                );
+            (parsed.as_ref(), &local)
         }
-        None => crate::brep::decode_history_topology(ctx, &records, bytes, crate::ids::ID_FORMAT),
     };
+    let result = crate::brep::decode_history_with_subtypes(ctx, &records, bytes, header, subtypes);
     let decoded = match result {
         Ok(decoded) => decoded,
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
@@ -1723,7 +1826,7 @@ impl<'a> Binder<'a> {
             wires: FastSlots::default(),
             revision_subtypes: archive
                 .iter()
-                .filter_map(|(&revision, record)| {
+                .filter_map(|(revision, record)| {
                     let meta = Subtypes::of(record);
                     (!meta.definitions.is_empty() || !meta.references.is_empty())
                         .then_some((revision, meta))
@@ -1744,6 +1847,19 @@ impl<'a> Binder<'a> {
         })
     }
 
+    // A byte-equivalent restamp only changes the revision. Its incoming
+    // links, subtype positions and attribute ownership are unchanged.
+    fn restamp(&mut self, restamped: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
+        for slot in restamped {
+            let next = self.archive.get(*versions.get(slot)?)?;
+            if i64::try_from(next.index).ok() != Some(*slot) {
+                return None;
+            }
+            *self.live.table.get_mut(slot)? = next;
+        }
+        Some(())
+    }
+
     fn update(&mut self, changed: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
         let defs_changed = self.definitions_changed(changed, versions);
         if defs_changed {
@@ -1757,7 +1873,7 @@ impl<'a> Binder<'a> {
                     .get(&slot)
                     .and_then(|revision| {
                         Some((
-                            self.archive.get(revision)?,
+                            self.archive.get(*revision)?,
                             self.revision_subtypes.get(revision)?,
                         ))
                     })
@@ -1776,7 +1892,7 @@ impl<'a> Binder<'a> {
             }
             self.live.remove(slot);
             if let Some(revision) = versions.get(&slot) {
-                let record = self.archive.get(revision)?;
+                let record = self.archive.get(*revision)?;
                 if i64::try_from(record.index).ok() != Some(slot) {
                     return None;
                 }
@@ -1902,6 +2018,14 @@ impl<'a> Binder<'a> {
     }
 
     fn replace_container(&mut self, body: i64, unit: FastSlots) {
+        let is_body = self
+            .live
+            .table
+            .get(&body)
+            .is_some_and(|record| record.head() == "body");
+        if is_body && self.containers.get(&body) == Some(&unit) {
+            return;
+        }
         if let Some(old) = self.containers.remove(&body) {
             for slot in old {
                 if let Some(bodies) = self.container_reverse.get_mut(&slot) {
@@ -1913,12 +2037,7 @@ impl<'a> Binder<'a> {
                 self.refresh_orphan(slot);
             }
         }
-        if self
-            .live
-            .table
-            .get(&body)
-            .is_some_and(|record| record.head() == "body")
-        {
+        if is_body {
             for &slot in &unit {
                 self.container_reverse.entry(slot).or_default().insert(body);
                 self.refresh_orphan(slot);
@@ -1943,7 +2062,7 @@ impl<'a> Binder<'a> {
 
     fn keeps_container_links(&self, revisions: &Slots, versions: &FastMap<i64, i64>) -> bool {
         revisions.iter().all(|slot| {
-            let next = versions.get(slot).and_then(|id| self.archive.get(id));
+            let next = versions.get(slot).and_then(|id| self.archive.get(*id));
             if !self.container_reverse.contains_key(slot) {
                 // Only a new root or an incoming owner link can add an outside
                 // record without a change to a link inside the closure.
@@ -2071,7 +2190,7 @@ impl<'a> Binder<'a> {
             let old = self.live.table.get(slot).copied();
             let new = versions
                 .get(slot)
-                .and_then(|revision| self.archive.get(revision));
+                .and_then(|revision| self.archive.get(*revision));
             let walks = |record: Option<&Record>| {
                 record.is_some_and(|record| {
                     record.head() == "subshell" || (subshells && record.head() == "shell")
@@ -2088,7 +2207,7 @@ impl<'a> Binder<'a> {
             self.live.table.get(&slot),
             versions
                 .get(&slot)
-                .and_then(|revision| self.archive.get(revision)),
+                .and_then(|revision| self.archive.get(*revision)),
         ) {
             (Some(current), Some(next)) => {
                 current.name == next.name && same_tokens(&current.tokens, &next.tokens)
@@ -2199,7 +2318,8 @@ impl<'a> Binder<'a> {
         all: Slots,
         versions: &FastMap<i64, i64>,
         diff: Vec<(i64, Option<i64>)>,
-    ) -> Option<ParallelStepPlan<'a>> {
+        left: usize,
+    ) -> Option<PlanStep<'a>> {
         let (revisions, restamped): (Slots, Slots) = all
             .iter()
             .partition(|&&slot| !self.same_content(slot, versions));
@@ -2243,7 +2363,8 @@ impl<'a> Binder<'a> {
             .collect();
         let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
             || self.wire_roots_changed(changed, versions);
-        self.update(&all, versions)?;
+        self.restamp(&restamped, versions)?;
+        self.update(revisions, versions)?;
         let targets = self.attribute_targets(changed);
         touched.extend(self.units.touching(&targets));
         let mut rebuilt: FastSlots = touched.iter().map(|&(face, _)| face).collect();
@@ -2259,17 +2380,7 @@ impl<'a> Binder<'a> {
                 .copied(),
         );
         all_targets.extend(targets);
-        let mut next_units = FastMap::default();
-        for &face in &rebuilt {
-            if self
-                .live
-                .table
-                .get(&face)
-                .is_some_and(|record| record.head() == "face")
-            {
-                next_units.insert(face, face_unit(&self.live, face));
-            }
-        }
+        let next_units = face_units(&self.live, &rebuilt);
         let mut dirty = Parts::default();
         for &face in &rebuilt {
             let old = self.units.faces.get(&face);
@@ -2354,12 +2465,7 @@ impl<'a> Binder<'a> {
         let pre_fallback =
             orphan_containers || saved_container_touched || wire_changed || !old_covered;
         if pre_fallback {
-            for &face in &rebuilt {
-                self.units.remove(face);
-            }
-            for (face, unit) in next_units {
-                self.units.insert(face, unit);
-            }
+            self.units.replace(&rebuilt, next_units);
             let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
                 self.live
                     .table
@@ -2378,20 +2484,7 @@ impl<'a> Binder<'a> {
             } else {
                 "uncovered-change"
             };
-            let mut ordered: Vec<i64> = self.live.table.keys().copied().collect();
-            ordered.sort_unstable();
-            let records: Vec<&'a Record> = ordered
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .collect();
-            return Some(ParallelStepPlan::ReplaceFull {
-                ordinal,
-                newer_ordinal,
-                changed: all,
-                reason,
-                records,
-                diff,
-            });
+            return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
         let mut first = dirty.clone();
         first.extend(self.units.neighbours(&dirty));
@@ -2399,12 +2492,7 @@ impl<'a> Binder<'a> {
         let mut second = self.units.touching(&old_first);
         second.extend(&first);
         let mut tangled = self.units.tangled(&second);
-        for &face in &rebuilt {
-            self.units.remove(face);
-        }
-        for (face, unit) in next_units {
-            self.units.insert(face, unit);
-        }
+        self.units.replace(&rebuilt, next_units);
         first.extend(self.units.neighbours(&dirty));
         let new_first = self.units.slots(&first);
         let mut keys = old_first;
@@ -2425,15 +2513,7 @@ impl<'a> Binder<'a> {
             Some("saved-edge-ownership")
         } else if tangled {
             Some("shared-loop-chain")
-        } else if input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                matches!(
-                    record.head(),
-                    "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-                )
-            })
-        }) || self.ambient_dependency(&input)
-        {
+        } else if self.global_dependency(&input) {
             Some("global-dependency")
         } else if container_input.iter().any(|slot| {
             self.live.table.get(slot).is_some_and(|record| {
@@ -2464,26 +2544,8 @@ impl<'a> Binder<'a> {
             None
         };
         if let Some(reason) = reason {
-            let mut ordered: Vec<i64> = self.live.table.keys().copied().collect();
-            ordered.sort_unstable();
-            let records: Vec<&'a Record> = ordered
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .collect();
-            return Some(ParallelStepPlan::ReplaceFull {
-                ordinal,
-                newer_ordinal,
-                changed: all,
-                reason,
-                records,
-                diff,
-            });
+            return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
-        let ordered_input = sorted_slots(&input);
-        let input_records: Vec<&'a Record> = ordered_input
-            .iter()
-            .filter_map(|slot| self.live.table.get(slot).copied())
-            .collect();
         let fast_containers = self.wires.is_empty()
             && container_input.iter().all(|slot| {
                 self.live.table.get(slot).is_none_or(|record| {
@@ -2508,6 +2570,28 @@ impl<'a> Binder<'a> {
                             .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
                 })
             });
+        let live = |slots: &FastSlots| {
+            slots
+                .iter()
+                .filter(|slot| self.live.table.contains_key(slot))
+                .count()
+        };
+        let container_cost = if container_keys.is_empty() || fast_containers {
+            0
+        } else {
+            work_units(live(&container_input))
+        };
+        if work_units(live(&input))
+            .checked_add(container_cost)
+            .is_none_or(|cost| cost > left)
+        {
+            return Some(Err(OverBudget));
+        }
+        let ordered_input = sorted_slots(&input);
+        let input_records: Vec<&'a Record> = ordered_input
+            .iter()
+            .filter_map(|slot| self.live.table.get(slot).copied())
+            .collect();
         let container = if container_keys.is_empty() {
             ParallelContainerPlan::None
         } else if fast_containers {
@@ -2547,7 +2631,7 @@ impl<'a> Binder<'a> {
         };
         let ordered_keys = sorted_slots(&keys);
         let ordered_container_keys = sorted_slots(&container_keys);
-        Some(ParallelStepPlan::Incremental {
+        Some(Ok(ParallelStepPlan::Incremental {
             ordinal,
             newer_ordinal,
             changed: all,
@@ -2557,7 +2641,43 @@ impl<'a> Binder<'a> {
             ordered_keys,
             ordered_container_keys,
             diff,
+        }))
+    }
+
+    /// The plan that decodes every live record again, unless it costs more
+    /// than `left`.
+    fn replace_full_plan(
+        &self,
+        ordinal: usize,
+        newer_ordinal: usize,
+        changed: Slots,
+        reason: &'static str,
+        diff: Vec<(i64, Option<i64>)>,
+        left: usize,
+    ) -> PlanStep<'a> {
+        if work_units(self.live.table.len()) > left {
+            return Err(OverBudget);
+        }
+        Ok(ParallelStepPlan::ReplaceFull {
+            ordinal,
+            newer_ordinal,
+            changed,
+            reason,
+            records: self.ordered_records(),
+            diff,
         })
+    }
+
+    /// Every live record, in slot order.
+    fn ordered_records(&self) -> Vec<&'a Record> {
+        let mut ordered: Vec<(i64, &'a Record)> = self
+            .live
+            .table
+            .iter()
+            .map(|(&slot, &record)| (slot, record))
+            .collect();
+        ordered.sort_unstable_by_key(|&(slot, _)| slot);
+        ordered.into_iter().map(|(_, record)| record).collect()
     }
 
     /// Replace keyed rows and return the two sides of this transition.
@@ -2571,7 +2691,6 @@ impl<'a> Binder<'a> {
         stats: &mut Statistics,
     ) -> Result<Option<(AsmHistoricalTopology, AsmHistoricalTopology)>, cadmpeg_core::CodecError>
     {
-        let all = changed;
         let (revisions, restamped): (Slots, Slots) = changed
             .iter()
             .partition(|&&slot| !self.same_content(slot, versions));
@@ -2619,7 +2738,9 @@ impl<'a> Binder<'a> {
             .collect();
         let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
             || self.wire_roots_changed(changed, versions);
-        if self.update(all, versions).is_none() {
+        if self.restamp(&restamped, versions).is_none()
+            || self.update(revisions, versions).is_none()
+        {
             return Ok(None);
         }
         let targets = self.attribute_targets(changed);
@@ -2637,17 +2758,7 @@ impl<'a> Binder<'a> {
                 .copied(),
         );
         all_targets.extend(targets);
-        let mut next_units = FastMap::default();
-        for &face in &rebuilt {
-            if self
-                .live
-                .table
-                .get(&face)
-                .is_some_and(|record| record.head() == "face")
-            {
-                next_units.insert(face, face_unit(&self.live, face));
-            }
-        }
+        let next_units = face_units(&self.live, &rebuilt);
         let mut dirty = Parts::default();
         for &face in &rebuilt {
             let old = self.units.faces.get(&face);
@@ -2723,12 +2834,7 @@ impl<'a> Binder<'a> {
         let mut second = self.units.touching(&old_first);
         second.extend(&first);
         let mut tangled = self.units.tangled(&second);
-        for &face in &rebuilt {
-            self.units.remove(face);
-        }
-        for (face, unit) in next_units {
-            self.units.insert(face, unit);
-        }
+        self.units.replace(&rebuilt, next_units);
         first.extend(self.units.neighbours(&dirty));
         // A B-side neighbour may have A-side neighbours absent from the first
         // expansion. Its unchanged unit is already present in both indexes.
@@ -2772,15 +2878,7 @@ impl<'a> Binder<'a> {
             Some("uncovered-change")
         } else if tangled {
             Some("shared-loop-chain")
-        } else if input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                matches!(
-                    record.head(),
-                    "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-                )
-            })
-        }) || self.ambient_dependency(&input)
-        {
+        } else if self.global_dependency(&input) {
             Some("global-dependency")
         } else if container_input.iter().any(|slot| {
             self.live.table.get(slot).is_some_and(|record| {
@@ -2953,35 +3051,88 @@ impl<'a> Binder<'a> {
         Ok(Some((topology, prior)))
     }
 
-    fn ambient_dependency(&self, input: &FastSlots) -> bool {
-        input.iter().any(|slot| {
-            let Some(record) = self.live.table.get(slot) else {
+    /// Whether a record of `input` is a container, or depends on a record
+    /// outside `input` that a partial decode of `input` would not see.
+    fn global_dependency(&self, input: &FastSlots) -> bool {
+        let global = input.iter().any(|&slot| {
+            let Some(record) = self.live.table.get(&slot) else {
+                return false;
+            };
+            if matches!(
+                record.head(),
+                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+            ) {
+                return true;
+            }
+            // Shared attributes must retain the global record-order winner.
+            if record.name.ends_with("-attrib") {
+                return self
+                    .live
+                    .incoming
+                    .get(&slot)
+                    .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)));
+            }
+            let Some(readers) = self.live.readers.get(&slot) else {
+                return false;
+            };
+            // classify_edge_curve_senses also sees saved and wire-only edges.
+            readers
+                .edges
+                .iter()
+                .any(|edge| !self.units.edge_users.contains_key(edge))
+                || readers
+                    .vertices
+                    .iter()
+                    .any(|vertex| !self.units.reverse.contains_key(vertex))
+                || readers
+                    .first_field
+                    .iter()
+                    .any(|owner| !input.contains(owner))
+        });
+        #[cfg(test)]
+        assert_eq!(global, self.scanned_global_dependency(input));
+        global
+    }
+
+    /// [`Self::global_dependency`] from every owner of every slot.
+    #[cfg(test)]
+    fn scanned_global_dependency(&self, input: &FastSlots) -> bool {
+        input.iter().any(|&slot| {
+            let Some(record) = self.live.table.get(&slot) else {
+                return false;
+            };
+            if matches!(
+                record.head(),
+                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+            ) {
+                return true;
+            }
+            let Some(owners) = self.live.incoming.get(&slot) else {
                 return false;
             };
             // Shared attributes must retain the global record-order winner.
-            let attribute = record.name.ends_with("-attrib");
-            self.live
-                .incoming
-                .get(slot)
-                .into_iter()
-                .flatten()
-                .any(|owner| {
-                    let outside = !input.contains(owner);
-                    if attribute {
-                        return outside;
+            if record.name.ends_with("-attrib") {
+                return owners.iter().any(|owner| !input.contains(owner));
+            }
+            owners.iter().any(|owner| {
+                let Some(candidate) = self.live.table.get(owner) else {
+                    return false;
+                };
+                match candidate.head() {
+                    // classify_edge_curve_senses also sees saved and wire-only edges.
+                    "edge" | "tedge"
+                        if !self.units.edge_users.contains_key(owner)
+                            && edge_refers_to(candidate, slot) =>
+                    {
+                        return true;
                     }
-                    self.live.table.get(owner).is_some_and(|candidate| {
-                        (outside && candidate.ref_at(0) == Some(*slot))
-                            // classify_edge_curve_senses also sees saved and wire-only edges.
-                            || (matches!(candidate.head(), "edge" | "tedge")
-                                && [3, 5, 8]
-                                    .iter()
-                                    .any(|&field| candidate.ref_at(field) == Some(*slot))
-                                && !self.units.edge_users.contains_key(owner))
-                            || (matches!(candidate.head(), "vertex" | "tvertex")
-                                && !self.units.reverse.contains_key(owner))
-                    })
-                })
+                    "vertex" | "tvertex" if !self.units.reverse.contains_key(owner) => {
+                        return true;
+                    }
+                    _ => {}
+                }
+                !input.contains(owner) && candidate.ref_at(0) == Some(slot)
+            })
         })
     }
 
@@ -3006,6 +3157,15 @@ impl<'a> Binder<'a> {
             stats,
         )
     }
+}
+
+/// Whether field 3, 5 or 8 of an edge record refers to `slot`.
+#[cfg(test)]
+fn edge_refers_to(edge: &Record, slot: i64) -> bool {
+    edge.chunks().take(9).enumerate().any(|(field, token)| {
+        matches!(field, 3 | 5 | 8)
+            && matches!(token, Token::Ref(target) if *target >= 0 && *target == slot)
+    })
 }
 
 /// Avoid scratch retention by proving that each shell emits a container row.

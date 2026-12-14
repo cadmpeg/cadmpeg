@@ -259,10 +259,10 @@ fn a_base_flange_with_an_unread_frame_leaves_its_side_unstated() {
     ));
 }
 
-#[test]
-fn a_face_feature_is_a_wall_over_its_source_records() {
+/// A Face scope whose source carrier 100 holds the source pairs of `members`.
+fn face_document(members: &[u32]) -> Document {
     let mut document = Document::new([scope(DesignFeatureKind::Face)]);
-    let member = |record: u32| {
+    let member = |record: &u32| {
         cadmpeg_core::json!({
             "record_index": record,
             "byte_offset": 500,
@@ -292,13 +292,120 @@ fn a_face_feature_is_a_wall_over_its_source_records() {
         "paired_record_index": 100,
         "paired_byte_offset": 400,
         "paired_class_tag": "303",
-        "source_reference_offsets": [320, 331],
-        "source_members": [member(101), member(102)],
+        "source_reference_offsets": (0..members.len()).map(|ordinal| 320 + 11 * ordinal).collect::<Vec<_>>(),
+        "source_members": members.iter().map(member).collect::<Vec<_>>(),
     }))
     .unwrap()];
-    let (stated, profile) = wall(&document);
+    document
+}
+
+#[test]
+fn a_face_feature_is_a_wall_over_its_source_records() {
+    let (stated, profile) = wall(&face_document(&[101, 102]));
     assert!(stated.marked);
     assert_eq!(profile, [101, 102]);
+}
+
+/// A Face whose one source pair holds the sketch-profile operand 102 over
+/// Sketch `0_42`, with a region selection; and that Sketch.
+fn face_over_a_sketch() -> (Document, cadmpeg_ir::design::ids::SketchId) {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    use crate::records::topology::sketch_profile::{
+        DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
+    };
+    let mut document = face_document(&[101]);
+    let selection = cadmpeg_core::json!({
+        "record_index": 103, "byte_offset": 0, "class_tag": "301", "region_count_offset": 0,
+        "regions": [], "companion_class_tag": "302", "companion_byte_offset": 0
+    });
+    let operand = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
+        sketch_absent: false,
+        scope_reference_ordinal: 1,
+        record_index: 102,
+        byte_offset: 300,
+        class_tag: "308".to_owned().try_into().unwrap(),
+        asset_id: "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 330,
+        entity_id: "0_42".to_owned().try_into().unwrap(),
+        entity_reference_offset: 420,
+        compact_tail_flags: None,
+        region_selection: Some(json::from_value(selection).unwrap()),
+        paired_class_tag: "259".to_owned().try_into().unwrap(),
+        paired_byte_offset: 520,
+    })
+    .unwrap();
+    document.records.design_face_source_groups[0].source_profiles = vec![Some(operand)];
+    document
+        .records
+        .design_sketch_placements
+        .push(DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+            id: format!("{STREAM}:placement#42"),
+            scope_record_index: None,
+            entity_id: "0_42".to_owned().try_into().unwrap(),
+            visibility: None,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            record_index: 42,
+            paired_class_tag: "257".to_owned().try_into().unwrap(),
+            display_name: None,
+        });
+    let sketch = crate::design_v11::extrude::tests::add_sketch(&mut document);
+    (document, sketch)
+}
+
+#[test]
+fn a_face_wall_profile_names_the_regions_that_its_source_operand_selects() {
+    let (mut document, sketch) = face_over_a_sketch();
+    let region = cadmpeg_core::json!({
+        "outer": [{"entity": "f3d:model:sketch-entity#rim"}],
+        "holes": [[{"entity": "f3d:model:sketch-entity#rim", "reversed": true}]]
+    });
+    document.records.design_parameter_scopes[0].profile_regions =
+        json::from_value(cadmpeg_core::json!([{
+            "record_index": 102, "selected": {"sketch": sketch, "regions": [region]}
+        }]))
+        .unwrap();
+    let stated = document.stated();
+    let SheetMetalKind::Wall { profile, .. } = &sheet(&stated).kind else {
+        panic!("expected a wall")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("expected named picks")
+    };
+    let PickTarget::SketchRegion {
+        sketch: held,
+        region: stated,
+    } = &picks.as_slice()[0].target
+    else {
+        panic!("expected a region, got {:?}", picks.as_slice()[0].target)
+    };
+    assert_eq!(*held, sketch);
+    assert_eq!(*stated, json::from_value(region).unwrap());
+}
+
+#[test]
+fn a_face_wall_profile_without_bound_regions_stays_within_its_sketch() {
+    let (document, _) = face_over_a_sketch();
+    let stated = document.stated();
+    assert!(stated.lost("the regions of the profile selection"));
+    let SheetMetalKind::Wall { profile, .. } = &sheet(&stated).kind else {
+        panic!("expected a wall")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("expected named picks")
+    };
+    assert!(matches!(
+        picks.as_slice()[0].target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Sketch(_))
+        }
+    ));
+    assert_eq!(names(profile), [102]);
 }
 
 fn flange_operation(mode: &str, edges: u32, owners: &[u32]) -> serde_json::Value {
@@ -677,6 +784,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Flat,
             HemForm::Flat {
                 length: length.clone(),
+                length_basis: None,
                 gap: mm(1.0, NonNegativeLength::new),
             },
         ),
@@ -684,6 +792,7 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
             DesignHemGapForm::Open,
             HemForm::Open {
                 length: length.clone(),
+                length_basis: None,
                 gap: gap.clone(),
             },
         ),

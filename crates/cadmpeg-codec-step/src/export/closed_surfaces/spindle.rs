@@ -11,9 +11,8 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{BodyKind, Face, LoopBoundary, Sense};
 
 use super::{Builder, ClosedBound};
-use crate::export::WrittenSurface;
 use crate::geometry;
-use crate::writer::{refs, Ref};
+use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 #[derive(Clone)]
 pub(in crate::export) struct Spindle {
@@ -25,7 +24,7 @@ pub(in crate::export) struct Spindle {
 }
 
 impl Builder<'_> {
-    pub(super) fn spindle_bound(&self, face: &Face) -> Option<ClosedBound> {
+    pub(in crate::export) fn spindle_bound(&self, face: &Face) -> Option<ClosedBound> {
         let SolvedSurfaceGeometry::Torus(torus) = self
             .surfaces
             .get(face.surface.as_str())?
@@ -112,107 +111,104 @@ impl Builder<'_> {
             forward: face.sense == Sense::Forward,
         })))
     }
+}
 
-    pub(in crate::export) fn emit_spindle_surface(
-        &mut self,
-        surface_id: &str,
-        spindle: &Spindle,
-    ) -> Option<Ref> {
-        if let Some(surface) = self.surface_refs.get(surface_id) {
-            return Some(surface.reference);
-        }
-        let solved = self.surfaces.get(surface_id).copied()?.geometry.solved()?;
-        let reference = self.emit_procedural_surface(
-            Some(solved),
-            &ProceduralSurfaceDefinition::DegenerateTorus {
-                select_outer: spindle.outer,
-            },
-        )?;
-        self.surface_refs.insert(
-            surface_id.to_owned(),
-            WrittenSurface {
-                reference,
-                chart: None,
-                reversed_normal: false,
-            },
-        );
-        if let Some(procedural) = self.procedural_surfaces.get(surface_id) {
-            self.written_procedural_surfaces
-                .insert(procedural.id.to_string());
-        }
-        Some(reference)
+pub(in crate::export) fn emit_spindle_bound_with<E: StepEmit>(
+    e: &mut E,
+    start: Ref,
+    end: Ref,
+    spindle: &Spindle,
+    surface: Ref,
+    flag: &str,
+) -> Option<Vec<Ref>> {
+    let curve = geometry::curve(e, &SolvedCurveGeometry::Circle(spindle.meridian))?;
+    let context = e.pcurve_context();
+    let [low, high] = spindle.interval;
+    let mut pcurves = Vec::new();
+    for u in [0.0, TAU] {
+        let trace = LinePcurve::try_new(Point2::new(u, 0.0), Point2::new(0.0, 1.0)).ok()?;
+        let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
+        let trace = e.emit_entity("TRIMMED_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, trace);
+            out.push_str(",(PARAMETER_VALUE(");
+            Emitter::push_real(out, low);
+            out.push_str(")),(PARAMETER_VALUE(");
+            Emitter::push_real(out, high);
+            out.push_str(")),.T.,.PARAMETER.");
+        });
+        let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
+            out.push_str("'',(");
+            push_ref(out, trace);
+            out.push_str("),");
+            push_ref(out, context);
+        });
+        pcurves.push(e.emit_entity("PCURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, surface);
+            out.push(',');
+            push_ref(out, representation);
+        }));
+    }
+    let trimmed = e.emit_entity("TRIMMED_CURVE", |out| {
+        out.push_str("'',");
+        push_ref(out, curve);
+        out.push_str(",(PARAMETER_VALUE(");
+        Emitter::push_real(out, low);
+        out.push_str(")),(PARAMETER_VALUE(");
+        Emitter::push_real(out, high);
+        out.push_str(")),.T.,.PARAMETER.");
+    });
+    let seam = e.emit_entity("SEAM_CURVE", |out| {
+        out.push_str("'',");
+        push_ref(out, trimmed);
+        out.push(',');
+        push_refs(out, &pcurves);
+        out.push_str(",.CURVE_3D.");
+    });
+    let edge = e.emit_entity("EDGE_CURVE", |out| {
+        out.push_str("'',");
+        push_ref(out, start);
+        out.push(',');
+        push_ref(out, end);
+        out.push(',');
+        push_ref(out, seam);
+        out.push_str(",.T.");
+    });
+    let order = if spindle.forward {
+        [(1, true), (0, false)]
+    } else {
+        [(0, true), (1, false)]
+    };
+    let uses = order.map(|(trace, forward)| {
+        let pcurve_ref = pcurves[trace];
+        e.emit_entity("SEAM_EDGE", |out| {
+            out.push_str("'',*,*,");
+            push_ref(out, edge);
+            out.push(',');
+            out.push_str(if forward { ".T." } else { ".F." });
+            out.push(',');
+            push_ref(out, pcurve_ref);
+        })
+    });
+    let lp = e.emit_entity("EDGE_LOOP", |out| {
+        out.push_str("'',");
+        push_refs(out, &uses);
+    });
+    Some(vec![e.emit_entity("FACE_OUTER_BOUND", |out| {
+        out.push_str("'',");
+        push_ref(out, lp);
+        out.push(',');
+        out.push_str(flag);
+    })])
+}
+
+impl Spindle {
+    pub(in crate::export) fn vertices(&self) -> &[String; 2] {
+        &self.vertices
     }
 
-    pub(super) fn emit_spindle_bound(
-        &mut self,
-        spindle: &Spindle,
-        surface: Ref,
-        flag: &str,
-    ) -> Option<Vec<Ref>> {
-        let start = self.emit_vertex(&spindle.vertices[0])?;
-        let end = self.emit_vertex(&spindle.vertices[1])?;
-        let curve = geometry::curve(
-            &mut self.emitter,
-            &SolvedCurveGeometry::Circle(spindle.meridian),
-        )?;
-        let context = self.pcurve_context();
-        let [low, high] = spindle.interval;
-        let mut pcurves = Vec::new();
-        for u in [0.0, TAU] {
-            let trace = LinePcurve::try_new(Point2::new(u, 0.0), Point2::new(0.0, 1.0)).ok()?;
-            let trace = geometry::pcurve(&mut self.emitter, &PcurveGeometry::Line(trace))?;
-            let trace = self.emitter.emit(
-                "TRIMMED_CURVE",
-                &format!(
-                    "'',{trace},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.",
-                    crate::writer::Emitter::real(low),
-                    crate::writer::Emitter::real(high)
-                ),
-            );
-            let representation = self.emitter.emit(
-                "DEFINITIONAL_REPRESENTATION",
-                &format!("'',({trace}),{context}"),
-            );
-            pcurves.push(
-                self.emitter
-                    .emit("PCURVE", &format!("'',{surface},{representation}")),
-            );
-        }
-        let trimmed = self.emitter.emit(
-            "TRIMMED_CURVE",
-            &format!(
-                "'',{curve},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.",
-                crate::writer::Emitter::real(low),
-                crate::writer::Emitter::real(high)
-            ),
-        );
-        let seam = self.emitter.emit(
-            "SEAM_CURVE",
-            &format!("'',{trimmed},{},.CURVE_3D.", refs(&pcurves)),
-        );
-        let edge = self
-            .emitter
-            .emit("EDGE_CURVE", &format!("'',{start},{end},{seam},.T."));
-        let order = if spindle.forward {
-            [(1, true), (0, false)]
-        } else {
-            [(0, true), (1, false)]
-        };
-        let uses = order.map(|(trace, forward)| {
-            self.emitter.emit(
-                "SEAM_EDGE",
-                &format!(
-                    "'',*,*,{edge},{},{}",
-                    if forward { ".T." } else { ".F." },
-                    pcurves[trace]
-                ),
-            )
-        });
-        let lp = self
-            .emitter
-            .emit("EDGE_LOOP", &format!("'',{}", refs(&uses)));
-        Some(vec![self
-            .emitter
-            .emit("FACE_OUTER_BOUND", &format!("'',{lp},{flag}"))])
+    pub(in crate::export) fn outer(&self) -> bool {
+        self.outer
     }
 }

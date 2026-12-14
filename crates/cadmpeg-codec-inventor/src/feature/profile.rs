@@ -48,35 +48,35 @@ pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
 
 /// The sketch curve that a profile wire edge is generated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EdgeName {
-    naming_type: i64,
-    associative_id: i64,
+pub(in crate::feature) struct EdgeName {
+    pub(in crate::feature) naming_type: i64,
+    pub(in crate::feature) associative_id: i64,
 }
 
 /// One edge of a profile wire, in model-space millimetres.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ProfileEdge {
-    name: Option<EdgeName>,
-    start: Point3,
-    end: Point3,
+pub(in crate::feature) struct ProfileEdge {
+    pub(in crate::feature) name: Option<EdgeName>,
+    pub(in crate::feature) start: Point3,
+    pub(in crate::feature) end: Point3,
     /// The carrier point at the middle of the edge's parameter interval.
-    middle: Option<Point3>,
-    spline: Option<Box<(NurbsCurve, [f64; 2])>>,
+    pub(in crate::feature) middle: Option<Point3>,
+    pub(in crate::feature) spline: Option<Box<(NurbsCurve, [f64; 2])>>,
 }
 
 /// One profile boundary loop, keyed by its ASM body key.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ProfileWire {
-    key: u64,
-    edges: Vec<ProfileEdge>,
+pub(in crate::feature) struct ProfileWire {
+    pub(in crate::feature) key: u64,
+    pub(in crate::feature) edges: Vec<ProfileEdge>,
 }
 
 /// The boundary loops of one `PmDc` kernel-body record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProfileBody {
-    segment_token: IdentityKey,
-    record_ordinal: u32,
-    wires: Vec<ProfileWire>,
+    pub(in crate::feature) segment_token: IdentityKey,
+    pub(in crate::feature) record_ordinal: u32,
+    pub(in crate::feature) wires: Vec<ProfileWire>,
 }
 
 /// Decode a `PmDc` kernel-body record and keep its keyed wire bodies.
@@ -919,10 +919,34 @@ impl<'a> ProfileIndex<'a> {
         }
         let mut pieces = named
             .into_iter()
-            .map(|(entity, edge)| Piece::new(frame, entity, edge))
+            .map(|(entity, edge)| {
+                Piece::new(frame, entity, edge)
+                    .or_else(|| self.unique_sketch_piece(sketch, frame, edge))
+            })
             .collect::<Option<Vec<_>>>()?;
         orient(&mut pieces)?;
         Some(pieces)
+    }
+
+    fn unique_sketch_piece(
+        &self,
+        sketch: &ReadSketch,
+        frame: &SketchFrame,
+        edge: &ProfileEdge,
+    ) -> Option<Piece<'a>> {
+        let mut matched = None;
+        for &entity in self.by_id.values() {
+            if entity.sketch != sketch.id || entity.construction {
+                continue;
+            }
+            if let Some(piece) = Piece::new(frame, entity, edge) {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(piece);
+            }
+        }
+        matched
     }
 
     fn loop_curves(&self, profile: &[CurveUse]) -> Option<Vec<LoopCurve>> {

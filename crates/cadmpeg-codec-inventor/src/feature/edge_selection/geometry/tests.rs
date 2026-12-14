@@ -294,6 +294,11 @@ fn same_direction(actual: &Vector3, x: f64, y: f64, z: f64) -> bool {
 }
 
 fn revision_of(records: &[Record]) -> Option<EdgeGeometry> {
+    sampled(records).map(|(geometry, _)| geometry)
+}
+
+/// The revision geometry and whether it samples a fitted approximation.
+fn sampled(records: &[Record]) -> Option<(EdgeGeometry, bool)> {
     let by_index = records
         .iter()
         .map(|r| (i64::try_from(r.index).expect("index"), r))
@@ -815,7 +820,8 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| spec.range = [1.0, 1.0]);
     // A reversed edge whose negated range leaves the domain.
     refuses(&|spec| spec.edge_reversed = true);
-    // A procedural construction or an approximate cache.
+    // A procedural construction without a positive fit tolerance, and an
+    // exact cache with one.
     refuses(&|spec| spec.construction = "off_int_cur");
     refuses(&|spec| spec.fit = Some(1.0e-4));
     // No stored fit tolerance.
@@ -829,4 +835,37 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| {
         spec.poles.pop();
     });
+}
+
+#[test]
+fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance() {
+    // The stored fit tolerance is in centimetres: 1e-4 cm is 1e-3 mm.
+    let fitted = |fit: f64, offset: f64| {
+        let mut spec = quadratic([0.5, 1.5]);
+        spec.construction = "off_int_cur";
+        spec.fit = Some(fit);
+        spec.start[0] += offset;
+        sampled(&spline_records(&spec))
+    };
+    let (value, flag) = fitted(1.0e-4, 0.0).expect("fitted cache");
+    assert!(flag);
+    assert_spline_geometry(
+        &value,
+        quadratic_point(0.5),
+        quadratic_point(1.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0),
+    );
+    // A vertex 5e-4 mm from the approximation is within the fit tolerance; a
+    // vertex 2e-3 mm from it is not.
+    assert!(fitted(1.0e-4, 5.0e-5).is_some());
+    assert!(fitted(1.0e-4, 2.0e-4).is_none());
+    for fit in [0.0, -1.0e-4, f64::NAN, f64::INFINITY] {
+        assert!(fitted(fit, 0.0).is_none(), "fit {fit}");
+    }
+    // An exact cache is not a fitted approximation.
+    assert_eq!(
+        sampled(&spline_records(&quadratic([0.5, 1.5]))).map(|(_, flag)| flag),
+        Some(false)
+    );
 }

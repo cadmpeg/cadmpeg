@@ -9,7 +9,6 @@ use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use std::collections::HashSet;
 
 fn ref_record(index: usize, name: &str, refs: &[i64]) -> Record {
     Record {
@@ -47,19 +46,14 @@ fn chains_list_only_children_that_are_emitted() {
             1,
             "a lump owned by another body ends the chain"
         );
-        let shells = super::shell_chain(
-            &records[1],
-            &by_index,
-            &std::collections::HashSet::from([2]),
-            format,
-        );
+        let shells = super::shell_chain(&records[1], &by_index, &FastSet::from_iter([2]), format);
         assert_eq!(shells.len(), 1, "a face record is not a shell");
         let missing = ref_record(5, "body", &[-1, -1, -1, 7]);
         assert!(super::region_chain(&missing, &by_index, format).is_empty());
     };
 }
 
-fn index_records(records: &[Record]) -> std::collections::HashMap<i64, &Record> {
+fn index_records(records: &[Record]) -> FastMap<i64, &Record> {
     records
         .iter()
         .map(|record| {
@@ -570,8 +564,8 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
                 &mut carriers,
                 &reach,
                 crate::brep::emit::CurveSenseRefs {
-                    reversed_curve_refs: &HashSet::new(),
-                    forward_curve_refs: &HashSet::new(),
+                    reversed_curve_refs: &FastSet::default(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 format,
             )
@@ -944,7 +938,7 @@ fn walked_pcurve(
                 record,
             )
         })
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let table = nurbs::toks::SubtypeTable::from_records(records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {

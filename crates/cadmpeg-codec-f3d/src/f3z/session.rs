@@ -84,6 +84,7 @@ pub struct F3zDecodedMember {
 /// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
+    pub(super) skipped_history: bool,
     /// The native ids of the ASM history states that hold a body.
     pub(super) body_states: std::collections::BTreeSet<String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -387,7 +388,9 @@ impl<'a> F3zSession<'a> {
     }
 
     /// The decodable members that the model root reaches through member
-    /// references, the root first, each once, in depth-first order.
+    /// references, each once, the largest first. Composition takes each
+    /// result by its member path, so this order changes only when a decode
+    /// starts.
     fn reachable_members(&self) -> Vec<&str> {
         let listed = self
             .members
@@ -410,10 +413,11 @@ impl<'a> F3zSession<'a> {
             ) {
                 continue;
             }
-            reachable.push(id);
+            reachable.push((id, member.bytes));
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
-        reachable
+        reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
+        reachable.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -575,6 +579,9 @@ impl<'a> F3zSession<'a> {
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
                 let walk = RootWalk {
+                    skipped_history: local.depth() == DecodeDepth::Design
+                        && !local.wants(cadmpeg_core::decode::Product::StoredStates)
+                        && crate::decode::source_has_history_records(scan),
                     body_states: std::mem::take(&mut decoded.records.body_states),
                     scope_histories: std::mem::take(&mut decoded.scope_histories),
                     history_owners: std::mem::take(&mut decoded.history_owners),

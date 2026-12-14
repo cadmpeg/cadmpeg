@@ -47,7 +47,7 @@ use crate::records::{
     feature::{
         assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
-        work_geometry::DesignEdgeTreatmentVertexOperand,
+        timeline_group::DesignTimelineGroup, work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
@@ -55,7 +55,8 @@ use crate::records::{
     recipes::{ConstructionRecipe, CreationTimestamp, DesignComponentNamingSpace},
     references::{DesignMaterialAssignment, LostEdgeReference, PersistentReference},
     sketch_geometry::{
-        SketchCurveIdentity, SketchGeometryGroup, SketchPoint, SketchSurface, SketchText,
+        SketchCurveIdentity, SketchDerivation, SketchGeometryGroup, SketchPoint, SketchSurface,
+        SketchText,
     },
     sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
     sketch_placement::DesignSketchPlacement,
@@ -235,6 +236,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_sheet_metal_settings",
     "design_sketch_placements",
     "design_surface_trim_operations",
+    "design_timeline_groups",
     "design_types",
     "display_poses",
     "edge_continuities",
@@ -248,6 +250,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "persistent_subentity_tags",
     "sketch_curve_identities",
     "sketch_curve_links",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_points",
     "sketch_relations",
@@ -598,15 +601,13 @@ fn emit_asm_delta_states(
     row: &F3dFamilyRow,
     namespace: &mut cadmpeg_ir::NativeNamespace,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    namespace.set_arena_from(
-        ctx,
-        row.arena,
-        model
-            .asm_histories
-            .iter()
-            .flat_map(crate::history_records::AsmHistory::states)
-            .map(FlatAsmDeltaState::from),
-    )
+    let states = model
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
+        .map(FlatAsmDeltaState::from)
+        .collect::<Vec<_>>();
+    namespace.set_arena_par(ctx, row.arena, &states)
 }
 
 fn emit_asm_bulletin_boards(
@@ -803,6 +804,38 @@ fn emit_asm_history_records(
     Ok(())
 }
 
+/// Batch short records so workers do not contend for the ordered stream
+/// on each row. Admit the whole trace or replay from the first row, which
+/// also preserves the original ordinal on conversion errors.
+fn store_rows<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::NativeNamespace,
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    rows: &[T],
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    const BATCH: usize = 256;
+    let workers = cadmpeg_core::parallelism();
+    if workers < 2 || rows.len() < 2 * BATCH {
+        return namespace.set_arena_par(ctx, name, rows);
+    }
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let local = ctx.checkpoint().resume(&arena);
+    let chunks = rows.chunks(BATCH).collect::<Vec<_>>();
+    let batches = local.fork_prefix(workers, &chunks, |decode, chunk| {
+        cadmpeg_ir::native::arena_from(
+            decode,
+            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
+        )
+        .ok()
+    });
+    if batches.len() == chunks.len() && ctx.accept_trace(&local.take_trace()) {
+        let records = batches.into_iter().flatten().collect();
+        return namespace.set_arena_records(name, records);
+    }
+    drop(batches);
+    namespace.set_arena(ctx, name, rows)
+}
+
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
     F3dFamilyRow {
         arena: "cam_setups",
@@ -812,7 +845,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_setups.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_setups)
+                store_rows(namespace, ctx, row.arena, &model.cam_setups)
             }
         },
         len: |model| model.cam_setups.len(),
@@ -826,7 +859,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_operations.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_operations)
+                store_rows(namespace, ctx, row.arena, &model.cam_operations)
             }
         },
         len: |model| model.cam_operations.len(),
@@ -840,7 +873,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_tools.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_tools)
+                store_rows(namespace, ctx, row.arena, &model.cam_tools)
             }
         },
         len: |model| model.cam_tools.len(),
@@ -854,7 +887,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_parameters.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_parameters)
+                store_rows(namespace, ctx, row.arena, &model.cam_parameters)
             }
         },
         len: |model| model.cam_parameters.len(),
@@ -868,7 +901,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_tool_definitions.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_tool_definitions)
+                store_rows(namespace, ctx, row.arena, &model.cam_tool_definitions)
             }
         },
         len: |model| model.cam_tool_definitions.len(),
@@ -882,7 +915,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_operation_definitions.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_operation_definitions)
+                store_rows(namespace, ctx, row.arena, &model.cam_operation_definitions)
             }
         },
         len: |model| model.cam_operation_definitions.len(),
@@ -896,7 +929,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             if model.cam_setup_definitions.is_empty() {
                 Ok(())
             } else {
-                namespace.set_arena(ctx, row.arena, &model.cam_setup_definitions)
+                store_rows(namespace, ctx, row.arena, &model.cam_setup_definitions)
             }
         },
         len: |model| model.cam_setup_definitions.len(),
@@ -911,7 +944,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
                 namespace.arenas_mut().remove(row.arena);
                 return Ok(());
             }
-            namespace.set_arena(ctx, row.arena, &model.cam_tool_documents)
+            store_rows(namespace, ctx, row.arena, &model.cam_tool_documents)
         },
         len: |model| model.cam_tool_documents.len(),
         counts_toward_emptiness: true,
@@ -920,7 +953,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "act_entities",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: |ctx, model, row, namespace| namespace.set_arena(ctx, row.arena, &model.act_entities),
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.act_entities)
+        },
         len: |model| model.act_entities.len(),
         counts_toward_emptiness: true,
     },
@@ -928,7 +963,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "act_guids",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: |ctx, model, row, namespace| namespace.set_arena(ctx, row.arena, &model.act_guids),
+        emit: |ctx, model, row, namespace| store_rows(namespace, ctx, row.arena, &model.act_guids),
         len: |model| model.act_guids.len(),
         counts_toward_emptiness: true,
     },
@@ -937,7 +972,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.act_registry_channels)
+            store_rows(namespace, ctx, row.arena, &model.act_registry_channels)
         },
         len: |model| model.act_registry_channels.len(),
         counts_toward_emptiness: true,
@@ -947,7 +982,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.act_component_links)
+            store_rows(namespace, ctx, row.arena, &model.act_component_links)
         },
         len: |model| model.act_component_links.len(),
         counts_toward_emptiness: true,
@@ -957,7 +992,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.act_table_references)
+            store_rows(namespace, ctx, row.arena, &model.act_table_references)
         },
         len: |model| model.act_table_references.len(),
         counts_toward_emptiness: true,
@@ -967,7 +1002,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.body_native_keys)
+            store_rows(namespace, ctx, row.arena, &model.body_native_keys)
         },
         len: |model| model.body_native_keys.len(),
         counts_toward_emptiness: true,
@@ -977,7 +1012,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.body_visibilities)
+            store_rows(namespace, ctx, row.arena, &model.body_visibilities)
         },
         len: |model| model.body_visibilities.len(),
         counts_toward_emptiness: true,
@@ -986,7 +1021,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "design_types",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: |ctx, model, row, namespace| namespace.set_arena(ctx, row.arena, &model.design_types),
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_types)
+        },
         len: |model| model.design_types.len(),
         counts_toward_emptiness: true,
     },
@@ -995,7 +1032,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_canvas_images)
+            store_rows(namespace, ctx, row.arena, &model.design_canvas_images)
         },
         len: |model| model.design_canvas_images.len(),
         counts_toward_emptiness: true,
@@ -1005,7 +1042,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_decal_images)
+            store_rows(namespace, ctx, row.arena, &model.design_decal_images)
         },
         len: |model| model.design_decal_images.len(),
         counts_toward_emptiness: true,
@@ -1015,7 +1052,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_mesh_features)
+            store_rows(namespace, ctx, row.arena, &model.design_mesh_features)
         },
         len: |model| model.design_mesh_features.len(),
         counts_toward_emptiness: true,
@@ -1025,7 +1062,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_component_occurrences)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_component_occurrences,
+            )
         },
         len: |model| model.design_component_occurrences.len(),
         counts_toward_emptiness: true,
@@ -1035,7 +1077,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_component_paths)
+            store_rows(namespace, ctx, row.arena, &model.design_component_paths)
         },
         len: |model| model.design_component_paths.len(),
         counts_toward_emptiness: true,
@@ -1045,7 +1087,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_component_naming_spaces)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_component_naming_spaces,
+            )
         },
         len: |model| model.design_component_naming_spaces.len(),
         counts_toward_emptiness: true,
@@ -1055,7 +1102,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_body_recipe_operands)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_body_recipe_operands,
+            )
         },
         len: |model| model.design_body_recipe_operands.len(),
         counts_toward_emptiness: true,
@@ -1065,7 +1117,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_body_reference_tails)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_body_reference_tails,
+            )
         },
         len: |model| model.design_body_reference_tails.len(),
         counts_toward_emptiness: true,
@@ -1075,7 +1132,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_loft_legacy_body_carriers)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_loft_legacy_body_carriers,
+            )
         },
         len: |model| model.design_loft_legacy_body_carriers.len(),
         counts_toward_emptiness: true,
@@ -1085,7 +1147,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_dimension_annotation_frames)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_dimension_annotation_frames,
+            )
         },
         len: |model| model.design_dimension_annotation_frames.len(),
         counts_toward_emptiness: true,
@@ -1095,7 +1162,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_dimension_locus_groups)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_dimension_locus_groups,
+            )
         },
         len: |model| model.design_dimension_locus_groups.len(),
         counts_toward_emptiness: true,
@@ -1105,7 +1177,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_dimension_locus_pairs)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_dimension_locus_pairs,
+            )
         },
         len: |model| model.design_dimension_locus_pairs.len(),
         counts_toward_emptiness: true,
@@ -1132,7 +1209,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_dimension_presentation_frames)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_dimension_presentation_frames,
+            )
         },
         len: |model| model.design_dimension_presentation_frames.len(),
         counts_toward_emptiness: true,
@@ -1142,7 +1224,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_dimension_recipe_records)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_dimension_recipe_records,
+            )
         },
         len: |model| model.design_dimension_recipe_records.len(),
         counts_toward_emptiness: true,
@@ -1152,7 +1239,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_edge_operands)
+            store_rows(namespace, ctx, row.arena, &model.design_edge_operands)
         },
         len: |model| model.design_edge_operands.len(),
         counts_toward_emptiness: true,
@@ -1162,7 +1249,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_edge_treatment_vertex_operands)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_edge_treatment_vertex_operands,
+            )
         },
         len: |model| model.design_edge_treatment_vertex_operands.len(),
         counts_toward_emptiness: true,
@@ -1172,7 +1264,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_edge_identity_operands)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_edge_identity_operands,
+            )
         },
         len: |model| model.design_edge_identity_operands.len(),
         counts_toward_emptiness: true,
@@ -1182,7 +1279,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_entity_selection_operands)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_entity_selection_operands,
+            )
         },
         len: |model| model.design_entity_selection_operands.len(),
         counts_toward_emptiness: true,
@@ -1192,7 +1294,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_face_operands)
+            store_rows(namespace, ctx, row.arena, &model.design_face_operands)
         },
         len: |model| model.design_face_operands.len(),
         counts_toward_emptiness: true,
@@ -1202,7 +1304,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_face_source_groups)
+            store_rows(namespace, ctx, row.arena, &model.design_face_source_groups)
         },
         len: |model| model.design_face_source_groups.len(),
         counts_toward_emptiness: true,
@@ -1212,7 +1314,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_construction_operand_groups)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_construction_operand_groups,
+            )
         },
         len: |model| model.design_construction_operand_groups.len(),
         counts_toward_emptiness: true,
@@ -1222,7 +1329,8 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(
+            store_rows(
+                namespace,
                 ctx,
                 row.arena,
                 &model.design_construction_operand_identities,
@@ -1236,7 +1344,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_extrude_selection_groups)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_extrude_selection_groups,
+            )
         },
         len: |model| model.design_extrude_selection_groups.len(),
         counts_toward_emptiness: true,
@@ -1246,7 +1359,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_extrude_selection_members)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_extrude_selection_members,
+            )
         },
         len: |model| model.design_extrude_selection_members.len(),
         counts_toward_emptiness: true,
@@ -1256,7 +1374,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_feature_timelines)
+            store_rows(namespace, ctx, row.arena, &model.design_feature_timelines)
         },
         len: |model| model.design_feature_timelines.len(),
         counts_toward_emptiness: true,
@@ -1266,9 +1384,19 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_new_components)
+            store_rows(namespace, ctx, row.arena, &model.design_new_components)
         },
         len: |model| model.design_new_components.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "design_timeline_groups",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_timeline_groups)
+        },
+        len: |model| model.design_timeline_groups.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -1276,7 +1404,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_fillet_radius_groups)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_fillet_radius_groups,
+            )
         },
         len: |model| model.design_fillet_radius_groups.len(),
         counts_toward_emptiness: true,
@@ -1286,7 +1419,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_intent_failures)
+            store_rows(namespace, ctx, row.arena, &model.design_intent_failures)
         },
         len: |model| model.design_intent_failures.len(),
         counts_toward_emptiness: true,
@@ -1296,7 +1429,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_profile_curve_selections)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_profile_curve_selections,
+            )
         },
         len: |model| model.design_profile_curve_selections.len(),
         counts_toward_emptiness: true,
@@ -1306,7 +1444,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_parameter_companions)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_parameter_companions,
+            )
         },
         len: |model| model.design_parameter_companions.len(),
         counts_toward_emptiness: true,
@@ -1316,7 +1459,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_parameter_owners)
+            store_rows(namespace, ctx, row.arena, &model.design_parameter_owners)
         },
         len: |model| model.design_parameter_owners.len(),
         counts_toward_emptiness: true,
@@ -1326,7 +1469,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_parameter_scopes)
+            store_rows(namespace, ctx, row.arena, &model.design_parameter_scopes)
         },
         len: |model| model.design_parameter_scopes.len(),
         counts_toward_emptiness: true,
@@ -1336,7 +1479,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_joint_motions)
+            store_rows(namespace, ctx, row.arena, &model.design_joint_motions)
         },
         len: |model| model.design_joint_motions.len(),
         counts_toward_emptiness: true,
@@ -1346,7 +1489,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_hidden_occurrences)
+            store_rows(namespace, ctx, row.arena, &model.design_hidden_occurrences)
         },
         len: |model| model.design_hidden_occurrences.len(),
         counts_toward_emptiness: true,
@@ -1356,7 +1499,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_sheet_metal_settings)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_sheet_metal_settings,
+            )
         },
         len: |model| model.design_sheet_metal_settings.len(),
         counts_toward_emptiness: true,
@@ -1366,7 +1514,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_surface_trim_operations)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_surface_trim_operations,
+            )
         },
         len: |model| model.design_surface_trim_operations.len(),
         counts_toward_emptiness: true,
@@ -1376,7 +1529,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_parameters)
+            store_rows(namespace, ctx, row.arena, &model.design_parameters)
         },
         len: |model| model.design_parameters.len(),
         counts_toward_emptiness: true,
@@ -1386,7 +1539,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_entity_headers)
+            store_rows(namespace, ctx, row.arena, &model.design_entity_headers)
         },
         len: |model| model.design_entity_headers.len(),
         counts_toward_emptiness: true,
@@ -1396,7 +1549,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_record_headers)
+            store_rows(namespace, ctx, row.arena, &model.design_record_headers)
         },
         len: |model| model.design_record_headers.len(),
         counts_toward_emptiness: true,
@@ -1406,7 +1559,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_placement_constructions)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_placement_constructions,
+            )
         },
         len: |model| model.design_placement_constructions.len(),
         counts_toward_emptiness: true,
@@ -1416,7 +1574,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_sketch_placements)
+            store_rows(namespace, ctx, row.arena, &model.design_sketch_placements)
         },
         len: |model| model.design_sketch_placements.len(),
         counts_toward_emptiness: true,
@@ -1426,7 +1584,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_body_bindings)
+            store_rows(namespace, ctx, row.arena, &model.design_body_bindings)
         },
         len: |model| model.design_body_bindings.len(),
         counts_toward_emptiness: true,
@@ -1436,7 +1594,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_body_bounds)
+            store_rows(namespace, ctx, row.arena, &model.design_body_bounds)
         },
         len: |model| model.design_body_bounds.len(),
         counts_toward_emptiness: true,
@@ -1446,7 +1604,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_body_members)
+            store_rows(namespace, ctx, row.arena, &model.design_body_members)
         },
         len: |model| model.design_body_members.len(),
         counts_toward_emptiness: true,
@@ -1456,7 +1614,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_configurations)
+            store_rows(namespace, ctx, row.arena, &model.design_configurations)
         },
         len: |model| model.design_configurations.len(),
         counts_toward_emptiness: true,
@@ -1466,7 +1624,12 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.design_material_assignments)
+            store_rows(
+                namespace,
+                ctx,
+                row.arena,
+                &model.design_material_assignments,
+            )
         },
         len: |model| model.design_material_assignments.len(),
         counts_toward_emptiness: true,
@@ -1476,7 +1639,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.edge_continuities)
+            store_rows(namespace, ctx, row.arena, &model.edge_continuities)
         },
         len: |model| model.edge_continuities.len(),
         counts_toward_emptiness: true,
@@ -1486,7 +1649,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.edge_ownerships)
+            store_rows(namespace, ctx, row.arena, &model.edge_ownerships)
         },
         len: |model| model.edge_ownerships.len(),
         counts_toward_emptiness: true,
@@ -1496,7 +1659,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.face_sidedness)
+            store_rows(namespace, ctx, row.arena, &model.face_sidedness)
         },
         len: |model| model.face_sidedness.len(),
         counts_toward_emptiness: true,
@@ -1506,7 +1669,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.face_native_keys)
+            store_rows(namespace, ctx, row.arena, &model.face_native_keys)
         },
         len: |model| model.face_native_keys.len(),
         counts_toward_emptiness: true,
@@ -1516,7 +1679,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.construction_recipes)
+            store_rows(namespace, ctx, row.arena, &model.construction_recipes)
         },
         len: |model| model.construction_recipes.len(),
         counts_toward_emptiness: true,
@@ -1526,7 +1689,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.creation_timestamps)
+            store_rows(namespace, ctx, row.arena, &model.creation_timestamps)
         },
         len: |model| model.creation_timestamps.len(),
         counts_toward_emptiness: true,
@@ -1536,7 +1699,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.persistent_design_links)
+            store_rows(namespace, ctx, row.arena, &model.persistent_design_links)
         },
         len: |model| model.persistent_design_links.len(),
         counts_toward_emptiness: true,
@@ -1546,7 +1709,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.persistent_references)
+            store_rows(namespace, ctx, row.arena, &model.persistent_references)
         },
         len: |model| model.persistent_references.len(),
         counts_toward_emptiness: true,
@@ -1556,7 +1719,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.persistent_subentity_tags)
+            store_rows(namespace, ctx, row.arena, &model.persistent_subentity_tags)
         },
         len: |model| model.persistent_subentity_tags.len(),
         counts_toward_emptiness: true,
@@ -1566,7 +1729,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_curve_links)
+            store_rows(namespace, ctx, row.arena, &model.sketch_curve_links)
         },
         len: |model| model.sketch_curve_links.len(),
         counts_toward_emptiness: true,
@@ -1576,9 +1739,19 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_relations)
+            store_rows(namespace, ctx, row.arena, &model.sketch_relations)
         },
         len: |model| model.sketch_relations.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "sketch_derivations",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.sketch_derivations)
+        },
+        len: |model| model.sketch_derivations.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -1586,7 +1759,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_geometry_groups)
+            store_rows(namespace, ctx, row.arena, &model.sketch_geometry_groups)
         },
         len: |model| model.sketch_geometry_groups.len(),
         counts_toward_emptiness: true,
@@ -1596,7 +1769,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_points)
+            store_rows(namespace, ctx, row.arena, &model.sketch_points)
         },
         len: |model| model.sketch_points.len(),
         counts_toward_emptiness: true,
@@ -1606,7 +1779,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_curve_identities)
+            store_rows(namespace, ctx, row.arena, &model.sketch_curve_identities)
         },
         len: |model| model.sketch_curve_identities.len(),
         counts_toward_emptiness: true,
@@ -1616,7 +1789,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.sketch_surfaces)
+            store_rows(namespace, ctx, row.arena, &model.sketch_surfaces)
         },
         len: |model| model.sketch_surfaces.len(),
         counts_toward_emptiness: true,
@@ -1625,7 +1798,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "sketch_texts",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: |ctx, model, row, namespace| namespace.set_arena(ctx, row.arena, &model.sketch_texts),
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.sketch_texts)
+        },
         len: |model| model.sketch_texts.len(),
         counts_toward_emptiness: true,
     },
@@ -1634,7 +1809,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.lost_edge_references)
+            store_rows(namespace, ctx, row.arena, &model.lost_edge_references)
         },
         len: |model| model.lost_edge_references.len(),
         counts_toward_emptiness: true,
@@ -1644,7 +1819,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.mesh_surface_sentinels)
+            store_rows(namespace, ctx, row.arena, &model.mesh_surface_sentinels)
         },
         len: |model| model.mesh_surface_sentinels.len(),
         counts_toward_emptiness: true,
@@ -1654,7 +1829,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.vertex_ownerships)
+            store_rows(namespace, ctx, row.arena, &model.vertex_ownerships)
         },
         len: |model| model.vertex_ownerships.len(),
         counts_toward_emptiness: true,
@@ -1664,7 +1839,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.tolerant_coedge_parameters)
+            store_rows(namespace, ctx, row.arena, &model.tolerant_coedge_parameters)
         },
         len: |model| model.tolerant_coedge_parameters.len(),
         counts_toward_emptiness: true,
@@ -1674,7 +1849,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.tolerant_edge_tails)
+            store_rows(namespace, ctx, row.arena, &model.tolerant_edge_tails)
         },
         len: |model| model.tolerant_edge_tails.len(),
         counts_toward_emptiness: true,
@@ -1684,7 +1859,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.tolerant_vertex_tails)
+            store_rows(namespace, ctx, row.arena, &model.tolerant_vertex_tails)
         },
         len: |model| model.tolerant_vertex_tails.len(),
         counts_toward_emptiness: true,
@@ -1694,7 +1869,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.transform_hints)
+            store_rows(namespace, ctx, row.arena, &model.transform_hints)
         },
         len: |model| model.transform_hints.len(),
         counts_toward_emptiness: true,
@@ -1704,7 +1879,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.wire_topologies)
+            store_rows(namespace, ctx, row.arena, &model.wire_topologies)
         },
         len: |model| model.wire_topologies.len(),
         counts_toward_emptiness: true,
@@ -1714,7 +1889,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.display_poses)
+            store_rows(namespace, ctx, row.arena, &model.display_poses)
         },
         len: |model| model.display_poses.len(),
         counts_toward_emptiness: true,
@@ -1724,7 +1899,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.derived_references)
+            store_rows(namespace, ctx, row.arena, &model.derived_references)
         },
         len: |model| model.derived_references.len(),
         counts_toward_emptiness: true,
@@ -1733,7 +1908,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "xref_designs",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: |ctx, model, row, namespace| namespace.set_arena(ctx, row.arena, &model.xref_designs),
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.xref_designs)
+        },
         len: |model| model.xref_designs.len(),
         counts_toward_emptiness: true,
     },
@@ -1742,7 +1919,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.xref_references)
+            store_rows(namespace, ctx, row.arena, &model.xref_references)
         },
         len: |model| model.xref_references.len(),
         counts_toward_emptiness: true,
@@ -1820,7 +1997,7 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.asm_face_boundaries)
+            store_rows(namespace, ctx, row.arena, &model.asm_face_boundaries)
         },
         len: |model| model.asm_face_boundaries.len(),
         counts_toward_emptiness: true,
@@ -1940,6 +2117,9 @@ pub(crate) struct F3dNative {
     /// New-component groups joined to their occurrence steps.
     #[serde(default)]
     pub(crate) design_new_components: Vec<DesignNewComponent>,
+    /// Timeline groups with their member items.
+    #[serde(default)]
+    pub(crate) design_timeline_groups: Vec<DesignTimelineGroup>,
     /// Counted construction-operand groups owned by feature parameter scopes.
     #[serde(default)]
     pub(crate) design_construction_operand_groups: Vec<DesignConstructionOperandGroup>,
@@ -2064,6 +2244,10 @@ pub(crate) struct F3dNative {
     pub(crate) sketch_surfaces: Vec<SketchSurface>,
     #[serde(default)]
     pub(crate) sketch_geometry_groups: Vec<SketchGeometryGroup>,
+    /// The projections, inclusions and intersections of model geometry
+    /// into sketches.
+    #[serde(default)]
+    pub(crate) sketch_derivations: Vec<SketchDerivation>,
     /// Persistent text entities owned by planar sketches.
     #[serde(default)]
     pub(crate) sketch_texts: Vec<SketchText>,
@@ -2163,6 +2347,7 @@ impl F3dNative {
             + self.sketch_curve_identities.len()
             + self.sketch_surfaces.len()
             + self.sketch_geometry_groups.len()
+            + self.sketch_derivations.len()
             + self.sketch_texts.len()
             + self.sketch_relations.len()
             + self.design_component_occurrences.len()
@@ -2213,150 +2398,75 @@ impl F3dNative {
         Ok((native, skipped))
     }
 
+    fn read_arena<T: serde::de::DeserializeOwned + Send>(
+        ctx: &DecodeContext<'_>,
+        namespace: &cadmpeg_ir::NativeNamespace,
+        name: &str,
+        skipped: Option<&mut Vec<String>>,
+    ) -> Result<Vec<T>, cadmpeg_ir::NativeConvertError> {
+        let Some(skipped) = skipped else {
+            return namespace.arena_as_for_decode_par(ctx, name);
+        };
+        let mut records = Vec::new();
+        for record in namespace.arena_iter_as_for_decode(ctx, name) {
+            match record {
+                Ok(record) => records.push(record),
+                Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                Err(error) => skipped.push(format!("{name}: {error}")),
+            }
+        }
+        Ok(records)
+    }
+
     fn load_impl(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        macro_rules! read_arena {
-            ($name:literal) => {{
-                let mut records = Vec::new();
-                for record in namespace.arena_iter_as_for_decode(ctx, $name) {
-                    match record {
-                        Ok(record) => records.push(record),
-                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                        Err(error) => match skipped.as_deref_mut() {
-                            Some(skipped) => skipped.push(format!("{}: {error}", $name)),
-                            None => return Err(error),
-                        },
-                    }
+        let mut native = Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut())?;
+        let states: Vec<crate::history_records::AsmDeltaState> =
+            Self::read_arena(ctx, namespace, "asm_delta_states", skipped.as_deref_mut())?;
+        let boards: Vec<crate::history_records::AsmBulletinBoard> = Self::read_arena(
+            ctx,
+            namespace,
+            "asm_bulletin_boards",
+            skipped.as_deref_mut(),
+        )?;
+        let changes: Vec<crate::history_records::AsmEntityChange> = {
+            let mut records = Vec::new();
+            for record in namespace.arena_iter_as_for_decode_fast(
+                ctx,
+                "asm_entity_changes",
+                try_parse_canonical_asm_entity_change,
+            ) {
+                match record {
+                    Ok(record) => records.push(record),
+                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                    Err(error) => match skipped.as_deref_mut() {
+                        Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
+                        None => return Err(error),
+                    },
                 }
-                records
-            }};
-        }
-        let big_history_count = namespace
-            .arenas()
-            .get("asm_entity_changes")
-            .map_or(0, Vec::len)
-            + namespace
-                .arenas()
-                .get("asm_history_records")
-                .map_or(0, Vec::len);
-        let run_parallel_load = skipped.is_none() && big_history_count >= 512;
-        let (native_res, states_outcome, changes_outcome, records_outcome) = if run_parallel_load {
-            let checkpoint = ctx.checkpoint();
-            crate::scoped::scope(|scope| {
-                let states_handle = {
-                    let cp = checkpoint.clone();
-                    scope.spawn(move || {
-                        let arena = cadmpeg_core::decode::DecodeArena::new();
-                        let local_ctx = cp.resume(&arena);
-                        let res = (|| -> Result<_, cadmpeg_ir::NativeConvertError> {
-                            let states: Vec<crate::history_records::AsmDeltaState> =
-                                namespace.arena_as_for_decode(&local_ctx, "asm_delta_states")?;
-                            let boards: Vec<crate::history_records::AsmBulletinBoard> =
-                                namespace.arena_as_for_decode(&local_ctx, "asm_bulletin_boards")?;
-                            Ok((states, boards))
-                        })();
-                        (res, local_ctx.take_trace())
-                    })
-                };
-                let changes_handle = {
-                    let cp = checkpoint.clone();
-                    scope.spawn(move || {
-                        let arena = cadmpeg_core::decode::DecodeArena::new();
-                        let local_ctx = cp.resume(&arena);
-                        let res: Result<Vec<crate::history_records::AsmEntityChange>, _> =
-                            namespace
-                                .arena_iter_as_for_decode_fast(
-                                    &local_ctx,
-                                    "asm_entity_changes",
-                                    try_parse_canonical_asm_entity_change,
-                                )
-                                .collect();
-                        (res, local_ctx.take_trace())
-                    })
-                };
-                let records_handle = {
-                    let cp = checkpoint.clone();
-                    scope.spawn(move || {
-                        let arena = cadmpeg_core::decode::DecodeArena::new();
-                        let local_ctx = cp.resume(&arena);
-                        let res: Result<Vec<crate::history_records::AsmHistoryRecord>, _> =
-                            namespace
-                                .arena_iter_as_for_decode_fast(
-                                    &local_ctx,
-                                    "asm_history_records",
-                                    try_parse_canonical_asm_history_record,
-                                )
-                                .collect();
-                        (res, local_ctx.take_trace())
-                    })
-                };
-                let native_res = Self::load_non_history_arenas(ctx, namespace, None);
-                (
-                    native_res,
-                    Some(states_handle.join().ok()),
-                    Some(changes_handle.join().ok()),
-                    Some(records_handle.join().ok()),
-                )
-            })
-        } else {
-            let native_res = Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut());
-            (native_res, None, None, None)
-        };
-        let mut native = native_res?;
-        let (states, boards) = match states_outcome {
-            Some(Some((Ok(pair), trace))) if ctx.accept_trace(&trace) => pair,
-            _ => {
-                let states: Vec<crate::history_records::AsmDeltaState> =
-                    read_arena!("asm_delta_states");
-                let boards: Vec<crate::history_records::AsmBulletinBoard> =
-                    read_arena!("asm_bulletin_boards");
-                (states, boards)
             }
+            records
         };
-        let changes: Vec<crate::history_records::AsmEntityChange> = match changes_outcome {
-            Some(Some((Ok(records), trace))) if ctx.accept_trace(&trace) => records,
-            _ => {
-                let mut records = Vec::new();
-                for record in namespace.arena_iter_as_for_decode_fast(
-                    ctx,
-                    "asm_entity_changes",
-                    try_parse_canonical_asm_entity_change,
-                ) {
-                    match record {
-                        Ok(record) => records.push(record),
-                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                        Err(error) => match skipped.as_deref_mut() {
-                            Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
-                            None => return Err(error),
-                        },
-                    }
+        let records: Vec<crate::history_records::AsmHistoryRecord> = {
+            let mut records = Vec::new();
+            for record in namespace.arena_iter_as_for_decode_fast(
+                ctx,
+                "asm_history_records",
+                try_parse_canonical_asm_history_record,
+            ) {
+                match record {
+                    Ok(record) => records.push(record),
+                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                    Err(error) => match skipped.as_deref_mut() {
+                        Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
+                        None => return Err(error),
+                    },
                 }
-                records
             }
-        };
-        let records: Vec<crate::history_records::AsmHistoryRecord> = match records_outcome {
-            Some(Some((Ok(records), trace))) if ctx.accept_trace(&trace) => records,
-            _ => {
-                let mut records = Vec::new();
-                for record in namespace.arena_iter_as_for_decode_fast(
-                    ctx,
-                    "asm_history_records",
-                    try_parse_canonical_asm_history_record,
-                ) {
-                    match record {
-                        Ok(record) => records.push(record),
-                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                        Err(error) => match skipped.as_deref_mut() {
-                            Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
-                            None => return Err(error),
-                        },
-                    }
-                }
-                records
-            }
+            records
         };
         let board_indices = owner_indices(boards.iter().map(|board| board.id.as_str()));
         let changes_by_board = group_by_owner_map(
@@ -2436,24 +2546,15 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        macro_rules! read_arena {
-            ($name:literal) => {{
-                let mut records = Vec::new();
-                for record in namespace.arena_iter_as_for_decode(ctx, $name) {
-                    match record {
-                        Ok(record) => records.push(record),
-                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                        Err(error) => match skipped.as_deref_mut() {
-                            Some(skipped) => skipped.push(format!("{}: {error}", $name)),
-                            None => return Err(error),
-                        },
-                    }
-                }
-                records
-            }};
-        }
+        type Assign = Box<dyn FnOnce(&mut F3dNative) + Send>;
+        type Reader = fn(
+            &DecodeContext<'_>,
+            &cadmpeg_ir::NativeNamespace,
+            Option<&mut Vec<String>>,
+        ) -> Result<Assign, cadmpeg_ir::NativeConvertError>;
         let sketch_relations = {
-            let wires: Vec<SketchRelationSerde> = read_arena!("sketch_relations");
+            let wires: Vec<SketchRelationSerde> =
+                Self::read_arena(ctx, namespace, "sketch_relations", skipped.as_deref_mut())?;
 
             let mut relations = Vec::new();
 
@@ -2467,119 +2568,222 @@ impl F3dNative {
             relations
         };
         let null_locus_entries: Vec<crate::records::dimension_null_locus_wire::Entry> =
-            read_arena!("design_dimension_null_locus_pairs");
+            Self::read_arena(
+                ctx,
+                namespace,
+                "design_dimension_null_locus_pairs",
+                skipped.as_deref_mut(),
+            )?;
         #[cfg(test)]
         LOAD_COUNT.set(LOAD_COUNT.get() + 1);
-        Ok(Self {
-            cam_setups: read_arena!("cam_setups"),
-            cam_operations: read_arena!("cam_operations"),
-            cam_tools: read_arena!("cam_tools"),
-            cam_parameters: read_arena!("cam_parameters"),
-            cam_tool_definitions: read_arena!("cam_tool_definitions"),
-            cam_operation_definitions: read_arena!("cam_operation_definitions"),
-            cam_setup_definitions: read_arena!("cam_setup_definitions"),
-            cam_tool_documents: read_arena!("cam_tool_documents"),
-            act_entities: read_arena!("act_entities"),
-            act_guids: read_arena!("act_guids"),
-            act_registry_channels: read_arena!("act_registry_channels"),
-            act_component_links: read_arena!("act_component_links"),
-            act_table_references: read_arena!("act_table_references"),
-            body_native_keys: read_arena!("body_native_keys"),
-            body_visibilities: read_arena!("body_visibilities"),
-            design_types: {
-                let mut types: Vec<SegmentType> = read_arena!("design_types");
-                types.sort_by(|left, right| left.table_position().cmp(&right.table_position()));
-                types
-            },
-            design_canvas_images: read_arena!("design_canvas_images"),
-            design_decal_images: read_arena!("design_decal_images"),
-            design_mesh_features: read_arena!("design_mesh_features"),
-            design_component_occurrences: read_arena!("design_component_occurrences"),
-            design_component_paths: read_arena!("design_component_paths"),
-            design_component_naming_spaces: read_arena!("design_component_naming_spaces"),
-            design_body_recipe_operands: read_arena!("design_body_recipe_operands"),
-            design_body_reference_tails: read_arena!("design_body_reference_tails"),
-            design_loft_legacy_body_carriers: read_arena!("design_loft_legacy_body_carriers"),
-            design_dimension_annotation_frames: read_arena!("design_dimension_annotation_frames"),
-            design_dimension_presentation_frames: read_arena!(
-                "design_dimension_presentation_frames"
-            ),
-            design_dimension_locus_groups: read_arena!("design_dimension_locus_groups"),
-            design_dimension_locus_pairs: DesignDimensionLocusPairs::try_from(read_arena!(
-                "design_dimension_locus_pairs"
-            ))
-            .map_err(<serde_json::Error as serde::de::Error>::custom)?,
-            design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
-                null_locus_entries,
-            )?,
-            design_dimension_recipe_records: read_arena!("design_dimension_recipe_records"),
-            design_edge_operands: read_arena!("design_edge_operands"),
-            design_edge_treatment_vertex_operands: read_arena!(
-                "design_edge_treatment_vertex_operands"
-            ),
-            design_edge_identity_operands: read_arena!("design_edge_identity_operands"),
-            design_entity_selection_operands: read_arena!("design_entity_selection_operands"),
-            design_face_operands: read_arena!("design_face_operands"),
-            design_face_source_groups: read_arena!("design_face_source_groups"),
-            design_feature_timelines: read_arena!("design_feature_timelines"),
-            design_new_components: read_arena!("design_new_components"),
-            design_construction_operand_groups: read_arena!("design_construction_operand_groups"),
-            design_construction_operand_identities: read_arena!(
-                "design_construction_operand_identities"
-            ),
-            design_extrude_selection_groups: read_arena!("design_extrude_selection_groups"),
-            design_extrude_selection_members: read_arena!("design_extrude_selection_members"),
-            design_fillet_radius_groups: read_arena!("design_fillet_radius_groups"),
-            design_intent_failures: read_arena!("design_intent_failures"),
-            design_profile_curve_selections: read_arena!("design_profile_curve_selections"),
-            design_parameter_companions: read_arena!("design_parameter_companions"),
-            design_parameter_owners: read_arena!("design_parameter_owners"),
-            design_parameter_scopes: read_arena!("design_parameter_scopes"),
-            design_sheet_metal_settings: read_arena!("design_sheet_metal_settings"),
-            design_joint_motions: read_arena!("design_joint_motions"),
-            design_hidden_occurrences: read_arena!("design_hidden_occurrences"),
-            design_surface_trim_operations: read_arena!("design_surface_trim_operations"),
-            design_parameters: read_arena!("design_parameters"),
-            design_entity_headers: read_arena!("design_entity_headers"),
-            design_record_headers: read_arena!("design_record_headers"),
-            design_sketch_placements: read_arena!("design_sketch_placements"),
-            design_placement_constructions: read_arena!("design_placement_constructions"),
-            design_body_bindings: read_arena!("design_body_bindings"),
-            design_body_bounds: read_arena!("design_body_bounds"),
-            design_body_members: read_arena!("design_body_members"),
-            design_configurations: read_arena!("design_configurations"),
-            design_material_assignments: read_arena!("design_material_assignments"),
-            edge_continuities: read_arena!("edge_continuities"),
-            edge_ownerships: read_arena!("edge_ownerships"),
-            face_sidedness: read_arena!("face_sidedness"),
-            face_native_keys: read_arena!("face_native_keys"),
-            construction_recipes: read_arena!("construction_recipes"),
-            creation_timestamps: read_arena!("creation_timestamps"),
-            persistent_design_links: read_arena!("persistent_design_links"),
-            persistent_references: read_arena!("persistent_references"),
-            persistent_subentity_tags: read_arena!("persistent_subentity_tags"),
-            sketch_curve_links: read_arena!("sketch_curve_links"),
+        let mut native = Self {
             sketch_relations,
-            sketch_points: read_arena!("sketch_points"),
-            sketch_curve_identities: read_arena!("sketch_curve_identities"),
-            sketch_surfaces: read_arena!("sketch_surfaces"),
-            sketch_geometry_groups: read_arena!("sketch_geometry_groups"),
-            sketch_texts: read_arena!("sketch_texts"),
-            lost_edge_references: read_arena!("lost_edge_references"),
-            mesh_surface_sentinels: read_arena!("mesh_surface_sentinels"),
-            vertex_ownerships: read_arena!("vertex_ownerships"),
-            tolerant_coedge_parameters: read_arena!("tolerant_coedge_parameters"),
-            tolerant_edge_tails: read_arena!("tolerant_edge_tails"),
-            tolerant_vertex_tails: read_arena!("tolerant_vertex_tails"),
-            transform_hints: read_arena!("transform_hints"),
-            wire_topologies: read_arena!("wire_topologies"),
-            derived_references: read_arena!("derived_references"),
-            display_poses: read_arena!("display_poses"),
-            xref_designs: read_arena!("xref_designs"),
-            xref_references: read_arena!("xref_references"),
-            asm_histories: read_arena!("asm_histories"),
-            asm_face_boundaries: read_arena!("asm_face_boundaries"),
-        })
+            ..Self::default()
+        };
+        macro_rules! fields {
+            ($($field:ident),+ $(,)?) => {{
+                let readers: &[Reader] = &[$(
+                    |ctx, namespace, skipped| {
+                        let rows = Self::read_arena(ctx, namespace, stringify!($field), skipped)?;
+                        Ok(Box::new(move |native| native.$field = rows))
+                    }
+                ),+];
+                let workers = cadmpeg_core::parallelism();
+                let mut done = 0;
+                if skipped.is_none() && workers > 1 {
+                    let results = ctx.fork_each(workers, readers, |local, read| {
+                        read(local, namespace, None).ok()
+                    });
+                    for result in results {
+                        if !ctx.commit_fork(&result) {
+                            break;
+                        }
+                        (result.value)(&mut native);
+                        done += 1;
+                    }
+                }
+                for read in &readers[done..] {
+                    read(ctx, namespace, skipped.as_deref_mut())?(&mut native);
+                }
+            }};
+        }
+        fields!(
+            cam_setups,
+            cam_operations,
+            cam_tools,
+            cam_parameters,
+            cam_tool_definitions,
+            cam_operation_definitions,
+            cam_setup_definitions,
+            cam_tool_documents,
+            act_entities,
+            act_guids,
+            act_registry_channels,
+            act_component_links,
+            act_table_references,
+            body_native_keys,
+            body_visibilities
+        );
+        native.design_types =
+            Self::read_arena(ctx, namespace, "design_types", skipped.as_deref_mut())?;
+        native
+            .design_types
+            .sort_by(|a, b| a.table_position().cmp(&b.table_position()));
+        fields!(
+            design_canvas_images,
+            design_decal_images,
+            design_mesh_features,
+            design_component_occurrences,
+            design_component_paths,
+            design_component_naming_spaces,
+            design_body_recipe_operands,
+            design_body_reference_tails,
+            design_loft_legacy_body_carriers,
+            design_dimension_annotation_frames,
+            design_dimension_presentation_frames,
+            design_dimension_locus_groups
+        );
+        native.design_dimension_locus_pairs =
+            DesignDimensionLocusPairs::try_from(Self::read_arena(
+                ctx,
+                namespace,
+                "design_dimension_locus_pairs",
+                skipped.as_deref_mut(),
+            )?)
+            .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+        native.design_dimension_null_locus_pairs =
+            DesignDimensionNullLocusPairs::from_entries(null_locus_entries)?;
+        fields!(
+            design_dimension_recipe_records,
+            design_edge_operands,
+            design_edge_treatment_vertex_operands,
+            design_edge_identity_operands,
+            design_entity_selection_operands,
+            design_face_operands,
+            design_face_source_groups,
+            design_feature_timelines,
+            design_new_components,
+            design_timeline_groups,
+            design_construction_operand_groups,
+            design_construction_operand_identities,
+            design_extrude_selection_groups,
+            design_extrude_selection_members,
+            design_fillet_radius_groups,
+            design_intent_failures,
+            design_profile_curve_selections,
+            design_parameter_companions,
+            design_parameter_owners,
+            design_parameter_scopes,
+            design_sheet_metal_settings,
+            design_joint_motions,
+            design_hidden_occurrences,
+            design_surface_trim_operations,
+            design_parameters,
+            design_entity_headers,
+            design_record_headers,
+            design_sketch_placements,
+            design_placement_constructions,
+            design_body_bindings,
+            design_body_bounds,
+            design_body_members,
+            design_configurations,
+            design_material_assignments,
+            edge_continuities,
+            edge_ownerships,
+            face_sidedness,
+            face_native_keys,
+            construction_recipes,
+            creation_timestamps,
+            persistent_design_links,
+            persistent_references,
+            persistent_subentity_tags,
+            sketch_curve_links,
+            sketch_points,
+            sketch_curve_identities,
+            sketch_surfaces,
+            sketch_geometry_groups,
+            sketch_derivations,
+            sketch_texts,
+            lost_edge_references,
+            mesh_surface_sentinels,
+            vertex_ownerships,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            transform_hints,
+            wire_topologies,
+            derived_references,
+            display_poses,
+            xref_designs,
+            xref_references,
+            asm_histories,
+            asm_face_boundaries
+        );
+        Ok(native)
+    }
+
+    /// Store the bulletin boards, entity changes and history records of
+    /// `asm_histories` into `namespace`.
+    pub(crate) fn store_history_children(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for row in F3D_FAMILIES.iter().filter(|row| {
+            matches!(
+                row.arena,
+                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
+            )
+        }) {
+            (row.emit)(ctx, self, row, namespace)?;
+        }
+        Ok(())
+    }
+
+    /// The instance tree and scene readers use source identities before
+    /// the design projection. An archive also reads its merged records.
+    pub(crate) fn store_projection_inputs(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+        archive: bool,
+        assembly: bool,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        use cadmpeg_core::decode::Product;
+        for row in F3D_FAMILIES {
+            let needed = match row.arena {
+                "xref_designs"
+                | "xref_references"
+                | "design_component_occurrences"
+                | "design_component_naming_spaces" => true,
+                "design_types" => archive || assembly,
+                "design_decal_images" => true,
+                "design_parameter_scopes" => {
+                    archive || assembly || ctx.wants(Product::ModelingHistory)
+                }
+                "design_configurations" | "design_parameters" => {
+                    ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design
+                }
+                "design_feature_timelines"
+                | "design_new_components"
+                | "design_timeline_groups"
+                | "design_parameter_owners"
+                | "design_joint_motions"
+                | "design_body_bindings"
+                | "body_visibilities" => {
+                    ctx.wants(Product::ModelingHistory)
+                        || (archive && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design)
+                }
+                _ => {
+                    ctx.wants(Product::ModelingHistory)
+                        && crate::design_v11::records::Records::reads(row.arena)
+                }
+            };
+            if needed {
+                (row.emit)(ctx, self, row, namespace)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn store(
@@ -2587,99 +2791,7 @@ impl F3dNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-        let big_history_items: usize = self
-            .asm_histories
-            .iter()
-            .flat_map(crate::history_records::AsmHistory::states)
-            .map(|state| {
-                state.records.len()
-                    + state
-                        .bulletin_boards
-                        .iter()
-                        .map(|board| board.changes.len())
-                        .sum::<usize>()
-            })
-            .sum();
-        if big_history_items < 256 {
-            F3D_CATALOGUE.emit_all(ctx, self, namespace)?;
-            return Ok(());
-        }
-        let delta_idx = F3D_FAMILIES
-            .iter()
-            .position(|row| row.arena == "asm_delta_states");
-        let changes_idx = F3D_FAMILIES
-            .iter()
-            .position(|row| row.arena == "asm_entity_changes");
-        let records_idx = F3D_FAMILIES
-            .iter()
-            .position(|row| row.arena == "asm_history_records");
-        let (Some(delta_idx), Some(changes_idx), Some(records_idx)) =
-            (delta_idx, changes_idx, records_idx)
-        else {
-            F3D_CATALOGUE.emit_all(ctx, self, namespace)?;
-            return Ok(());
-        };
-        if !(delta_idx < changes_idx && changes_idx < records_idx) {
-            F3D_CATALOGUE.emit_all(ctx, self, namespace)?;
-            return Ok(());
-        }
-        let checkpoint = ctx.checkpoint();
-        let spawn_row = |row: &'static F3dFamilyRow, cp: cadmpeg_core::decode::DecodeCheckpoint| {
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let local_ctx = cp.resume(&arena);
-            let mut local_ns = cadmpeg_ir::NativeNamespace::default();
-            let res = (row.emit)(&local_ctx, self, row, &mut local_ns).map(|()| local_ns);
-            (res, local_ctx.take_trace())
-        };
-        let (prefix_res, delta_out, changes_out, records_out) = crate::scoped::scope(|scope| {
-            let delta_row = &F3D_FAMILIES[delta_idx];
-            let changes_row = &F3D_FAMILIES[changes_idx];
-            let records_row = &F3D_FAMILIES[records_idx];
-            let cp1 = checkpoint.clone();
-            let h1 = scope.spawn(move || spawn_row(delta_row, cp1));
-            let cp2 = checkpoint.clone();
-            let h2 = scope.spawn(move || spawn_row(changes_row, cp2));
-            let cp3 = checkpoint.clone();
-            let h3 = scope.spawn(move || spawn_row(records_row, cp3));
-            let prefix_res = (|| -> Result<(), cadmpeg_ir::NativeConvertError> {
-                for row in &F3D_FAMILIES[..delta_idx] {
-                    (row.emit)(ctx, self, row, namespace)?;
-                }
-                Ok(())
-            })();
-            (prefix_res, h1.join().ok(), h2.join().ok(), h3.join().ok())
-        });
-        prefix_res?;
-        let commit_or_emit = |namespace: &mut cadmpeg_ir::NativeNamespace,
-                              row: &F3dFamilyRow,
-                              outcome: Option<(
-            Result<cadmpeg_ir::NativeNamespace, cadmpeg_ir::NativeConvertError>,
-            cadmpeg_core::decode::DecodeTrace,
-        )>|
-         -> Result<(), cadmpeg_ir::NativeConvertError> {
-            if let Some((Ok(mut local_ns), trace)) = outcome {
-                if ctx.accept_trace(&trace) {
-                    if let Some((key, records)) = local_ns.arenas_mut().pop_first() {
-                        namespace.arenas_mut().insert(key, records);
-                    }
-                    return Ok(());
-                }
-            }
-            (row.emit)(ctx, self, row, namespace)
-        };
-        commit_or_emit(namespace, &F3D_FAMILIES[delta_idx], delta_out)?;
-        for row in &F3D_FAMILIES[delta_idx + 1..changes_idx] {
-            (row.emit)(ctx, self, row, namespace)?;
-        }
-        commit_or_emit(namespace, &F3D_FAMILIES[changes_idx], changes_out)?;
-        for row in &F3D_FAMILIES[changes_idx + 1..records_idx] {
-            (row.emit)(ctx, self, row, namespace)?;
-        }
-        commit_or_emit(namespace, &F3D_FAMILIES[records_idx], records_out)?;
-        for row in &F3D_FAMILIES[records_idx + 1..] {
-            (row.emit)(ctx, self, row, namespace)?;
-        }
-        Ok(())
+        F3D_CATALOGUE.emit_all(ctx, self, namespace)
     }
 }
 

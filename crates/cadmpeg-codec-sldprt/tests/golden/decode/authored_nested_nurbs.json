@@ -500,6 +500,7 @@
       "sketches": [
         {
           "id": "sldprt:model:sketch#511:0:0",
+          "loops": [],
           "native_options": {},
           "native_ref": "sldprt:feature-input:resolved-features#511",
           "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A0%3A0",
@@ -552,6 +553,7 @@
         },
         {
           "id": "sldprt:model:sketch#511:1:0",
+          "loops": [],
           "native_options": {},
           "native_ref": "sldprt:feature-input:resolved-features#511",
           "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23511%3A1%3A0",

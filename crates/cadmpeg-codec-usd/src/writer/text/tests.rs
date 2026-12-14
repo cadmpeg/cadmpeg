@@ -345,3 +345,34 @@ fn an_array_with_a_value_past_range_is_written_as_text() {
     assert!(finished.stored.is_empty());
     assert_eq!(finished.prims, ["/Mesh"]);
 }
+
+#[test]
+fn prepared_arrays_take_their_parent_indentation_and_held_indices() {
+    let properties = |out: &mut Emitter| {
+        out.values("int[] counts", &[0; 19], "", &Constant(3));
+        out.values("int[] indices", &[4, 5, 6], "", &Integers);
+    };
+    for holding in [false, true] {
+        let write = |prepare| {
+            let mut layer = if holding {
+                Emitter::holding()
+            } else {
+                Emitter::default()
+            };
+            layer.open();
+            properties(&mut layer);
+            layer.open();
+            if prepare {
+                layer.append(Emitter::properties(holding, properties).unwrap());
+            } else {
+                properties(&mut layer);
+            }
+            layer.close();
+            layer.close();
+            layer.finish()
+        };
+        let (direct, prepared) = (write(false), write(true));
+        assert_eq!(direct.text, prepared.text);
+        assert_eq!(direct.stored.len(), prepared.stored.len());
+    }
+}

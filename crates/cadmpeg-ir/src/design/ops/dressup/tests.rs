@@ -932,6 +932,16 @@ fn hole_positions() -> Vec<HolePositions> {
             centers: None,
         },
         HolePositions::Placed(vec![point_construction()]),
+        HolePositions::PointsAndPlaced {
+            points: selection(1),
+            centers: Some(BTreeSet::from([CenterSource::Points])),
+            placed: vec![point_construction()],
+        },
+        HolePositions::PointsAndPlaced {
+            points: unread(),
+            centers: None,
+            placed: vec![point_construction()],
+        },
     ]
 }
 
@@ -1312,7 +1322,7 @@ fn every_variant_is_sampled() {
     report.variants("DraftAngle", &draft_angles(), 5);
     report.variants("StepFaces", &step_faces(), 2);
     report.variants("StageHole", &stage_holes(), 2);
-    report.variants("HolePositions", &hole_positions(), 2);
+    report.variants("HolePositions", &hole_positions(), 3);
     report.variants("CenterSource", &center_sources(), 3);
     report.variants("HoleShape", &hole_shapes(), 3);
     report.variants("SlotLength", &slot_lengths(), 2);
@@ -1351,6 +1361,9 @@ fn hole_centers_are_a_sorted_set_that_refuses_null_and_repeats() {
     assert!(refuses::<HolePositions>(&wire.to_string()).contains("centers"));
     wire["value"]["centers"] = json!(["arcs", "arcs"]);
     assert!(refuses::<HolePositions>(&wire.to_string()).contains("twice"));
+    refuses::<HolePositions>(
+        r#"{"kind": "points_and_placed", "value": {"points": {"at": "input", "picks": "unread"}, "centers": null, "placed": []}}"#,
+    );
 }
 
 #[test]

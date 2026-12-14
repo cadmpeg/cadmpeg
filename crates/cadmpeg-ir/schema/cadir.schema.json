@@ -1153,6 +1153,10 @@
             "measure": {
               "description": "Whether `amount` is the extent of each side or the total.",
               "$ref": "#/$defs/SymmetricMeasure"
+            },
+            "limit": {
+              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "$ref": "#/$defs/AngleLimit"
             }
           },
           "additionalProperties": false,
@@ -4126,7 +4130,7 @@
       ]
     },
     "BlockInstance": {
-      "description": "A block definition placed at its `Insertion` point.",
+      "description": "A block definition placed in host-sketch coordinates.",
       "type": "object",
       "properties": {
         "block": {
@@ -4140,6 +4144,10 @@
         "scale": {
           "description": "The scale.",
           "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+        },
+        "placement": {
+          "description": "The resolved planar placement in host-sketch coordinates.",
+          "$ref": "#/$defs/Transform2"
         }
       },
       "additionalProperties": false,
@@ -4566,6 +4574,10 @@
         "fragment": {
           "description": "The fragment of the entity that the boundary uses.",
           "$ref": "#/$defs/Fragment"
+        },
+        "reversed": {
+          "description": "Whether the ring runs the use against the entity's parameter\ndirection. `None` means not stated.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -8478,6 +8490,121 @@
         }
       ]
     },
+    "CornerRelief": {
+      "description": "The relief a corner seam cuts through the sheet where the two walls' bends\nmeet. Its centre is the corner point: in the flat state, the point where the\ncentre lines of the two bends' developed zones meet.",
+      "oneOf": [
+        {
+          "description": "No relief: the walls and bends stay as the seam leaves them.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "absent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A round hole centred on the corner point.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "round"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "description": "The hole's diameter.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A square hole centred on the corner point, its sides parallel to the\nbends' centre lines.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "description": "The length of each side.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Each bend zone cut along its edge as far as the other bend zone, no\nmaterial removed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tear"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The material where the two bends' developed zones overlap in the flat\nstate removed, each wall cut back to the other bend's zone.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trim_to_bend"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source relief whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "CornerRound": {
       "description": "The corners of a thin wall.",
       "oneOf": [
@@ -8505,6 +8632,83 @@
             },
             "value": {
               "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CornerSeamForm": {
+      "description": "How the two walls of a corner seam meet.",
+      "oneOf": [
+        {
+          "description": "Each wall extended to a plane parallel to the plane that bisects the\ncorner, half of `gap` from it, so their end faces lie `gap` apart.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "butt"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "description": "The distance between the two end faces.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The wall of the edge `over` names extended past the other wall's end,\nand the other wall extended until its end face lies `gap` from the\nfirst wall's inner face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "overlap"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "description": "The distance from the other wall's end face to the overlapping\nwall's inner face.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                },
+                "over": {
+                  "description": "The member of each corner whose wall overlaps. `None` does not\nstate which.",
+                  "$ref": "#/$defs/PairElement"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source seam form whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "required": [
@@ -20962,6 +21166,15 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "ends": {
+          "description": "The start and the end of the fragment, in sketch coordinates, in the\ncurve's parameter direction. `None` means not stated.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint2"
+          },
+          "minItems": 2,
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -23286,7 +23499,7 @@
       ]
     },
     "HemForm": {
-      "description": "The form of a hem. `length` runs parallel to the face from the fold's outer\napex to the hem's free end.",
+      "description": "The form of a hem. `length_basis` states how `length` is measured on\n`Flat`, `Open`, and `FlatOrOpen`; `Teardrop`'s `length` runs parallel to\nthe face from the fold's outer apex to the hem's free end.",
       "oneOf": [
         {
           "description": "A fold through 180° to an inner radius of half the gap, returning\nparallel to the face at the gap.",
@@ -23302,6 +23515,10 @@
                 "length": {
                   "description": "The length.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
                 },
                 "gap": {
                   "description": "The tight gap the source stores, where it stores one.",
@@ -23332,9 +23549,46 @@
                   "description": "The length.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
+                },
                 "gap": {
                   "description": "The gap.",
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A fold through 180° whose `gap` and `length` are stated while the\nchoice between `Flat` and `Open` is unresolved.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flat_or_open"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The length.",
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                },
+                "length_basis": {
+                  "description": "How `length` is measured. `None` does not state it.",
+                  "$ref": "#/$defs/HemLengthBasis"
+                },
+                "gap": {
+                  "description": "The gap.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -23425,6 +23679,21 @@
             "value"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "HemLengthBasis": {
+      "description": "How a flat, open, or flat-or-open hem's `length` is measured.",
+      "oneOf": [
+        {
+          "description": "Parallel to the face from the fold's outer apex to the hem's free end.",
+          "type": "string",
+          "const": "outer_apex"
+        },
+        {
+          "description": "The developed sheet length of the hem.",
+          "type": "string",
+          "const": "developed"
         }
       ]
     },
@@ -23950,6 +24219,50 @@
               "items": {
                 "$ref": "#/$defs/PointConstruction"
               }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Both picked locations and separately stated placement constructions.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "points_and_placed"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "description": "The picks.",
+                  "$ref": "#/$defs/OrderedSelection"
+                },
+                "centers": {
+                  "description": "Which geometry of a whole-sketch pick yields positions.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/CenterSource"
+                  }
+                },
+                "placed": {
+                  "description": "One construction per position that relates it to references with\ndimensions. A construction states no `Coincident` input for the\nstart face.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/PointConstruction"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "points",
+                "placed"
+              ]
             }
           },
           "required": [
@@ -28156,6 +28469,10 @@
             "measure": {
               "description": "Whether `amount` is the extent of each side or the total.",
               "$ref": "#/$defs/SymmetricMeasure"
+            },
+            "limit": {
+              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "$ref": "#/$defs/LengthLimit"
             }
           },
           "additionalProperties": false,
@@ -34678,7 +34995,7 @@
       }
     },
     "Omitted": {
-      "description": "The name of a product the decode skipped: `stored_states`, or a name a later release adds, which a reader keeps.",
+      "description": "The name of a product the decode skipped: `stored_states`, `modeling_history`, or a name a later release adds, which a reader keeps.",
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
     },
@@ -38204,6 +38521,51 @@
               "required": [
                 "sketch",
                 "region"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One region of a sketch, by the loops of the sketch's loop inventory\nthat bound it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sketch_loop_region"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "sketch": {
+                  "description": "The sketch.",
+                  "$ref": "#/$defs/SketchId"
+                },
+                "outer": {
+                  "description": "The index in the sketch's `loops` of the outer boundary.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "holes": {
+                  "description": "The index in the sketch's `loops` of the boundary of each hole, in\nsource order.",
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "sketch",
+                "outer",
+                "holes"
               ]
             }
           },
@@ -53430,6 +53792,55 @@
           "additionalProperties": false
         },
         {
+          "description": "Corners where two walls meet, each closed to a seam, with a relief cut\nwhere the walls' bends meet.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "corner_seam"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "corners": {
+                  "description": "The corners, each a pair of sheet edges, one of each wall, that\nmeet at the corner.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/UnorderedSelection"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "seam": {
+                  "description": "How the walls meet at the seam.",
+                  "$ref": "#/$defs/CornerSeamForm"
+                },
+                "relief": {
+                  "description": "The relief.",
+                  "$ref": "#/$defs/CornerRelief"
+                },
+                "rule": {
+                  "description": "The sheet-metal rule the feature names, where the source names one.",
+                  "$ref": "#/$defs/SheetMetalRuleId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "corners",
+                "seam"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "An existing wall carried on from an edge, in the wall's own surface,\nuntil it meets a plane.",
           "type": "object",
           "properties": {
@@ -54018,6 +54429,13 @@
           "description": "The solve state and the status of the solved values.",
           "$ref": "#/$defs/SketchSolve"
         },
+        "loops": {
+          "description": "The source's profile loops of the sketch, in source order, including\nthe loops that no operation selects. A loop's index in the list is\nits identity, which a `SketchLoopRegion` pick names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SketchLoop"
+          }
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -54049,6 +54467,7 @@
         "owner",
         "plane",
         "solve",
+        "loops",
         "native_options",
         "source_settings"
       ]
@@ -54064,6 +54483,46 @@
     "SketchId": {
       "description": "Identifies a neutral planar sketch.",
       "$ref": "#/$defs/Identity"
+    },
+    "SketchLoop": {
+      "description": "One profile loop of a sketch's loop inventory.",
+      "oneOf": [
+        {
+          "description": "The source holds the loop, and the decoder did not read its boundary.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The boundary uses of the loop, in the order they join.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "boundary"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BoundaryUse"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "SketchPlane": {
       "description": "The placement of a planar sketch.",

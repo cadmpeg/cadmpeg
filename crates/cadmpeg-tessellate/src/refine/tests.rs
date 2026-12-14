@@ -57,8 +57,7 @@ fn square(points: Vec<Point3>) -> super::Mesh {
         normals: vec![Some(Vector3::new(0.0, 0.0, 1.0)); 4],
         scales: vec![[1.0, 1.0]; 4],
         points,
-        triangles: vec![Some([0, 1, 2]), Some([0, 2, 3])],
-        fixed: std::collections::BTreeSet::new(),
+        triangles: super::adjacency(vec![[0, 1, 2], [0, 2, 3]], &[None; 4]).unwrap(),
         anisotropy: [1.0, 1.0],
     }
 }
@@ -73,12 +72,26 @@ fn edge_flip_keeps_a_fixed_diagonal_and_flips_an_unfixed_one() {
     ]);
     mesh.uv = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 1.0]];
     let mut fixed = mesh.clone();
-    fixed.fixed.insert((0, 2));
-    fixed.flip();
-    assert_eq!(fixed.triangles, vec![Some([0, 1, 2]), Some([0, 2, 3])]);
+    fixed.triangles =
+        super::adjacency(vec![[0, 1, 2], [0, 2, 3]], &[Some(2), None, None, None]).unwrap();
+    fixed.flip().unwrap();
+    assert_eq!(
+        fixed
+            .triangles
+            .iter()
+            .map(|t| t.corners())
+            .collect::<Vec<_>>(),
+        [[0, 1, 2], [0, 2, 3]]
+    );
 
-    mesh.flip();
-    assert_eq!(mesh.triangles, vec![Some([1, 2, 3]), Some([1, 3, 0])]);
+    mesh.flip().unwrap();
+    assert_eq!(
+        mesh.triangles
+            .iter()
+            .map(|t| t.corners())
+            .collect::<Vec<_>>(),
+        [[1, 2, 3], [1, 3, 0]]
+    );
 }
 
 #[test]
@@ -161,8 +174,7 @@ fn a_triangle_within_the_chord_limit_stays_whole() {
         points,
         normals,
         scales: vec![[1.0, 1.0]; 3],
-        triangles: vec![Some([0, 1, 2])],
-        fixed: [(0, 1), (1, 2), (0, 2)].into_iter().collect(),
+        triangles: super::adjacency(vec![[0, 1, 2]], &[Some(1), Some(2), Some(0)]).unwrap(),
         anisotropy: [1.0, 1.0],
     };
     let limits = super::Limits {
@@ -170,66 +182,30 @@ fn a_triangle_within_the_chord_limit_stays_whole() {
         angle: 0.25,
         max_vertices: 1000,
     };
-    mesh.refine(&carrier, &limits, true).unwrap();
+    mesh.refine(&carrier, &limits, None).unwrap();
     assert_eq!(mesh.uv.len(), 3);
 }
 
 #[test]
-fn replacement_keeps_the_edge_order_of_a_fresh_traversal() {
-    let mut mesh = square(Vec::new());
-    let mut edges = mesh.edges();
-    mesh.replace(&mut edges, 0, &[[0, 1, 4], [1, 2, 4], [2, 0, 4]]);
-    mesh.replace(&mut edges, 1, &[[0, 4, 3], [4, 2, 3]]);
-    edges.discard_unused();
-    let fresh = mesh.edges();
-    assert!(edges.iter().eq(fresh.iter()));
-    assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 4, 5]);
-    mesh.replace(&mut edges, 4, &[]);
-    edges.discard_unused();
-    assert!(edges.iter().eq(mesh.edges().iter()));
-    assert_eq!(edges.get((0, 4)).unwrap().as_slice(), &[2, 5]);
+fn adjacency_marks_every_use_of_an_ambiguous_edge() {
+    assert_eq!(std::mem::size_of::<super::Tri>(), 28);
+    let tris =
+        super::adjacency(vec![[0, 1, 2], [1, 0, 3], [0, 1, 4], [5, 6, 5]], &[None; 7]).unwrap();
+    assert!(tris.iter().all(|tri| tri.adj[0] == super::NON_MANIFOLD));
+    assert_eq!(tris[3].adj[1], super::NON_MANIFOLD);
 }
 
 #[test]
-fn removing_a_triangle_clears_every_use_of_a_repeated_edge() {
-    let mut mesh = square(Vec::new());
-    mesh.triangles = vec![Some([0, 1, 0])];
-    let mut edges = mesh.edges();
-    mesh.replace(&mut edges, 0, &[[0, 1, 2]]);
-    edges.discard_unused();
-    assert!(edges.iter().eq(mesh.edges().iter()));
-}
-
-#[test]
-fn flip_appends_after_other_uses_of_the_sides_and_new_diagonal() {
-    use super::FlipPass;
-
+fn flips_transfer_fixed_sides_and_reciprocal_links() {
     let mut mesh = square(Vec::new());
     mesh.uv[3] = [0.0, 0.5];
-    mesh.triangles.extend([
-        Some([0, 1, 3]),
-        Some([1, 2, 3]),
-        Some([1, 2, 1]),
-        Some([0, 3, 0]),
-    ]);
-    let mut edges = mesh.edges();
-    for edge in edges.by_low.iter_mut().flatten() {
-        edge.changed = false;
-    }
-    assert_eq!(mesh.try_flip(&mut edges, (0, 2), FlipPass::Sweep), None);
+    let fixed = [Some(1), Some(2), Some(3), Some(0)];
+    mesh.triangles = super::adjacency(vec![[0, 1, 2], [0, 2, 3]], &fixed).unwrap();
+    mesh.flip().unwrap();
     assert_eq!(
-        mesh.try_flip(&mut edges, (0, 2), FlipPass::Legalize),
-        Some((1, 3))
+        mesh.triangles,
+        super::adjacency(vec![[1, 2, 3], [1, 3, 0]], &fixed).unwrap()
     );
-    assert_eq!(mesh.triangles[6..], [Some([1, 2, 3]), Some([1, 3, 0])]);
-    assert_eq!(edges.get((1, 3)).unwrap().as_slice(), &[2, 3, 6, 7]);
-    assert_eq!(edges.get((1, 2)).unwrap().as_slice(), &[3, 4, 4, 6]);
-    assert_eq!(edges.get((0, 3)).unwrap().as_slice(), &[2, 5, 5, 7]);
-    edges.discard_unused();
-    assert!(edges.iter().eq(mesh.edges().iter()));
-    for side in [(0, 1), (0, 3), (1, 2), (1, 3), (2, 3)] {
-        assert!(edges.find_mut(side).unwrap().changed);
-    }
 }
 
 /// The angle-sum test of a flip agrees with summing the two angles by
