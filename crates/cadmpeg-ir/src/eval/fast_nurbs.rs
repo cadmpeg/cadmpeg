@@ -428,39 +428,39 @@ fn contract<P: GridPole, const RATIONAL: bool, const S: usize, const N: usize>(
     admitted.then_some((sums, reference))
 }
 
-/// Whether the exact path's binary64 pass replays lane `lane` of the sum
-/// of `terms`, each a pair of blends, a weight and a pole: that pass, term
-/// by term.
-fn exact_pass_replays(terms: impl Iterator<Item = ([f64; 2], f64, [f64; 3])>, lane: usize) -> bool {
-    let mut sum = 0.0_f64;
-    let mut largest = 0.0_f64;
-    for ([u_value, v_value], weight, point) in terms {
-        if u_value == 0.0 || v_value == 0.0 {
-            continue;
-        }
-        let factor = [point[0], point[1], point[2], 1.0][lane];
-        let term = u_value * v_value * weight * factor;
-        sum += term;
-        if term.abs() > largest {
-            largest = term.abs();
-        }
-    }
-    largest != 0.0 && sum.abs() / largest < f64::EPSILON
-}
-
 /// The replays the exact path's binary64 pass makes over the four lanes of
-/// `lanes`, the sum of `terms`. A lane whose sum settles by [`SETTLED`] is
-/// not replayed; any other lane is decided by that pass.
+/// `lanes`, the sum of `terms`, each a pair of blends, a weight and a pole.
+/// A lane whose sum settles by [`SETTLED`] is not replayed; any other lane
+/// is decided by that pass, term by term, in one traversal of `terms`.
 fn replays(
     terms: &(impl Iterator<Item = ([f64; 2], f64, [f64; 3])> + Clone),
     lanes: &Lanes,
 ) -> usize {
+    let open = [0, 1, 2, 3].map(|lane| {
+        let (sum, magnitude) = (lanes.sum[lane], lanes.magnitude[lane]);
+        magnitude != 0.0 && sum.abs() < SETTLED * magnitude
+    });
+    if !open.contains(&true) {
+        return 0;
+    }
+    let mut sums = [0.0_f64; 4];
+    let mut largest = [0.0_f64; 4];
+    for ([u_value, v_value], weight, point) in terms.clone() {
+        if u_value == 0.0 || v_value == 0.0 {
+            continue;
+        }
+        let blend = u_value * v_value * weight;
+        for (lane, factor) in [point[0], point[1], point[2], 1.0].into_iter().enumerate() {
+            if open[lane] {
+                let term = blend * factor;
+                sums[lane] += term;
+                largest[lane] = largest[lane].max(term.abs());
+            }
+        }
+    }
     (0..4)
         .filter(|&lane| {
-            let (sum, magnitude) = (lanes.sum[lane], lanes.magnitude[lane]);
-            magnitude != 0.0
-                && sum.abs() < SETTLED * magnitude
-                && exact_pass_replays(terms.clone(), lane)
+            open[lane] && largest[lane] != 0.0 && sums[lane].abs() / largest[lane] < f64::EPSILON
         })
         .count()
 }
