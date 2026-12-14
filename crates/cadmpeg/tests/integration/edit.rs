@@ -1409,3 +1409,19 @@ fn step_refusal_names_the_target_and_the_parameter() {
     ));
     assert!(!dir.path().join("out.step").exists());
 }
+
+#[test]
+fn edit_without_a_change_names_one_missing_choice() {
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["edit", "input.cadir.json", "--scope", "cfg2"])
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--set <PARAM=VALUE>|--config <ID>"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("<FILE>"), "{stderr}");
+}

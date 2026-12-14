@@ -324,6 +324,7 @@ enum Command {
     /// refuses a target that cannot keep the edit.
     #[command(
         display_order = 1,
+        group(clap::ArgGroup::new("change").args(["set", "config"]).required(true)),
         after_help = "Examples:\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --report -\n  cadmpeg edit part.cadir.json --config Machined -o part.edited.cadir.json\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --dry-run --report -"
     )]
     Edit {
@@ -341,23 +342,17 @@ enum Command {
             long,
             value_name = "PARAM=VALUE",
             action = clap::ArgAction::Append,
-            required_unless_present = "config",
             conflicts_with = "config"
         )]
         set: Vec<String>,
         /// Make this configuration active. The value is an id, one unique id
         /// suffix, or one unique configuration name.
-        #[arg(
-            long,
-            value_name = "ID",
-            required_unless_present = "set",
-            conflicts_with = "set"
-        )]
+        #[arg(long, value_name = "ID", conflicts_with = "set")]
         config: Option<String>,
         /// The product definition of `--config`. The value is an id, one
         /// unique id suffix, the source name, or the label. One design scope
         /// selects that scope.
-        #[arg(long, value_name = "ID", requires = "config", conflicts_with = "set")]
+        #[arg(long, value_name = "ID", conflicts_with = "set")]
         scope: Option<String>,
         #[command(flatten)]
         input_args: InputArgs,

@@ -220,7 +220,7 @@ impl clap::Args for FileArg {
                 clap::Arg::new("file")
                     .value_name(value_name)
                     .help("File to read, or - for standard input")
-                    .required_unless_present("input_flag")
+                    .required(true)
                     .value_parser(clap::value_parser!(PathBuf)),
             )
             .arg(input)
