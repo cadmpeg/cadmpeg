@@ -68,6 +68,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     seeds: vec![Some(3)],
                     parameters: Vec::new(),
                     axis: None,
+                    mirror_plane: None,
                     other_sources: false,
                 });
             assert!(super::super::pattern::featpattern(reader).is_err());
@@ -216,5 +217,25 @@ fn a_flag_byte_other_than_one_stops_a_mirror_pattern_of_the_later_form() {
     bytes.extend(0_u16.to_le_bytes());
     read_pattern(&bytes, "moMirrorPattern_c", |reader| {
         assert!(super::super::pattern::featpattern(reader).is_err());
+    });
+}
+
+#[test]
+fn mirror_patterns_record_a_referenced_mirror_plane() {
+    let mut bytes = pattern_head("moMirrorPattern_c");
+    bytes.extend(5_u16.to_le_bytes());
+    let plane = crate::carchive::reader::PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(4),
+    };
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        reader.objs.insert(5, "moCompRefPlane_c".into());
+        reader.positions.insert(5, 20);
+        reader.plane_objects.insert(20, plane);
+        super::super::pattern::featpattern(reader).unwrap();
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.pattern_seeds.len(), 1);
+        assert_eq!(reader.pattern_seeds[0].mirror_plane, Some(plane));
     });
 }

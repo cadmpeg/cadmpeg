@@ -204,15 +204,17 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum CommandReportBody<'a> {
+pub(crate) enum CommandReportBody<'a> {
     Ok {
         load: crate::application::document::LoadReports<'a>,
         check_report: Option<&'a ValidationReport>,
         export: Option<&'a ExportReport>,
-        /// Set on a convert dry-run. Absent on every other report.
+        /// Set on a dry-run. Absent on every other report.
         dry_run: Option<bool>,
         /// Paths the dry-run would write. Empty when the dry-run names no file.
         planned_outputs: Option<&'a [String]>,
+        /// The `edit` command's applied changes and their impact.
+        edit: Option<&'a serde_json::Value>,
     },
     Refused(
         &'a ConversionRefusal,
@@ -232,6 +234,8 @@ pub(super) struct Reports<'a> {
     dry_run: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     planned_outputs: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit: Option<&'a serde_json::Value>,
 }
 
 impl CommandReportBody<'_> {
@@ -244,12 +248,14 @@ impl CommandReportBody<'_> {
                 export,
                 dry_run,
                 planned_outputs,
+                edit,
             } => Payload::Ok(Reports {
                 load: *load,
                 check_report: *check_report,
                 export: *export,
                 dry_run: *dry_run,
                 planned_outputs: *planned_outputs,
+                edit: *edit,
             }),
             Self::Refused(refusal, load, dry_run) => {
                 let reports = refusal.evidence().reports;
@@ -264,6 +270,7 @@ impl CommandReportBody<'_> {
                         export: reports.export,
                         dry_run: dry_run.then_some(true),
                         planned_outputs: None,
+                        edit: None,
                     },
                     refusal,
                 )
@@ -272,7 +279,7 @@ impl CommandReportBody<'_> {
     }
 }
 
-pub(super) fn write_command_report(
+pub(crate) fn write_command_report(
     input: &Path,
     output: Option<&ReportDestination>,
     command: &'static str,
@@ -290,7 +297,7 @@ fn generator() -> String {
 }
 
 /// Writes `emission` through a buffer, as [`print_decode_report`] does.
-pub(super) fn print_export_emission(
+pub(crate) fn print_export_emission(
     writer: &mut impl Write,
     emission: &ExportEmission,
     full: FullReport<'_>,
@@ -330,7 +337,7 @@ pub(super) fn print_export_emission(
 }
 
 /// Planned output paths and export losses for a convert dry-run.
-pub(super) fn print_dry_run(
+pub(crate) fn print_dry_run(
     writer: &mut impl Write,
     report: &ExportReport,
     outputs: &[std::path::PathBuf],
@@ -662,6 +669,8 @@ mod tests {
         const DEMAND: cadmpeg_core::decode::DecodeDemand =
             cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
         const REUSES_SOURCE: bool = false;
+        const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+            cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
         const DEFINITION_PER_FILE: bool = true;
         type Target = cadmpeg_ir::codec::write::target::DialectFree;
         const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;

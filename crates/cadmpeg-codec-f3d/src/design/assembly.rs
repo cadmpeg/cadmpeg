@@ -2,6 +2,7 @@
 
 mod motion_link;
 pub(crate) mod operand_keys;
+pub(crate) mod rigid_group_poses;
 
 use cadmpeg_core::decode::u64_from_index;
 

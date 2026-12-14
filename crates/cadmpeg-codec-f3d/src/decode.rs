@@ -2235,6 +2235,8 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(materials.given_up);
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
+                self.ir.model.physical_materials = materials.physical_materials;
+                self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
@@ -2282,6 +2284,9 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(decoded_materials.given_up);
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
+                self.ir.model.physical_materials = decoded_materials.physical_materials;
+                self.ir.model.mass_properties = decoded_materials.mass_properties;
+                self.report.losses.extend(decoded_materials.losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 if let Some(table) = prereqs.xref_table() {
                     report_xref_placement_failures(&mut self.report, table);
@@ -2824,6 +2829,14 @@ fn standalone(
         &mut decoded.ir,
         &poses,
         &std::collections::BTreeSet::new(),
+        &mut decoded.body.losses,
+    )?;
+    crate::design::assembly::rigid_group_poses::state_member_poses(
+        ctx,
+        &mut decoded.ir,
+        &decoded.joints,
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
     let has_scene = crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
@@ -4691,6 +4704,9 @@ fn populate_annotations(
         for entity in &native.sketch_geometry_groups {
             note!(&entity.id, "sketch_geometry_group");
         }
+        for entity in &native.sketch_derivations {
+            note!(&entity.id, "sketch_derivation");
+        }
         note_family!(native.sketch_curve_links, "sketch_curve_link");
         for entity in &native.persistent_design_links {
             note!(&entity.id, "persistent_design_link");
@@ -5748,6 +5764,7 @@ pub(crate) fn resolve_face_appearance_bindings(
         let id = face.id.as_str().to_owned();
         face_indices.insert(id, index);
     }
+    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
     for (face_guid, assignment) in assignments_by_guid {
@@ -5755,7 +5772,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         };
         let appearance = if let Some(token) = assignment.visual_guid {
-            materials::appearance_for_visual_token(&ir.model.appearances, token, None)?
+            appearance_index.visual_token(&ir.model.appearances, token, None)?
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \

@@ -4608,6 +4608,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
 
+### DR-1266. Flag bytes of a timeline group
+
+**Question.** What do the flag byte after the group ordinal and the one or two flag bytes after the member references of a timeline group record?
+
+**Known.** `f3d.md` §3.1 "A timeline group has type GUID" gives the group record. A one-byte flag, `0` or `1`, follows the u32 group ordinal. After the `N` member references, version `1` stores one flag byte and version `2` stores two flag bytes, each `0` or `1`, before the LP-UTF16 label. A group whose members are suppressed stores `0` at the first flag byte after the references and `1` at the second.
+
+**Need.** Make a timeline group of two features and save. Collapse the group in the timeline and save again. Suppress the group and save again. Compare the flag bytes of the group record in the three saves.
+
+**Conflict.** None.
+
+**Note.** The decoder reads no flag byte of a timeline group.
+
 ### DR-1279. Support face of each offset of a two-offset Fillet set
 
 **Question.** Which support face of a selected edge takes `EdgeOffset1`, and which byte of the set reverses the assignment?

@@ -676,6 +676,163 @@ fn fallback_counts_only_frozen_modeling_features() {
 }
 
 #[test]
+fn assembly_step_fallback_reports_the_freeze_boundary() {
+    let (mut ir, trigger) = fallback_ir();
+    add_place(&mut ir, "Place", Vec::new());
+    design::push_feature(
+        &mut ir,
+        "Joint",
+        FeatureOperation::Joint(Box::new(joint_from_source())),
+    );
+    let body = write(
+        EncodeInput::new(&ir, None),
+        Encoding::Json,
+        Consumption::NotConsumed,
+        Some(test_step_exporter),
+    )
+    .unwrap();
+    let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
+    assert_eq!(document["features"][0]["name"], "Import1");
+    assert_eq!(document["assembly"]["joints"][0]["name"], "Joint");
+
+    let lowering = body
+        .lowering
+        .as_ref()
+        .expect("assembly fallback reports lowering");
+    let place = design::feature_id("Place");
+    let joint = design::feature_id("Joint");
+    let import = NonBlankString::new("Import1").unwrap();
+    assert_eq!(
+        lowering
+            .features
+            .iter()
+            .map(|row| row.source_name.as_ref().map(NonBlankString::as_str))
+            .collect::<Vec<_>>(),
+        vec![Some("Unsupported"), Some("Place"), Some("Joint")]
+    );
+    let unsupported = &lowering.features[0];
+    assert_eq!(unsupported.source_feature, trigger);
+    assert_eq!(unsupported.source_operation, FeatureOperationKind::Native);
+    assert_eq!(unsupported.outcome, LoweringOutcome::Frozen);
+    assert_eq!(unsupported.target_features, vec![import.clone()]);
+    assert_eq!(lowering.features[1].source_feature, place);
+    assert_eq!(lowering.features[1].outcome, LoweringOutcome::Omitted);
+    assert!(lowering.features[1].target_features.is_empty());
+    assert_eq!(lowering.features[2].source_feature, joint);
+    assert_eq!(lowering.features[2].outcome, LoweringOutcome::Editable);
+    assert_eq!(
+        lowering.features[2].target_features,
+        vec![NonBlankString::new("Joint").unwrap()]
+    );
+
+    assert_eq!(lowering.freeze_boundaries.len(), 1);
+    let boundary = &lowering.freeze_boundaries[0];
+    assert_eq!(boundary.boundary_targets, vec![import]);
+    assert_eq!(boundary.trigger_feature, trigger);
+    assert_eq!(boundary.frozen_features, vec![trigger.clone()]);
+    assert_eq!(boundary.severed_parameters, vec![]);
+    assert_eq!(boundary.severed_features, vec![]);
+    assert_eq!(boundary.live_downstream_features, vec![]);
+    assert!(body.losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(trigger.as_str())
+            && loss.message.contains("has no serializer")
+            && loss.message.contains("Import1 (component 1")
+    }));
+}
+
+#[test]
+fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
+    use cadmpeg_ir::design::options::SolidOutput;
+    use cadmpeg_ir::scalar::PositiveLength;
+
+    let (mut ir, part) = assembly_with_appearance();
+    add_place(&mut ir, "Place", Vec::new());
+    add_native(&mut ir, "New", cadmpeg_ir::codec_name!("f3d:NewComponent"));
+    design::push_feature(
+        &mut ir,
+        "Joint",
+        FeatureOperation::Joint(Box::new(joint_from_source())),
+    );
+    let side = Some(Dimension::Literal(
+        PositiveLength::new(10.0).expect("length"),
+    ));
+    let mut native_options = NativeOptions::new();
+    native_options.insert(
+        cadmpeg_ir::codec_name!("solidcraft:input"),
+        NativeOption::Selection(Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            native: None,
+        }),
+    );
+    design::push_feature(
+        &mut ir,
+        "Box",
+        FeatureOperation::Primitive(Box::new(Primitive {
+            shape: PrimitiveShape::Box {
+                size: [side.clone(), side.clone(), side],
+            },
+            placement: None,
+            output: SolidOutput {
+                body: None,
+                boolean: Some(Boolean::NewBody),
+            },
+            native_options,
+            source_settings: NativeOptions::new(),
+        })),
+    );
+    design::feature(&mut ir, "Box").component = Some(part.clone());
+    add_native(
+        &mut ir,
+        "Unsupported",
+        cadmpeg_ir::codec_name!("f3d:Unsupported"),
+    );
+    design::feature(&mut ir, "Unsupported").component = Some(part);
+    let trigger = design::feature_id("Unsupported");
+
+    let body = write(
+        EncodeInput::new(&ir, None),
+        Encoding::Json,
+        Consumption::NotConsumed,
+        Some(test_step_exporter),
+    )
+    .unwrap();
+    let lowering = body
+        .lowering
+        .as_ref()
+        .expect("assembly fallback reports lowering");
+    let place = design::feature_id("Place");
+    let new_component = design::feature_id("New");
+    let joint = design::feature_id("Joint");
+    let model = design::feature_id("Box");
+    let row = |id: &cadmpeg_ir::design::ids::FeatureId| {
+        lowering
+            .features
+            .iter()
+            .find(|row| &row.source_feature == id)
+            .unwrap_or_else(|| panic!("row {id}"))
+    };
+    assert_eq!(row(&place).outcome, LoweringOutcome::Omitted);
+    assert!(row(&place).target_features.is_empty());
+    assert_eq!(row(&new_component).outcome, LoweringOutcome::Omitted);
+    assert!(row(&new_component).target_features.is_empty());
+    assert_eq!(row(&joint).outcome, LoweringOutcome::Editable);
+    assert_eq!(row(&model).outcome, LoweringOutcome::Frozen);
+    assert_eq!(lowering.freeze_boundaries.len(), 1);
+    let boundary = &lowering.freeze_boundaries[0];
+    assert_eq!(boundary.trigger_feature, trigger);
+    assert_eq!(boundary.frozen_features, vec![model, trigger]);
+    assert!(!boundary.severed_features.contains(&place));
+    assert!(!boundary.severed_features.contains(&new_component));
+    assert!(!boundary.severed_features.contains(&joint));
+    assert_eq!(boundary.severed_features, Vec::new());
+    assert_eq!(boundary.severed_parameters, Vec::new());
+}
+
+#[test]
 fn assembly_step_fallback_imports_once_per_component_and_preserves_state() {
     let (ir, trigger) = fallback_ir();
     let (output, _, imported, _, losses) =

@@ -257,7 +257,7 @@ impl CompactReferencePlaneIndex {
         Some((origin, normal, u_axis))
     }
 
-    pub(super) fn profile_declared_source(
+    pub(crate) fn profile_declared_source(
         &self,
         context_start: usize,
         profile_start: usize,

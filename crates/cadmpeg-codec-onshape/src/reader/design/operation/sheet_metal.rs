@@ -355,6 +355,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
             if required_flag(source, "useMinimalGapForStraight")? {
                 return Ok(HemForm::Open {
                     length: Some(positive("length")?),
+                    length_basis: None,
                     gap: Some(minimal_gap(shared)?),
                 });
             }
@@ -364,6 +365,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
             let radius = source.quantity("innerRadius", PositiveLength::new)?;
             HemForm::Open {
                 length: Some(positive("length")?),
+                length_basis: None,
                 gap: Some(bound(
                     None,
                     PositiveLength::new(2.0 * radius.get()).ok_or("hem gap overflow")?,
@@ -538,6 +540,7 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
             Limit::Amount(amount) => Ok(Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }),
             _ => Ok(Span::Between {
                 start: Box::new(Limit::ThroughAll),

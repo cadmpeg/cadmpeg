@@ -78,6 +78,32 @@ pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
 
+/// How a target encoder handles parametric edits.
+///
+/// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+/// `export:evaluation.stale` for each current state whose status is `Stale`
+/// or `Failed` and whose bodies or poses are not empty. The target writes
+/// that geometry and stores no stale mark. [`EditSupport::UnverifiedHistory`]
+/// and [`EditSupport::VerifiedHistory`] report that loss from `plan_resolved`
+/// when the encoder writes such a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditSupport {
+    /// Writes evaluated geometry or a scene (`step`, `iges`, `rhino`, `xt`, `usd`).
+    /// Refuses `--set`. Admits `--config` when every exported state is current.
+    /// [`Encoder::plan`] charges `export:evaluation.stale` for a `Stale` or
+    /// `Failed` current state that holds bodies or poses.
+    EvaluatedOnly,
+    /// Writes construction history. Cache-free edit reopen is unverified, so
+    /// `edit` refuses the target. A current-state `export:evaluation.stale`
+    /// loss is one [`EncoderBackend::plan_resolved`] records.
+    UnverifiedHistory,
+    /// Writes construction history with verified cache-free edit reopen, or
+    /// writes neutral CADIR. Admits `--set` and `--config`. A current-state
+    /// `export:evaluation.stale` loss is one [`EncoderBackend::plan_resolved`]
+    /// records.
+    VerifiedHistory,
+}
+
 /// Implementation surface for one output format.
 ///
 /// Backends declare one target domain and receive only a request already
@@ -100,8 +126,15 @@ pub trait EncoderBackend {
     /// same-format source was synthesized.
     const REUSES_SOURCE: bool;
 
-    /// Whether the wrapper reports stale current states for this target.
-    const REPORT_STALE_CURRENT: bool = true;
+    /// How this encoder handles parametric edits.
+    ///
+    /// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+    /// `export:evaluation.stale` for each current state whose status is
+    /// `Stale` or `Failed` and whose bodies or poses are not empty.
+    /// [`EditSupport::UnverifiedHistory`] and [`EditSupport::VerifiedHistory`]
+    /// report that loss from [`EncoderBackend::plan_resolved`] when the
+    /// encoder writes such a state.
+    const EDIT_SUPPORT: EditSupport;
 
     /// Whether the writer compares a document that its caller states
     /// unedited ([`EncodeInput::unedited`]) with the digests its decode
@@ -166,6 +199,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// [`EncoderBackend::COMPARES_UNEDITED`].
     fn compares_unedited(&self) -> bool;
 
+    /// [`EncoderBackend::EDIT_SUPPORT`].
+    fn edit_support(&self) -> EditSupport;
+
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
     /// states no root definition. The caller names each one in
@@ -201,6 +237,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn compares_unedited(&self) -> bool {
         E::COMPARES_UNEDITED
+    }
+
+    fn edit_support(&self) -> EditSupport {
+        E::EDIT_SUPPORT
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -422,7 +462,7 @@ fn plan_output<E: EncoderBackend>(
     if E::NAME != CadirEncoder::NAME {
         losses.extend(unhomed_members::<E>(input.ir));
     }
-    if E::REPORT_STALE_CURRENT {
+    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
         let states = input.ir.design.scopes.iter().flat_map(|scope| {
@@ -1766,7 +1806,7 @@ impl EncoderBackend for CadirEncoder {
     /// faithful CADIR document.
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,

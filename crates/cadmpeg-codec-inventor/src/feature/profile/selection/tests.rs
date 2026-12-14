@@ -62,6 +62,58 @@ fn complete_open_path_retains_its_endpoints_with_reversed_edge_carriers() {
     assert!(path_endpoints(&[edge(0.0, 1.0), edge(1.0, 0.0)]).is_none());
 }
 
+fn straight(start: [f64; 3], end: [f64; 3]) -> ProfileEdge {
+    ProfileEdge {
+        name: None,
+        start: Point3::new(start[0], start[1], start[2]),
+        end: Point3::new(end[0], end[1], end[2]),
+        middle: Some(Point3::new(
+            f64::midpoint(start[0], end[0]),
+            f64::midpoint(start[1], end[1]),
+            f64::midpoint(start[2], end[2]),
+        )),
+        spline: None,
+    }
+}
+
+#[test]
+fn straight_wire_edges_run_from_the_first_end_of_the_path() {
+    let edges = [
+        straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        straight([4.0, 6.0, 0.0], [4.0, 0.0, 0.0]),
+    ];
+    let first = Point3::new(0.0, 0.0, 0.0);
+    let wire = straight_wire_edges(&edges, &[9, 4], first).expect("straight wire");
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[0].name, 9);
+    assert_eq!(wire[1].name, 4);
+    let second = &wire[1].geometry;
+    assert_eq!(*second.start.as_raw(), Point3::new(4.0, 0.0, 0.0));
+    assert_eq!(*second.end.as_raw(), Point3::new(4.0, 6.0, 0.0));
+    assert_eq!(*second.interior.as_raw(), Point3::new(4.0, 3.0, 0.0));
+    assert_eq!(*second.tangent.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+    // The first edge must touch the stated first end.
+    assert!(straight_wire_edges(&edges, &[9, 4], Point3::new(4.0, 6.0, 0.0)).is_none());
+}
+
+#[test]
+fn straight_wire_edges_refuse_an_edge_that_is_not_proved_straight() {
+    let first = Point3::new(0.0, 0.0, 0.0);
+    let mut curved = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    curved.middle = Some(Point3::new(2.0, 1.0, 0.0));
+    assert!(straight_wire_edges(&[curved], &[1], first).is_none());
+    let mut unsampled = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    unsampled.middle = None;
+    assert!(straight_wire_edges(&[unsampled], &[1], first).is_none());
+    let closed = straight([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
+    assert!(straight_wire_edges(&[closed], &[1], first).is_none());
+    let apart = [
+        straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        straight([5.0, 0.0, 0.0], [9.0, 0.0, 0.0]),
+    ];
+    assert!(straight_wire_edges(&apart, &[1, 2], first).is_none());
+}
+
 #[test]
 fn spatial_corner_path_retains_its_connected_endpoints() {
     let start = Point3::new(0.0, 0.0, 0.0);
@@ -297,7 +349,7 @@ mod selected_path {
     fn selected(path: &SelectedPath) -> Option<&[SketchEntityId]> {
         match &path.reference {
             PathRead::Curves { curves, .. } => Some(curves.as_slice()),
-            PathRead::Native(_) => None,
+            PathRead::Native(_) | PathRead::Wire { .. } => None,
         }
     }
 

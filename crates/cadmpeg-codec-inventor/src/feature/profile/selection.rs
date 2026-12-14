@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::sketch::read::ReadSketch;
 
@@ -10,7 +11,8 @@ use super::{
     LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
     EPS_PROFILE_WIRE_POINT_MM,
 };
-use crate::feature::operation::PathRead;
+use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::operation::{PathRead, WireEdge};
 use crate::feature::PmDcKernelEntityLink;
 
 pub(crate) struct SelectedPath {
@@ -330,6 +332,14 @@ impl ProfileIndex<'_> {
             }
         }
         let oriented = oriented_frames;
+        if !resolved {
+            if let Some(edges) = straight_wire_edges(&wire.edges, &names, endpoints[0]) {
+                if let PathRead::Native(native) = &reference {
+                    let native = native.clone();
+                    reference = PathRead::Wire { native, edges };
+                }
+            }
+        }
         let tangent = !oriented.is_empty() && tangent_continuous(&wire.edges, &oriented);
         let mut path_spans = Vec::new();
         let mut at = endpoints[0];
@@ -558,6 +568,47 @@ fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
         }
     }
     None
+}
+
+/// The edges of an open path wire from `first`, when every edge is one
+/// straight line: its stored interior point is the midpoint of its two ends.
+/// Each edge runs from its end nearer the previous edge.
+fn straight_wire_edges(
+    edges: &[ProfileEdge],
+    names: &[i64],
+    first: Point3,
+) -> Option<Vec<WireEdge>> {
+    let mut at = first;
+    let mut out = Vec::with_capacity(edges.len());
+    for (edge, name) in edges.iter().zip(names) {
+        let middle = edge.middle?;
+        let chord = Point3::new(
+            f64::midpoint(edge.start.x, edge.end.x),
+            f64::midpoint(edge.start.y, edge.end.y),
+            f64::midpoint(edge.start.z, edge.end.z),
+        );
+        if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
+            return None;
+        }
+        let (from, to) = if near3(at, edge.start) {
+            (edge.start, edge.end)
+        } else if near3(at, edge.end) {
+            (edge.end, edge.start)
+        } else {
+            return None;
+        };
+        out.push(WireEdge {
+            name: *name,
+            geometry: EdgeGeometry {
+                start: FinitePoint3::new(from)?,
+                end: FinitePoint3::new(to)?,
+                interior: FinitePoint3::new(middle)?,
+                tangent: UnitVector3::normalized(to.vector_from(from))?,
+            },
+        });
+        at = to;
+    }
+    Some(out)
 }
 
 fn near3(left: Point3, right: Point3) -> bool {
