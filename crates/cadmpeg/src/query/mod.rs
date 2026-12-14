@@ -99,7 +99,7 @@ pub(crate) enum QueryView {
     /// that key of each element; a record counts once in each distinct value
     /// it reaches. A path that reaches no value in any record is an error that
     /// lists the fields. Rows sort by count descending, then by kind
-    /// (`missing`, `null`, `bool`, `number`, `string`, `array`, `object`),
+    /// (`missing`, `null`, `boolean`, `number`, `string`, `array`, `object`),
     /// then by the value text. `--where` uses the same predicates as
     /// `query item`. TSV columns are `value`, `kind`, and `count`, escaped as
     /// in `query item --fields`. No match prints the header and

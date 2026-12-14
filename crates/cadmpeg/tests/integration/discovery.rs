@@ -58,11 +58,11 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
     let text = success(&["formats"]);
     let table = String::from_utf8(text.stdout).expect("formats table");
     assert!(
-        table.starts_with("FORMAT     READ   WRITE  EXTENSIONS\n"),
+        table.starts_with("FORMAT     READ   WRITE  EDIT                EXTENSIONS\n"),
         "{table}"
     );
     assert!(
-        table.contains("cadir      yes    yes    cadir, json"),
+        table.contains("cadir      yes    yes    verified_history    cadir, json"),
         "{table}"
     );
     assert!(
