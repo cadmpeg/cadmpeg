@@ -11893,7 +11893,7 @@ anchor = "the u64 record index of a Sketch text entity"
 name = "sketch_profile_region_member"
 kind = "byte"
 section = "3.1"
-anchor = "Each member is 40 bytes: u32 kind `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
+anchor = "Each member is 40 bytes: u32 kind `2` or `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
 size = 40
 note = "The member repeats within each selected region. Region and member counts and the later-region marker are outside this fixed member frame."
 
@@ -11902,7 +11902,7 @@ name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 kind `3`"
+anchor = "u32 kind `2` or `3`"
 
 [[record.field]]
 name = "curve_primary_id"
