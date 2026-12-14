@@ -30,7 +30,7 @@ use crate::LimitProfile;
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     #[command(flatten)]
-    file: FileArg,
+    pub(super) file: FileArg,
     /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,

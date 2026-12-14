@@ -53,11 +53,15 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[command(
     name = "cadmpeg",
     version,
-    about = "Convert and inspect native CAD files.",
-    long_about = "Convert and inspect native CAD files.\n\n\
-                  Reads vendor CAD files and writes them in another format.",
+    about = "Convert, edit, check, and query native CAD files and their design history.",
+    long_about = "Convert, edit, check, and query native CAD files and their design history.\n\n\
+                  Reads vendor CAD files into neutral CADIR, writes them in another format, \
+                  edits parameters and configurations, and prints tables of the decoded design.",
     after_help = "Examples:\n  \
                   cadmpeg convert part.sldprt -o part.step\n  \
+                  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json\n  \
+                  cadmpeg check part.sldprt\n  \
+                  cadmpeg query features corpus/f3d/timeline_suppressed_rolled.f3d\n  \
                   cadmpeg inspect part.sldprt\n  \
                   cadmpeg diff a.sldprt b.step\n  \
                   cadmpeg measure part.step\n\n\
@@ -82,8 +86,7 @@ struct InputArgs {
 
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
-    /// Read the container only; do not decode geometry. `convert` writes the
-    /// target from what the document holds.
+    /// Read the container only; do not decode geometry.
     #[arg(long)]
     container_only: bool,
     #[command(flatten)]
@@ -295,6 +298,9 @@ enum Command {
     /// CAD file, temporary file, or decode sidecar.
     #[command(
         display_order = 1,
+        mut_arg("container_only", |arg| arg.help(
+            "Read the container only; do not decode geometry. The target holds what the container read gives"
+        )),
         after_help = "Examples:\n  cadmpeg convert part.sldprt -o part.step\n  cadmpeg convert part.sldprt -o out.3dm --to rhino:archive-80\n  cadmpeg convert part.f3d -o out.igs --to 5.1\n  cadmpeg convert part.f3d --to step\n  cadmpeg convert part.f3d -o out.step --dry-run --report -"
     )]
     Convert {
@@ -403,7 +409,7 @@ enum Command {
         subcommand_help_heading = "Tools",
         after_help = "Examples:\n  cadmpeg inspect part.sldprt\n  \
                       cadmpeg inspect features corpus/f3d/combine_join_control.f3d\n  \
-                      cadmpeg query features corpus/alibre/box.stp"
+                      cadmpeg query features corpus/f3d/timeline_suppressed_rolled.f3d"
     )]
     Inspect(inspect::InspectArgs),
     /// Write a CAD file as CADIR JSON.
@@ -494,7 +500,7 @@ enum Command {
     /// `--mesh` adds one tessellation row per face.
     #[command(
         display_order = 5,
-        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
+        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --evaluation after-260\n  cadmpeg measure corpus/f3d/timeline_suppressed_rolled.f3d --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
                       and an unavailable quantity is data. Exit status 1 is a semantic refusal\n\
                       of the input (`strict_measure_rejected`, `stale_state_rejected`).\n\
@@ -503,42 +509,59 @@ enum Command {
     Measure {
         #[command(flatten)]
         file: inspect::FileArg,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Selection")]
         selection: measure::SelectionArgs,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Design state")]
         history: measure::HistoryArgs,
         /// Write the JSON command report to standard output.
-        #[arg(long, conflicts_with = "tsv")]
+        #[arg(long, conflicts_with = "tsv", help_heading = "Output")]
         json: bool,
         /// Write one tab-separated table to standard output.
-        #[arg(long)]
+        #[arg(long, help_heading = "Output")]
         tsv: bool,
         /// Material density in kg/m³, finite and positive. Body rows then
         /// report mass in kg and the inertia tensor about the centroid in
         /// kg·mm².
-        #[arg(long, value_name = "VALUE", value_parser = parse_density)]
+        #[arg(
+            long,
+            value_name = "VALUE",
+            value_parser = parse_density,
+            help_heading = "Measurement"
+        )]
         density: Option<cadmpeg_measure::Density>,
         /// Tessellate every body in scope and report each face's mesh. With
         /// `--tsv`, the table holds one row per face mesh.
-        #[arg(long)]
+        #[arg(long, help_heading = "Mesh")]
         mesh: bool,
         /// Chord-deviation tolerance of --mesh, in model length units.
         /// Finite and greater than 0. The default is 0.01.
-        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        #[arg(
+            long,
+            requires = "mesh",
+            value_name = "FLOAT",
+            value_parser = parse_mesh_tolerance,
+            help_heading = "Mesh"
+        )]
         chord: Option<f64>,
         /// Angular tolerance of --mesh, in radians.
         /// Finite and greater than 0. The default is 0.25.
-        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        #[arg(
+            long,
+            requires = "mesh",
+            value_name = "FLOAT",
+            value_parser = parse_mesh_tolerance,
+            help_heading = "Mesh"
+        )]
         angle: Option<f64>,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Output")]
         report: ReportFile,
         /// Refuse when the document's scope holds no model class
         /// (`measure:output.empty`).
-        #[arg(long)]
+        #[arg(long, help_heading = "Measurement")]
         reject_empty: bool,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Input")]
         input_args: InputArgs,
-        #[command(flatten)]
+        #[command(flatten, next_help_heading = "Input")]
         decode: DecodePolicyArgs,
     },
     /// Compare two CAD files.

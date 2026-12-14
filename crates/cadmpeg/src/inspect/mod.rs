@@ -70,7 +70,7 @@ impl InspectArgs {
         match self {
             Self::Summary(args) => Some(&mut args.file),
             Self::Bytes(ByteCommand::Tool(tool) | ByteCommand::Bytes { tool }) => tool.file_mut(),
-            Self::Bytes(ByteCommand::Features(_)) => None,
+            Self::Bytes(ByteCommand::Features(args)) => Some(&mut args.file),
         }
     }
 }
@@ -117,12 +117,12 @@ pub(crate) enum ByteCommand {
     /// and names `query features`. `--limits` sets the input, expansion,
     /// retention, feature-count, and nesting ceilings of the scan.
     ///
-    /// `query features` reads the decoded design: timeline order, configuration
-    /// state, and dependencies.
+    /// `query features` reads the decoded design: the timeline order,
+    /// operation, suppression, and state status of each feature.
     #[command(after_help = "Examples:\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
-        cadmpeg query features corpus/alibre/box.stp")]
+        cadmpeg query features corpus/f3d/timeline_suppressed_rolled.f3d")]
     Features(features::FeaturesArgs),
     /// One byte tool named directly under `inspect`.
     #[command(flatten)]

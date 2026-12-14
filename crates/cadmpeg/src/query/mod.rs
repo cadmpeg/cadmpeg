@@ -63,7 +63,7 @@ pub(crate) enum QueryView {
     /// Aggregate artifact projections with common input and output arguments.
     #[command(flatten)]
     Aggregate(AggregateView),
-    /// One record by id.
+    /// Records of one arena, by id or by field value.
     ///
     /// Arena names are the dotted keys from `query counts --json`
     /// (`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means
@@ -164,32 +164,35 @@ pub(crate) enum QueryView {
     ///
     /// `--scope` matches an exact product-definition id, a unique definition
     /// name, or a unique id suffix. `--config` matches an exact configuration
-    /// id, a unique configuration name, or a unique id suffix. Values come from
-    /// `configured_parameters` when a configuration is in force. With none, an
-    /// arrangement in force supplies a stated value or expression and the base
-    /// `parameter_cache` supplies the rest. `driver` is `expression`, `driven`,
+    /// id, a unique configuration name, or a unique id suffix. A configuration
+    /// in force supplies the values it states. With none, an arrangement in
+    /// force supplies a stated value or expression, and the base parameter
+    /// values supply the rest. `driver` is `expression`, `driven`,
     /// `assigned`, or `unset`. `overridden` is `yes` when the selected
     /// configuration or an arrangement in force states the parameter.
     Params(ParamsArgs),
     /// Timeline features in timeline order.
     ///
-    /// A feature that no container places is omitted. `suppressed` is `yes` or
-    /// `no` under a configuration, and `yes`, `no`, or `unknown` on the base.
-    /// `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
+    /// A feature that no container places is omitted. `suppressed` is `yes`,
+    /// `no`, or `unknown`. `status` is `current`, `stale`, `failed`,
+    /// `stateless`, or `none`.
     Features(FeaturesArgs),
     /// Current states and stored evaluations.
     ///
-    /// Rows follow scope order, then timeline position. `kind` is `current` or
-    /// `evaluation`. JSON rows add `base_depth` and `name`. `base_depth` is the
-    /// length of an evaluation's base chain, `0` for a current state or an
-    /// evaluation with no content, and `null` on a cycle or a missing evaluation.
+    /// Rows follow scope order, then timeline position. `kind` is
+    /// `current_state` or `evaluation`. `name` is the name of the feature the
+    /// row's position follows. `base_depth` is the length of an evaluation's
+    /// base chain, `0` for a current state or an evaluation with no content,
+    /// and empty (`null` in JSON) on a cycle or a missing evaluation.
     History(HistoryArgs),
     /// Placed occurrences, or a bill of materials with `--bom`.
     ///
-    /// The walk starts at each root product definition. `--config` resolves one
-    /// configuration and applies to occurrences whose owner scope holds it.
-    /// `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`.
-    /// `--bom` prints `count` and `active_count`.
+    /// The walk starts at each root product definition, or at the `--scope`
+    /// definition. `--config` resolves one configuration and applies to
+    /// occurrences whose owner scope holds it. `path` joins the occurrences of
+    /// a path with ` > `. `name` is the occurrence name. `transform_kind` is
+    /// `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count`
+    /// and `active_count`.
     Assembly(AssemblyArgs),
     /// What reads a parameter or a feature, or what that seed reads.
     ///
