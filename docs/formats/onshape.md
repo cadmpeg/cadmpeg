@@ -96,7 +96,9 @@ resolve through nested `references/` bundles.
 | `partstudios/<id>/bodydetails/<ordinal>.json` | Input topology at that rollback |
 | `partstudios/<id>/export.step` | Final geometry in STEP Part 21 UTF-8 text |
 | `partstudios/<id>/configuration.json` | Configuration response |
-| `partstudios/<id>/variables.json` | Variable response |
+| `partstudios/<id>/variables.json` | Part Studio variable table response |
+| `variablestudios/<id>/variables.json` | Same-document Variable Studio response |
+| `references/<doc>/<ver>/<id>/...` | Version-pinned external studio snapshot responses |
 | `external/<n>/features.json` | Referenced Part Studio feature response |
 | `external/<n>/bodydetails.json` | Referenced Part Studio final body response |
 | `external/<n>/export.step` | Referenced Part Studio final geometry |
@@ -1158,6 +1160,54 @@ keeps its source sketch identity. Path connectivity uses endpoints in model
 coordinates from each source sketch frame. Connected edges form one open or
 closed chain. Repeated edges, construction curves, branches and disconnected
 chains retain the native operation. Each source sketch precedes the sweep.
+
+### Query contradiction checks and dependency identities
+
+Dependency queries expand `qCompressed` payloads recursively through `UNION`
+`subqueries`. Contradictory fields between an outer query record and a resolved
+inner record, or across nested `UNION` parents and leaves, refuse the query
+with a named loss reason. Queries that carry explicit `featureId` or
+`operationId` identities retain them separately from geometric operation picks
+in the operation or sketch `source_settings` (`onshape:dependency_feature_ids`
+and `onshape:dependency_operation_ids`), while geometric selections keep
+`Anchor::Input`, `PickTarget::Native { within }`, and native operand IDs
+resolved at the consumer feature's input state. A later topology-changing
+feature never alters an earlier consumer's face selection or input evaluation
+anchor.
+
+### Fillet overflow controls
+
+Circular edge fillets inspect `allowEdgeOverflow`. Omitted and `true` values
+emit `BlendControls.overflow = Some(Overflow::Default)` without reporting an
+unprojected parameter loss. Explicit `false` emits
+`BlendControls.overflow = Some(Overflow::KeepEdge)` and projects non-empty
+`keepEdges` queries into `BlendControls.keep`.
+
+### Directed trimmed sketch regions
+
+Region recovery trims line, circle, arc, and ellipse boundary edges against
+solving line and conic intersections using scale-aware tolerances, tangency
+constraints, `INTERSECT` side tags, `clockwise` direction reversal, and
+circle angle-seam crossings. Construction curves are rejected as physical
+region boundaries and cannot supply trimming intersections; degenerate or
+ambiguous intersections and overlapping interiors are refused. Repeated region
+deterministic IDs deduplicate when their resolved boundary loops agree and
+refuse when they conflict. Canonical circle-angle `ORDER` crossing selection
+records `sketch.region-crossing-order-assumed`.
+
+### Captured variable tables and references
+
+Captured `variables.json` tables and `variableStudioReference` timeline features
+project typed `DesignParameter` records (`name`, `kind`, `definition`, `value`)
+before dependent features. Empty `documentId`, `versionId`, or `referenceId`
+fields resolve as local or same-document references; external references
+require a pinned version and captured snapshot (`external.reference-mismatch`
+or `external.member-missing`), projecting `RefTarget::External` against a
+`Storage::External` product definition and reference metadata in
+`source_settings`. Duplicate or cross-source ambiguous variable names record
+`history.variable-ambiguous` and block downstream binding. Final snapshots in
+`variables.json` and `featurescript.json` never satisfy an earlier unavailable
+forward reference.
 
 ### Loft section order
 

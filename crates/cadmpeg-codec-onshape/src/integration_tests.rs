@@ -43,4 +43,5 @@ mod face_edit;
 mod sketch_region_safety;
 mod solid_ops;
 
+mod captured_intent;
 mod sketch_text;
