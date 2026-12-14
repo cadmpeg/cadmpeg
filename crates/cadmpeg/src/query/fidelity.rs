@@ -83,7 +83,13 @@ pub(in crate::query) enum Sink<'a> {
 
 /// Runs `query fidelity` against one artifact.
 pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) -> Result<()> {
-    super::load::refuse_native(inputs, file, "fidelity", "a .fidelity.json decode sidecar")?;
+    super::load::refuse_native(
+        inputs,
+        file,
+        "fidelity",
+        "a .fidelity.json decode sidecar",
+        "cadmpeg dump FILE -o doc.cadir.json && cadmpeg query fidelity doc.cadir.fidelity.json",
+    )?;
     let bytes = read_input(file)?;
     match sniff_kind(&bytes, file)? {
         ArtifactKind::Sidecar => {}
