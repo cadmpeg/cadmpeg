@@ -504,8 +504,9 @@ impl Incidence {
                 continue;
             };
             let mode = derivation_mode(derivation);
-            let shared = derivation.results.len() > 1;
-            for (piece, &result) in derivation.results.iter().enumerate() {
+            let results = derivation.results.iter().flatten().copied();
+            let shared = results.clone().count() > 1;
+            for (piece, result) in results.enumerate() {
                 let Some(id) = records.get(&(stream, result)) else {
                     unnamed.push((derivation.record_index, result));
                     continue;

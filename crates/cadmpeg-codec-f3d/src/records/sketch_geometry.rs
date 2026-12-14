@@ -1648,8 +1648,8 @@ pub(crate) struct SketchDerivation {
     /// The selection record of the model entities that the record derives.
     pub(crate) source_reference: u32,
     /// The sketch point and curve records that the record made, in stored
-    /// order.
-    pub(crate) results: Vec<u32>,
+    /// order. `None` is an entry that names no record.
+    pub(crate) results: Vec<Option<u32>>,
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.

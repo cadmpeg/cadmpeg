@@ -252,10 +252,8 @@ pub(crate) mod sketch_derivation_prefix_v4 {
     pub(crate) const LEN: usize = 25;
     /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
     pub(crate) const ZERO_RUN: usize = 11;
-    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const MARKER: usize = 21;
-    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `leading_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const LEADING_FLAG: usize = 21;
     /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
     pub(crate) const ZERO_PAIR: usize = 22;
     /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.

@@ -100,7 +100,9 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     let (flag_at, mut cursor) = match version {
         1 if zero_run(prefix_v1::ZERO_RUN) => (prefix_v1::PROJECTION_FLAG, prefix_v1::LEN),
         4 if zero_run(prefix_v4::ZERO_RUN)
-            && payload.get(prefix_v4::MARKER) == Some(&prefix_v4::MARKER_VALUE)
+            && payload
+                .get(prefix_v4::LEADING_FLAG)
+                .is_some_and(|flag| *flag <= 1)
             && payload.get(prefix_v4::ZERO_PAIR..prefix_v4::PROJECTION_FLAG) == Some(&[0; 2]) =>
         {
             (prefix_v4::PROJECTION_FLAG, prefix_v4::LEN)
@@ -151,8 +153,9 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     })
 }
 
-/// The result record indexes of the result map `payload`, in stored order.
-fn parse_result_map(payload: &[u8]) -> Option<Vec<u32>> {
+/// The result record indexes of the result map `payload`, in stored order,
+/// with `None` for an entry that names no result.
+fn parse_result_map(payload: &[u8]) -> Option<Vec<Option<u32>>> {
     if payload.get(result_map::ZERO_RUN..result_map::RESULT_COUNT) != Some(&[0; 10][..]) {
         return None;
     }
@@ -168,7 +171,10 @@ fn parse_result_map(payload: &[u8]) -> Option<Vec<u32>> {
         any_reference(payload, &mut cursor)?;
         let result = View::u64_le_at(payload, cursor)?;
         cursor += 8;
-        results.push(u32::try_from(result).ok()?);
+        results.push(match result {
+            u64::MAX => None,
+            index => Some(u32::try_from(index).ok()?),
+        });
     }
     (payload.get(cursor..) == Some(&RESULT_MAP_CLOSE[..])).then_some(results)
 }

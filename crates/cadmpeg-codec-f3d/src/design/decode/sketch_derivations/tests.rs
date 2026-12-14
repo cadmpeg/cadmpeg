@@ -92,7 +92,7 @@ fn derivation(form: Form) -> Vec<u8> {
     out
 }
 
-fn result_map(results: &[u32], typed: bool) -> Vec<u8> {
+fn result_map(results: &[Option<u32>], typed: bool) -> Vec<u8> {
     let mut out = Vec::new();
     header(&mut out, "257", RESULTS);
     out.extend_from_slice(&[0; 10]);
@@ -103,13 +103,13 @@ fn result_map(results: &[u32], typed: bool) -> Vec<u8> {
             tracking,
             typed.then_some("4B31DA1B-FCD6-4527-BC3E-BE1FBAF867FE"),
         );
-        out.extend_from_slice(&u64::from(*result).to_le_bytes());
+        out.extend_from_slice(&result.map_or(u64::MAX, u64::from).to_le_bytes());
     }
     out.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
     out
 }
 
-fn stream(form: Form, results: &[u32]) -> (Vec<u8>, crate::metastream::MetaStream) {
+fn stream(form: Form, results: &[Option<u32>]) -> (Vec<u8>, crate::metastream::MetaStream) {
     let mut sketch = Vec::new();
     header(&mut sketch, "258", SKETCH);
     let mut source = Vec::new();
@@ -167,7 +167,7 @@ fn decode(
     (derivations, losses)
 }
 
-fn decoded(form: Form, results: &[u32]) -> SketchDerivation {
+fn decoded(form: Form, results: &[Option<u32>]) -> SketchDerivation {
     let (bytes, meta) = stream(form, results);
     let (derivations, losses) = decode(&bytes, &meta);
     assert!(losses.is_empty(), "{losses:?}");
@@ -177,14 +177,14 @@ fn decoded(form: Form, results: &[u32]) -> SketchDerivation {
 
 #[test]
 fn version_one_record_keeps_its_flag_kind_references_and_results() {
-    let derivation = decoded(Form::new(1, true, 3), &[61, 64, 62]);
+    let derivation = decoded(Form::new(1, true, 3), &[Some(61), None, Some(64), Some(62)]);
     assert_eq!(derivation.record_index, DERIVATION);
     assert_eq!(derivation.version, 1);
     assert!(derivation.projected);
     assert_eq!(derivation.kind, 3);
     assert_eq!(derivation.sketch_reference, SKETCH);
     assert_eq!(derivation.source_reference, SOURCE);
-    assert_eq!(derivation.results, [61, 64, 62]);
+    assert_eq!(derivation.results, [Some(61), None, Some(64), Some(62)]);
     assert!(derivation
         .id
         .ends_with(&format!(":sketch-derivation#{}", derivation.byte_offset)));
@@ -192,11 +192,18 @@ fn version_one_record_keeps_its_flag_kind_references_and_results() {
 
 #[test]
 fn version_four_record_reads_the_flag_after_its_marker_bytes() {
-    let derivation = decoded(Form::new(4, false, 1), &[70]);
+    let derivation = decoded(Form::new(4, false, 1), &[Some(70)]);
     assert_eq!(derivation.version, 4);
     assert!(!derivation.projected);
     assert_eq!(derivation.kind, 1);
-    assert_eq!(derivation.results, [70]);
+    assert_eq!(derivation.results, [Some(70)]);
+    let (mut bytes, meta) = stream(Form::new(4, true, 2), &[Some(70)]);
+    let start = usize::try_from(meta.records[1].bulk_offset).unwrap();
+    bytes[start + 21] = 0;
+    let (derivations, losses) = decode(&bytes, &meta);
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(derivations[0].projected);
+    assert_eq!(derivations[0].kind, 2);
 }
 
 #[test]
@@ -204,10 +211,10 @@ fn inline_typed_references_and_a_single_epoch_decode_alike() {
     let mut form = Form::new(1, true, 2);
     form.typed = true;
     form.repeated_epoch = false;
-    let derivation = decoded(form, &[61, 62]);
+    let derivation = decoded(form, &[Some(61), Some(62)]);
     assert_eq!(derivation.kind, 2);
     assert_eq!(derivation.source_reference, SOURCE);
-    assert_eq!(derivation.results, [61, 62]);
+    assert_eq!(derivation.results, [Some(61), Some(62)]);
 }
 
 fn assert_undecoded(bytes: &[u8], meta: &crate::metastream::MetaStream) {
@@ -227,7 +234,7 @@ fn assert_undecoded(bytes: &[u8], meta: &crate::metastream::MetaStream) {
 
 #[test]
 fn a_flag_other_than_zero_or_one_leaves_the_record_undecoded() {
-    let (mut bytes, meta) = stream(Form::new(1, true, 1), &[61]);
+    let (mut bytes, meta) = stream(Form::new(1, true, 1), &[Some(61)]);
     let start = usize::try_from(meta.records[1].bulk_offset).unwrap();
     bytes[start + 21] = 2;
     assert_undecoded(&bytes, &meta);
@@ -235,14 +242,14 @@ fn a_flag_other_than_zero_or_one_leaves_the_record_undecoded() {
 
 #[test]
 fn a_reference_to_a_record_of_another_type_leaves_the_record_undecoded() {
-    let (bytes, mut meta) = stream(Form::new(1, true, 1), &[61]);
+    let (bytes, mut meta) = stream(Form::new(1, true, 1), &[Some(61)]);
     meta.types[3].type_guid = SKETCH_SCOPE_TYPE.to_owned().try_into().unwrap();
     assert_undecoded(&bytes, &meta);
 }
 
 #[test]
 fn a_result_map_without_its_closing_bytes_leaves_the_record_undecoded() {
-    let (mut bytes, meta) = stream(Form::new(4, true, 1), &[61]);
+    let (mut bytes, meta) = stream(Form::new(4, true, 1), &[Some(61)]);
     let last = bytes.len() - 8;
     bytes[last] = 2;
     assert_undecoded(&bytes, &meta);
@@ -250,7 +257,7 @@ fn a_result_map_without_its_closing_bytes_leaves_the_record_undecoded() {
 
 #[test]
 fn an_unknown_class_version_leaves_the_record_undecoded() {
-    let (bytes, mut meta) = stream(Form::new(1, true, 1), &[61]);
+    let (bytes, mut meta) = stream(Form::new(1, true, 1), &[Some(61)]);
     meta.types[0].version = 2;
     assert_undecoded(&bytes, &meta);
 }

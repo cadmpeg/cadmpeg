@@ -254,10 +254,10 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the bytes `01 00 00`, and the projection flag at offset 24 |
-| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the bytes `01 00 00`, and the projection flag at offset 24 |
-| 21 | 1 | `marker` | `u8` | little | spec | the bytes `01 00 00`, and the projection flag at offset 24 · value `1` |
-| 22 | 2 | `zero_pair` | `bytes[2]` | little | spec | the bytes `01 00 00`, and the projection flag at offset 24 |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 21 | 1 | `leading_flag` | `u8` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
+| 22 | 2 | `zero_pair` | `bytes[2]` | little | spec | a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24 |
 | 24 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 24 |
 
 ## `sketch_derivation_result_map_prefix`

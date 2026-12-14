@@ -19,7 +19,7 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
         kind,
         sketch_reference: 20,
         source_reference: 101,
-        results: results.to_vec(),
+        results: results.iter().copied().map(Some).collect(),
     }
 }
 
@@ -145,4 +145,17 @@ fn a_result_that_names_no_decoded_record_is_charged_and_the_others_derive() {
         F3dLossCode::SketchDerivationUndecoded,
         "first record 100 result 12"
     ));
+}
+
+#[test]
+fn an_entry_that_names_no_result_takes_no_piece() {
+    let mut record = derivation(true, 1, &[11]);
+    record.results = vec![None, Some(11), None, Some(10)];
+    let (out, losses) = derived(&[record]);
+    let circle = derivation_of(&out, "circle").expect("the circle is derived");
+    let line = derivation_of(&out, "line").expect("the line is derived");
+    assert_eq!((circle.piece, line.piece), (Some(0), Some(1)));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::SketchDerivationUndecoded.kind()));
 }
