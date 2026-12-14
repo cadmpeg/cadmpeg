@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
 use crate::design::evaluation::{
-    CurrentState, Evaluation, EvaluationStatus, StateContent, StateDelta,
+    CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::refs::{Evaluated, RecordRef};

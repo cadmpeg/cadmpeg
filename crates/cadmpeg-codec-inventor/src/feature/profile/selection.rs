@@ -160,6 +160,33 @@ impl ProfileIndex<'_> {
             .then_some(count)
     }
 
+    /// Model-space sample points of every edge in the wire `ordinal` selects
+    /// whose associative name matches `associative_id`.
+    pub(in crate::feature) fn wire_curve_points(
+        &self,
+        token: &str,
+        ordinal: u32,
+        associative_id: i64,
+    ) -> Vec<Point3> {
+        let Some((link, wire)) = self.wire(token, ordinal) else {
+            return Vec::new();
+        };
+        let mut points = Vec::new();
+        for edge in &wire.edges {
+            if edge.name.is_some_and(|name| {
+                name.naming_type == i64::from(link.entity_type)
+                    && name.associative_id == associative_id
+            }) {
+                points.push(edge.start);
+                points.push(edge.end);
+                if let Some(middle) = edge.middle {
+                    points.push(middle);
+                }
+            }
+        }
+        points
+    }
+
     pub(in crate::feature) fn circle(
         &self,
         token: &str,
@@ -435,6 +462,86 @@ impl ProfileIndex<'_> {
             curves,
             plane: (frame.origin, frame.normal),
         })
+    }
+
+    /// The distinct non-construction curves of `sketch` that the named edges
+    /// of every wire of `links` run along in full, in wire order.
+    pub(in crate::feature) fn named_wire_curves(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        links: &[u32],
+    ) -> Option<Vec<cadmpeg_ir::design::ids::SketchEntityId>> {
+        if self
+            .incomplete_sketches
+            .contains_key(&(token, sketch_ordinal))
+        {
+            return None;
+        }
+        let frame = SketchFrame::new(sketch);
+        let mut curves = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &ordinal in links {
+            let link = *self.kernel_links.get(&(token, ordinal))?;
+            let body = self
+                .bodies
+                .get(&(token, link.body.record_ordinal()?))?
+                .as_ref()?;
+            let mut matched = false;
+            for wire in body
+                .wires
+                .iter()
+                .filter(|wire| wire.key == u64::from(link.entity_id))
+            {
+                if wire.edges.is_empty() {
+                    return None;
+                }
+                matched = true;
+                let mut named = Vec::with_capacity(wire.edges.len());
+                for edge in &wire.edges {
+                    let name = edge.name?;
+                    if name.naming_type != i64::from(link.entity_type) {
+                        return None;
+                    }
+                    let id = self
+                        .curves
+                        .get(&(token, sketch_ordinal, name.associative_id))?
+                        .as_deref()?;
+                    let entity = *self.by_id.get(id)?;
+                    if entity.sketch != sketch.id || entity.construction {
+                        return None;
+                    }
+                    named.push((entity, edge));
+                }
+                let &(first, _) = named.first()?;
+                if let Some(LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
+                    if named.iter().all(|(entity, _)| entity.id == first.id) {
+                        for (_, edge) in &named {
+                            super::on_circle(frame.uv(edge.start)?, center, radius)?;
+                            super::on_circle(frame.uv(edge.end)?, center, radius)?;
+                        }
+                        if seen.insert(first.id.clone()) {
+                            curves.push(first.id.clone());
+                        }
+                        continue;
+                    }
+                }
+                for (entity, edge) in named {
+                    let piece = Piece::new(&frame, entity, edge)?;
+                    if !piece.whole {
+                        return None;
+                    }
+                    if seen.insert(entity.id.clone()) {
+                        curves.push(entity.id.clone());
+                    }
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+        (!curves.is_empty()).then_some(curves)
     }
 }
 

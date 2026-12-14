@@ -264,7 +264,7 @@ struct Selector {
 /// Whether the direct edge selector of a `PmDc` segment major version stores
 /// the qualifier word between its topology and naming-form words.
 pub(super) const fn selector_has_qualifier(version: u8) -> bool {
-    !matches!(version, 16 | 19..=21)
+    !matches!(version, 16 | 17 | 19..=21)
 }
 
 #[cfg(test)]
@@ -1025,6 +1025,7 @@ pub(crate) fn native_losses(
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
     losses.extend(historical::secondary_losses(inventory, operations));
+    losses.extend(historical::fitted_losses(inventory, operations));
     losses
 }
 

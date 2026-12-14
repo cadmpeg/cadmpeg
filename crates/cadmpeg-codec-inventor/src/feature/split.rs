@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::pmdc::{content_header, Cursor, PmDcReference};
@@ -11,9 +11,9 @@ use crate::pmdc::{content_header, Cursor, PmDcReference};
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    ProjectionIndex, PropertyParser,
+    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser,
 };
 
 pub(crate) mod face;
@@ -26,6 +26,8 @@ pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
 
 /// Slot-0 mode that splits a solid into every resulting side.
 const SPLIT_SOLID: u16 = 3;
+/// Slot-3 tool value that selects the slot-4 sketch profile selections.
+const TOOL_SKETCH: u16 = 1;
 /// Slot-3 tool value that selects the slot-5 work plane.
 const TOOL_WORK_PLANE: u16 = 2;
 /// Slot-3 tool value that selects the slot-8 surface-body wrapper.
@@ -88,6 +90,7 @@ pub(crate) fn noted<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
+    sketch: impl Fn(&[PmDcReference]) -> Option<Vec<SketchEntityId>>,
 ) -> Result<Operation, NativeReason> {
     if source.properties.marker() != 2 {
         return Err(NativeReason::Slots);
@@ -113,7 +116,7 @@ pub(crate) fn noted<'a>(
             .ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
-        return face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2));
+        return face::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(2));
     }
     if mode != SPLIT_SOLID {
         return Err(NativeReason::Mode(mode));
@@ -231,9 +234,47 @@ fn plane_feature(
     super::history_feature_id(&record.identity).ok()
 }
 
+fn sketch_curves(
+    token: &str,
+    split: u32,
+    label: Option<&PmDcFeatureLabel>,
+    links: &[PmDcReference],
+    index: &ProjectionIndex<'_>,
+    history: &super::history::History,
+) -> Option<Vec<SketchEntityId>> {
+    let label = label?;
+    if label.participants.marker() != 2 {
+        return None;
+    }
+    let [sketch_ref] = label.participants.references() else {
+        return None;
+    };
+    if !sketch_ref.qualified() {
+        return None;
+    }
+    let sketch_ordinal = sketch_ref.record_ordinal()?;
+    let placement = history.placement(sketch_ordinal)?;
+    if placement.kind != super::history::HistoryNodeKind::Sketch
+        || placement.ordinal >= history.placement(split)?.ordinal
+    {
+        return None;
+    }
+    let raw = index.sketches.get(&(token, sketch_ordinal))?.as_ref()?;
+    let sketch_id = index.sketch_ids.get(raw.id().as_str())?;
+    let neutral = index.sketches_by_id.get(sketch_id.as_str())?;
+    let link_ordinals = links
+        .iter()
+        .map(|reference| reference.record_ordinal())
+        .collect::<Option<Vec<_>>>()?;
+    index
+        .profiles
+        .named_wire_curves(token, sketch_ordinal, neutral, &link_ordinals)
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
+    label: Option<&PmDcFeatureLabel>,
     index: &ProjectionIndex<'_>,
     history: &super::history::History,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -247,6 +288,16 @@ pub(super) fn project(
                 token,
                 ordinal,
                 source.identity.record_ordinal,
+                index,
+                history,
+            )
+        },
+        |links| {
+            sketch_curves(
+                token,
+                source.identity.record_ordinal,
+                label,
+                links,
                 index,
                 history,
             )
@@ -741,6 +792,7 @@ pub(crate) mod tests {
                         .find(|property| property.identity.record_ordinal + 1 == index)
                 },
                 |ordinal| (ordinal == PLANE).then(plane_id),
+                |_| None,
             )
         }
 
@@ -815,6 +867,7 @@ pub(crate) mod tests {
             super::super::project(
                 &ctx,
                 &source,
+                None,
                 &index,
                 &crate::feature::history::History::default(),
                 &mut losses,
@@ -886,10 +939,15 @@ pub(crate) mod tests {
                             matches!(admit(&source, &properties), Err(NativeReason::Mode(actual)) if actual == mode)
                         );
                         let mut losses = Vec::new();
-                        assert!(
-                            project(&ctx, &source, &index, &History::default(), &mut losses)
-                                .is_none()
-                        );
+                        assert!(project(
+                            &ctx,
+                            &source,
+                            None,
+                            &index,
+                            &History::default(),
+                            &mut losses
+                        )
+                        .is_none());
                         assert_eq!(losses.len(), 1);
                         assert_eq!(losses[0].code, expected_loss.note("test").code);
                         assert_eq!(losses[0].code.namespace(), "inventor");
@@ -1014,6 +1072,7 @@ pub(crate) mod tests {
                 assert!(super::super::project(
                     &ctx,
                     &source,
+                    None,
                     &projection_index(&properties),
                     &crate::feature::history::History::default(),
                     &mut losses,
