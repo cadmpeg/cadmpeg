@@ -1245,6 +1245,9 @@ pub(crate) enum F3dLossCode {
     MeshSurfaceSentinel,
     /// Edges reference a procedural 3D curve with no decodable B-spline cache.
     ProceduralCurveUndecoded,
+    /// Cacheless procedural 3D `intcurve` edges recovered by fitting an
+    /// approximate cubic B-spline curve to surface intersection samples.
+    ProceduralCurveApproximated,
     /// Vertex tolerance is widened to cover the ends of its edges' curves:
     /// exact cache endpoints on read, the vertices of a ranged open edge on write.
     VertexToleranceWidened,
@@ -2247,6 +2250,7 @@ impl F3dLossCode {
             Self::SurfaceShapeNotDecoded => "geometry.surface-shape-not-decoded",
             Self::MeshSurfaceSentinel => "geometry.mesh-surface-sentinel",
             Self::ProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::ProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::ProceduralSupportChartUnresolved => {
                 "geometry.procedural-support-chart-unresolved"
@@ -2938,6 +2942,7 @@ impl F3dLossCode {
             | Self::MeshVertexPrecisionReduced
             | Self::SurfaceShapeNotDecoded
             | Self::ProceduralCurveUndecoded
+            | Self::ProceduralCurveApproximated
             | Self::ProceduralSupportChartUnresolved
             | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
@@ -3635,6 +3640,7 @@ impl F3dLossCode {
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
             Self::ProceduralCurveUndecoded
+            | Self::ProceduralCurveApproximated
             | Self::ProceduralSupportChartUnresolved
             | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
@@ -4337,6 +4343,7 @@ mod tests {
                 "geometry.surface-shape-not-decoded",
                 "geometry.mesh-surface-sentinel",
                 "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
                 "geometry.vertex-tolerance-widened",
                 "geometry.spring-support-pcurve-unresolved",
                 "geometry.line-endpoint-off-carrier",

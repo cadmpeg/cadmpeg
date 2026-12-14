@@ -4415,7 +4415,6 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let mut cur = Cur::at(span, 2);
     let (support, revision_form_head) = if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        (revision.get() == 22_506).then_some(())?;
         let crate::nurbs::proc_curve::EmbeddedSupport {
             surface: support,
             ranges,

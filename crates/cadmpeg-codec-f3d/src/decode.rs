@@ -1681,6 +1681,8 @@ impl<'a> F3dDecodeSession<'a> {
             // Each BREP entry gave its withheld records up before the graphs
             // merged.
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         } = asm_remainder;
         let (subds, subd_losses) = crate::tsm::decode(ctx, scan, &mut given_up)?;
         // No v11 form states a `cage` yet (its forms are unresolved), so each
@@ -5334,15 +5336,55 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         );
     }
     if s.procedural_curve_edges() > 0 {
+        let mut edge_ids = decoded
+            .asm
+            .undecoded_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.edge.as_str())
+            .collect::<Vec<_>>();
+        edge_ids.sort_unstable();
+        edge_ids.dedup();
+        let edges_suffix = if edge_ids.is_empty() {
+            String::new()
+        } else {
+            format!(" Edges: {}.", edge_ids.join(", "))
+        };
         push_loss_vec(
             &mut losses,
             F3dLossCode::ProceduralCurveUndecoded,
             format_args!(
                 "{} edge(s) reference a procedural intcurve/spline 3D curve with no decodable inline \
              B-spline cache; the edge was emitted with its vertices and parameter range but no \
-             attributed curve carrier. Native kinds: {}.",
+             attributed curve carrier. Native kinds: {}.{}",
                 s.procedural_curve_edges(),
-                KindCounts(&s.procedural_curve_kinds)
+                KindCounts(&s.procedural_curve_kinds),
+                edges_suffix,
+            ),
+        );
+    }
+    if !decoded.asm.approximated_procedural_curve_edges.is_empty() {
+        let max_residual = decoded
+            .asm
+            .approximated_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.max_residual)
+            .fold(0.0_f64, f64::max);
+        let mut edge_ids = decoded
+            .asm
+            .approximated_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.edge.as_str())
+            .collect::<Vec<_>>();
+        edge_ids.sort_unstable();
+        edge_ids.dedup();
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::ProceduralCurveApproximated,
+            format_args!(
+                "{} cacheless procedural intcurve edge(s) recovered with a fitted cubic B-spline \
+             approximation along adjacent surfaces (max residual {max_residual:.3e} mm): {}.",
+                decoded.asm.approximated_procedural_curve_edges.len(),
+                edge_ids.join(", "),
             ),
         );
     }

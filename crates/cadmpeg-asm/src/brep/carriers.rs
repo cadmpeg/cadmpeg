@@ -21,7 +21,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
-use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
+use crate::nurbs::proc_curve::{CachelessCurveSupports, DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::nurbs::toks::{ReferenceReach, SubtypeTable};
 use crate::sab::Token;
@@ -190,6 +190,14 @@ impl CarrierDecodes<'_> {
             (tokens, 0),
             || crate::nurbs::proc_curve::par_int_cur_isoline(ctx, tokens, Some(self.table)),
         )
+    }
+
+    pub(super) fn cacheless_curve_supports(
+        self,
+        ctx: &DecodeContext<'_>,
+        tokens: &Arc<[Token]>,
+    ) -> Option<Result<CachelessCurveSupports, CodecError>> {
+        crate::nurbs::proc_curve::cacheless_curve_supports_resolving_refs(ctx, tokens, self.table)
     }
 
     /// The pcurve that `selector` names in the intcurve whose tokens are
