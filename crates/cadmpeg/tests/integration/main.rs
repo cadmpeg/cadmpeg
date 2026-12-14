@@ -16,6 +16,7 @@ mod f3d_freecad;
 mod f3d_solidcraft;
 mod inspect;
 mod inspect_bytes;
+mod inspect_features;
 mod low_confidence_inspect;
 mod measure;
 mod query;

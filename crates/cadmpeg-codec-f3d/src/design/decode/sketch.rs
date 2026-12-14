@@ -227,10 +227,20 @@ pub(crate) fn decode_sketch_placements(
             )?
         {
             if visibilities.contains_key(&(key.as_str(), entity_suffix)) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design stream {} repeats sketch visibility for entity {entity_suffix}",
-                    entry.name
-                )));
+                super::record::recover::<()>(
+                    Err(crate::design::text::malformed_design(format_args!(
+                        "F3D Design stream {} repeats sketch visibility for entity {entity_suffix}",
+                        entry.name
+                    ))),
+                    losses,
+                    Cause::Unreadable,
+                    DesignRecord::entity(&entry.name, entity_suffix),
+                    format_args!(
+                        "Sketch container visibility record {entity_suffix} in {}",
+                        entry.name
+                    ),
+                )?;
+                continue;
             }
 
             visibilities.insert((key.as_str(), entity_suffix), visibility);
@@ -4761,6 +4771,17 @@ fn decode_sketch_curve_identities_with_frames(
         if !unit_line && fixed == Some(true) {
             unread_fixed_tails += 1;
         }
+        let Some(geometry_offset) = super::record::recover_frame(
+            u32::try_from(geometry_offset)
+                .map_err(|_| CodecError::malformed("f3d sketch curve geometry offset exceeds u32")),
+            given_up,
+            Cause::Unreadable,
+            RecordFrame::new(stream, frame.start, frame.end),
+            format_args!("Sketch curve record {record_index} in {stream}"),
+        )?
+        else {
+            continue;
+        };
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4777,9 +4798,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
             class_tag: frame.class_tag.clone(),
             byte_offset: u64_from_index(frame.start),
-            geometry_offset: u32::try_from(geometry_offset).map_err(|_| {
-                CodecError::malformed("f3d sketch curve geometry offset exceeds u32")
-            })?,
+            geometry_offset,
             entity_genesis,
             primary_id,
             secondary_id,
@@ -4992,8 +5011,16 @@ pub(crate) fn decode_sketch_surfaces(
                 continue;
             };
             let payload = &bytes[record_at..];
-            let Some(surface) = super::record::recover(
-                parse_sketch_surface(payload, record_at),
+            let Some((surface, class_tag)) = super::record::recover(
+                parse_sketch_surface(payload, record_at).and_then(|surface| {
+                    surface
+                        .map(|surface| {
+                            crate::design::decode::text::class_tag_from_view(class_tag)
+                                .map_err(CodecError::Malformed)
+                                .map(|class_tag| (surface, class_tag))
+                        })
+                        .transpose()
+                }),
                 losses,
                 Cause::Undecoded,
                 DesignRecord::entity(&entry.name, record_index).at(record_at),
@@ -5007,8 +5034,7 @@ pub(crate) fn decode_sketch_surfaces(
                 id: ids::native_sketch_surface_id(&entry.name, record_at),
                 record_index,
                 owner_reference: None,
-                class_tag: crate::design::decode::text::class_tag_from_view(class_tag)
-                    .map_err(CodecError::Malformed)?,
+                class_tag,
                 byte_offset: u64_from_index(record_at),
                 entity_genesis: surface.entity_genesis,
                 persistent_id: surface.persistent_id,

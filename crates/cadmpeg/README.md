@@ -100,9 +100,9 @@ The target encoder's edit support decides which edits it can persist:
 
 | Support | Formats | `--set` | `--config` |
 | --- | --- | --- | --- |
-| Verified history | CADIR | admitted | admitted |
+| Verified history | CADIR, `solidcraft` | admitted | admitted |
 | Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | refused (`edit_requires_history`) | admitted when the switched configuration leaves no exported state stale |
-| Unverified history | `f3d`, `sldprt`, `fcstd`, `solidcraft` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
+| Unverified history | `f3d`, `sldprt`, `fcstd` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
 
 A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. `--dry-run` runs the edit, the check, and the export plan, and writes no CAD file or decode sidecar. The report's `edit` object lists `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
 
@@ -116,6 +116,18 @@ cadmpeg inspect bracket.f3d --json
 ```
 
 `inspect` uses `cadmpeg_registry::resolve_and_inspect_with` and refuses equal-confidence format candidates by name.
+
+`inspect features FILE` lists native features under the scan budget. It reads the format's feature listing and writes the detected format, the scanned count, and one row per admitted feature (`ordinal`, `kind`, `suppressed`, `operands`). Operand state `unknown` means the listing did not resolve the operands. When the scan stops on a source, expansion, retention, time, feature-count, or nesting ceiling, or on a partial record, the command exits 0 and writes the admitted rows and the stop reason. A format with no feature scan, and a file whose format is not recognized, exit 2. The message names the detected format when detection selected one.
+
+`query features` reads the decoded design. Its rows carry feature ids, names, the resolved operation, configuration suppression, and dependencies.
+
+```sh
+cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT
+cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json
+cadmpeg query features corpus/alibre/box.stp
+```
+
+`--input-format` (`--from`) selects the reader and skips detection. `--limits desktop|service` selects the input-admission profile (`desktop` is the default). `--max-input-bytes N` overrides that profile's physical input cap. The scan uses the `ScanLimits` ceilings. A smaller input cap also lowers the scan's source-byte ceiling.
 
 Dump a native file to canonical CADIR JSON:
 
@@ -174,6 +186,7 @@ cadmpeg inspect struct part.prt --offset 0x100 --count 4 \
 cadmpeg inspect container part.f3d
 cadmpeg inspect extract part.f3d 'Design/Streams.dat' -o streams.dat
 cadmpeg inspect cmp probe-a.prt probe-b.prt
+cadmpeg inspect cmp-container corpus/f3d/compute_identical.f3d corpus/f3d/compute_optimized.f3d
 ```
 
 Key options and aliases:
@@ -197,6 +210,8 @@ Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `
 `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain safe in shells. `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching. Other container formats are listed by `cadmpeg inspect FILE`.
 
 `inspect cmp` performs positional byte comparison, reporting the first differing offset, total differing bytes, and differing spans (`--gap` merges nearby spans). It exits `1` on any byte or length difference.
+
+`inspect cmp-container A B` compares decompressed members of two ZIP files or two CFB files. Members are ZIP entries, CFB streams, and non-root CFB storages, matched by exact name. A storage has no bytes. The root storage is not a member. Stored and deflated copies of the same bytes match. Entry order, ZIP timestamps, header offsets, and CFB sector layout do not affect the result. `--gap N` joins differing spans separated by at most N equal bytes (default 8). `--max-runs N` prints at most N spans for each changed member (`0` prints every span). The text reports unchanged, changed, added, and removed counts and lists only the members that differ. `--json` prints the versioned `inspect` report. `cadmpeg query summary -` reads that report. Exit status `0` means the member names, kinds, and bytes match. Exit status `1` means a member was added, removed, or changed. Exit status `2` means an operational error. A ZIP file and a CFB file cannot be compared.
 
 ## Compare models
 
@@ -247,7 +262,7 @@ With `--evaluation` or `--config`, text output prints `state: {kind} {id} ({stat
 
 ## Inputs and outputs
 
-Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_SMP`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), and CADIR JSON. Pass `--input-format` (`--from`) to bypass detection. Single-file commands accept `--input FILE` as an alias for the positional argument; two-file commands (`diff`, `inspect cmp`, `inspect extract`) take positional arguments only.
+Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_SMP`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), and CADIR JSON. Pass `--input-format` (`--from`) to bypass detection. Single-file commands accept `--input FILE` as an alias for the positional argument; two-file commands (`diff`, `inspect cmp`, `inspect cmp-container`, `inspect extract`) take positional arguments only.
 
 Output formats:
 
@@ -333,7 +348,7 @@ Subcommand behavior:
 - `fidelity`: lists retained source records in a decode sidecar. `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records.
 - `lowering`: lists each source feature as `editable`, `frozen`, or `omitted`, then each freeze boundary when the report has any. `source_operation` is the operation wire name (`extrude`, `sketch`, `native`, `stored`). `--json` returns counts, the feature rows, and the freeze boundaries.
 - `params`: one row per parameter. `--scope` matches an exact product-definition id, a unique definition name, or a unique id suffix. `--config` matches an exact configuration id, a unique configuration name, or a unique id suffix. A configuration in force uses `configured_parameters`. The base uses `parameter_cache` with any active arrangements in force. `driver` is `expression`, `driven`, `assigned`, or `unset`. `overridden` is `yes` when the selected configuration or an arrangement in force states the parameter.
-- `features`: timeline order. A feature that no container places is omitted. `suppressed` is `yes` or `no` under a configuration, and `yes`, `no`, or `unknown` on the base. `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
+- `features`: timeline order of the decoded design. A feature that no container places is omitted. `suppressed` is `yes` or `no` under a configuration, and `yes`, `no`, or `unknown` on the base. `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`. `inspect features` lists the native feature table under the scan budget and can stop with a partial census.
 - `history`: scope order, then timeline position. `kind` is `current` or `evaluation`. JSON rows add `name` and `base_depth`. `base_depth` is the length of an evaluation's base chain, `0` for a current state or an evaluation with no content, and `null` on a cycle or a missing evaluation.
 - `assembly`: the walk starts at each root product definition. `--config` resolves one configuration and applies to occurrences whose owner scope holds it. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count` and `active_count` per prototype.
 - `dependents`: `--parameter` or `--feature` names the seed. Exactly one is required. `--upstream` lists what the seed reads. The default lists what reads the seed. `query graph` walks raw JSON ID fields. `query dependents` resolves canonical expression `$i` and `@i` references, `StateRead` anchors, timeline order, owned sketch and sheet rollup, and configuration and occurrence overrides.
@@ -343,10 +358,10 @@ Empty or unreached sections print the header, log a note to stderr, and exit `0`
 ## Exit status
 
 - `0`: operation completed (positive verdict on verdict commands).
-- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), and `inspect cmp` (files differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`) or `stale_state_rejected` (`--reject-stale`).
+- `1`: negative verdict or semantic refusal. Verdict commands are `convert` (refused write), `edit` (refused edit or refused write: `edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, or `insufficient_depth` for `--geometry` on a container-depth input), `inspect cmp` (files differ), and `inspect cmp-container` (container members differ). `dump` and `measure` exit `1` on `strict_decode_rejected` (`--no-salvage`) or `unsupported_dialect`; `measure` also exits `1` on `strict_measure_rejected` (`--reject-empty`) or `stale_state_rejected` (`--reject-stale`).
 - `2`: operational error (bad arguments, unrecognized input, decode/encode failure, I/O error).
 
-`dump`, `query`, `measure`, and `inspect` (except `inspect cmp`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.
+`dump`, `query`, `measure`, and `inspect` (except `inspect cmp` and `inspect cmp-container`) are non-verdict commands. In `measure`, an unavailable quantity is data and leaves the exit status `0`.
 
 Run `cadmpeg help <command>` for full command options.
 

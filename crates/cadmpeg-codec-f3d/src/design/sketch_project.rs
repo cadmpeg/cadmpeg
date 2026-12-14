@@ -896,6 +896,7 @@ pub(crate) fn project_spatial_sketch_design(
             .with_native_ref(Some(native_ref)),
         );
     }
+    let mut losses = Vec::new();
     for surface in surfaces {
         let Some(scope) = native_stream(&surface.id) else {
             continue;
@@ -931,26 +932,42 @@ pub(crate) fn project_spatial_sketch_design(
                 .collect::<Vec<_>>();
             control_points.push(points);
         }
+        let stream = scope
+            .strip_prefix(crate::ids::SCHEME_PREFIX)
+            .unwrap_or(scope);
+        let record =
+            crate::design::decode::record::DesignRecord::entity(stream, surface.record_index);
+        let record = usize::try_from(surface.byte_offset)
+            .ok()
+            .map_or(record, |offset| record.at(offset));
+        let Some(bspline) = crate::design::decode::record::recover(
+            cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
+                surface.geometry.u_degree.get(),
+                surface.geometry.v_degree.get(),
+                u_knots,
+                v_knots,
+                control_points,
+            )
+            .map_err(|error| {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D spatial sketch surface {} is invalid: {error}",
+                    surface.id
+                ))
+            }),
+            &mut losses,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            record,
+            format_args!("Sketch surface record {} in {stream}", surface.record_index),
+        )?
+        else {
+            continue;
+        };
         let native_ref = surface.id.clone();
         entities.push(
             SpatialSketchEntity::new(
                 entity_id,
                 sketch,
-                SpatialSketchGeometry::NurbsSurface {
-                    surface: cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
-                        surface.geometry.u_degree.get(),
-                        surface.geometry.v_degree.get(),
-                        u_knots,
-                        v_knots,
-                        control_points,
-                    )
-                    .map_err(|error| {
-                        crate::design::text::malformed_design(format_args!(
-                            "F3D spatial sketch surface {} is invalid: {error}",
-                            surface.id
-                        ))
-                    })?,
-                },
+                SpatialSketchGeometry::NurbsSurface { surface: bspline },
             )
             .with_native_ref(Some(native_ref)),
         );
@@ -996,7 +1013,6 @@ pub(crate) fn project_spatial_sketch_design(
         });
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut losses = Vec::new();
     if capped_profile_searches != 0 {
         let work = search.work;
         losses.push(crate::loss::F3dLossCode::SketchProfileSearchCapped.note(format!(
