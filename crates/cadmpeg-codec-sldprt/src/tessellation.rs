@@ -393,7 +393,7 @@ impl FaceTessIntervals {
 /// the two counts after the tag agreeing with the table's mesh, and the tag
 /// offset contained in a face-tessellation class interval. Any ambiguity
 /// withholds, so doubt never promotes bytes to an owned mesh.
-#[cfg_attr(not(test), expect(dead_code))]
+#[cfg(test)]
 pub(crate) fn admit_reused_face_tag(
     payload: &[u8],
     face: &DisplayFace,
@@ -476,7 +476,7 @@ pub(crate) enum PersistentJoinWithhold {
 
 /// Join one display-face table to its persistent identity only when its
 /// saved references agree and at most one reused tag stands before it.
-#[cfg_attr(not(test), expect(dead_code))]
+#[cfg(test)]
 pub(crate) fn persistent_join_verdict(
     payload: &[u8],
     faces: &[DisplayFace],
@@ -1560,10 +1560,13 @@ fn assign_unique_surface_owners_with_workers(
                 break;
             };
             let work_used = fork.value.1;
-            if work.exhausted() || work_used > work.remaining() || !ctx.commit_fork(&fork) {
+            if work.exhausted()
+                || work_used > work.remaining()
+                || !ctx.commit_fork(&fork)
+                || !work.charge_by(work_used)
+            {
                 break;
             }
-            let _ = work.charge_by(work_used);
             apply_match(
                 &mut ir.model.tessellations[target_indices[committed_count]],
                 fork.value.0,

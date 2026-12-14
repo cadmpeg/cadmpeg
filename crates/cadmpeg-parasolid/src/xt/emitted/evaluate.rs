@@ -426,7 +426,7 @@ pub(crate) fn analytic_surface_foot(
         for step in 0..MAX_FOOT_STEPS {
             let offset = combine2(u, u_axis, v, v_axis);
             let at = Point3::new(base.x + offset.x, base.y + offset.y, base.z + offset.z);
-            let _ = FinitePoint3::new(at)?;
+            FinitePoint3::new(at)?;
             let (u_before, v_before) = (u, v);
             let residual = point.vector_from(at);
             let (ru, rv) = (u_axis.dot(residual), v_axis.dot(residual));
