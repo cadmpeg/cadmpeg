@@ -32,7 +32,7 @@ fn report_on_stdout(assert: &assert_cmd::assert::Assert) -> serde_json::Value {
 }
 
 #[test]
-fn dry_run_with_an_existing_output_reports_the_plan_and_writes_nothing() {
+fn dry_run_refuses_an_existing_output_as_the_real_run_does() {
     let dir = tempdir().expect("temporary directory");
     fixture(
         dir.path(),
@@ -49,6 +49,40 @@ fn dry_run_with_an_existing_output_reports_the_plan_and_writes_nothing() {
             "input.cadir.json",
             "-o",
             "out.cadir.json",
+            "--dry-run",
+            "--report",
+            "-",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "exists; pass --force to overwrite",
+        ));
+    let report = report_on_stdout(&asserted);
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(fs::read(&output).expect("read the output"), b"kept");
+}
+
+#[test]
+fn forced_dry_run_over_an_existing_output_reports_the_plan_and_writes_nothing() {
+    let dir = tempdir().expect("temporary directory");
+    fixture(
+        dir.path(),
+        "input.cadir.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let output = dir.path().join("out.cadir.json");
+    fs::write(&output, b"kept").expect("pre-create the output");
+    let asserted = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "input.cadir.json",
+            "-o",
+            "out.cadir.json",
+            "--force",
             "--dry-run",
             "--report",
             "-",
@@ -239,7 +273,7 @@ fn dry_run_reject_empty_on_an_empty_document_refuses_before_writing() {
 
 #[cfg(feature = "rhino")]
 #[test]
-fn dry_run_of_a_binary_format_without_an_output_path_is_admitted() {
+fn dry_run_of_a_binary_format_without_an_output_path_is_refused_as_the_real_run_is() {
     let dir = tempdir().expect("temporary directory");
     fixture(
         dir.path(),
@@ -259,13 +293,12 @@ fn dry_run_of_a_binary_format_without_an_output_path_is_admitted() {
             "-",
         ])
         .assert()
-        .success();
-    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
-    assert!(stderr.contains("dry-run:"), "{stderr}");
-    assert!(!stderr.contains("refusing to write binary"), "{stderr}");
+        .code(2)
+        .stderr(predicate::str::contains("refusing to write binary"));
     let report = report_on_stdout(&asserted);
+    assert_eq!(report["status"], "failed");
+    assert_eq!(report["refusal"]["code"], "binary_stdout_rejected");
     assert_eq!(report["dry_run"], true);
-    assert_eq!(report["planned_outputs"], cadmpeg_core::json!([]));
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
@@ -389,7 +422,7 @@ fn fragment_check_refuses_a_report_on_standard_output() {
 }
 
 #[test]
-fn dry_run_with_a_missing_output_directory_writes_the_report_and_leaves_the_directory_uncreated() {
+fn dry_run_with_a_missing_output_directory_is_refused_and_leaves_the_directory_uncreated() {
     let dir = tempdir().expect("temporary directory");
     fixture(
         dir.path(),
@@ -409,13 +442,116 @@ fn dry_run_with_a_missing_output_directory_writes_the_report_and_leaves_the_dire
             "report.json",
         ])
         .assert()
-        .success();
+        .code(2)
+        .stderr(predicate::str::contains(
+            "the directory nonexistent_dir of nonexistent_dir/out.cadir.json cannot be opened",
+        ));
     assert!(!dir.path().join("nonexistent_dir").exists());
     let report: serde_json::Value =
         json::from_slice(&fs::read(dir.path().join("report.json")).expect("read the report"))
             .expect("the report is JSON");
-    assert_eq!(report["status"], "ok");
+    assert_eq!(report["status"], "failed");
     assert_eq!(report["dry_run"], true);
+}
+
+#[test]
+fn dry_run_refuses_one_path_for_the_output_and_the_report() {
+    let dir = tempdir().expect("temporary directory");
+    fixture(
+        dir.path(),
+        "input.cadir.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "input.cadir.json",
+            "-o",
+            "same.cadir.json",
+            "--report",
+            "same.cadir.json",
+            "--dry-run",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("resolve to the same path"));
+    assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
+}
+
+#[test]
+fn dry_run_refuses_the_input_as_the_output() {
+    let dir = tempdir().expect("temporary directory");
+    fixture(
+        dir.path(),
+        "input.cadir.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "input.cadir.json",
+            "-o",
+            "input.cadir.json",
+            "--force",
+            "--dry-run",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("refusing to overwrite input"));
+}
+
+/// A CADIR output of a decoded file has a decode sidecar beside it. The
+/// dry-run plans it, and the real run names both files it wrote.
+#[cfg(feature = "f3d")]
+#[test]
+fn dry_run_and_real_run_name_the_same_files() {
+    let dir = tempdir().expect("temporary directory");
+    let input = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/f3d/join_absorbs_new_body.f3d");
+    let input = input.to_str().expect("corpus path is UTF-8");
+    let planned = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            input,
+            "-o",
+            "out.cadir.json",
+            "--dry-run",
+            "--report",
+            "-",
+        ])
+        .assert()
+        .success();
+    let planned = report_on_stdout(&planned);
+    assert_eq!(
+        planned["planned_outputs"],
+        cadmpeg_core::json!(["out.cadir.json", "out.cadir.fidelity.json"])
+    );
+    let written = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["convert", input, "-o", "out.cadir.json", "--report", "-"])
+        .assert()
+        .success();
+    let written = report_on_stdout(&written);
+    let files = written["written_outputs"]
+        .as_array()
+        .expect("written_outputs");
+    let paths = files
+        .iter()
+        .map(|file| file["path"].as_str().expect("path"))
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["out.cadir.json", "out.cadir.fidelity.json"]);
+    assert_eq!(files[0]["kind"], "cad");
+    assert_eq!(files[1]["kind"], "decode_sidecar");
+    let bytes = fs::read(dir.path().join("out.cadir.json")).expect("read the output");
+    let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes);
+    assert_eq!(files[0]["sha256"], digest.to_string());
 }
 
 #[test]
@@ -445,4 +581,46 @@ fn refused_dry_run_report_records_dry_run() {
     assert_eq!(report["status"], "refused");
     assert_eq!(report["dry_run"], true);
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
+}
+
+/// `asm_two.AD_ASM` holds two part definitions, so the SolidWorks writer
+/// plans `-1` and `-2` files beside the root.
+#[cfg(all(feature = "alibre", feature = "sldprt"))]
+#[test]
+fn dry_run_refuses_an_existing_secondary_output() {
+    let dir = tempdir().expect("temporary directory");
+    let input = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/alibre/asm_two.AD_ASM");
+    let input = input.to_str().expect("corpus path is UTF-8");
+    let planned = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            input,
+            "-o",
+            "two.sldprt",
+            "--dry-run",
+            "--report",
+            "-",
+        ])
+        .assert()
+        .success();
+    let planned = report_on_stdout(&planned);
+    assert_eq!(
+        planned["planned_outputs"],
+        cadmpeg_core::json!(["two.sldprt", "two-1.sldprt", "two-2.sldprt"])
+    );
+    let secondary = dir.path().join("two-1.sldprt");
+    fs::write(&secondary, b"kept").expect("pre-create the secondary output");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["convert", input, "-o", "two.sldprt", "--dry-run"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "two-1.sldprt exists; pass --force to overwrite",
+        ));
+    assert_eq!(fs::read(&secondary).expect("read the secondary"), b"kept");
 }

@@ -274,7 +274,7 @@ fn input_cap_json_emits_versioned_refusal_report() {
     let value: serde_json::Value = json::from_slice(&output.stdout).expect("refusal json");
     assert_eq!(value["ir_version"], IR_VERSION);
     assert_eq!(value["command"], "inspect");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["subcommand"], "features");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(

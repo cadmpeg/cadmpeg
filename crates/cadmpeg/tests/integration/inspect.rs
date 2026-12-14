@@ -84,7 +84,7 @@ fn iges_dump_report_classifies_codec_refusal() {
     let value: serde_json::Value =
         cadmpeg_core::serde_erase::json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(value["command"], "dump");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["stage"], "decode");
     assert_eq!(value["refusal"]["code"], "decode_failed");
     assert!(value["refusal"]["message"]
@@ -161,7 +161,7 @@ fn convert_decode_failure_writes_a_refusal_report() {
     let value: serde_json::Value =
         cadmpeg_core::serde_erase::json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(value["command"], "convert");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["stage"], "decode");
     assert_eq!(value["refusal"]["code"], "decode_failed");
     assert!(value["decode_report"].is_null());

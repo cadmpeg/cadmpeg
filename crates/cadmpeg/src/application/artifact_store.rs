@@ -303,11 +303,19 @@ fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
-        Ok(std::fs::canonicalize(parent)?.join(
-            output
-                .file_name()
-                .ok_or_else(|| anyhow!("output path has no filename"))?,
-        ))
+        Ok(std::fs::canonicalize(parent)
+            .with_context(|| {
+                format!(
+                    "the directory {} of {} cannot be opened",
+                    parent.display(),
+                    output.display()
+                )
+            })?
+            .join(
+                output
+                    .file_name()
+                    .ok_or_else(|| anyhow!("output path has no filename"))?,
+            ))
     }
 }
 
@@ -322,11 +330,10 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = parent_dir(destination);
-    output
-        .name
-        .as_ref()
-        .map_or_else(|| destination.to_owned(), |name| parent.join(name.as_str()))
+    output.name.as_ref().map_or_else(
+        || destination.to_owned(),
+        |name| destination.with_file_name(name.as_str()),
+    )
 }
 
 /// Refuse the outputs of a plan before any of them is written: an output at
@@ -844,7 +851,10 @@ mod tests {
     #[test]
     fn a_report_dash_is_standard_output_and_an_output_dash_is_a_file() {
         use clap::Parser;
-        let crate::Command::Convert { destinations, .. } = crate::Cli::try_parse_from([
+        let crate::Command::Convert {
+            write: crate::WriteArgs { destinations, .. },
+            ..
+        } = crate::Cli::try_parse_from([
             "cadmpeg",
             "convert",
             "input.step",
@@ -920,7 +930,10 @@ mod tests {
             .command
             {
                 crate::Command::Dump { destinations, .. } => destinations,
-                crate::Command::Convert { destinations, .. } => {
+                crate::Command::Convert {
+                    write: crate::WriteArgs { destinations, .. },
+                    ..
+                } => {
                     let crate::application::transcoder::DestinationPolicy::File(file) =
                         destinations.destination
                     else {

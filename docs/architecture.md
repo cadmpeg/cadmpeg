@@ -67,7 +67,7 @@ Codecs with a geometry-depth fast path skip design work below `Design`:
 ## CLI stream and exit contract
 
 - `dump` and `convert` write artifacts to stdout (unless `-o` is set) and diagnostics to stderr. Outputs write atomically via a temporary file in the destination directory, refusing to overwrite existing files or the input unless `--force` is passed.
-- `--report FILE` (and `--json` on `inspect`, `check`, `diff`, `measure`, `query`) writes a versioned JSON envelope carrying `status` (`ok` or `refused`), `refusal` (`{ stage, code, message, dialects?, target?, resource?, depth? }` or `null`), `dialects` on summaries/decode reports/source metadata, and `target` on export reports.
+- `--report FILE` (and `--json` on `inspect`, `check`, `diff`, `measure`, `query`) writes a versioned JSON envelope carrying `status` (`ok`, `refused`, or `failed`, which exit 0, 1, and 2), `refusal` (`{ stage, code, message, dialects?, target?, resource?, depth? }` or `null`), `error` (the message of an operational failure of `dump`, `convert`, or `edit`), `dialects` on summaries/decode reports/source metadata, and `target` on export reports.
 - Resource refusals carry `code: resource_limit` and `resource: { dimension, reason, limit, used, requested, operation }` (`dimension`: `input_bytes`, `decompressed_bytes`, `retained_bytes`, `entities`, `recursion_depth`; `reason`: `budget_exceeded` or `allocation_failed`). `--max-input-bytes` overrides the input-byte ceiling of `--limits`.
 - Exit status: `0` success, `1` semantic refusal or negative verdict, `2` operational error (invalid args, codec/resource failure, I/O error).
 

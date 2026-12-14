@@ -1403,7 +1403,7 @@ fn cmp_container_json_refuses_over_the_input_limit() {
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "cmp-container");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
     assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));

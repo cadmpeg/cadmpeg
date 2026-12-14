@@ -12,7 +12,7 @@ use tempfile::tempdir;
 fn assert_resource_report(value: &Value, command: &str) {
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
     assert_eq!(value["command"], command);
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert!(value["generator"].is_string());
     assert_eq!(value["refusal"]["stage"], "decode");
     assert_eq!(value["refusal"]["code"], "resource_limit");
@@ -198,7 +198,7 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
             assert_eq!(output.status.code(), Some(2));
             let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
             assert_eq!(value["command"], command);
-            assert_eq!(value["status"], "refused");
+            assert_eq!(value["status"], "failed");
             assert_eq!(value["refusal"]["stage"], "decode");
             assert_eq!(value["refusal"]["code"], "decode_failed");
             assert!(value["refusal"]["message"]
@@ -237,7 +237,7 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "binary_stdout_rejected");
     assert_eq!(value["refusal"]["stage"], "plan");
 }
@@ -392,7 +392,7 @@ fn inspect_container_json_retains_resource_evidence() {
     let value: Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "container");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(
         value["refusal"]["resource"],
