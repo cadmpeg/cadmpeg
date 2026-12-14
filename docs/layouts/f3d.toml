@@ -62034,6 +62034,52 @@ source = "spec"
 anchor = "The section-shape word is 15 bytes after the position word"
 
 [[record]]
+name = "offset_faces_typed_prologue"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+size = 210
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed header and scope prefix."
+
+[[record.field]]
+name = "distance_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "one"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "group_reference"
+offset = 76
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.gap]]
+offset = 127
+size = 79
+note = "Scope context and prefix fields."
+
+[[record.field]]
+name = "reference_count"
+offset = 206
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record]]
 name = "pathless_attributed_external_placement_prefix"
 kind = "byte"
 section = "1.4"
