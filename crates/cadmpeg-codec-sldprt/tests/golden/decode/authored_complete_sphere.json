@@ -5,10 +5,10 @@
       "configurations": [
         {
           "active_arrangements": [],
-          "id": "sldprt:model:configuration#374:0",
+          "id": "sldprt:model:configuration#623:0",
           "materials": [],
           "name": "Default",
-          "native_ref": "sldprt:history:configuration#374:0",
+          "native_ref": "sldprt:history:configuration#623:0",
           "overrides": {
             "definitions": {},
             "features": {},
@@ -29,13 +29,13 @@
       "scopes": [
         {
           "active_arrangements": [],
-          "active_configuration": "sldprt:model:configuration#374:0",
+          "active_configuration": "sldprt:model:configuration#623:0",
           "current": [],
           "definition": "sldprt:model:product-definition#root",
           "occurrences": {},
           "roots": [],
           "unproduced": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ]
         }
       ],
@@ -52,51 +52,51 @@
     "geometry": {
       "bodies": [
         {
-          "id": "sldprt:brep:body#900",
+          "id": "sldprt:brep:body#2",
           "kind": "solid"
         }
       ],
       "coedges": [
         {
-          "edge": "sldprt:brep:edge#40",
-          "id": "sldprt:brep:coedge#30",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#10",
+          "id": "sldprt:brep:coedge#44",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#sphere:30"
+              "pcurve": "sldprt:brep:pcurve#sphere:44"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#30",
+          "radial_next": "sldprt:brep:coedge#44",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#41",
-          "id": "sldprt:brep:coedge#31",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#11",
+          "id": "sldprt:brep:coedge#45",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#sphere:31"
+              "pcurve": "sldprt:brep:pcurve#sphere:45"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#31",
+          "radial_next": "sldprt:brep:coedge#45",
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#42",
-          "id": "sldprt:brep:coedge#32",
-          "owner_loop": "sldprt:brep:loop#20",
+          "edge": "sldprt:brep:edge#12",
+          "id": "sldprt:brep:coedge#46",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
-              "pcurve": "sldprt:brep:pcurve#sphere:32"
+              "pcurve": "sldprt:brep:pcurve#sphere:46"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#32",
+          "radial_next": "sldprt:brep:coedge#46",
           "sense": "forward"
         },
         {
           "edge": "sldprt:brep:edge#sphere-seam-face:0",
           "id": "sldprt:brep:coedge#sphere-seam-face:0",
-          "owner_loop": "sldprt:brep:loop#20",
+          "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
               "parameter_range": [
@@ -134,7 +134,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#70"
+          "id": "sldprt:brep:crv#0"
         },
         {
           "geometry": {
@@ -159,7 +159,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#71"
+          "id": "sldprt:brep:crv#1"
         },
         {
           "geometry": {
@@ -184,7 +184,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#72"
+          "id": "sldprt:brep:crv#2"
         },
         {
           "geometry": {
@@ -204,73 +204,73 @@
       "edges": [
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#70"
+            "curve": "sldprt:brep:crv#0"
           },
           "ends": {
-            "end": "sldprt:brep:vertex#51",
-            "start": "sldprt:brep:vertex#50"
+            "end": "sldprt:brep:vertex#14",
+            "start": "sldprt:brep:vertex#13"
           },
-          "id": "sldprt:brep:edge#40"
+          "id": "sldprt:brep:edge#10"
         },
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#71"
+            "curve": "sldprt:brep:crv#1"
           },
           "ends": {
-            "end": "sldprt:brep:vertex#52",
-            "start": "sldprt:brep:vertex#51"
+            "end": "sldprt:brep:vertex#15",
+            "start": "sldprt:brep:vertex#14"
           },
-          "id": "sldprt:brep:edge#41"
+          "id": "sldprt:brep:edge#11"
         },
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#72"
+            "curve": "sldprt:brep:crv#2"
           },
           "ends": {
-            "end": "sldprt:brep:vertex#50",
-            "start": "sldprt:brep:vertex#52"
+            "end": "sldprt:brep:vertex#13",
+            "start": "sldprt:brep:vertex#15"
           },
-          "id": "sldprt:brep:edge#42"
+          "id": "sldprt:brep:edge#12"
         },
         {
           "carrier": {
             "curve": "sldprt:brep:curve#sphere-seam-face:0"
           },
           "ends": {
-            "end": "sldprt:brep:vertex#52",
-            "start": "sldprt:brep:vertex#52"
+            "end": "sldprt:brep:vertex#15",
+            "start": "sldprt:brep:vertex#15"
           },
           "id": "sldprt:brep:edge#sphere-seam-face:0"
         }
       ],
       "faces": [
         {
-          "id": "sldprt:brep:face#10",
+          "id": "sldprt:brep:face#5",
           "loops": {
             "kind": "unspecified",
             "loops": [
-              "sldprt:brep:loop#20"
+              "sldprt:brep:loop#6"
             ]
           },
           "sense": "forward",
-          "shell": "sldprt:brep:shell#901",
-          "surface": "sldprt:brep:surf#10"
+          "shell": "sldprt:brep:shell#4",
+          "surface": "sldprt:brep:surf#0"
         }
       ],
       "loops": [
         {
           "boundary": {
             "coedges": [
-              "sldprt:brep:coedge#30",
-              "sldprt:brep:coedge#31",
+              "sldprt:brep:coedge#44",
+              "sldprt:brep:coedge#45",
               "sldprt:brep:coedge#sphere-seam-face:0",
-              "sldprt:brep:coedge#32"
+              "sldprt:brep:coedge#46"
             ],
             "kind": "ring",
             "vertex_uses": []
           },
-          "face": "sldprt:brep:face#10",
-          "id": "sldprt:brep:loop#20"
+          "face": "sldprt:brep:face#5",
+          "id": "sldprt:brep:loop#6"
         }
       ],
       "pcurves": [
@@ -309,7 +309,7 @@
               "v": 0.0
             }
           },
-          "id": "sldprt:brep:pcurve#sphere:30",
+          "id": "sldprt:brep:pcurve#sphere:44",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -327,7 +327,7 @@
               "v": 3.141592653589793
             }
           },
-          "id": "sldprt:brep:pcurve#sphere:31",
+          "id": "sldprt:brep:pcurve#sphere:45",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -345,7 +345,7 @@
               "v": 0.0
             }
           },
-          "id": "sldprt:brep:pcurve#sphere:32",
+          "id": "sldprt:brep:pcurve#sphere:46",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -354,7 +354,7 @@
       ],
       "points": [
         {
-          "id": "sldprt:brep:point#60",
+          "id": "sldprt:brep:pt#0",
           "position": {
             "x": 1000.0,
             "y": 0.0,
@@ -362,7 +362,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#61",
+          "id": "sldprt:brep:pt#1",
           "position": {
             "x": 0.0,
             "y": 1000.0,
@@ -370,7 +370,7 @@
           }
         },
         {
-          "id": "sldprt:brep:point#62",
+          "id": "sldprt:brep:pt#2",
           "position": {
             "x": 0.0,
             "y": 0.0,
@@ -382,18 +382,18 @@
       "procedural_surfaces": [],
       "regions": [
         {
-          "body": "sldprt:brep:body#900",
-          "id": "sldprt:brep:region#902",
+          "body": "sldprt:brep:body#2",
+          "id": "sldprt:brep:region#3",
           "shells": [
-            "sldprt:brep:shell#901"
+            "sldprt:brep:shell#4"
           ]
         }
       ],
       "shells": [
         {
-          "id": "sldprt:brep:shell#901",
+          "id": "sldprt:brep:shell#4",
           "members": [],
-          "region": "sldprt:brep:region#902"
+          "region": "sldprt:brep:region#3"
         }
       ],
       "subds": [],
@@ -421,21 +421,21 @@
               }
             }
           },
-          "id": "sldprt:brep:surf#10"
+          "id": "sldprt:brep:surf#0"
         }
       ],
       "vertices": [
         {
-          "id": "sldprt:brep:vertex#50",
-          "point": "sldprt:brep:point#60"
+          "id": "sldprt:brep:vertex#13",
+          "point": "sldprt:brep:pt#0"
         },
         {
-          "id": "sldprt:brep:vertex#51",
-          "point": "sldprt:brep:point#61"
+          "id": "sldprt:brep:vertex#14",
+          "point": "sldprt:brep:pt#1"
         },
         {
-          "id": "sldprt:brep:vertex#52",
-          "point": "sldprt:brep:point#62"
+          "id": "sldprt:brep:vertex#15",
+          "point": "sldprt:brep:pt#2"
         }
       ]
     },
@@ -459,7 +459,7 @@
       "product_definitions": [
         {
           "bodies": [
-            "sldprt:brep:body#900"
+            "sldprt:brep:body#2"
           ],
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
@@ -480,10 +480,10 @@
       "sldprt": {
         "configurations": [
           {
-            "id": "sldprt:history:configuration#374:0",
+            "id": "sldprt:history:configuration#623:0",
             "name": "Default",
             "ordinal": 0,
-            "parent": "sldprt:history:feature-history#374",
+            "parent": "sldprt:history:feature-history#623",
             "properties": {},
             "source_index": 0
           }
@@ -494,11 +494,11 @@
             "content": [
               {
                 "kind": "configuration",
-                "value": "sldprt:history:configuration#374:0"
+                "value": "sldprt:history:configuration#623:0"
               }
             ],
             "features": [],
-            "id": "sldprt:history:feature-history#374"
+            "id": "sldprt:history:feature-history#623"
           }
         ],
         "feature_input_body_selections": [],
@@ -521,11 +521,11 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#374",
+            "id": "sldprt:file:block#623",
             "links": []
           },
           {
-            "id": "sldprt:file:block#499",
+            "id": "sldprt:file:block#748",
             "links": []
           }
         ]
@@ -553,8 +553,8 @@
       "attributes": {
         "active_parasolid_block": "Contents/Config-0-Partition",
         "outer_version": "0x00000004",
-        "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
+        "parasolid_description": ": TRANSMIT FILE (partition)",
+        "parasolid_schema": "SCH_999_13006",
         "sw_configuration_0_most_recent": "YES",
         "sw_configuration_name": "Default"
       },
@@ -567,9 +567,9 @@
               },
               "declared": {
                 "carrier": "block@12:Contents/Config-0-Partition+0",
-                "schema": "SCH_SW_33103_11000"
+                "schema": "SCH_999_13006"
               },
-              "dialect": "parasolid:sch-sw-33103"
+              "dialect": "parasolid:format-13006"
             }
           ],
           "primary": {
@@ -605,9 +605,9 @@
             },
             "declared": {
               "carrier": "block@12:Contents/Config-0-Partition+0",
-              "schema": "SCH_SW_33103_11000"
+              "schema": "SCH_999_13006"
             },
-            "dialect": "parasolid:sch-sw-33103"
+            "dialect": "parasolid:format-13006"
           }
         ],
         "primary": {
@@ -625,6 +625,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.pcurve-not-transferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "3 FIN pcurve(s) whose ends miss the vertices of their curved edge are not attached to their coedges",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.dialect-unverified",
             "kind": "source_dialect_unverified",
             "namespace": "sldprt"
@@ -636,7 +648,7 @@
     ],
     "notes": [
       "outer version word: 0x00000004; 3 CRC-validated block(s), 3 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
-      "active Parasolid B-rep candidate: Contents/Config-0-Partition (1006 bytes, schema SCH_SW_33103_11000)",
+      "active Parasolid B-rep candidate: Contents/Config-0-Partition (1549 bytes, schema SCH_999_13006)",
       "Parasolid body streams supply the typed topology and analytic carriers used by decode"
     ],
     "transfer": {
@@ -655,6 +667,24 @@
           "fields": {},
           "kind": "entity"
         },
+        "sldprt:brep:crv#0": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:crv#1": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:crv#2": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
         "sldprt:brep:curve#sphere-seam-face:0": {
           "entity": "derived",
           "fields": {},
@@ -670,132 +700,175 @@
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#sphere:30": {
+        "sldprt:brep:pcurve#sphere:44": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#sphere:31": {
+        "sldprt:brep:pcurve#sphere:45": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#sphere:32": {
+        "sldprt:brep:pcurve#sphere:46": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:surf#10": {
+        "sldprt:brep:pt#0": {
           "fields": {
-            "geometry.value.axis": "derived",
-            "geometry.value.ref_direction": "derived"
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#1": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:pt#2": {
+          "fields": {
+            "position": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:region#3": {
+          "fields": {
+            "body": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:brep:surf#0": {
+          "fields": {
+            "geometry": "derived"
           },
           "kind": "fields"
         }
       },
       "provenance": {
-        "sldprt:brep:body#900": {
-          "offset": 820,
+        "sldprt:brep:body#2": {
+          "offset": 590,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_body"
+          "tag": "BODY"
         },
-        "sldprt:brep:coedge#30": {
-          "offset": 451,
+        "sldprt:brep:coedge#44": {
+          "offset": 258,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:coedge#31": {
-          "offset": 474,
+        "sldprt:brep:coedge#45": {
+          "offset": 281,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:coedge#32": {
-          "offset": 497,
+        "sldprt:brep:coedge#46": {
+          "offset": 304,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_11"
+          "tag": "FIN"
         },
-        "sldprt:brep:curve#70": {
-          "offset": 99,
+        "sldprt:brep:coedge#sphere-seam-face:0": {
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
-          "tag": "compact_curve"
+          "tag": "derived_sphere_seam"
         },
-        "sldprt:brep:curve#71": {
-          "offset": 198,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "compact_curve"
-        },
-        "sldprt:brep:curve#72": {
-          "offset": 297,
+        "sldprt:brep:crv#0": {
+          "offset": 750,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
         },
-        "sldprt:brep:edge#40": {
-          "offset": 520,
+        "sldprt:brep:crv#1": {
+          "offset": 849,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "compact_curve"
         },
-        "sldprt:brep:edge#41": {
-          "offset": 552,
+        "sldprt:brep:crv#2": {
+          "offset": 948,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "compact_curve"
         },
-        "sldprt:brep:edge#42": {
-          "offset": 584,
+        "sldprt:brep:curve#sphere-seam-face:0": {
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_10"
+          "tag": "derived_sphere_seam"
         },
-        "sldprt:brep:face#10": {
+        "sldprt:brep:edge#10": {
           "offset": 396,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0e"
+          "tag": "EDGE"
         },
-        "sldprt:brep:loop#20": {
-          "offset": 435,
+        "sldprt:brep:edge#11": {
+          "offset": 428,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_0f"
+          "tag": "EDGE"
         },
-        "sldprt:brep:point#60": {
-          "offset": 700,
+        "sldprt:brep:edge#12": {
+          "offset": 460,
           "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
+          "tag": "EDGE"
         },
-        "sldprt:brep:point#61": {
-          "offset": 740,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
-        },
-        "sldprt:brep:point#62": {
-          "offset": 780,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_1d"
-        },
-        "sldprt:brep:region#902": {
-          "offset": 915,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_region"
-        },
-        "sldprt:brep:shell#901": {
-          "offset": 890,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "00_51_shell"
-        },
-        "sldprt:brep:surf#10": {
+        "sldprt:brep:edge#sphere-seam-face:0": {
           "offset": 0,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "derived_sphere_seam"
+        },
+        "sldprt:brep:face#5": {
+          "offset": 508,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "FACE"
+        },
+        "sldprt:brep:loop#6": {
+          "offset": 492,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "LOOP"
+        },
+        "sldprt:brep:pcurve#sphere-seam-face:0": {
+          "offset": 0,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "derived_sphere_seam"
+        },
+        "sldprt:brep:pt#0": {
+          "offset": 54,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "POINT"
+        },
+        "sldprt:brep:pt#1": {
+          "offset": 94,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "POINT"
+        },
+        "sldprt:brep:pt#2": {
+          "offset": 134,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "POINT"
+        },
+        "sldprt:brep:region#3": {
+          "offset": 571,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "REGION"
+        },
+        "sldprt:brep:shell#4": {
+          "offset": 547,
+          "stream": "Contents/Config-0-Partition",
+          "tag": "SHELL"
+        },
+        "sldprt:brep:surf#0": {
+          "offset": 651,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_surface"
         },
-        "sldprt:brep:vertex#50": {
-          "offset": 616,
+        "sldprt:brep:vertex#13": {
+          "offset": 174,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:brep:vertex#51": {
-          "offset": 644,
+        "sldprt:brep:vertex#14": {
+          "offset": 202,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:brep:vertex#52": {
-          "offset": 672,
+        "sldprt:brep:vertex#15": {
+          "offset": 230,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
@@ -804,13 +877,13 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
-        "sldprt:file:block#374": {
-          "offset": 374,
+        "sldprt:file:block#623": {
+          "offset": 623,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
-        "sldprt:file:block#499": {
-          "offset": 499,
+        "sldprt:file:block#748": {
+          "offset": 748,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -819,12 +892,12 @@
           "stream": "source",
           "tag": "source_image"
         },
-        "sldprt:history:configuration#374:0": {
+        "sldprt:history:configuration#623:0": {
           "offset": 10,
           "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
-        "sldprt:history:feature-history#374": {
+        "sldprt:history:feature-history#623": {
           "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
@@ -836,19 +909,19 @@
       "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "a96cfc0b07e6da92be8ecb86a394b2b28a59971988702f40d77f6ddf02e8c4a6",
+    "decode_digest": "efb8bf139676d107ecb3d15e945c8b98e1e96eca7e61f9b6cdfd8bb9352c091e",
     "file_digests": {},
     "retained_records": {
       "sldprt:file:block#12": {
         "bytes": {
-          "data": "UFMAAAAOcGFydGl0aW9uIGJvZHkAABJTQ0hfU1dfMzMxMDNfMTEwMDAANQBkAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwBGAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAHwBHAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAAHwBIAAAAAAAAAAAAAAAAAAArAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAAAAAAAAADgAKAAAAAAAAwrySj5luAAAAAAAAABQAAABkKwAAAAAAAAAAAAAADwAUAAAAAAAAAB4ACgAAABEAHgAAABQAHwAgADMAAAAoAAAAACsAEQAfAAAAFAAgAB4ANAAAACkAAAAAKwARACAAAAAUAB4AHwAyAAAAKgAAAAArABAAKAAAAAAAAMK8ko+ZbgAAAAAAAAAAAEYAAAAAA4QAEAApAAAAAAAAwrySj5luAAAAAAAAAAAARwAAAAADhAAQACoAAAAAAADCvJKPmW4AAAAAAAAAAABIAAAAAAOEABIAMgAAAAAAAAAAAAAAAAA8wrySj5luAAADhAASADMAAAAAAAAAAAAAAAAAPcK8ko+ZbgAAA4QAEgA0AAAAAAAAAAAAAAAAAD7CvJKPmW4AAAOEAB0APAAAAAAAAAAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdAD0AAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAAAAAAAAAAAAAHQA+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/wAAAAAAAAAAz/A4QAAYokAAUABgABAAEAAQABQI9AAAAAAAA+RXmO4jCMOgABAAEAAQEAAgEBA4UAAQABAAEAAQABAAEDhgABAAEAAQAN/wOFAAMQxQABA4QAAQABAAEAAQOGAAEAE/8DhgAEl2YAAQOEAAEAAQOFUwAO/wAKAAYaigABwrySj5luAAAAAQABAAADhQBkKw==",
+          "data": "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",
           "kind": "inline"
         },
         "offset": 0,
         "stream": "Contents/Config-0-Partition",
         "untyped": []
       },
-      "sldprt:file:block#374": {
+      "sldprt:file:block#623": {
         "bytes": {
           "data": "PEtleXdvcmRzPjxDb25maWd1cmF0aW9uIE5hbWU9IkRlZmF1bHQiIFNvdXJjZUluZGV4PSIwIi8+PC9LZXl3b3Jkcz4=",
           "kind": "inline"
@@ -857,7 +930,7 @@
         "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
-      "sldprt:file:block#499": {
+      "sldprt:file:block#748": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -871,7 +944,7 @@
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAE5CMJUxAQAA7gMAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYLCGZgYOArSCwqySzJzM9TSMpPqWRgEAp29ogPDo83NjY0MI43NDQwMGAwZUhhQAHaDDiA/Qf84rjkGeQZ3Ci0Apc8nC/P4E6kFQSNYsBphQeJVhAbQHBxPgYuCOPQnkn9M/OgoiJAnIJsGT9YCATkwBoEgTRImTyDAoMxkKUBcZ0gUAAkrACUNgGyNGHCCmBhOaC0EZClBREWgGhDs5sBEnXMLUB5Tazy7nB5LazyHlB5IbBlCGADUweWM0aRs0WRM0GRs0OSk2WwISr1yDLYEpXaZBnsiEoyPP+BljN2qTCwMrAxMEKgQ78DxH2ulX2PDHqsIKKMDEyMjMytMEUgyNwGZfH+B0owCxwFCrWgSAr/B1Is09NgEsytwQx8/4FRzSbVxcAID1+QBgagESnaAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAATkIwlTEBAADuAwAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAagEAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAADnAQAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAMAAwDMAAAArwIAAAAA",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAMKW9SgqAgAADQYAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uadVE1vElEUPYNgIgzMAEprKTBQaKFTYCZGE7qwGK2xiRoj7BuX3agx3bjSlR9Jo/4Of5a/wK0xJp5358M3DhOMb/LuzDvnfpz37oMnCwDNQ2f59M7jxaOTpXP/5OGxM3z57NX52fnZi+cj0uXF3Qens9ns1L/hebegRgs2rQ0DZU7j6DtWjxaqtFX6VJRfBKf8W6jR1uhh6X4p/xrrQWoeiJ8duxjkKnxXYq6a4Cy+Ve6xcDWNq4r/ZTITRk9RpBrDJTwWeELagocS+gE8EfiAdBk+TLgBPJXEUz5lkkW1GhP2BPb4VBhRimBfYJ+PxYRmANsMg4RGI9jJVbFqtyViJY0PdnMt5k1ipsZPBG+EvEXd4FQnVJCeFLguaP6G7C2PuhuGGNLiPKk8v3KcBcEucdZpIV85wfIL1s4R8rVgY/55LqlvH7/+9M27OAxxGEaQM8pm4CYzgjOqwWPNGFn3LcIz72OHZwk5z+J/lsji43WH7YC0pLSmxNpUyCzRoFVdNf+xxN8p1pZ4hw3ajT9tdLGJ63jPydUHLtSlyUm7c8H92UIT27yRqq1bRz+6P5f3xptx4nAdF3gj4U1J8Va+t1eIaNO2dREdOBThBCI6aRFd9LATiujOrwRFU2/7y6+vvcZFKKKnidhZIWJAO9BF7GKPIvYCEbtpEUOMsB+KGCLriJE4iZEmYj/l+5H/SepfUhNRl+4gdujT9pMO7YSDuiRu0mGQ/On/BmZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAwpb1KCoCAAANBgAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABYAAAAAAAAAAQAAAAAAYwIAADd3hdbGNPbmR1bmRzfytFaXdfYnRjeT/61HAAAUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAAAAAAAABAAAAAADgAgAANPbmR1bmRzfyZFYWR1cnVjcsNQcxAAAAAAMAAwDMAAAAqAMAAAAA",
           "kind": "inline"
         },
         "offset": 0,

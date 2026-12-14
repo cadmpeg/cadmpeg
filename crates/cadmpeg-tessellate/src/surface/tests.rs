@@ -368,3 +368,188 @@ fn a_repeated_evaluation_spends_no_work() {
     assert_eq!(carrier.partials(uv).unwrap(), partials);
     assert_eq!(work.remaining(), spent);
 }
+
+/// The plane `z = 0` about `(20, 10, 0)` with `u` along `x`, under each
+/// placement in `rows`, outermost first.
+fn placed_ground(rows: &[[[f64; 4]; 3]]) -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::transform::Transform;
+    let mut geometry = SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(20.0, 10.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    );
+    for rows in rows.iter().rev() {
+        geometry = SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(geometry), Transform::affine(*rows).unwrap()).unwrap(),
+        );
+    }
+    geometry
+}
+
+/// A quarter turn about `z`.
+const TURN: [[f64; 4]; 3] = [
+    [0.0, -1.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
+/// A move by `(7, −3, 20)`.
+const MOVE: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 7.0],
+    [0.0, 1.0, 0.0, -3.0],
+    [0.0, 0.0, 1.0, 20.0],
+];
+/// The quarter turn about `z` followed by the move.
+const TURN_THEN_MOVE: [[f64; 4]; 3] = [
+    [0.0, -1.0, 0.0, 7.0],
+    [1.0, 0.0, 0.0, -3.0],
+    [0.0, 0.0, 1.0, 20.0],
+];
+
+/// The basis point at `(3, 4)` is `(23, 14, 0)`; the quarter turn takes it
+/// to `(−14, 23, 0)` and the move to `(−7, 20, 20)`. Under the placement as
+/// one transform or as the move around the turn, that point takes `(3, 4)`.
+#[test]
+fn a_point_on_a_rigidly_placed_plane_takes_its_basis_parameters() {
+    use cadmpeg_ir::math::Point3;
+    let point = Point3::new(-7.0, 20.0, 20.0);
+    for rows in [&[TURN_THEN_MOVE][..], &[MOVE, TURN][..]] {
+        let uv = super::placed_parameters(&placed_ground(rows), point).unwrap();
+        assert!(
+            (uv[0] - 3.0).abs() < 1e-12 && (uv[1] - 4.0).abs() < 1e-12,
+            "{uv:?}"
+        );
+    }
+}
+
+/// A reflection, a uniform scale and a singular map are outside the rule for
+/// proper rigid placements: the point takes no closed-form parameters there,
+/// and the carrier inverts it as an unplaced one without a closed form.
+#[test]
+fn a_placement_that_is_not_a_proper_rigid_move_gives_no_parameters() {
+    use cadmpeg_ir::math::Point3;
+    let point = Point3::new(1.0, 2.0, 0.0);
+    for rows in [
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        [
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ],
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 20.0],
+        ],
+    ] {
+        assert_eq!(
+            super::placed_parameters(&placed_ground(&[rows]), point),
+            None,
+            "{rows:?}"
+        );
+    }
+}
+
+/// On a sphere moved by `(5, 6, 7)`, the parameters that `invert` gives for
+/// the point `(7, 6, 7)` map back to it, for the radius 2 and for the
+/// radius −2, whose points are the antipodes of the closed form's.
+#[test]
+fn a_point_on_a_placed_sphere_inverts_to_parameters_that_map_back_to_it() {
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::transform::Transform;
+
+    let point = Point3::new(7.0, 6.0, 7.0);
+    for radius in [2.0, -2.0] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let sphere = SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        );
+        let moved = Transform::affine([
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, 1.0, 0.0, 6.0],
+            [0.0, 0.0, 1.0, 7.0],
+        ])
+        .unwrap();
+        ir.geometry.surfaces[0].geometry =
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(sphere), moved).unwrap(),
+            ));
+        let id = ir.geometry.surfaces[0].id.clone();
+        let index = ModelIndex::new_model_only(&ir);
+        let work = WorkBudget::new(100_000);
+        let carrier =
+            super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
+        let uv = carrier.invert(point, None).unwrap().expect("parameters");
+        let on = carrier.point(uv).unwrap().expect("a point");
+        let gap =
+            ((on.x - point.x).powi(2) + (on.y - point.y).powi(2) + (on.z - point.z).powi(2)).sqrt();
+        assert!(gap < 1e-9, "radius {radius}: {uv:?} -> {on:?}");
+    }
+}
+
+/// The plane with no placement takes its closed-form parameters: the point
+/// `(23, 14, 0)` is the basis point at `(3, 4)`.
+#[test]
+fn a_point_on_an_unplaced_plane_takes_its_closed_form_parameters() {
+    use cadmpeg_ir::math::Point3;
+    let uv = super::placed_parameters(&placed_ground(&[]), Point3::new(23.0, 14.0, 0.0)).unwrap();
+    assert!(
+        (uv[0] - 3.0).abs() < 1e-12 && (uv[1] - 4.0).abs() < 1e-12,
+        "{uv:?}"
+    );
+}
+
+/// A bilinear NURBS patch has no closed form: under a rigid placement its
+/// point takes no closed-form parameters, and the carrier projects it as an
+/// unplaced NURBS without a closed form.
+#[test]
+fn a_point_on_a_placed_carrier_with_no_closed_form_gives_no_parameters() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::transform::Transform;
+    let patch = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        )
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Nurbs(patch)),
+            Transform::affine(MOVE).unwrap(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        super::placed_parameters(&placed, Point3::new(7.5, -2.5, 20.0)),
+        None
+    );
+}

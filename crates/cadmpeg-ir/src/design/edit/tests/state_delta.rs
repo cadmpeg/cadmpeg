@@ -103,3 +103,22 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
     assert_eq!(delta.records.curves, vec![state.curves[0].clone()]);
     serde_json::to_string(&delta).expect("the delta has a wire form");
 }
+
+#[test]
+fn a_delta_does_not_depend_on_the_order_of_the_records() {
+    let base = bodies(vec![body(3), body(1), body(2)]);
+    let state = bodies(vec![body(4), named(2, "changed"), body(1)]);
+    let delta = StateDelta::between_topologies(&state, &base);
+    assert_eq!(delta.records.bodies, vec![body(4), named(2, "changed")]);
+    assert_eq!(delta.removed, vec![RecordRef::Body(id("body", 3))]);
+}
+
+#[test]
+fn of_two_base_records_of_one_id_the_last_is_held() {
+    let base = bodies(vec![named(1, "first"), body(1), body(2)]);
+    let state = bodies(vec![body(1), body(2)]);
+    assert_eq!(
+        StateDelta::between_topologies(&state, &base),
+        StateDelta::default()
+    );
+}

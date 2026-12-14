@@ -32,10 +32,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
         let prefixed_tool = matches!(
             (kind.as_ref(), group.role()),
             (
-                Some(DesignFeatureKind::SplitFace),
-                DesignOperandRole::ROLE_0X21
-            ) | (
-                Some(DesignFeatureKind::Split),
+                Some(DesignFeatureKind::SplitFace | DesignFeatureKind::Split),
                 DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X21
             )
         );
@@ -275,10 +272,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Thicken) => {
-                    matches!(
-                        group.role(),
-                        DesignOperandRole::ROLE_0X5 | DesignOperandRole::ROLE_0X12
-                    ) && group.extrude_role().is_none()
+                    thicken_group_role_admitted(scope, group) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Loft) => {
                     (!scope.has_path_construction()
@@ -468,7 +462,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         DesignOperandRole::BODIES_A
                             | DesignOperandRole::BODIES_B
                             | DesignOperandRole::ROLE_0X10
-                    ) && group.scope_reference_ordinal == 1;
+                    ) && path_pattern_seed_ordinal(ctx, scope, group.scope_reference_ordinal);
                     let path = group.role() == DesignOperandRole::ROLE_0X5
                         && group.scope_reference_ordinal > 1;
                     (seed || path || is_path_seed_group(group)) && group.extrude_role().is_none()
@@ -512,6 +506,24 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     == crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim =>
                 {
                     group.role() == DesignOperandRole::ROLE_0X9 && group.extrude_role().is_none()
+                }
+                None if matches!(
+                    scope.kind(),
+                    crate::records::feature::scope::DesignFeatureKind::Rib
+                        | crate::records::feature::scope::DesignFeatureKind::Web
+                ) =>
+                {
+                    group.extrude_role().is_none()
+                        && scope.rib_operation().is_some_and(|rib| {
+                            let profile = rib
+                                .profile_groups
+                                .iter()
+                                .any(|profile| profile.value == group.record_index);
+                            (group.role() == DesignOperandRole::ROLE_0X21 && profile)
+                                || (group.role() == DesignOperandRole::BODIES_A
+                                    && rib.body_group.value == group.record_index
+                                    && group.members().len() == 1)
+                        })
                 }
                 None => false,
             };
@@ -717,4 +729,48 @@ pub(super) fn validate_construction_operand_identities<'a>(
         }
     }
     operand_identity_groups
+}
+
+/// Whether a Thicken scope owns an operand group of this role: a face run, or
+/// the target-body run of its stored Join, Cut, or Intersect operation.
+pub(super) fn thicken_group_role_admitted(
+    scope: &records::feature::scope::DesignParameterScope,
+    group: &records::topology::construction::DesignConstructionOperandGroup,
+) -> bool {
+    match group.role() {
+        DesignOperandRole::ROLE_0X5 | DesignOperandRole::ROLE_0X12 => true,
+        DesignOperandRole::BODIES_A => matches!(
+            scope.payload(),
+            records::feature::scope::DesignScopePayload::Thicken(Some(operation))
+                if operation.boolean.is_some_and(|boolean| {
+                    boolean.target_group_record_index == group.record_index
+                })
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a `PathPattern` seed group sits at its reference ordinal: ordinal
+/// one, or ordinal three when references one and two name the count and
+/// distance parameter owners of the scope.
+pub(super) fn path_pattern_seed_ordinal(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    ordinal: u32,
+) -> bool {
+    let stream = design_stream(&scope.id);
+    match ordinal {
+        1 => true,
+        3 => scope
+            .reference_members()
+            .values_in(1..3)
+            .is_some_and(|mut owners| {
+                owners.all(|owner| {
+                    ctx.owners_by_index
+                        .get(&(stream, *owner))
+                        .is_some_and(|owner| owner.scope_record_index() == scope.record_index)
+                })
+            }),
+        _ => false,
+    }
 }

@@ -14,9 +14,11 @@
 //! made, and the rows of that table's graph with the pass and the record that
 //! emitted each row. The next table decodes alone each unit whose records the
 //! last table does not hold as they are. It takes the rows of every other
-//! unit from the last graph and replays that unit's operations. The rows of
-//! each arena take the order that the decode of the whole table gives them:
-//! the order of the passes that emit them, then of the records.
+//! unit from the last graph and replays that unit's operations. A row of a
+//! unit that decodes again is the row of the last graph that the same pass
+//! emitted for the same record at the same place, where the two are equal.
+//! The rows of each arena take the order that the decode of the whole table
+//! gives them: the order of the passes that emit them, then of the records.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -27,6 +29,8 @@ use cadmpeg_core::CodecError;
 use super::{asm_arenas, AsmBrep, ChainOrder, Purpose, Stats};
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token};
+
+mod floats;
 
 /// The origin of a row that the last graph does not hold.
 pub const NEW: u32 = u32::MAX;
@@ -159,7 +163,7 @@ macro_rules! origins {
     ($($arena:ident),*) => {
         /// Of each row of each arena of a graph, the position in the last
         /// graph of the row that it is; [`NEW`] for a row of a unit that the
-        /// graph decodes.
+        /// graph decodes that equals no row of the last graph.
         #[derive(Debug, Default)]
         pub struct Origins {
             $(
@@ -269,33 +273,79 @@ fn order_error() -> CodecError {
     malformed("an ASM unit's rows do not follow the order of its decode")
 }
 
-/// The rows of one arena of the last graph, `rows`, that the units `clean`
-/// keep, with the position of each in the last graph and their runs.
-fn prune<T>(mut rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<Merged<T>, CodecError> {
+/// The rows of one arena of the last graph, `rows`, split into those that
+/// the units `clean` keep and those of the other units, each with the
+/// position of each row in the last graph and their runs.
+fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
     if runs.iter().map(|run| run.len).sum::<usize>() != rows.len() {
         return Err(order_error());
     }
     let too_long = || malformed("an ASM graph holds more rows than its origins count");
-    let mut keep = Vec::with_capacity(rows.len());
-    let mut origins = Vec::new();
-    let mut kept = Vec::new();
+    let mut parts: [Merged<T>; 2] = std::array::from_fn(|_| Merged {
+        rows: Vec::new(),
+        origins: Vec::new(),
+        runs: Vec::new(),
+    });
+    let mut rows = rows.into_iter();
+    let mut position = 0;
     for run in runs {
-        let clean = clean.get(run.unit).copied().unwrap_or(false);
-        if clean {
-            let start = u32::try_from(keep.len()).map_err(|_| too_long())?;
-            let end = u32::try_from(keep.len() + run.len).map_err(|_| too_long())?;
-            origins.extend(start..end);
-            kept.push(*run);
-        }
-        keep.resize(keep.len() + run.len, clean);
+        let part = &mut parts[usize::from(!clean.get(run.unit).copied().unwrap_or(false))];
+        let start = u32::try_from(position).map_err(|_| too_long())?;
+        position += run.len;
+        let end = u32::try_from(position).map_err(|_| too_long())?;
+        part.origins.extend(start..end);
+        part.rows.extend(rows.by_ref().take(run.len));
+        part.runs.push(*run);
     }
-    let mut keep = keep.into_iter();
-    rows.retain(|_| keep.next().unwrap_or(false));
-    Ok(Merged {
-        rows,
-        origins,
-        runs: kept,
-    })
+    Ok(parts)
+}
+
+/// Gives each row of a decoded unit, of `rows` with `origins` and `runs`,
+/// the origin of the row of `stale` that the same pass emitted for the same
+/// record at the same place, where `same` holds for the two rows.
+fn reclaim<T>(
+    rows: &[T],
+    origins: &mut [u32],
+    runs: &[Run],
+    stale: &Merged<T>,
+    mut same: impl FnMut(&T, &T) -> bool,
+) {
+    let mut stale_runs = stale.runs.iter().peekable();
+    let mut stale_start = 0;
+    let mut start = 0;
+    for run in runs {
+        let range = start..start + run.len;
+        start = range.end;
+        if origins.get(range.start) != Some(&NEW) {
+            continue;
+        }
+        while let Some(skipped) = stale_runs.next_if(|old| old.key < run.key) {
+            stale_start += skipped.len;
+        }
+        let Some(old) = stale_runs.next_if(|old| old.key == run.key) else {
+            continue;
+        };
+        let old_range = stale_start..stale_start + old.len;
+        stale_start = old_range.end;
+        if old.len != run.len {
+            continue;
+        }
+        let (Some(rows), Some(origins), Some(old_rows), Some(old_origins)) = (
+            rows.get(range.clone()),
+            origins.get_mut(range),
+            stale.rows.get(old_range.clone()),
+            stale.origins.get(old_range),
+        ) else {
+            continue;
+        };
+        for (((row, origin), old_row), old_origin) in
+            rows.iter().zip(origins).zip(old_rows).zip(old_origins)
+        {
+            if same(row, old_row) {
+                *origin = *old_origin;
+            }
+        }
+    }
 }
 
 /// The rows of one arena of a graph: the rows `last` of the units that
@@ -418,7 +468,7 @@ impl StreamUnits {
     pub fn decode(
         &mut self,
         ctx: &DecodeContext<'_>,
-        records: &[Record],
+        records: &[impl AsRef<Record> + Sync],
         source: Source<'_, '_>,
     ) -> Result<Decoded, CodecError> {
         let last = self.graph.take();
@@ -438,13 +488,13 @@ impl StreamUnits {
     fn decode_from(
         &mut self,
         ctx: &DecodeContext<'_>,
-        records: &[Record],
+        records: &[impl AsRef<Record> + Sync],
         mut last: AsmBrep,
         source: Source<'_, '_>,
     ) -> Result<Decoded, CodecError> {
         if records
             .windows(2)
-            .any(|pair| pair[0].index >= pair[1].index)
+            .any(|pair| pair[0].as_ref().index >= pair[1].as_ref().index)
         {
             return Err(malformed("an ASM record table is not in slot order"));
         }
@@ -454,7 +504,7 @@ impl StreamUnits {
         let mut from = vec![NONE; records.len()];
         let mut broken = vec![false; self.units.len()];
         let mut old = 0;
-        for (at, record) in records.iter().enumerate() {
+        for (at, record) in records.iter().map(AsRef::as_ref).enumerate() {
             while self
                 .records
                 .get(old)
@@ -485,13 +535,14 @@ impl StreamUnits {
         }
         let position = |slot: usize| {
             records
-                .binary_search_by_key(&slot, |record| record.index)
+                .binary_search_by_key(&slot, |record| record.as_ref().index)
                 .ok()
         };
         // A record that the last table does not hold joins each unit it
         // refers to.
         for (record, _) in records
             .iter()
+            .map(AsRef::as_ref)
             .zip(&labels)
             .filter(|(_, label)| **label == NONE)
         {
@@ -505,7 +556,7 @@ impl StreamUnits {
         let region = |label: usize| label == NONE || broken[label];
         let mut parent = (0..records.len()).collect::<Vec<_>>();
         let mut dangling = Vec::new();
-        for (at, record) in records.iter().enumerate() {
+        for (at, record) in records.iter().map(AsRef::as_ref).enumerate() {
             if !region(labels[at]) {
                 continue;
             }
@@ -526,7 +577,7 @@ impl StreamUnits {
         let dangling = dangling
             .into_iter()
             .map(|at| find(&mut parent, at))
-            .collect::<std::collections::HashSet<_>>();
+            .collect::<super::FastSet<_>>();
         let mut members = std::collections::BTreeMap::<usize, Vec<usize>>::new();
         for (at, label) in labels.iter().enumerate() {
             if region(*label) {
@@ -549,17 +600,24 @@ impl StreamUnits {
                 return Err(malformed("an ASM unit's operations do not fit the decode"));
             }
         }
-        // The rows of the other units of the last table are dropped before
+        // The rows of the other units of the last table are set aside while
         // their units decode again.
         let mut kept_origins = Origins::default();
         let mut kept_runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut stale = AsmBrep::default();
+        let mut stale_origins = Origins::default();
+        let mut stale_runs: [Vec<Run>; ARENAS] = Default::default();
         let mut arena = 0;
         macro_rules! prune_arenas {
             ($($name:ident),*) => {$(
-                let pruned = prune(std::mem::take(&mut last.$name), &self.runs[arena], &clean)?;
+                let [pruned, dropped] =
+                    prune(std::mem::take(&mut last.$name), &self.runs[arena], &clean)?;
                 last.$name = pruned.rows;
                 kept_origins.$name = pruned.origins;
                 kept_runs[arena] = pruned.runs;
+                stale.$name = dropped.rows;
+                stale_origins.$name = dropped.origins;
+                stale_runs[arena] = dropped.runs;
                 arena += 1;
             )*};
         }
@@ -571,26 +629,64 @@ impl StreamUnits {
         let mut fresh = std::mem::take(&mut self.free);
         let mut decoded = Vec::with_capacity(members.len());
         let mut units = Vec::with_capacity(members.len());
+        let members = members.into_iter().collect::<Vec<_>>();
+        let table = source.carriers.table();
+        let decode = |local: &DecodeContext<'_>,
+                      positions: &[usize],
+                      carriers: &super::carriers::StreamCarriers<'_>| {
+            let rows = positions
+                .iter()
+                .map(|&at| records[at].as_ref())
+                .collect::<Vec<_>>();
+            local.record_trace(|| {
+                super::decode_graph(
+                    local,
+                    &rows,
+                    (source.header, table),
+                    source.stream,
+                    source.format,
+                    Purpose::Unit(source.bytes),
+                    Some(carriers),
+                )
+            })
+        };
+        let workers = (cadmpeg_core::parallelism() / 2).max(1);
+        let mut pending = Vec::new();
+        if workers > 1
+            && members.len() >= 2
+            && members.iter().map(|(_, rows)| rows.len()).sum::<usize>() >= 512
+        {
+            // Bound the number of private subtype reach tables even when
+            // the stream holds many disconnected single-record units.
+            let chunks = members
+                .chunks(members.len().div_ceil(2 * workers))
+                .collect::<Vec<_>>();
+            for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
+                let carriers = super::carriers::StreamCarriers::new(table);
+                chunk
+                    .iter()
+                    .map(|(_, positions)| {
+                        let (graph, trace) = decode(local, positions, &carriers);
+                        Some((graph.ok()?, trace))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            }) {
+                if !ctx.commit_fork(&fork) {
+                    break;
+                }
+                pending.extend(fork.value);
+            }
+        }
+        let mut pending = pending.into_iter();
         for (root, positions) in members {
             let label = fresh.pop().unwrap_or_else(|| {
                 next_label += 1;
                 next_label - 1
             });
-            let table = positions
-                .iter()
-                .map(|&at| records[at].clone())
-                .collect::<Vec<_>>();
-            let (graph, trace) = ctx.record_trace(|| {
-                super::decode_graph(
-                    ctx,
-                    &table,
-                    (source.header, source.carriers.table()),
-                    source.stream,
-                    source.format,
-                    Purpose::Unit(source.bytes),
-                    Some(source.carriers),
-                )
-            });
+            let (graph, trace) = match pending.next() {
+                Some((graph, trace)) => (Ok(graph), trace),
+                None => decode(ctx, &positions, source.carriers),
+            };
             let mut graph = graph?;
             if ctx.resource_refusal().is_some() {
                 return Err(malformed("an ASM unit's decode is refused"));
@@ -653,6 +749,47 @@ impl StreamUnits {
             key.body_ordinal = u32::try_from(ordinal)
                 .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
         }
+        // A row of a decoded unit that equals the row that the same pass
+        // emitted for the same record in the last graph is that row.
+        // Two rows are equal where they compare equal with floats of equal
+        // bits; unbounded faces and withheld records hold no float.
+        // Annotation records stay new.
+        let mut scratch = Default::default();
+        arena = 0;
+        macro_rules! reclaim_arena {
+            (annotation_records) => {};
+            (unbounded_faces) => {
+                reclaim_arena!(unbounded_faces, |row, old| row == old)
+            };
+            (withheld) => {
+                reclaim_arena!(withheld, |row, old| row == old)
+            };
+            ($name:ident $(, $same:expr)?) => {
+                reclaim(
+                    &graph.$name,
+                    &mut origins.$name,
+                    &runs[arena],
+                    &Merged {
+                        rows: std::mem::take(&mut stale.$name),
+                        origins: std::mem::take(&mut stale_origins.$name),
+                        runs: std::mem::take(&mut stale_runs[arena]),
+                    },
+                    reclaim_arena!(@same $($same)?),
+                );
+            };
+            (@same $same:expr) => { $same };
+            (@same) => {
+                |row, old| row == old && floats::same_bits(row, old, &mut scratch)
+            };
+        }
+        macro_rules! reclaim_arenas {
+            ($($name:ident),*) => {$(
+                reclaim_arena!($name);
+                arena += 1;
+            )*};
+        }
+        asm_arenas!(reclaim_arenas);
+        debug_assert_eq!(arena, ARENAS);
         // The chains of the units that keep their rows, and of the units
         // decoded.
         let held = |slot: &i64| {
@@ -705,6 +842,7 @@ impl StreamUnits {
         let mut last_records = std::mem::take(&mut self.records).into_iter().enumerate();
         self.records = records
             .iter()
+            .map(AsRef::as_ref)
             .zip(&from)
             .map(|(record, &from)| {
                 if from == NONE {

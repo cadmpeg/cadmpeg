@@ -851,9 +851,11 @@ pub(in crate::design::profile_select) fn candidate(
     let Some((after, state)) = unique_state(resolution.histories, states.0) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some((before, _)) = unique_state(resolution.histories, states.1) else {
         return Ok(None);
     };
+    let before = &*before;
     let Some(transition) = state
         .transition
         .as_ref()

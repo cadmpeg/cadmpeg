@@ -242,6 +242,7 @@ pub(super) fn added_candidate(
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some(transition) = state
         .transition
         .as_ref()
@@ -252,6 +253,7 @@ pub(super) fn added_candidate(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(None);
     };
+    let before = &*before;
     let frame = PlaneFrame::of_sketch(sketch);
     let mut faces = transition.topology.faces.clone();
     faces

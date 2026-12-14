@@ -1,41 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner unit tests.
 
-use crate::decode::blend::{surface_contact_direction, surface_offset_lineage};
-use crate::decode::build::{
+use crate::decode::selection::{
     rmfastload_selected_bodies, rmfastload_stream_indices, select_active_body,
-};
-use crate::decode::emit::test_support::orient_edge_range;
-use crate::decode::offset::test_support::certified_offset_cache_fit;
-use crate::decode::offset::{subdivide_offset_rectangle, translation_net_normal};
-use crate::decode::pcurves::test_support::{exact_analytic_isocurve_pcurve, pcurve_matches_edge};
-use crate::decode::pcurves::{
-    coincident_pcurve_pair, complete_tolerant_intersection_pcurves_from_serialized_branches,
-    exact_boundary_pcurve, orient_tolerant_intersection_pcurve,
 };
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-};
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
+    intersection_curves::IntcurveSupportContext,
+    intersection_curves::IntcurveSupportSide,
+    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
+    pcurve::PcurveGeometry,
+    procedural_curves::ProceduralCurveDefinition,
+    procedural_surfaces::ProceduralSurfaceDefinition,
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, NonNegativeReal};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Sense, Vertex,
-};
+use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, Vertex};
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_parasolid::xt::carrier::blend::{surface_contact_direction, surface_offset_lineage};
+use cadmpeg_parasolid::xt::carrier::offset::test_support::certified_offset_cache_fit;
+use cadmpeg_parasolid::xt::carrier::offset::{subdivide_offset_rectangle, translation_net_normal};
+use cadmpeg_parasolid::xt::carrier::pcurves::test_support::{
+    exact_analytic_isocurve_pcurve, pcurve_matches_edge,
+};
+use cadmpeg_parasolid::xt::carrier::pcurves::{coincident_pcurve_pair, exact_boundary_pcurve};
+use cadmpeg_parasolid::xt::project::test_support::orient_edge_range;
 use cadmpeg_test_support::edit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -221,12 +216,15 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         let range = [0.0, std::f64::consts::TAU];
         let cone_pcurve =
             exact_analytic_isocurve_pcurve(ctx, &ir, &cone_ellipse, &cone, range, 1.0e-12)
+                .expect("evaluation stays within session limits")
                 .expect("cone ellipse");
         let sphere_pcurve =
             exact_analytic_isocurve_pcurve(ctx, &ir, &sphere_circle, &sphere, range, 1.0e-12)
+                .expect("evaluation stays within session limits")
                 .expect("sphere parallel");
         let torus_pcurve =
             exact_analytic_isocurve_pcurve(ctx, &ir, &torus_circle, &torus, range, 1.0e-12)
+                .expect("evaluation stays within session limits")
                 .expect("torus meridian");
         assert!(matches!(sphere_pcurve, PcurveGeometry::Line(line_pcurve)
             if {
@@ -339,14 +337,16 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         let mut annotations = AnnotationBuilder::new();
         let transfer_budget = WorkBudget::new(usize::MAX);
         let geometry_budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(ctx, usize::MAX);
-        crate::decode::pcurves::complete_exact_boundary_intersection_pcurves_with_budget(
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                ctx,
+                usize::MAX,
+            );
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_exact_boundary_intersection_pcurves_with_budget(
             &mut ir,
             &mut annotations,
-            procedural_start,
+            (procedural_start, &cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default()),
             &transfer_budget,
-            &geometry_budget,
-        )
+            &geometry_budget,)
         .expect("valid exactness fields");
         let ProceduralCurveDefinition::TolerantIntersection {
             parameterization, ..
@@ -355,13 +355,12 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             panic!("closed intersection construction");
         };
         assert!(parameterization.is_none());
-        crate::decode::pcurves::complete_exact_boundary_intersection_pcurves_with_budget(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_exact_boundary_intersection_pcurves_with_budget(
             &mut ir,
             &mut annotations,
-            0,
+            (0, &cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default()),
             &transfer_budget,
-            &geometry_budget,
-        )
+            &geometry_budget,)
         .expect("valid exactness fields");
         let ProceduralCurveDefinition::TolerantIntersection {
             construction: intersection,
@@ -898,6 +897,7 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
             4.0,
             NonNegativeLength::new(0.001).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("whole-patch fit");
         assert!((fit - 0.000_5).abs() < 1.0e-12);
         assert!(certified_offset_cache_fit(
@@ -907,6 +907,7 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
             4.0,
             NonNegativeLength::new(0.000_4).expect("nonnegative tolerance")
         )
+        .expect("evaluation stays within session limits")
         .is_none());
     });
 }
@@ -919,12 +920,16 @@ fn adaptive_offset_certification_fails_closed_when_the_work_slice_is_empty() {
             unreachable!();
         };
         let budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(geometry_ctx, 0);
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                0,
+            );
 
-        let fit = crate::decode::offset::certified_curved_offset_cache_fit_with_budget(
-            support, support, 0.01, 0.02, true, &budget,
-        )
-        .expect("an empty geometry work slice skips certification");
+        let fit =
+            cadmpeg_parasolid::xt::carrier::offset::certified_curved_offset_cache_fit_with_budget(
+                support, support, 0.01, 0.02, true, &budget,
+            )
+            .expect("an empty geometry work slice skips certification");
         assert!(fit.is_none());
         assert!(budget.exhausted());
         assert!(geometry_ctx.resource_refusal().is_none());
@@ -935,13 +940,17 @@ fn adaptive_offset_certification_fails_closed_when_the_work_slice_is_empty() {
 fn adaptive_bezier_root_isolation_fails_closed_when_the_work_slice_is_empty() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(geometry_ctx, 0);
-        let span = crate::decode::blend::ScalarBezierSpan {
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                0,
+            );
+        let span = cadmpeg_parasolid::xt::carrier::blend::ScalarBezierSpan {
             domain: [0.0, 1.0],
             controls: vec![-1.0, 1.0],
         };
 
-        let roots = crate::decode::blend::scalar_bezier_roots_with_budget(span, &budget);
+        let roots =
+            cadmpeg_parasolid::xt::carrier::blend::scalar_bezier_roots_with_budget(span, &budget);
         assert!(roots.is_none());
         assert!(budget.exhausted());
         assert!(geometry_ctx.resource_refusal().is_none());
@@ -1012,7 +1021,10 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
         });
         let index = cadmpeg_ir::index::ModelIndex::build(&ir);
         let budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(geometry_ctx, 0);
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                0,
+            );
         let pcurve = PcurveGeometry::Line(
             cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
                 Point2::new(0.0, 0.0),
@@ -1021,7 +1033,7 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
             .unwrap(),
         );
 
-        let matches = crate::decode::pcurves::pcurve_matches_edge_range_with_index_and_budget(
+        let matches = cadmpeg_parasolid::xt::carrier::pcurves::pcurve_matches_edge_range_with_index_and_budget(
             &index,
             &edge,
             &surface,
@@ -1047,7 +1059,8 @@ fn offset_cache_fit_accepts_higher_degree_translation_nets() {
                 &quadratic_translation_surface(4.0),
                 4.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
     });
@@ -1115,7 +1128,8 @@ fn periodic_offset_cache_fit_covers_the_complete_active_domain() {
                 &candidate,
                 0.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
     });
@@ -1131,6 +1145,7 @@ fn offset_cache_fit_certifies_differing_bases_on_one_parameter_domain() {
             4.0,
             NonNegativeLength::new(0.1).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("degree-elevated cache fit");
         assert!(bound <= 0.1);
     });
@@ -1147,7 +1162,8 @@ fn curved_offset_cache_fit_uses_span_local_derivative_bounds() {
                 &support,
                 0.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
         let bound = certified_offset_cache_fit(
@@ -1157,6 +1173,7 @@ fn curved_offset_cache_fit_uses_span_local_derivative_bounds() {
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("nonzero curved offset certified");
         assert!((0.01..=0.02).contains(&bound));
     });
@@ -1192,6 +1209,7 @@ fn offset_cache_fit_decouples_distant_knot_span_scale() {
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("each regular knot span certifies independently");
         assert!((0.01..=0.02).contains(&bound));
     });
@@ -1227,6 +1245,7 @@ fn offset_cache_fit_certifies_regular_c0_knot_spans() {
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("regular spans certify across the C0 knot break");
         assert!((0.01..=0.02).contains(&bound));
     });
@@ -1262,6 +1281,7 @@ fn curved_offset_cache_fit_rejects_an_uncertified_fold() {
             0.0,
             NonNegativeLength::new(1.0).expect("nonnegative tolerance")
         )
+        .expect("evaluation stays within session limits")
         .is_none());
     });
 }
@@ -1293,7 +1313,8 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
                 &support,
                 0.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
     });
@@ -1334,7 +1355,8 @@ fn curved_offset_cache_fit_certifies_deeply_localized_regularity() {
                 &support,
                 0.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
     });
@@ -1396,7 +1418,8 @@ fn curved_offset_cache_fit_certifies_varying_positive_weights() {
                 &support,
                 0.0,
                 NonNegativeLength::ZERO
-            ),
+            )
+            .expect("evaluation stays within session limits"),
             Some(0.0)
         );
         assert!(certified_offset_cache_fit(
@@ -1406,6 +1429,7 @@ fn curved_offset_cache_fit_certifies_varying_positive_weights() {
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance")
         )
+        .expect("evaluation stays within session limits")
         .is_some());
     });
 }
@@ -1463,6 +1487,7 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
         )
+        .expect("evaluation stays within session limits")
         .expect("absolute placement does not widen rational derivative bounds");
         assert!(bound <= 0.02);
     });
@@ -1571,7 +1596,11 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
         .add_procedural_surface(&cache, procedural)
         .unwrap();
 
-    assert_eq!(surface_offset_lineage(&ir, &cache, 0), Some((support, 4.0)));
+    assert_eq!(
+        surface_offset_lineage(&ir, &cache, 0)
+            .expect("the service context admits the lineage query"),
+        Some((support, 4.0))
+    );
 }
 
 #[test]
@@ -1719,30 +1748,81 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
 
         assert!(
             orient_edge_range(geometry_ctx, &ir, &curve_id, [0.0, 1.0], &start, &end, None)
+                .expect("evaluation stays within session limits")
                 .is_none()
         );
-        assert!(!pcurve_matches_edge(
-            geometry_ctx,
-            &ir,
-            &edge,
-            &surface,
-            &pcurve,
-            None,
-        ));
-        assert!(pcurve_matches_edge(
-            geometry_ctx,
-            &ir,
-            &edge,
-            &surface,
-            &pcurve,
-            Some(0.01),
-        ));
+        assert!(
+            !pcurve_matches_edge(geometry_ctx, &ir, &edge, &surface, &pcurve, None,)
+                .expect("evaluation stays within session limits")
+        );
+        assert!(
+            pcurve_matches_edge(geometry_ctx, &ir, &edge, &surface, &pcurve, Some(0.01),)
+                .expect("evaluation stays within session limits")
+        );
         let large_distance = Point3::distance(
             Point3::new(1.0e200, 1.0e200, 1.0e200),
             Point3::new(0.0, 0.0, 0.0),
         );
         assert!(large_distance.is_finite());
         assert!((large_distance / 1.0e200 - 3.0_f64.sqrt()).abs() < 1.0e-15);
+    });
+}
+
+#[test]
+fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
+    crate::test_support::with_decode_context(|geometry_ctx| {
+        let mut ir = CadIr::empty();
+        let curve_id = CurveId::mint("nx:test:curve#0").expect("identity grammar");
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        let start_point = PointId::mint("nx:test:point#0").expect("identity grammar");
+        let end_point = PointId::mint("nx:test:point#1").expect("identity grammar");
+        ir.geometry.points.extend([
+            Point::new(
+                start_point.clone(),
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("a finite position is a point"),
+                None,
+            ),
+            Point::new(
+                end_point.clone(),
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.005, 0.0))
+                    .expect("a finite position is a point"),
+                None,
+            ),
+        ]);
+        let start = VertexId::mint("nx:test:vertex#0").expect("identity grammar");
+        let end = VertexId::mint("nx:test:vertex#1").expect("identity grammar");
+        ir.geometry.vertices.extend([
+            Vertex {
+                id: start.clone(),
+                point: start_point,
+                tolerance: None,
+            },
+            Vertex {
+                id: end.clone(),
+                point: end_point,
+                tolerance: None,
+            },
+        ]);
+        assert_eq!(
+            orient_edge_range(geometry_ctx, &ir, &curve_id, [0.0, 1.0], &start, &end, None)
+                .expect("evaluation stays within session limits"),
+            Some(([0.0, 1.0], false))
+        );
     });
 }
 
@@ -1834,7 +1914,3 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
         .expect("evaluation stays within session limits"));
     });
 }
-
-mod closest_parameters;
-
-mod serialized_intersections;

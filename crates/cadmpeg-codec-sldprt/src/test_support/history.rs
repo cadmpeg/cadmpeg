@@ -5,18 +5,10 @@ use super::container::make_block;
 use super::container::sldprt_with_body;
 use super::container::zlib;
 use super::parasolid::arc_sketch_body;
-use super::parasolid::bridge;
 use super::parasolid::circular_sketch_body;
-use super::parasolid::coedge;
-use super::parasolid::edge_use;
-use super::parasolid::ellipse_carrier;
-use super::parasolid::loop_head;
 use super::parasolid::nurbs_sketch_body;
 use super::parasolid::parasolid_with_body;
-use super::parasolid::plane_carrier;
 use super::parasolid::triangle_body;
-use super::parasolid::vertex_use;
-use super::parasolid::world_point;
 
 pub(crate) fn sldprt_with_keyword_classes(
     keywords: &[u8],
@@ -230,7 +222,7 @@ pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> V
     for _ in 0..count {
         payload.extend(parasolid_with_body(
             "feature input sketch",
-            "SCH_SW_33103_11000",
+            super::parasolid::BODY_SCHEMA,
             &triangle_body(),
         ));
     }
@@ -284,7 +276,7 @@ pub(crate) fn sldprt_with_tagged_compact_relation_names(
     payload[d1_offset + 69] = 1;
     payload.extend(parasolid_with_body(
         "feature input sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &triangle_body(),
     ));
     file.extend(make_block(
@@ -324,7 +316,7 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
     payload[d1_offset + 69] = 1;
     payload.extend(parasolid_with_body(
         "feature input sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &triangle_body(),
     ));
     file.extend(make_block(
@@ -344,7 +336,7 @@ pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u
     ]);
     payload.extend(zlib(&parasolid_with_body(
         "feature input compressed sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &triangle_body(),
     )));
     file.extend(make_block(
@@ -360,7 +352,7 @@ pub(crate) fn sldprt_with_nested_circular_sketch(body: &[u8]) -> Vec<u8> {
     let mut payload = resolved_features_payload(&[2]);
     payload.extend(parasolid_with_body(
         "feature input circular sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &circular_sketch_body(),
     ));
     file.extend(make_block(
@@ -376,7 +368,7 @@ pub(crate) fn sldprt_with_nested_arc_sketch(body: &[u8]) -> Vec<u8> {
     let mut payload = resolved_features_payload(&[0, 2, 1, 1]);
     payload.extend(parasolid_with_body(
         "feature input arc sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &arc_sketch_body(),
     ));
     file.extend(make_block(
@@ -388,36 +380,35 @@ pub(crate) fn sldprt_with_nested_arc_sketch(body: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
-    let mut sketch = Vec::new();
-    sketch.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
-    sketch.extend(ellipse_carrier(
-        70,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 1.0, 0.0],
-        2.0,
-        1.0,
-    ));
-    sketch.extend(bridge(10, 20, 100));
-    sketch.extend(loop_head(20, 30, 10));
-    sketch.extend(coedge(30, 20, 30, 50, 0, 40, false));
-    sketch.extend(edge_use(40, 70));
-    sketch.extend(vertex_use(50, 60));
-    sketch.extend(world_point(60, [0.0, 2.0, 0.0]));
-    super::parasolid::complete_fixture_vertex_owners(&mut sketch);
+    let sketch = super::parasolid::elliptical_sketch_body();
 
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[2]);
     payload.extend(parasolid_with_body(
         "feature input elliptical sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::BODY_SCHEMA,
         &sketch,
     ));
+    file.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    file
+}
+
+/// `body` with one nested triangle sketch per entry of `names`, each stream
+/// described by its name.
+pub(crate) fn sldprt_with_named_nested_sketches(body: &[u8], names: &[&str]) -> Vec<u8> {
+    let mut file = sldprt_with_body(body);
+    let mut payload = resolved_features_payload(&vec![1; names.len()]);
+    for name in names {
+        payload.extend(parasolid_with_body(
+            name,
+            super::parasolid::BODY_SCHEMA,
+            &triangle_body(),
+        ));
+    }
     file.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
@@ -430,13 +421,13 @@ pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[1, 1]);
     payload.extend(parasolid_with_body(
-        "feature input spline sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::PLAIN_DESCRIPTION,
+        super::parasolid::BODY_SCHEMA,
         &nurbs_sketch_body(false),
     ));
     payload.extend(parasolid_with_body(
-        "feature input rational spline sketch",
-        "SCH_SW_33103_11000",
+        super::parasolid::PLAIN_DESCRIPTION,
+        super::parasolid::BODY_SCHEMA,
         &nurbs_sketch_body(true),
     ));
     file.extend(make_block(

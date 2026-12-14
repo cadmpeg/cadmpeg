@@ -23,7 +23,6 @@ use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
-use std::collections::HashMap;
 
 use super::{FastMap, FastSet};
 
@@ -82,6 +81,26 @@ pub(super) fn scale_point(p: [f64; 3]) -> Point3 {
 
 pub(super) fn norm3(v: [f64; 3]) -> f64 {
     Vector3::from(v).norm()
+}
+
+/// The parameter scale of a `straight` record: how far a unit of edge
+/// parameter runs along the line, in the stored length unit (`asm.md` §6.3).
+pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
+    let Some(at) = rec
+        .tokens
+        .iter()
+        .position(|token| matches!(token, Token::Vector3(_)))
+    else {
+        return 1.0;
+    };
+    let Token::Vector3(direction) = &rec.tokens[at] else {
+        return 1.0;
+    };
+    let explicit = match rec.tokens.get(at + 1) {
+        Some(Token::Double(scale)) => *scale,
+        _ => 1.0,
+    };
+    norm3(*direction) * explicit
 }
 
 /// The unit direction of a stored vector, absent when the vector is not
@@ -485,6 +504,7 @@ pub(crate) fn carrier_cache_reversed(records: &[Record], curve: &Record) -> bool
     let (mut forward, mut reversed) = (false, false);
     for (_, sense) in records
         .iter()
+        .map(AsRef::as_ref)
         .filter_map(edge_curve_sense)
         .filter(|(edge_curve, _)| *edge_curve == index)
     {
@@ -1127,13 +1147,13 @@ pub fn faced_body_kind<'a>(
 /// An undecoded curve also leaves the neutral edge without a carrier, so the
 /// test reads the native curve reference.
 pub(super) fn collapsed_edges(
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     kept_edges: &FastSet<i64>,
     format: IdFormat,
 ) -> Result<FastSet<EdgeId>, cadmpeg_core::CodecError> {
     let mut collapsed = FastSet::default();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         if !is_edge_record(record) {
             continue;
         }
@@ -1164,9 +1184,14 @@ pub(super) fn collapsed_edges(
 /// `edge` record whose curve reference is null and whose two vertex
 /// references are identical collapses to that vertex
 /// ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
-pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], format: IdFormat) {
+pub(super) fn attach_point_edge_carriers(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    format: IdFormat,
+) {
     let point_edges = records
         .iter()
+        .map(AsRef::as_ref)
         .filter(|record| {
             record.head() == "edge"
                 && matches!(record.tokens.get(8), Some(Token::Ref(curve)) if *curve < 0)

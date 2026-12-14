@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::{entity51, owned_triangle};
+use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
 use crate::SldprtCodec;
 
 /// A body whose placement is no proper rigid motion cannot be baked into its
@@ -21,11 +21,8 @@ fn an_unbakeable_placement_drops_only_its_body_and_tessellation() {
     use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
     use cadmpeg_ir::transform::Transform;
 
-    let mut body = Vec::new();
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
-    body.extend(owned_triangle(0, 700, 0.0));
-    body.extend(owned_triangle(200, 701, 10.0));
+    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)])
+        .stream_body();
     let mut ir = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

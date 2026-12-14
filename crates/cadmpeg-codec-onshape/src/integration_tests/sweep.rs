@@ -718,3 +718,37 @@ fn a_sweep_without_scale_charges_no_interpolation_assumption() {
     assert!(sweep_scale_losses(&[]).is_empty());
     assert!(sweep_scale_losses(&[json!({"parameterId":"hasScale","value":false})]).is_empty());
 }
+
+#[test]
+fn sweep_path_can_join_edges_from_two_sketches() {
+    let bytes = review::edit(&sweep_bundle("NEW", None), |path, source| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        let features = source["features"].as_array_mut().unwrap();
+        let mut second = features[1].clone();
+        second["featureId"] = json!("second-path");
+        second["entities"] = json!([second["entities"][1].clone()]);
+        features[1]["entities"] = json!([features[1]["entities"][0].clone()]);
+        let query = &mut review::parameter(features.last_mut().unwrap(), "path")["queries"][1]
+            ["queryString"];
+        let compact = "%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S12$second-path.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS5$a-arc";
+        *query = json!(format!(
+            "query=qCompressed(1.0,{},id);",
+            json::to_string(compact).unwrap()
+        ));
+        features.insert(2, second);
+        source["rollbackIndex"] = json!(features.len());
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "swept-body");
+    assert_eq!(operation["kind"], "sweep");
+    assert_eq!(
+        operation["value"]["path"]["picks"]["value"],
+        json!([
+            {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/z-line"}},
+            {"target":{"kind":"sketch_entity","value":"onshape:model:entity#second-path/a-arc"}}
+        ])
+    );
+    review::validate(result);
+}

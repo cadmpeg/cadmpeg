@@ -2,7 +2,7 @@
 //! Body states as evaluations, with full-snapshot ids (§5.4).
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::serde_erase::{json, ErasedSerialize};
+use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::design::evaluation::StateBase;
@@ -197,12 +197,53 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
 }
 
 #[test]
+fn only_shared_content_keys_survive_a_delta() {
+    let first = snapshot(state("A", &[("1", 1.0), ("2", 2.0)]), Resolved::default());
+    let second = snapshot(state("B", &[("1", 2.0), ("2", 3.0)]), first.resolved);
+    let keys = &second.resolved.keys.0;
+    assert!(!keys.contains_key("fcstd:model:point#A:1"));
+    assert!(keys.contains_key("fcstd:model:point#A:2"));
+    assert!(!keys.contains_key("fcstd:model:point#B:2"));
+    let third = snapshot(state("C", &[("1", 3.0), ("2", 2.0)]), second.resolved);
+    assert!(third.records.points.is_empty());
+    assert!(third.removed.is_empty());
+    assert_eq!(
+        third.id_map["fcstd:model:point#C:1"],
+        "fcstd:model:point#B:2"
+    );
+    assert_eq!(
+        third.id_map["fcstd:model:point#C:2"],
+        "fcstd:model:point#A:2"
+    );
+}
+
+#[test]
 fn an_empty_base_shares_nothing() {
     let empty = Resolved::default();
     let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.points.len(), 1);
     assert!(state.renamed.iter().all(|(old, new)| old == new));
+}
+
+#[test]
+fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
+    let base = snapshot(state("A", &[("2", 1.0), ("1", 1.0)]), Resolved::default());
+    let next = snapshot(
+        state("B", &[("3", 1.0), ("1", 1.0), ("2", 1.0)]),
+        base.resolved,
+    );
+    assert_eq!(
+        next.id_map["fcstd:model:point#B:1"],
+        "fcstd:model:point#A:1"
+    );
+    assert_eq!(
+        next.id_map["fcstd:model:point#B:2"],
+        "fcstd:model:point#A:2"
+    );
+    assert_eq!(next.records.points.len(), 1);
+    assert_eq!(next.records.points[0].id.as_str(), "fcstd:model:point#B:3");
+    assert!(next.removed.is_empty());
 }
 
 /// Two faces, each with one loop of one coedge on one shared edge, keyed
@@ -243,7 +284,7 @@ fn rows<'a>(arenas: &'a [(&'static str, Vec<(String, serde_json::Value)>)]) -> V
             let rows = rows
                 .iter()
                 .map(|(id, value)| {
-                    let value: &dyn ErasedSerialize = value;
+                    let value: &(dyn super::Coupled + Sync) = value;
                     (id.as_str(), value)
                 })
                 .collect();
@@ -260,16 +301,11 @@ fn couple(
         .into_iter()
         .map(|(new, old)| (new.to_owned(), old.to_owned()))
         .collect();
-    super::couple(
-        &rows(new),
-        &rows(base),
-        &map,
-        &std::collections::HashSet::new(),
-    )
-    .unwrap()
-    .into_iter()
-    .map(|(new, old)| (new.to_owned(), old.to_owned()))
-    .collect()
+    super::couple(&rows(new), &rows(base), &map, &super::RecordIds::default())
+        .unwrap()
+        .into_iter()
+        .map(|(new, old)| (new.to_owned(), old.to_owned()))
+        .collect()
 }
 
 /// Loops and coedges of equal shape pair by the records they name: each
@@ -301,6 +337,14 @@ fn a_changed_reference_leaves_every_connected_record_unpaired() {
         &faces("base", ["s0", "s1"], [1, 0]),
     );
     assert_eq!(pairs, Vec::new());
+}
+
+#[test]
+fn a_reference_present_only_on_the_opposite_side_cannot_pair() {
+    let base = faces("base", ["s0", "s1"], [1, 0]);
+    let mut new = faces("new", ["S0", "S1"], [1, 0]);
+    new[1].1[0].1["face"] = cadmpeg_core::json!("base:face0");
+    assert!(couple(&new, &base).is_empty());
 }
 
 fn decode(name: &str) -> CadIr {
@@ -394,9 +438,7 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
     assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
     // No binding the decode keeps names a record outside the geometry.
     let ir = decoded.ir();
-    let records = super::record_ids(&ir.geometry)
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
+    let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
         let value = json::to_value(&binding.target.entity).unwrap();
         if let Some(id) = value["value"].as_str() {
@@ -445,9 +487,7 @@ fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
         && loss
             .message
             .contains("are not transferred below the design depth")));
-    let records = super::record_ids(&ir.geometry)
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
+    let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
         let value = json::to_value(&binding.target.entity).unwrap();
         if let Some(id) = value["value"].as_str() {
@@ -472,12 +512,8 @@ fn current_and_drained_states_close_over_a_shared_point() {
     }));
     geometry.bodies.extend(member.bodies);
     geometry.vertices.extend(member.vertices);
-    let carriers = super::carrier_index(&geometry);
-    let mut drained = super::drain(&mut geometry, &std::collections::HashSet::from([key]));
-    super::close_carriers(&ctx, &mut geometry, &carriers).unwrap();
-    for records in drained.values_mut() {
-        super::close_carriers(&ctx, records, &carriers).unwrap();
-    }
+    let mut drained = super::drain(&mut geometry, &[key].into_iter().collect());
+    super::close_carriers(&ctx, &mut geometry, &mut drained).unwrap();
     assert_eq!(geometry.points[0].id, shared);
     assert_eq!(drained[key].points[0].id, shared);
 }
@@ -524,7 +560,9 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::close_carriers(&ctx, &mut member, &super::carrier_index(&ir.geometry)).unwrap();
+    let mut drained = [("member", member)].into_iter().collect();
+    super::close_carriers(&ctx, &mut ir.geometry, &mut drained).unwrap();
+    let member = drained.remove("member").unwrap();
     let snapshot = snapshot(member, base.resolved);
     assert_eq!(snapshot.records.points.len(), 1);
     for vertex in &snapshot.records.vertices {

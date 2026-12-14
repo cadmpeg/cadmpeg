@@ -378,10 +378,11 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
 /// Test whether the directory paths of a compound document name a part
 /// file. The `ISolidWorksInformation` stream identifies one. A document without
 /// that stream is identified by the root `Header2` stream together with a
-/// `Contents/*-ResolvedFeatures` stream.
+/// `Contents/*-ResolvedFeatures` stream or an `_MO_VERSION_<n>` storage.
 pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
     let mut header = false;
     let mut resolved_features = false;
+    let mut model_version = false;
     for path in paths {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
@@ -393,8 +394,15 @@ pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a 
             && name
                 .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
+        model_version |= path
+            .split('/')
+            .next()
+            .and_then(|storage| storage.strip_prefix("_MO_VERSION_"))
+            .is_some_and(|version| {
+                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
+            });
     }
-    header && resolved_features
+    header && (resolved_features || model_version)
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
@@ -410,7 +418,7 @@ pub(crate) fn looks_like_sldprt(
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
         return Ok(probe
             .paths()
-            .is_some_and(|paths| compound_paths_are_sldprt(paths.iter().map(String::as_str))));
+            .is_some_and(compound_paths_identify_solidworks));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);
@@ -426,6 +434,12 @@ pub(crate) fn looks_like_sldprt(
     Ok(prefix[outer_hdr::LEN..]
         .windows(MARKER.len())
         .any(|w| w == MARKER))
+}
+
+/// Test whether compound-document directory paths identify a `SolidWorks`
+/// document; [`compound_paths_are_sldprt`] states the streams.
+fn compound_paths_identify_solidworks(paths: &[String]) -> bool {
+    compound_paths_are_sldprt(paths.iter().map(String::as_str))
 }
 
 fn completed_scan<'a>(
@@ -1240,7 +1254,7 @@ pub(crate) struct ActiveParasolidSite<'a> {
     pub(crate) header: &'a crate::parasolid::StreamHeader,
 }
 
-impl ActiveParasolidSite<'_> {
+impl<'a> ActiveParasolidSite<'a> {
     pub(crate) fn name(&self) -> String {
         self.section.display_name()
     }
@@ -1251,6 +1265,20 @@ impl ActiveParasolidSite<'_> {
 
     pub(crate) fn site_key(&self) -> String {
         self.section.site_key()
+    }
+
+    /// The name of this stream alone, as its given-up parts name it: the
+    /// section's source stream, `@`, and the stream's offset in the
+    /// section's payload.
+    pub(crate) fn part_stream(&self) -> cadmpeg_ir::StreamName {
+        self.source_stream()
+            .clone()
+            .with_suffix(format_args!("@{}", self.offset))
+    }
+
+    /// The stream as the shared XT decode reads it.
+    pub(crate) fn body_stream(&self) -> crate::brep::xt_host::BodyStream<'a> {
+        (self.payload, self.header, self.part_stream())
     }
 }
 

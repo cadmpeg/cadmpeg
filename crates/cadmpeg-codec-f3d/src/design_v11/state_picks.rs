@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-use cadmpeg_ir::design::options::{Boolean, ProfileRef, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, ProfileRef, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule,
@@ -37,13 +37,28 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
 
+use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark};
 use super::records::Records;
+use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::unique;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+
+mod tail_slots;
+
+/// What the picks of a scope read beside its records.
+#[derive(Clone, Copy)]
+pub(crate) struct Inputs<'a> {
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(crate) scope_histories: &'a HashMap<String, String>,
+    /// The body browser nodes of the whole-body reference tails.
+    pub(crate) body_tails: &'a [TailBodyNodes],
+    /// The Move Face features whose faces the history binding selects.
+    pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
+}
 
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
@@ -52,15 +67,21 @@ pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
     scope_definition: &ProductDefinitionId,
-    scope_histories: &HashMap<String, String>,
-    bound_move_faces: &BTreeSet<FeatureId>,
+    inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let Inputs {
+        scope_histories,
+        body_tails,
+        bound_move_faces,
+    } = *inputs;
     let Some(states) = ScopeStates::build(ir, scope_definition) else {
         return Ok(());
     };
-    let slots = OperandSlots::new(records);
+    let slots = OperandSlots::new(records, scope_histories);
+    let prefix = history_prefix(scope_definition.as_str());
+    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
     let scopes_by_id: HashMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -72,7 +93,6 @@ pub(crate) fn resolve(
         })
         .collect();
     let groups_by_scope = groups_by_scope(records);
-    let prefix = history_prefix(scope_definition.as_str());
 
     let mut refreshed = Vec::new();
     for feature in &mut ir.design.features {
@@ -95,6 +115,8 @@ pub(crate) fn resolve(
         let mut walker = FeatureWalker {
             states: &states,
             slots: &slots,
+            tails: &tails,
+            assumed_tail: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -102,9 +124,33 @@ pub(crate) fn resolve(
             scope_record_index,
             asm_move_face_slots: bound_move_faces.contains(&feature.id),
             changed: false,
+            unstored: 0,
             marks,
         };
         walker.operation(&mut feature.definition.operation);
+        if walker.unstored > 0 {
+            losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
+                "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
+                feature.id, walker.unstored
+            )));
+        }
+        if walker.assumed_tail.get() {
+            losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
+                "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts",
+                feature.id
+            )));
+        }
+        let unbound = unbound_tail_nodes(
+            &feature.definition.operation,
+            &tails,
+            (stream, scope_record_index),
+        );
+        if unbound > 0 {
+            losses.push(F3dLossCode::FeatureBodyTailUnbound.note(format!(
+                "feature {}: {unbound} body browser nodes of its whole-body reference tail bind no body",
+                feature.id
+            )));
+        }
         if walker.changed {
             let groups = groups_by_scope
                 .get(&(stream, scope_record_index))
@@ -170,6 +216,44 @@ fn refresh_native_loss(
     *losses = updated;
 }
 
+/// The number of browser nodes of the whole-body reference tails of the scope
+/// `(stream, scope_record_index)` that the body picks of `operation` leave
+/// without a resolved body.
+fn unbound_tail_nodes(
+    operation: &FeatureOperation,
+    tails: &TailBodies<'_>,
+    (stream, scope_record_index): (&str, u32),
+) -> usize {
+    let selection = match operation {
+        FeatureOperation::DeleteBodies(delete) => &delete.bodies,
+        FeatureOperation::Pattern(pattern) => match &pattern.seeds {
+            PatternSeeds::Bodies { bodies, .. } => bodies,
+            _ => return 0,
+        },
+        _ => return 0,
+    };
+    let Picks::Named(members) = &selection.picks else {
+        return 0;
+    };
+    members
+        .as_slice()
+        .iter()
+        .filter(|pick| {
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return false;
+            };
+            let &[value] = values.as_slice() else {
+                return false;
+            };
+            let named = u32::try_from(value)
+                .is_ok_and(|record| tails.nodes.contains(&(stream, scope_record_index, record)));
+            named && pick.resolved.is_none()
+        })
+        .count()
+}
+
 fn history_prefix(definition: &str) -> String {
     match crate::ids::member_definition_key(definition) {
         Some(key) => format!("{key}@"),
@@ -215,7 +299,7 @@ struct OperandSlots<'a> {
 }
 
 impl<'a> OperandSlots<'a> {
-    fn new(records: &'a Records) -> Self {
+    fn new(records: &'a Records, scope_histories: &HashMap<String, String>) -> Self {
         let bodies = unique(
             records
                 .design_body_recipe_operands
@@ -244,6 +328,38 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+
+        for scope in &records.design_parameter_scopes {
+            let (Some(stream), Some(selection)) = (
+                native_stream(&scope.id),
+                scope
+                    .hole_construction()
+                    .and_then(|construction| construction.face_selection.as_ref()),
+            ) else {
+                continue;
+            };
+            if let Some((slot, assumed)) =
+                crate::history::input_states::hole_start_face(scope, scope_histories)
+            {
+                faces
+                    .entry((stream, scope.record_index, selection.record_index))
+                    .or_insert(Some((vec![slot], assumed)));
+            }
+        }
+
+        for scope in &records.design_parameter_scopes {
+            if let (Some(stream), Some((record, slot))) = (
+                native_stream(&scope.id),
+                crate::history::input_states::direct_hole_start_face(
+                    scope,
+                    &records.design_face_operands,
+                ),
+            ) {
+                faces
+                    .entry((stream, scope.record_index, record))
+                    .or_insert(Some((vec![slot], true)));
+            }
+        }
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
@@ -724,6 +840,18 @@ impl ScopeStates {
         pos
     }
 
+    /// Whether `anchor` of a selection of `feature` names a state of the scope
+    /// that the document does not store where `anchored_states` finds none,
+    /// matching `cadmpeg-ir`'s `names_unstored_state` rule (§5.8).
+    fn names_unstored(&self, feature: &FeatureId, anchor: &Anchor) -> bool {
+        match anchor {
+            Anchor::Native(_) => false,
+            Anchor::Current => self.current_union.is_none(),
+            Anchor::Pinned(_) => true,
+            Anchor::Input => self.entering.contains_key(feature),
+        }
+    }
+
     /// All stored states at `anchor` for `feature`, matching `cadmpeg-ir`'s
     /// `anchored_states` rule (§5.4, §5.8).
     fn anchored_states(&self, feature: &FeatureId, anchor: &Anchor) -> Vec<&LiveState> {
@@ -817,6 +945,60 @@ impl ScopeStates {
             }
         };
         Some(matched)
+    }
+}
+
+/// Clears the resolved entities of `picks`. Where the picks that a rule
+/// resolves to are no longer distinct without them, the rule states no such
+/// picks. Returns the number of picks that stated resolved entities.
+fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
+    match picks {
+        Picks::Unread => 0,
+        Picks::Named(members) => clear_members(members),
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => {
+            let together = match resolved {
+                Some(members) => {
+                    let stated = members
+                        .as_slice()
+                        .iter()
+                        .filter(|pick| pick.resolved.is_some())
+                        .count();
+                    if clear_members(members) < stated {
+                        *resolved = None;
+                    }
+                    stated
+                }
+                None => 0,
+            };
+            terms
+                .iter_mut()
+                .chain(excluded.iter_mut())
+                .map(|term| clear_members(&mut term.seeds))
+                .sum::<usize>()
+                + together
+        }
+    }
+}
+
+fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
+    let mut picks = members.as_slice().to_vec();
+    let cleared = picks
+        .iter_mut()
+        .filter_map(|pick| pick.resolved.take())
+        .count();
+    if cleared == 0 {
+        return 0;
+    }
+    match Members::new(picks) {
+        Ok(rebuilt) => {
+            *members = rebuilt;
+            cleared
+        }
+        Err(_) => 0,
     }
 }
 
@@ -1041,6 +1223,9 @@ impl<'a> GeometryReach<'a> {
 struct FeatureWalker<'a> {
     states: &'a ScopeStates,
     slots: &'a OperandSlots<'a>,
+    tails: &'a TailBodies<'a>,
+    /// Whether a tail node bound through an assumed slot.
+    assumed_tail: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -1048,6 +1233,9 @@ struct FeatureWalker<'a> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     changed: bool,
+    /// The picks whose resolved entities a selection anchored at an unstored
+    /// state gives up.
+    unstored: usize,
     marks: &'a mut Vec<Mark>,
 }
 
@@ -1059,18 +1247,36 @@ impl FeatureWalker<'_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
-        if pick.resolved.is_some()
-            || pick.context.is_some()
-            || pick.target != (PickTarget::Native { within: None })
-        {
-            return None;
-        }
         let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
             return None;
         };
         let &[value] = values.as_slice() else {
             return None;
         };
+        let tail = if asm_slot_direct || !matches!(expected, ExpectedKind::Body | ExpectedKind::Any)
+        {
+            None
+        } else {
+            u32::try_from(value).ok().and_then(|record| {
+                self.tails
+                    .slots
+                    .get(&(self.stream, self.scope_record_index, record))
+            })
+        };
+        let owned = matches!(pick.target, PickTarget::Native { .. });
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || !(pick.target == (PickTarget::Native { within: None }) || (tail.is_some() && owned))
+        {
+            return None;
+        }
+        if let Some(tail) = tail {
+            let found = self.resolve_tail(stored, tail)?;
+            if tail.assumed {
+                self.assumed_tail.set(true);
+            }
+            return Some(found);
+        }
         let (kind, slots, inferred) = if asm_slot_direct {
             (EntityKind::Face, vec![value], false)
         } else {
@@ -1096,6 +1302,33 @@ impl FeatureWalker<'_> {
             Exactness::Derived
         };
         Some((resolved, exactness))
+    }
+
+    /// The body of `tail` in the state that holds it.
+    fn resolve_tail(
+        &self,
+        stored: &[&LiveState],
+        tail: &TailSlot,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let after = tail.after.as_ref().map(|feature| {
+            self.states.anchored_states(
+                self.feature,
+                &Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
+            )
+        });
+        let body = self.states.match_slot(
+            after.as_deref().unwrap_or(stored),
+            self.prefix,
+            crate::history::face_resolution::historical_brep_source(&tail.history),
+            EntityKind::Body,
+            tail.slot,
+        )?;
+        let exactness = if tail.assumed {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
+        Some((vec![body], exactness))
     }
 
     fn resolve_members<O: MemberOrder>(
@@ -1232,7 +1465,11 @@ impl FeatureWalker<'_> {
         asm_slot_direct: bool,
     ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
-        if stored.is_empty() {
+        if stored.is_empty() && self.states.names_unstored(self.feature, &selection.at) {
+            self.unstored_selection(at, selection);
+            return;
+        }
+        if stored.is_empty() && !self.tails.names_nodes(self.stream, self.scope_record_index) {
             return;
         }
         match &mut selection.picks {
@@ -1304,6 +1541,87 @@ impl FeatureWalker<'_> {
         }
     }
 
+    /// Settles a selection whose anchor names a state that the document does
+    /// not store. Where each pick is a body browser node that binds its body
+    /// in the state after one creating feature, the selection is pinned to
+    /// that state and its picks resolve there. Any other selection states no
+    /// resolved entity.
+    fn unstored_selection<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
+        if let Picks::Named(members) = &mut selection.picks {
+            if let Some(creator) = self.tail_creator(members.as_slice()) {
+                selection.at = Anchor::Pinned(Position::After(Member::Feature(creator)));
+                let stored = self.states.anchored_states(self.feature, &selection.at);
+                self.resolve_members(
+                    &stored,
+                    &format!("value.{at}.picks.value"),
+                    members,
+                    ExpectedKind::Body,
+                    false,
+                );
+                return;
+            }
+        }
+        let cleared = clear_resolved(&mut selection.picks);
+        if cleared == 0 {
+            return;
+        }
+        self.unstored += cleared;
+        self.changed = true;
+        let prefix = format!("value.{at}.picks.");
+        let list = format!("value.{at}.picks.value.resolved");
+        let kept = matches!(
+            selection.picks,
+            Picks::Rule {
+                resolved: Some(_),
+                ..
+            }
+        );
+        self.marks.retain(|mark| {
+            let field = mark.field.as_str();
+            let dangling = if kept {
+                field.ends_with(".resolved") && field != list
+            } else {
+                field.ends_with(".resolved") || field.starts_with(&format!("{list}."))
+            };
+            mark.feature != *self.feature || !field.starts_with(&prefix) || !dangling
+        });
+    }
+
+    /// The one feature after which a body browser node binds the body of each
+    /// of `picks`, where every pick is such a node that states no resolved
+    /// entity.
+    fn tail_creator(&self, picks: &[Picked]) -> Option<FeatureId> {
+        let mut creator = None::<&FeatureId>;
+        for pick in picks {
+            if pick.resolved.is_some()
+                || pick.context.is_some()
+                || !matches!(pick.target, PickTarget::Native { .. })
+            {
+                return None;
+            }
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return None;
+            };
+            let &[value] = values.as_slice() else {
+                return None;
+            };
+            let tail = self.tails.slots.get(&(
+                self.stream,
+                self.scope_record_index,
+                u32::try_from(value).ok()?,
+            ))?;
+            let after = tail.after.as_ref()?;
+            if creator.is_some_and(|creator| creator != after) {
+                return None;
+            }
+            self.resolve_tail(&[], tail)?;
+            creator = Some(after);
+        }
+        creator.cloned()
+    }
+
     fn construction<K: ConstructionKind>(
         &mut self,
         at: &str,
@@ -1362,6 +1680,21 @@ impl FeatureWalker<'_> {
 
     fn operation(&mut self, operation: &mut FeatureOperation) {
         match operation {
+            FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if *kind == cadmpeg_ir::codec_name!("f3d:reverse_shape") => {
+                if let Some(NativeOption::Selection(bodies)) =
+                    native_options.get_mut(&cadmpeg_ir::codec_name!("f3d:bodies"))
+                {
+                    self.selection(
+                        "native_options.f3d:bodies.value",
+                        bodies,
+                        ExpectedKind::Body,
+                    );
+                }
+            }
             FeatureOperation::Extrude(extrude) => {
                 self.profile("profile", &mut extrude.profile, ExpectedKind::Face);
                 if let Some(origin) = &mut extrude.origin {
@@ -1471,6 +1804,16 @@ impl FeatureWalker<'_> {
                         for (index, point) in placed.iter_mut().enumerate() {
                             self.construction(
                                 &format!("positions.value.{index}"),
+                                point,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
+                    HolePositions::PointsAndPlaced { points, placed, .. } => {
+                        self.selection("positions.points", points, ExpectedKind::Any);
+                        for (index, point) in placed.iter_mut().enumerate() {
+                            self.construction(
+                                &format!("positions.placed.{index}"),
                                 point,
                                 ExpectedKind::Any,
                             );

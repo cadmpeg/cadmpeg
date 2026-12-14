@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
+use super::binding::{FastMap, FastSet};
 use super::body_closures::{bodies_touching, changed_topology_family_refs};
 use super::face_resolution::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
@@ -10,7 +11,7 @@ use super::history_states::{
 };
 use crate::design::stored_results::Producer;
 use crate::history_records::AsmHistory;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Whether a Combine transition deletes a solid body. None means its
 /// history, transition, or deleted body topology cannot be read.
@@ -35,7 +36,7 @@ pub(crate) fn combine_deletes_solid(
     if deleted.iter().any(|body| !before.bodies.contains(body)) {
         return None;
     }
-    let bodies = HistoricalBodyIndex::new(before);
+    let bodies = HistoricalBodyIndex::new(&before);
     if deleted
         .iter()
         .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
@@ -63,6 +64,7 @@ pub(crate) fn bind_source_outputs(
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
+    body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let placements = feature_placements(producers, histories, scope_histories);
     let feature_sources = producers
@@ -128,7 +130,8 @@ pub(crate) fn bind_source_outputs(
             (chain.states.contains(&placement.from.state_id)).then_some(chain)
         })
         .collect::<Vec<_>>();
-    let output_states = feature_sources
+    let mut by_history = FastMap::<_, FastSet<_>>::default();
+    for (history, state) in feature_sources
         .iter()
         .zip(&placements)
         .filter_map(|(source, placement)| Some(((*source)?, (*placement)?.state_id)))
@@ -138,9 +141,27 @@ pub(crate) fn bind_source_outputs(
                 .iter()
                 .map(move |&state| (chain.history, state))
         }))
-        .collect::<HashSet<_>>();
-    let mut state_outputs = HashMap::<(usize, i64), Option<Vec<i64>>>::new();
-    for (history_index, history) in histories.iter_mut().enumerate() {
+    {
+        by_history.entry(history).or_default().insert(state);
+    }
+    let active = histories
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(index, history)| {
+            Some((
+                index,
+                std::sync::Mutex::new(history),
+                by_history.get(&index)?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let state_outputs = crate::scoped::ordered(active.len(), |i| {
+        let (history_index, history, output_states) = &active[i];
+        let history_index = *history_index;
+        let mut history = history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state_outputs = HashMap::<(usize, i64), Option<Vec<i64>>>::new();
         let by_node = history
             .states()
             .iter()
@@ -148,20 +169,18 @@ pub(crate) fn bind_source_outputs(
             .map(|(index, state)| (state.node_index, index))
             .collect::<HashMap<_, _>>();
         if by_node.len() != history.states().len() {
-            continue;
+            return state_outputs;
         }
         let order = history
             .states_oldest_first()
             .unwrap_or_else(|| (0..history.states().len()).collect());
         let keep_materialized = history.states().len() <= super::KEEP_MATERIALIZED_MAX_STATES;
-        let mut walked_deletions: Option<(usize, Option<BTreeSet<i64>>)> = None;
+        let mut walked_deletions: Option<(usize, Option<Vec<i64>>)> = None;
         for (position, &index) in order.iter().enumerate() {
             let state = &history.states()[index];
             let walked = walked_deletions.take();
             let deleted_bodies = match state.next_ref.map(|node| by_node.get(&node)) {
-                Some(Some(&previous))
-                    if output_states.contains(&(history_index, state.state_id)) =>
-                {
+                Some(Some(&previous)) if output_states.contains(&state.state_id) => {
                     match walked.filter(|(walked, _)| *walked == previous) {
                         Some((_, bodies)) => bodies,
                         None => state
@@ -169,7 +188,7 @@ pub(crate) fn bind_source_outputs(
                             .as_ref()
                             .and_then(|transition| {
                                 bodies_touching(
-                                    history.topology(&history.states()[previous])?,
+                                    &*history.topology(&history.states()[previous])?,
                                     &[&changed_topology_family_refs(&transition.topology, true)],
                                 )
                             })
@@ -193,7 +212,7 @@ pub(crate) fn bind_source_outputs(
                     return None;
                 }
                 let topology = history.topology(state)?;
-                if !output_states.contains(&(history_index, state.state_id)) {
+                if !output_states.contains(&state.state_id) {
                     return None;
                 }
                 let successor_deleted = order
@@ -206,7 +225,7 @@ pub(crate) fn bind_source_outputs(
                     .map(|next| changed_topology_family_refs(&next.topology, true))
                     .unwrap_or_default();
                 let Some([mut affected, successor_bodies]) = bodies_touching(
-                    topology,
+                    &topology,
                     &[
                         &changed_topology_family_refs(&transition.topology, false),
                         &successor_deleted,
@@ -219,12 +238,14 @@ pub(crate) fn bind_source_outputs(
                 next_deletions = Some((index, Some(successor_bodies)));
                 if previous.is_some() {
                     affected.extend(deleted_bodies?);
+                    affected.sort_unstable();
+                    affected.dedup();
                 }
-                Some((state.state_id, affected.into_iter().collect::<Vec<_>>()))
+                Some((state.state_id, affected))
             })();
             walked_deletions = next_deletions;
             if !keep_materialized {
-                history.retain_topology(index);
+                history.retain_topology_and_checkpoints(index, position);
             }
             let Some((state_id, outputs)) = outputs else {
                 continue;
@@ -234,7 +255,11 @@ pub(crate) fn bind_source_outputs(
                 .and_modify(|outputs| *outputs = None)
                 .or_insert_with(|| Some(outputs));
         }
-    }
+        state_outputs
+    })
+    .into_iter()
+    .flatten()
+    .collect::<HashMap<_, _>>();
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
     let mut bodies = HashMap::new();
@@ -242,16 +267,57 @@ pub(crate) fn bind_source_outputs(
         let chain = output_chains[index]
             .as_ref()
             .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
-        let bound = match placements[index] {
-            Some(placement) if !holds_snapshot(producer) => producer_outputs(
-                producer,
-                placement,
-                (feature_sources[index].is_some(), chain),
-                &state_outputs,
-                (&*histories, &stored_active),
-                &mut losses,
-            )?,
-            _ => None,
+        let bound = if let Some(bindings) = &producer.history_bindings {
+            let resolved = bindings
+                .iter()
+                .map(|binding| {
+                    if let Some(body) = &binding.body {
+                        return Some(body.clone());
+                    }
+                    if !binding.history_only {
+                        return None;
+                    }
+                    let selected = crate::brep::resolve_body_selector(
+                        body_keys.iter().filter(|key| {
+                            crate::ids::same_native_occurrence(
+                                key.source_namespace.as_str(),
+                                binding.id(),
+                            ) && key.source_brep.as_deref() == Some(binding.blob_name())
+                        }),
+                        binding.asm_body_key,
+                    )
+                    .ok()??;
+                    let slot = super::body_closures::stable_ref(selected.as_str())?;
+                    let source = binding.blob_name().strip_prefix("BREP.")?;
+                    let bodies = stored_active.resolve(&[slot], Some(source))?;
+                    bodies
+                        .as_slice()
+                        .first()
+                        .filter(|body| *body == selected)
+                        .cloned()
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|bodies| cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok());
+            if let Some(bodies) = resolved {
+                Some(ProducerOutputs { bodies })
+            } else {
+                losses.push(crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+                    "{} has a Base Feature body binding without a unique active body in its BREP namespace.", producer.id
+                )));
+                None
+            }
+        } else {
+            match placements[index] {
+                Some(placement) if !holds_snapshot(producer) => producer_outputs(
+                    producer,
+                    placement,
+                    (feature_sources[index].is_some(), chain),
+                    &state_outputs,
+                    (&*histories, &stored_active),
+                    &mut losses,
+                )?,
+                _ => None,
+            }
         };
         if let Some(bound) = bound {
             bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());

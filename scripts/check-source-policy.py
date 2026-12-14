@@ -306,6 +306,8 @@ DISCARD_MARKER = re.compile(r"^\s*// discarded-value: (\S.*?)\s*$")
 DISCARD_EXEMPT_FILES = {
     "crates/cadmpeg-codec-nx/src/fuzz.rs":
         "fuzz entry points drop every parser answer by contract",
+    "crates/cadmpeg-fuzz/src/xt.rs":
+        "fuzz entry points drop every parser answer by contract",
 }
 
 
@@ -1617,6 +1619,10 @@ PRODUCTION_DEPENDENCY_HEADER = re.compile(
 TABLE_HEADER = re.compile(r"^\s*\[")
 DEPENDENCY_KEY = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*[.=]")
 
+CODEC_CRATE_PREFIX = "cadmpeg-codec-"
+# Each entry is a reviewed codec-to-codec edge.
+CODEC_DEPENDENCY_ALLOWLIST: set[tuple[str, str]] = set()
+
 
 def dependency_package(key: str, value: object, workspace: dict[str, str]) -> str:
     """The package one dependency entry names: its `package`, else the package of the
@@ -1718,6 +1724,17 @@ def scan_json_writes(sources: dict[Path, str]) -> list[Finding]:
     return findings
 
 
+def production_dependency_tables(data: dict[str, object]) -> list[dict[str, object]]:
+    """The production dependency tables of one manifest: plain, build and target-specific."""
+    tables = [data.get(name) for name in ("dependencies", "build-dependencies")]
+    targets = data.get("target")
+    if isinstance(targets, dict):
+        for target in targets.values():
+            if isinstance(target, dict):
+                tables += [target.get(name) for name in ("dependencies", "build-dependencies")]
+    return [table for table in tables if isinstance(table, dict)]
+
+
 def scan_measurement_dependency() -> list[Finding]:
     """Report a production dependency on the measurement crate outside MEASUREMENT_CONSUMERS,
     and one the writer crate renames, which `measurement_use` would not see."""
@@ -1730,13 +1747,7 @@ def scan_measurement_dependency() -> list[Finding]:
             data = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             continue
-        tables = [data.get(name) for name in ("dependencies", "build-dependencies")]
-        targets = data.get("target")
-        if isinstance(targets, dict):
-            for target in targets.values():
-                if isinstance(target, dict):
-                    tables += [target.get(name) for name in ("dependencies", "build-dependencies")]
-        keys = {key for table in tables if isinstance(table, dict) for key, value in table.items()
+        keys = {key for table in production_dependency_tables(data) for key, value in table.items()
                 if dependency_package(key, value, workspace) == MEASUREMENT_CRATE}
         if not keys:
             continue
@@ -1762,6 +1773,57 @@ def scan_measurement_dependency() -> list[Finding]:
             f"{MEASUREMENT_CRATE} outside [dev-dependencies]; a codec selects its layout, carrier "
             "and interpretation from format semantics.",
         ))
+    return findings
+
+
+def dependency_declaration_line(text: str, keys: set[str]) -> int:
+    """The line declaring one of `keys` inside a production dependency table."""
+    production = False
+    for number, content in enumerate(text.splitlines(), start=1):
+        if TABLE_HEADER.match(content):
+            production = bool(PRODUCTION_DEPENDENCY_HEADER.match(content))
+        if production and any(re.match(rf"\s*{re.escape(key)}\s*[.=]", content) for key in keys):
+            return number
+    return 1
+
+
+def scan_codec_dependency() -> list[Finding]:
+    """Report a production dependency of one format codec on another."""
+    findings: list[Finding] = []
+    observed: set[tuple[str, str]] = set()
+    for manifest in sorted((ROOT / "crates").glob(f"{CODEC_CRATE_PREFIX}*/Cargo.toml")):
+        dependent = manifest.parent.name
+        text = manifest.read_text(encoding="utf-8", errors="replace")
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            continue
+        offending: set[str] = set()
+        for table in production_dependency_tables(data):
+            for key, value in table.items():
+                package = value.get("package") if isinstance(value, dict) else None
+                dependency = package if isinstance(package, str) else key
+                if not dependency.startswith(CODEC_CRATE_PREFIX) or dependency == dependent:
+                    continue
+                observed.add((dependent, dependency))
+                if (dependent, dependency) not in CODEC_DEPENDENCY_ALLOWLIST:
+                    offending.add(key)
+        if offending:
+            findings.append(Finding(
+                "codec_dependency",
+                manifest.relative_to(ROOT).as_posix(),
+                dependency_declaration_line(text, offending),
+                "A format codec reads another format's code; shared behavior belongs in a shared crate.",
+            ))
+    for dependent, dependency in sorted(CODEC_DEPENDENCY_ALLOWLIST):
+        manifest = ROOT / "crates" / dependent / "Cargo.toml"
+        if manifest.is_file() and (dependent, dependency) not in observed:
+            findings.append(Finding(
+                "codec_dependency",
+                manifest.relative_to(ROOT).as_posix(),
+                1,
+                f"Stale allowance: {dependent} no longer depends on {dependency}; remove it.",
+            ))
     return findings
 
 
@@ -2408,6 +2470,7 @@ SOURCE_SCANS = {
     "measurement_dependency": lambda sources: scan_measurement_dependency(),
     "json_reads": lambda sources: scan_json_reads(sources),
     "json_writes": lambda sources: scan_json_writes(sources),
+    "codec_dependency": lambda sources: scan_codec_dependency(),
 }
 _TASK_SOURCES: dict[Path, str] = {}
 

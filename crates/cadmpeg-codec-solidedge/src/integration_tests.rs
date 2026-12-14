@@ -521,9 +521,9 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 #[test]
 fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     let entries = [
-        test_support::body_entry(0x0020_0803, 2, 7, "Body_A"),
-        test_support::body_entry(0x0020_0003, 2, 8, "Body_B"),
-        test_support::body_entry(0x0020_0003, 1, 1, "Block_1"),
+        test_support::body_entry(0x0030_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0030_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0030_0003, 1, 1, "Block_1"),
     ]
     .concat();
     let visible = |identifier: Option<f64>, entries: &[u8]| {
@@ -592,13 +592,55 @@ fn unreadable_partition_preserves_another_partition() {
 }
 
 #[test]
-fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists() {
     let mut partition = test_support::sphere_partition();
     let schema = partition
         .windows(13)
         .position(|window| window == b"SCH_999_13006")
         .unwrap();
     partition[schema + 8..schema + 13].copy_from_slice(b"12006");
+    let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_geometry_valid(result.ir());
+    let losses = &result.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()),
+        "{losses:?}"
+    );
+    let assumed: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code
+                == crate::loss::SolidEdgeLossCode::KernelSchemaFieldsAssumed
+                    .note("")
+                    .code
+        })
+        .collect();
+    let [assumed] = assumed.as_slice() else {
+        panic!("one loss states the assumed field lists: {losses:?}");
+    };
+    assert!(assumed.message.contains("12006"), "{}", assumed.message);
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let pinned = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits assumed field lists");
+    assert_eq!(pinned.ir().geometry.bodies.len(), 2);
+}
+
+#[test]
+fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
+    let mut partition = test_support::sphere_partition();
+    let schema = partition
+        .windows(13)
+        .position(|window| window == b"SCH_999_13006")
+        .unwrap();
+    partition[schema + 8..schema + 13].copy_from_slice(b"14006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = SolidEdgeCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
@@ -1245,22 +1287,131 @@ fn swept_ring_direction(scale: f64) -> f64 {
     direction.z
 }
 
+fn patch_swept_surface(
+    mut partition: Vec<u8>,
+    edit: impl FnOnce(&mut [u8], std::ops::Range<usize>, usize),
+) -> Vec<u8> {
+    let (section, sweep) = {
+        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+            .unwrap()
+            .unwrap();
+        let swept = records
+            .nodes()
+            .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::SWEPT_SURF)
+            .unwrap();
+        (
+            swept.field_range("section").unwrap(),
+            swept.field_range("sweep").unwrap().start,
+        )
+    };
+    edit(&mut partition, section, sweep);
+    partition
+}
+
 #[test]
-fn swept_surface_with_a_stated_scale_keeps_an_unsupported_carrier() {
-    let bytes = test_support::with_partitions(&[test_support::swept_ring_partition(0.01)]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assert!(result.ir().geometry.procedural_surfaces.is_empty());
-    assert!(result.report().losses.iter().any(|loss| loss.code
-        == crate::loss::SolidEdgeLossCode::SurfaceUnsupported
-            .note("")
-            .code));
+fn swept_surface_with_a_stated_scale_sweeps_at_unit_parameter_speed_and_charges_assumption() {
+    for scale in [0.01, -0.5] {
+        assert!((swept_ring_direction(scale) - 1.0).abs() < EPS_RING_VERTEX_MM);
+        let result = decode_partition(test_support::swept_ring_partition(scale));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptScaleAssumed
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
 }
 
 #[test]
 fn swept_surface_with_a_null_scale_sweeps_at_unit_parameter_speed() {
     assert!((swept_ring_direction(NULL_REAL) - 1.0).abs() < EPS_RING_VERTEX_MM);
+    let result = decode_partition(test_support::swept_ring_partition(NULL_REAL));
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::SurfaceSweptScaleAssumed
+    ));
+    assert!(!charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+    ));
+}
+
+#[test]
+fn swept_surface_with_non_finite_scale_charges_scale_loss() {
+    for scale in [f64::NAN, f64::INFINITY] {
+        let result = decode_partition(test_support::swept_ring_partition(scale));
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptScaleUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
+}
+
+#[test]
+fn swept_surface_with_unsupported_section_charges_section_loss() {
+    for target in [1u16, 2u16] {
+        let bytes = patch_swept_surface(
+            test_support::swept_ring_partition(NULL_REAL),
+            |partition, section, _| {
+                partition[section].copy_from_slice(&target.to_be_bytes());
+            },
+        );
+        let result = decode_partition(bytes);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptSectionUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
+}
+
+#[test]
+fn swept_surface_with_degenerate_or_non_unit_sweep_charges_vector_loss() {
+    for vector in [[0.0_f64, 0.0, 0.0], [0.0, 0.0, 2.0]] {
+        let bytes = patch_swept_surface(
+            test_support::swept_ring_partition(NULL_REAL),
+            |partition, _, start| {
+                for (slot, value) in vector.into_iter().enumerate() {
+                    let offset = start + slot * 8;
+                    partition[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+                }
+            },
+        );
+        let result = decode_partition(bytes);
+        assert!(result.ir().geometry.procedural_surfaces.is_empty());
+        assert!(matches!(
+            result.ir().geometry.surfaces[0].geometry.solved(),
+            Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { .. })
+        ));
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceSweptVectorUnsupported
+        ));
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::SurfaceUnsupported
+        ));
+    }
 }
 
 #[test]
@@ -1709,6 +1860,77 @@ fn full_decode_reports_a_folder_that_is_not_a_run_of_features() {
             1
         );
     }
+}
+
+#[test]
+fn full_decode_reports_each_unreadable_feature_when_none_decode() {
+    let objects = [test_support::Object {
+        id: 5,
+        form: 0,
+        flags: 0,
+        body: test_support::navigator_body([1, 2, 3], &[44, 45]),
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let result = decode(test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", test_support::type_table(&["Nav"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.storage-unread")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn only_folder_navigator_reports_no_feature() {
+    let result = decode(test_support::feature_document(&[
+        test_support::Feature::Other("CLSID_JMFeatureGroup"),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("state no feature")));
+}
+
+#[test]
+fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
+    for number in [5, 87, 106] {
+        let result = decode_partition(test_support::role_partition(
+            "MONIKER/BODY_ID_ATTRIB",
+            &format!("SE 7.0.0.1 Type{number}"),
+        ));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::BodyRoleAssumed
+        ));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "body.role-assumed"
+                && loss.message.contains(&number.to_string())));
+    }
+}
+
+#[test]
+fn empty_display_stream_reports_unread_state() {
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PartsLiteData", Vec::new()),
+    ]));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::BodyDisplayUnread
+    ));
 }
 
 #[test]

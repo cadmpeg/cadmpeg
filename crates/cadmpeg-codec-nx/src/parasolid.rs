@@ -11,40 +11,18 @@
 
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
+use std::collections::BTreeMap;
 
 use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
-
-pub(crate) mod attribute_action;
-use attribute_action::AttributeAction;
-
-pub(crate) mod attribute_field;
-use attribute_field::AttributeField;
-
-pub(crate) mod value_records;
-
-mod attribute_nodes;
-
-pub(crate) mod unicode_value;
-
-pub(crate) mod counted_values;
-
-use cadmpeg_core::printable::PrintableString;
-
-pub(crate) mod entity_references;
-pub(crate) mod name_references;
-use entity_references::EntityReferences;
-use name_references::NameReferences;
+use cadmpeg_parasolid::xt::XtKind;
 
 use crate::container::Container;
-use crate::grouping::group_pairs;
-use cadmpeg_parasolid::pointer::read_at as read_xmt;
-use cadmpeg_parasolid::records::{node_type, PrimaryRecords};
-use cadmpeg_parasolid::xmt::{NonNullXmt, XmtTarget};
+use cadmpeg_parasolid::xt::stream::{
+    description_kind, read as read_transmit_header, DescriptionKind, TransmitForm,
+};
 
 /// Classification of an inflated payload in the part stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -78,25 +56,15 @@ impl StreamKind {
     }
 }
 
-/// Parasolid stream record subtype.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParasolidSubtype {
-    /// Body snapshot.
-    Partition,
-    /// Edit overlay.
-    Deltas,
-    /// A recognized TRANSMIT body without a named subtype.
-    Plain,
-    /// A retained Parasolid payload without a recognized transmit description.
-    Unresolved,
-}
-
-impl ParasolidSubtype {
-    pub(crate) fn chart_point_layout(self) -> Option<crate::intersection::ChartPointLayout> {
-        match self {
-            Self::Partition | Self::Plain => Some(crate::intersection::ChartPointLayout::Xyz3),
-            Self::Deltas => Some(crate::intersection::ChartPointLayout::Ext11),
-            Self::Unresolved => None,
+impl From<XtKind> for StreamKind {
+    /// The summary kind of a declared stream form. A retained payload whose
+    /// description is unresolved contributes to the plain kind.
+    fn from(kind: XtKind) -> Self {
+        match kind {
+            XtKind::Partition => Self::Partition,
+            XtKind::Deltas => Self::Deltas,
+            XtKind::Plain | XtKind::Unresolved => Self::Plain,
+            XtKind::Preview => Self::Preview,
         }
     }
 }
@@ -106,8 +74,8 @@ impl ParasolidSubtype {
 pub(crate) enum StreamBody {
     /// Parasolid records.
     Parasolid {
-        /// Record subtype.
-        subtype: ParasolidSubtype,
+        /// Record subtype: any declared form but [`XtKind::Preview`].
+        subtype: XtKind,
         /// Schema token.
         schema: Option<cadmpeg_parasolid::OwnedSchemaToken>,
     },
@@ -116,22 +84,19 @@ pub(crate) enum StreamBody {
 }
 
 impl StreamBody {
-    fn kind(&self) -> StreamKind {
+    /// The shared stream kind this classification names.
+    ///
+    /// A preview payload is not a Parasolid body. The shared readers treat it
+    /// as an undeclared plain body, so its bytes contribute no topology.
+    pub(crate) fn xt_kind(&self) -> XtKind {
         match self {
-            Self::Parasolid {
-                subtype: ParasolidSubtype::Partition,
-                ..
-            } => StreamKind::Partition,
-            Self::Parasolid {
-                subtype: ParasolidSubtype::Deltas,
-                ..
-            } => StreamKind::Deltas,
-            Self::Parasolid {
-                subtype: ParasolidSubtype::Plain | ParasolidSubtype::Unresolved,
-                ..
-            } => StreamKind::Plain,
-            Self::Preview => StreamKind::Preview,
+            Self::Parasolid { subtype, .. } => *subtype,
+            Self::Preview => XtKind::Preview,
         }
+    }
+
+    fn kind(&self) -> StreamKind {
+        self.xt_kind().into()
     }
 }
 
@@ -156,6 +121,9 @@ pub(crate) struct Stream {
     pub(crate) inflated: Vec<u8>,
     /// Payload classification.
     pub(crate) body: StreamBody,
+    /// The inflated `MESH FILE` stream that follows this transmit stream and
+    /// holds the PSM meshes its MESH records receive.
+    pub(crate) mesh_file: Option<Vec<u8>>,
 }
 
 impl Stream {
@@ -173,635 +141,51 @@ impl Stream {
     }
 }
 
-/// Owner-flag layouts admitted by the attribute-definition grammar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LegalOwnerFlags {
-    /// Fourteen flags in the compact definition layout.
-    Fourteen([bool; 14]),
-    /// Sixteen flags in the extended definition layout.
-    Sixteen([bool; 16]),
+/// The shared XT view of every located stream.
+pub(crate) fn xt_streams(streams: &[Stream]) -> Vec<cadmpeg_parasolid::xt::XtStream<'_>> {
+    streams.iter().map(xt_stream).collect()
 }
 
-impl LegalOwnerFlags {
-    pub(crate) fn as_slice(&self) -> &[bool] {
-        match self {
-            Self::Fourteen(flags) => flags,
-            Self::Sixteen(flags) => flags,
-        }
-    }
-
-    /// Fixed-width native JSON representation, padded after the source flags.
-    pub(crate) fn padded(self) -> [u8; 16] {
-        let mut padded = [0; 16];
-        for (byte, flag) in padded.iter_mut().zip(self.as_slice()) {
-            *byte = u8::from(*flag);
-        }
-        padded
+/// The shared XT view of one located stream.
+pub(crate) fn xt_stream(stream: &Stream) -> cadmpeg_parasolid::xt::XtStream<'_> {
+    cadmpeg_parasolid::xt::XtStream {
+        bytes: &stream.inflated,
+        origin: cadmpeg_parasolid::xt::XtOrigin {
+            carrier: cadmpeg_parasolid::Carrier::new(format!("stream@{}", stream.file_offset)),
+            offset: stream.file_offset,
+            compressed: stream.compressed,
+        },
+        kind: stream.body.xt_kind(),
+        schema: stream.schema_token(),
+        mesh_file: stream.mesh_file.as_deref(),
     }
 }
 
-impl TryFrom<&[u8]> for LegalOwnerFlags {
-    type Error = &'static str;
-    fn try_from(flags: &[u8]) -> Result<Self, Self::Error> {
-        if !flags.iter().all(|flag| matches!(flag, 0 | 1)) {
-            return Err("legal_owner_flags must be binary");
-        }
-        if let Ok(flags) = <[u8; 16]>::try_from(flags) {
-            Ok(Self::Sixteen(flags.map(|flag| flag == 1)))
-        } else if let Ok(flags) = <[u8; 14]>::try_from(flags) {
-            Ok(Self::Fourteen(flags.map(|flag| flag == 1)))
-        } else {
-            Err("attribute owner flags require fourteen or sixteen bytes")
-        }
-    }
+/// Whether an inflated payload is a `MESH FILE` node sequence.
+fn is_mesh_file(inflated: &[u8]) -> bool {
+    read_transmit_header(inflated, TransmitForm::Transmit)
+        .is_some_and(|header| description_kind(header.description) == DescriptionKind::Mesh)
 }
 
-/// One Parasolid type-80 attribute definition joined to its type-79 identifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AttributeDefinition<'a> {
-    /// Inflated-stream offset of the `00 50` definition tag.
-    pub(crate) offset: usize,
-    /// Stream-local definition record identity.
-    pub(crate) xmt: NonNullXmt,
-    /// Optional stream-local next-definition target.
-    pub(crate) next_definition_xmt: Option<XmtTarget>,
-    /// Stream-local type-79 identifier identity.
-    pub(crate) identifier_xmt: NonNullXmt,
-    /// Inflated-stream offset of the resolved `00 4f` identifier tag.
-    pub(crate) identifier_offset: usize,
-    /// Exact printable class name.
-    pub(crate) name: PrintableString<&'a str>,
-    /// Numeric attribute type identifier.
-    pub(crate) type_id: NonZeroU32,
-    /// Ordered actions for the eight logged event families.
-    pub(crate) action_codes: [AttributeAction; 8],
-    /// Optional stream-local field-name-list target.
-    pub(crate) field_names_xmt: Option<XmtTarget>,
-    /// Ordered legal-owner flags.
-    pub(crate) legal_owner_flags: LegalOwnerFlags,
-    /// One serialized field code for every declared field.
-    pub(crate) field_codes: Vec<AttributeField>,
-}
-
-/// One framed type-81 Parasolid entity/attribute-list record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Entity51Record {
-    /// Inflated-stream offset of the `00 51` tag.
-    pub(crate) offset: usize,
-    /// Exact framed record length.
-    pub(crate) byte_len: usize,
-    /// Stream-local record identity.
-    pub(crate) xmt: NonNullXmt,
-    /// Serialized sequence value.
-    pub(crate) sequence: NonZeroU32,
-    /// Stream-local type-80 attribute-definition identity.
-    pub(crate) definition_xmt: u32,
-    /// Five fixed leading stream-local references.
-    pub(crate) leading_references: [u32; 5],
-    /// Variable trailing stream-local references counted by `flags`.
-    pub(crate) trailing_references: EntityReferences,
-}
-
-/// One counted type-99 attribute field-name record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FieldNamesRecord {
-    /// Inflated-stream offset of the `00 63` tag.
-    pub(crate) offset: usize,
-    /// Exact framed record length.
-    pub(crate) byte_len: usize,
-    /// Stream-local record identity.
-    pub(crate) xmt: NonNullXmt,
-    /// Ordered stream-local character or Unicode value references.
-    pub(crate) name_xmts: NameReferences,
-}
-
-/// The node sequence of a stream that a terminator ends.
-fn terminated_nodes(bytes: &[u8]) -> Option<PrimaryRecords<'_>> {
-    PrimaryRecords::read(bytes)
-        .ok()
-        .flatten()
-        .filter(PrimaryRecords::is_terminated)
-}
-
-/// Decode unique snapshot values.
-pub(crate) fn referenced_value_records(
-    bytes: &[u8],
-) -> Result<value_records::EntityValueRecords<'_>, CodecError> {
-    let primary = terminated_nodes(bytes);
-    referenced_value_records_in(bytes, primary.as_ref())
-}
-
-pub(crate) fn referenced_value_records_in<'a>(
-    bytes: &'a [u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
-    let offsets = value_offsets(bytes, primary);
-    match primary {
-        Some(primary) => value_records::entity_value_records_of_nodes(
-            bytes,
-            primary,
-            &offsets.into_iter().collect(),
-        ),
-        None => value_records::entity_value_records_at(bytes, offsets),
-    }
-}
-
-/// Locate unique snapshot values.
-#[cfg(test)]
-pub(crate) fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
-    value_offsets(bytes, terminated_nodes(bytes).as_ref())
-}
-
-/// Locate the value records that unique owners reference.
-///
-/// An identity that frames more than one value record, or more than one
-/// owning record, is a historical sequence rather than a snapshot and names
-/// no value here.
-fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
-    let references = referenced_value_xmts(bytes, primary);
-    let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
-    match primary {
-        Some(primary) => {
-            for node in primary.nodes() {
-                if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
-                    candidates
-                        .entry(node.index())
-                        .or_default()
-                        .push(node.range().start);
-                }
+/// Move each `MESH FILE` stream onto the transmit stream that precedes it in
+/// file order. A mesh file with no preceding transmit stream, or one that
+/// follows another mesh file, stays in the list as a retained stream.
+fn attach_mesh_files(streams: &mut Vec<Stream>) {
+    let mut kept: Vec<Stream> = Vec::new();
+    for stream in streams.drain(..) {
+        if is_mesh_file(&stream.inflated) {
+            if let Some(owner) = kept.last_mut().filter(|owner| {
+                owner.mesh_file.is_none()
+                    && matches!(owner.kind(), StreamKind::Partition | StreamKind::Plain)
+                    && !is_mesh_file(&owner.inflated)
+            }) {
+                owner.mesh_file = Some(stream.inflated);
+                continue;
             }
         }
-        None => candidates = value_records::value_record_candidates(bytes, &references),
+        kept.push(stream);
     }
-    candidates
-        .into_values()
-        .filter(|positions| positions.len() == 1)
-        .flatten()
-        .collect()
-}
-
-/// The node types of attribute values.
-const VALUE_NODE_TYPES: [u16; 9] = [
-    node_type::INT_VALUES,
-    node_type::REAL_VALUES,
-    node_type::CHAR_VALUES,
-    node_type::POINT_VALUES,
-    node_type::VECTOR_VALUES,
-    node_type::AXIS_VALUES,
-    node_type::TAG_VALUES,
-    node_type::DIRECTION_VALUES,
-    node_type::UNICODE_VALUES,
-];
-
-fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
-    let mut referenced = BTreeSet::new();
-    let entities = group_pairs(
-        entity_51_records_in(bytes, primary)
-            .into_iter()
-            .map(|record| (u32::from(record.xmt), record)),
-    );
-    for records in entities.into_values() {
-        if records.len() != 1 {
-            continue;
-        }
-        for record in records {
-            referenced.extend(record.trailing_references.into_values());
-        }
-    }
-    let field_names = group_pairs(
-        field_names_records_in(bytes, primary)
-            .into_iter()
-            .map(|record| (u32::from(record.xmt), record)),
-    );
-    let definitions = group_pairs(
-        attribute_definitions_in(bytes, primary)
-            .into_iter()
-            .map(|record| (u32::from(record.xmt), record)),
-    );
-    let mut referenced_lists = BTreeSet::new();
-    for records in definitions.into_values() {
-        if records.len() != 1 {
-            continue;
-        }
-        for record in records {
-            if let Some(xmt) = record.field_names_xmt {
-                referenced_lists.insert(u32::from(xmt));
-            }
-        }
-    }
-    for (xmt, records) in field_names {
-        if !referenced_lists.contains(&xmt) || records.len() != 1 {
-            continue;
-        }
-        for record in records {
-            referenced.extend(
-                record
-                    .name_xmts
-                    .as_slice()
-                    .iter()
-                    .map(|xmt| u32::from(*xmt)),
-            );
-        }
-    }
-    referenced
-}
-
-/// Decode counted type-99 attribute field-name records.
-#[cfg(test)]
-pub(crate) fn field_names_records(bytes: &[u8]) -> Vec<FieldNamesRecord> {
-    field_names_records_in(bytes, terminated_nodes(bytes).as_ref())
-}
-
-pub(crate) fn field_names_records_in(
-    bytes: &[u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> Vec<FieldNamesRecord> {
-    if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::field_names(primary);
-    }
-    let mut records = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        if let Some(record) = field_names_record_at(bytes, offset) {
-            offset += record.byte_len;
-            records.push(record);
-        } else {
-            offset += 1;
-        }
-    }
-    records
-}
-
-fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRecord> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0, 0x63])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at += 1;
-    }
-    let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-    at += 4;
-    let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    // Each reference requires at least two source bytes.
-    (count <= bytes.len().checked_sub(at)? / 2).then_some(())?;
-    let mut name_xmts = Vec::new();
-    for _ in 0..count {
-        name_xmts.push(NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?);
-    }
-    Some(FieldNamesRecord {
-        offset,
-        byte_len: at - offset,
-        xmt,
-        name_xmts: NameReferences::try_from(name_xmts).ok()?,
-    })
-}
-
-/// Decode framed type-81 entity/attribute-list records.
-#[cfg(test)]
-pub(crate) fn entity_51_records(bytes: &[u8]) -> Vec<Entity51Record> {
-    entity_51_records_in(bytes, terminated_nodes(bytes).as_ref())
-}
-
-pub(crate) fn entity_51_records_in(
-    bytes: &[u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> Vec<Entity51Record> {
-    if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::attributes(primary);
-    }
-    let mut records = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let Some(frame) = entity_51_frame_at(bytes, offset) else {
-            offset += 1;
-            continue;
-        };
-        if let Some(record) = entity_51_record_from_frame(bytes, frame) {
-            let Some(next) = frame.next_offset() else {
-                break;
-            };
-            records.push(record);
-            offset = next;
-        } else {
-            offset += 1;
-        }
-    }
-    records
-}
-
-/// The XMTs of type-81 records that the stream frames and the decoder omits.
-///
-/// In a terminated node sequence these are the `ATTRIBUTE` nodes without a
-/// decoded record. Elsewhere they are the type-81 headers whose references do
-/// not frame to a decoded record of that XMT.
-pub(crate) fn omitted_entity_51_xmts_in(
-    bytes: &[u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> BTreeSet<u32> {
-    let primary = primary.filter(|primary| primary.is_terminated());
-    let decoded = entity_51_records_in(bytes, primary)
-        .into_iter()
-        .map(|record| u32::from(record.xmt))
-        .collect::<BTreeSet<_>>();
-    let framed = match primary {
-        Some(primary) => primary
-            .nodes()
-            .filter(|node| node.kind() == node_type::ATTRIBUTE)
-            .map(|node| node.index())
-            .collect::<BTreeSet<_>>(),
-        None => (0..bytes.len())
-            .filter_map(|offset| entity_51_header_at(bytes, offset))
-            .map(|header| u32::from(header.xmt))
-            .collect(),
-    };
-    framed.difference(&decoded).copied().collect()
-}
-
-#[derive(Clone, Copy)]
-struct Entity51Frame {
-    offset: usize,
-    end: usize,
-    xmt: NonNullXmt,
-    sequence: NonZeroU32,
-    definition_xmt: u32,
-    references_at: usize,
-    reference_count: usize,
-    shared_terminal: bool,
-}
-
-impl Entity51Frame {
-    fn next_offset(self) -> Option<usize> {
-        if self.shared_terminal {
-            self.end.checked_sub(1)
-        } else {
-            Some(self.end)
-        }
-    }
-}
-
-/// The fields of a type-81 record before its references.
-struct Entity51Header {
-    xmt: NonNullXmt,
-    sequence: NonZeroU32,
-    definition_xmt: u32,
-    references_at: usize,
-    reference_count: usize,
-}
-
-fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0x00, 0x51])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at += 1;
-    }
-    let flags = View::u32_be_at(bytes, at)?;
-    at += 4;
-    let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let sequence = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
-    at += 4;
-    let definition_xmt = read_xmt(bytes, &mut at)?;
-    (1..=0x20).contains(&flags).then_some(())?;
-    Some(Entity51Header {
-        xmt,
-        sequence,
-        definition_xmt,
-        references_at: at,
-        reference_count: usize::try_from(flags).ok()?.checked_add(5)?,
-    })
-}
-
-fn entity_51_frame_at(bytes: &[u8], offset: usize) -> Option<Entity51Frame> {
-    let header = entity_51_header_at(bytes, offset)?;
-    let mut at = header.references_at;
-    let (end, shared_terminal) = entity_51_reference_end(bytes, &mut at, header.reference_count)?;
-    Some(Entity51Frame {
-        offset,
-        end,
-        xmt: header.xmt,
-        sequence: header.sequence,
-        definition_xmt: header.definition_xmt,
-        references_at: header.references_at,
-        reference_count: header.reference_count,
-        shared_terminal,
-    })
-}
-
-fn entity_51_record_from_frame(bytes: &[u8], frame: Entity51Frame) -> Option<Entity51Record> {
-    let mut at = frame.references_at;
-    let prefixed = frame.shared_terminal;
-    let mut leading_references = [0; 5];
-    for reference in &mut leading_references {
-        if prefixed {
-            matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
-            at += 1;
-        }
-        *reference = read_xmt(bytes, &mut at)?;
-    }
-    let mut trailing = Vec::new();
-    for _ in 5..frame.reference_count {
-        if prefixed {
-            matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
-            at += 1;
-        }
-        trailing.push(read_xmt(bytes, &mut at)?);
-    }
-    Some(Entity51Record {
-        offset: frame.offset,
-        byte_len: frame.end - frame.offset,
-        xmt: frame.xmt,
-        sequence: frame.sequence,
-        definition_xmt: frame.definition_xmt,
-        leading_references,
-        trailing_references: EntityReferences::new(trailing).ok()?,
-    })
-}
-
-fn entity_51_reference_end(bytes: &[u8], at: &mut usize, count: usize) -> Option<(usize, bool)> {
-    // A plain reference with a high byte of one also starts with the prefix
-    // byte, so a byte that cannot be a prefix makes the run plain. Running out
-    // of bytes still rejects the record.
-    let prefixed_end = || -> Option<Option<usize>> {
-        if bytes.get(*at) != Some(&1) {
-            return Some(None);
-        }
-        let mut prefixed_at = *at;
-        for _ in 0..count {
-            if !matches!(bytes.get(prefixed_at)?, 0 | 1) {
-                return Some(None);
-            }
-            prefixed_at += 1;
-            read_xmt(bytes, &mut prefixed_at)?;
-        }
-        Some(matches!(bytes.get(prefixed_at)?, 0 | 1).then_some(prefixed_at + 1))
-    };
-    if let Some(end) = prefixed_end()? {
-        *at = end;
-        return Some((end, true));
-    }
-    for _ in 0..count {
-        read_xmt(bytes, at)?;
-    }
-    Some((*at, false))
-}
-
-#[derive(Debug, Clone, Copy)]
-struct AttributeIdentifier<'a> {
-    offset: usize,
-    xmt: NonNullXmt,
-    name: PrintableString<&'a str>,
-}
-
-/// Index type-79 identifiers by XMT; a repeated XMT indexes no identifier.
-///
-/// Candidate names overlap, but a name is printable ASCII and every tag starts
-/// with a zero byte, so a name check stops before the next candidate's tag.
-fn attribute_identifiers(bytes: &[u8]) -> BTreeMap<u32, Option<AttributeIdentifier<'_>>> {
-    let mut index = BTreeMap::new();
-    for offset in 0..bytes.len() {
-        let candidate = (|| {
-            let mut at = offset.checked_add(2)?;
-            (bytes.get(offset..at) == Some(&[0x00, 0x4f])).then_some(())?;
-            if bytes.get(at) == Some(&0xff) {
-                at += 1;
-            }
-            let name_len = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-            at += 4;
-            let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-            let name_end = at.checked_add(name_len)?;
-            Some(AttributeIdentifier {
-                offset,
-                xmt,
-                name: PrintableString::from_bytes(bytes.get(at..name_end)?).ok()?,
-            })
-        })();
-        if let Some(identifier) = candidate {
-            match index.entry(u32::from(identifier.xmt)) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(identifier));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-    index
-}
-
-/// Decode complete type-80 attribute definitions and resolve their type-79
-/// identifiers.
-///
-/// Candidate field codes overlap, but codes are 0 through 10 and a type-80 tag
-/// is `00 50`, so a field-code check stops before the next candidate's tag.
-#[cfg(test)]
-pub(crate) fn attribute_definitions(bytes: &[u8]) -> Vec<AttributeDefinition<'_>> {
-    attribute_definitions_in(bytes, terminated_nodes(bytes).as_ref())
-}
-
-pub(crate) fn attribute_definitions_in<'a>(
-    bytes: &'a [u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> Vec<AttributeDefinition<'a>> {
-    if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::definitions(bytes, primary);
-    }
-    let identifiers = attribute_identifiers(bytes);
-    let mut records = Vec::new();
-    for offset in 0..bytes.len() {
-        let candidate = (|| {
-            let mut at = offset.checked_add(2)?;
-            (bytes.get(offset..at) == Some(&[0x00, 0x50])).then_some(())?;
-            if bytes.get(at) == Some(&0xff) {
-                at += 1;
-            }
-            let field_count = View::u32_be_at(bytes, at)?;
-            at += 4;
-            let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-            let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-            let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-            let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
-            at += 4;
-            let mut action_codes = [AttributeAction::Code0; 8];
-            for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..at + 8)?) {
-                *action = AttributeAction::try_from(*byte).ok()?;
-            }
-            at += 8;
-            let field_names_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-            let identifier = identifiers.get(&u32::from(identifier_xmt))?.as_ref()?;
-            let field_count_usize = usize::try_from(field_count).ok()?;
-            let (legal_owner_flags, field_codes) =
-                [16_usize, 14].into_iter().find_map(|flag_count| {
-                    let flags = bytes.get(at..at.checked_add(flag_count)?)?;
-                    let legal_owner_flags = LegalOwnerFlags::try_from(flags).ok()?;
-                    let field_codes_start = at.checked_add(flag_count)?;
-                    let field_codes_end = field_codes_start.checked_add(field_count_usize)?;
-                    let field_codes = bytes.get(field_codes_start..field_codes_end)?;
-                    if flag_count == 14 && !attribute_definition_boundary(bytes, field_codes_end) {
-                        return None;
-                    }
-                    field_codes
-                        .iter()
-                        .try_for_each(|code| AttributeField::try_from(*code).map(|_| ()).ok())?;
-                    Some((legal_owner_flags, field_codes))
-                })?;
-            let mut fields = Vec::new();
-            for code in field_codes {
-                fields.push(AttributeField::try_from(*code).ok()?);
-            }
-            Some(AttributeDefinition {
-                offset,
-                xmt,
-                next_definition_xmt,
-                identifier_xmt,
-                identifier_offset: identifier.offset,
-                name: identifier.name,
-                type_id,
-                action_codes,
-                field_names_xmt,
-                legal_owner_flags,
-                field_codes: fields,
-            })
-        })();
-        if let Some(record) = candidate {
-            records.push(record);
-        }
-    }
-    records
-}
-
-/// The first byte after a complete attribute-family record starting at `offset`.
-///
-/// A type-80 definition counts only its leading fields, because its field list
-/// has no self-contained extent.
-pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize> {
-    if let Some(frame) = entity_51_frame_at(bytes, offset) {
-        return frame.next_offset();
-    }
-    let tag = *bytes.get(offset.checked_add(1)?)?;
-    let width = match tag {
-        0x4f | 0x54 => 1,
-        0x52 => 4,
-        0x53 => 8,
-        0x50 => 0,
-        _ => return None,
-    };
-    (bytes.get(offset) == Some(&0)).then_some(())?;
-    let mut at = offset.checked_add(2)?;
-    if bytes.get(at) == Some(&0xff) {
-        at += 1;
-    }
-    let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-    at += 4;
-    NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let end = at.checked_add(count.checked_mul(width)?)?;
-    bytes.get(at..end).map(|_| end)
-}
-
-fn attribute_definition_boundary(bytes: &[u8], offset: usize) -> bool {
-    offset
-        .checked_add(2)
-        .and_then(|end| bytes.get(offset..end))
-        .is_some_and(|tag| tag[0] == 0 && (0x4f..=0x63).contains(&tag[1]))
+    *streams = kept;
 }
 
 /// Locates, inflates, and classifies zlib streams in `/Root/UG_PART/UG_PART`.
@@ -905,6 +289,7 @@ pub(crate) fn extract_streams<'a>(
                 compressed: true,
                 inflated,
                 body,
+                mesh_file: None,
             });
         }
         let indexed_count = streams.len();
@@ -918,10 +303,12 @@ pub(crate) fn extract_streams<'a>(
                 streams[insertion..=at].rotate_right(1);
             }
         }
+        attach_mesh_files(&mut streams);
         return Ok(streams);
     }
 
     append_all_zlib_streams(ctx, part_view, start, &mut streams, false)?;
+    attach_mesh_files(&mut streams);
     Ok(streams)
 }
 
@@ -980,6 +367,7 @@ fn append_all_zlib_streams<'a>(
                         compressed: true,
                         inflated,
                         body,
+                        mesh_file: None,
                     });
                 }
                 i += packed_member_advance(file_offset, consumed)?;
@@ -1003,6 +391,12 @@ fn append_unindexed_structural_streams<'a>(
 fn structural_stream_candidate(kind: StreamKind, inflated: &[u8]) -> Result<bool, CodecError> {
     if !kind.is_parasolid() {
         return Ok(false);
+    }
+    if is_mesh_file(inflated) {
+        return Ok(
+            cadmpeg_parasolid::records::PrimaryRecords::read_mesh_file(inflated)?
+                .is_some_and(|mesh| !mesh.records().is_empty()),
+        );
     }
     if kind != StreamKind::Deltas {
         return Ok(cadmpeg_parasolid::records::PrimaryRecords::read(inflated)?
@@ -1056,6 +450,7 @@ pub(crate) fn extract_legacy_streams<'a>(
             compressed: false,
             inflated,
             body,
+            mesh_file: None,
         });
         let Some(next) = next else {
             break;
@@ -1137,6 +532,7 @@ fn append_text_wrapped_streams<'a>(
             compressed: true,
             inflated,
             body,
+            mesh_file: None,
         });
     }
     Ok(())
@@ -1154,19 +550,16 @@ fn legacy_stream_start(bytes: &[u8], mut search: usize) -> Option<usize> {
 }
 
 fn legacy_transmit_header(bytes: &[u8], start: usize) -> bool {
-    let description = (|| {
-        let description_len = View::u32_be_at(bytes, start.checked_add(2)?)?;
-        let description_len = usize::try_from(description_len).ok()?;
-        let description_start = start.checked_add(6)?;
-        let description_end = description_start.checked_add(description_len)?;
-        bytes.get(description_start..description_end)
-    })();
-    description.is_some_and(|description| {
-        description
-            .iter()
-            .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-            && contains(description, b"TRANSMIT FILE")
-    })
+    bytes
+        .get(start..)
+        .and_then(|stream| read_transmit_header(stream, TransmitForm::Signature))
+        .is_some_and(|header| {
+            header
+                .description
+                .iter()
+                .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+                && contains(header.description, b"TRANSMIT FILE")
+        })
 }
 
 /// The shortest zlib member: the two-byte header, the two bytes a final empty
@@ -1224,36 +617,23 @@ fn is_zlib_header(cmf: u8, flg: u8) -> bool {
 
 /// Classify an inflated payload from its prologue text and read the schema token.
 pub(crate) fn classify(inflated: &[u8]) -> StreamBody {
-    if !inflated.starts_with(b"PS\x00\x00") {
+    let Some(header) = read_transmit_header(inflated, TransmitForm::Signature) else {
         return StreamBody::Preview;
-    }
-    let window = &inflated[..inflated.len().min(512)];
-    let description = View::u32_be_at(inflated, 2)
-        .and_then(|count| usize::try_from(count).ok())
-        .and_then(|count| inflated.get(6..6usize.checked_add(count)?))
-        .filter(|description| {
-            description
-                .iter()
-                .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-        });
-    let subtype = if description.is_some_and(cadmpeg_parasolid::records::is_partition_description) {
-        ParasolidSubtype::Partition
-    } else if description.is_some_and(|description| {
-        description == b": TRANSMIT FILE (deltas)"
-            || description.starts_with(b": TRANSMIT FILE (deltas) ")
-    }) {
-        ParasolidSubtype::Deltas
-    } else if description
-        .is_some_and(|description| description.starts_with(b": TRANSMIT FILE created "))
-    {
-        ParasolidSubtype::Plain
-    } else {
-        ParasolidSubtype::Unresolved
+    };
+    let printable = header
+        .description
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+        .then_some(header.description);
+    let subtype = match description_kind(printable.unwrap_or_default()) {
+        DescriptionKind::Partition => XtKind::Partition,
+        DescriptionKind::Deltas => XtKind::Deltas,
+        DescriptionKind::Plain => XtKind::Plain,
+        DescriptionKind::Mesh | DescriptionKind::Unresolved => XtKind::Unresolved,
     };
     StreamBody::Parasolid {
         subtype,
-        schema: cadmpeg_parasolid::find_schema_token(window)
-            .map(cadmpeg_parasolid::OwnedSchemaToken::from),
+        schema: header.schema.map(cadmpeg_parasolid::OwnedSchemaToken::from),
     }
 }
 

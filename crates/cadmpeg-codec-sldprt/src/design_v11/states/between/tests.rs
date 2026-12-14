@@ -224,7 +224,7 @@ fn replayed_on(
             names: &names,
             definition: &definition,
             features,
-            solves: &crate::brep::replay_solves::ReplaySolves::default(),
+            solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -245,7 +245,7 @@ fn replayed_on(
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
         let read_marks = Mutex::new(Vec::new());
         let read = |_: &DecodeContext<'_>,
-                    transmit: &PrimaryRecords<'_>,
+                    transmit: PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {

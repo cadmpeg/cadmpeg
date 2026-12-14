@@ -11,7 +11,7 @@ use crate::test_support::container::{
 };
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::{
-    owned_triangle, owned_triangle_with_resolution, parasolid_with_body,
+    owned_triangle, owned_triangle_with_resolution, parasolid_with_body, triangle_sheet,
 };
 use crate::test_support::tessellation::display_list_payload;
 
@@ -156,7 +156,7 @@ fn a_display_table_binds_to_the_active_copy_of_a_stored_face() {
             &parasolid_with_body(
                 "partition body",
                 "SCH_SW_33103_11000",
-                &owned_triangle(0, owner, 0.0),
+                &triangle_sheet(&[owned_triangle(0, owner, 0.0)]).stream_body(),
             ),
         ));
     }
@@ -331,7 +331,7 @@ fn faceless_active_configuration(stored: bool) -> Vec<u8> {
         parasolid_with_body(
             "partition body",
             "SCH_SW_33103_11000",
-            &owned_triangle(0, 700, 0.0),
+            &triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body(),
         )
     } else {
         let mut empty = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[]);
@@ -405,26 +405,8 @@ fn every_configuration_written_without_its_source_states_the_written_linear_tole
 /// A one-face body whose surface reference names no carrier, so the decode
 /// holds an untyped surface and a write of an edit patches its partition.
 fn untyped_surface_triangle() -> Vec<u8> {
-    use crate::test_support::parasolid::{
-        bridge, coedge, complete_fixture_vertex_owners, edge_use, loop_head, vertex_use,
-        world_point,
-    };
-    let mut body = bridge(10, 20, 999);
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    for edge in [40, 41, 42] {
-        body.extend(edge_use(edge, 0));
-    }
-    for (vertex, point) in [(50, 60), (51, 61), (52, 62)] {
-        body.extend(vertex_use(vertex, point));
-    }
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-    complete_fixture_vertex_owners(&mut body);
-    body
+    triangle_sheet(&[crate::test_support::parasolid::Triangle::at(10, [0.0; 3]).on_surface(999)])
+        .stream_body()
 }
 
 /// An edit of the active configuration beside a configuration whose bodies
@@ -435,7 +417,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     let first = parasolid_with_body(
         "partition body",
         "SCH_SW_33103_11000",
-        &owned_triangle_with_resolution(0, 700, 0.0, 1.0e-6),
+        &triangle_sheet(&[owned_triangle_with_resolution(0, 700, 0.0, 1.0e-6)]).stream_body(),
     );
     let second = parasolid_with_body(
         "partition body",
@@ -532,30 +514,35 @@ fn a_current_body_the_encoder_cannot_write_is_left_out_with_a_note() {
 /// Both lanes list `Boss` and `Cut`.
 fn stored_producers() -> Vec<u8> {
     use crate::test_support::history::resolved_feature_classes_with_ids;
-    use crate::test_support::parasolid::{int_list_attribute, triangle_body};
-    let mut stored = triangle_body();
-    stored.extend(int_list_attribute(
+    use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
+    let mut stored = triangle_nodes();
+    int_list_attribute(
+        &mut stored,
         "FACE_ID_2001",
         &[9, 9, 1, 1],
         1100,
         10,
         &[36, 7, 0x6523_4178, 0],
-    ));
-    stored.extend(int_list_attribute(
+    );
+    int_list_attribute(
+        &mut stored,
         "LAST_BODY_MODIFYING_FEATURE_ID",
         &[9, 1],
         1120,
         900,
         &[9],
-    ));
-    let mut active = triangle_body();
-    active.extend(int_list_attribute(
+    );
+    let stored = stored.stream_body();
+    let mut active = triangle_nodes();
+    int_list_attribute(
+        &mut active,
         "FACE_ID_2001",
         &[9, 9, 1, 1],
         1100,
         10,
         &[36, 7, 0x6523_4179, 0],
-    ));
+    );
+    let active = active.stream_body();
     let mut source = outer_header();
     source.extend(make_block(
         0x20,
@@ -733,4 +720,163 @@ fn a_part_written_with_its_partition_charges_no_producer_note() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn colliding_configuration_sites_name_distinct_given_up_records() {
+    let result =
+        decode(include_bytes!("../../tests/golden/fixtures/colliding_sites.sldprt").to_vec());
+    let held = serde_json::to_string(result.ir()).expect("serialize the document");
+    let give_ups = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains(" given up: "))
+        .collect::<Vec<_>>();
+    for loss in &give_ups {
+        for id in loss
+            .message
+            .split([' ', ',', '[', ']', ';'])
+            .filter(|token| token.starts_with("sldprt:") && token.contains('#'))
+        {
+            assert!(
+                id.contains("@block@"),
+                "{id} names no site: {}",
+                loss.message
+            );
+        }
+    }
+    let named = give_ups
+        .iter()
+        .filter_map(|loss| loss.message.strip_prefix("record ")?.split(' ').next())
+        .collect::<Vec<_>>();
+    assert!(named.len() >= 2, "give-ups: {named:?}");
+    let distinct = named.iter().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(distinct.len(), named.len(), "give-ups: {named:?}");
+    for id in &named {
+        assert!(id.contains("@block@"), "{id} names no site");
+        assert!(
+            !held.contains(&format!("\"{id}\"")),
+            "the document holds {id}"
+        );
+    }
+}
+
+#[test]
+fn demand_keeps_the_active_partition_and_global_parameters() {
+    use crate::SldprtCodec;
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let mut part = sldprt_with_colliding_sites();
+    part.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords>
+        <Configuration Name="First" SourceIndex="0"/>
+        <Configuration Name="Second" SourceIndex="1"/>
+        <Feature Name="Equations" Type="EquationDriven" id="16">
+            <Dimension Name="wall">5</Dimension>
+        </Feature>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#,
+    ));
+    part.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+    for bytes in [
+        native_envelope_fixture(&part),
+        faceless_active_configuration(true),
+    ] {
+        let decode = |demand| {
+            SldprtCodec
+                .decode(
+                    &mut std::io::Cursor::new(&bytes),
+                    &DecodeOptions {
+                        demand,
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap()
+        };
+        let all = DecodeDemand::everything();
+        let full = decode(all);
+        let original = full.ir();
+        assert!(original.omitted().is_empty());
+        assert!(!original.design.evaluations.is_empty());
+        let active = original.design.scopes[0]
+            .active_configuration
+            .as_ref()
+            .unwrap();
+        let configuration = |ir: &cadmpeg_ir::CadIr| {
+            ir.design
+                .configurations
+                .iter()
+                .find(|record| record.id == *active)
+                .unwrap()
+                .clone()
+        };
+        let globals = |ir: &cadmpeg_ir::CadIr| {
+            ir.design
+                .parameters
+                .iter()
+                .filter(|parameter| parameter.owner.is_none())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if !original.geometry.bodies.is_empty() {
+            assert_eq!(globals(original).len(), 1);
+        }
+        let no_history = all.without(Product::ModelingHistory);
+        for demand in [
+            all.without(Product::StoredStates),
+            no_history,
+            no_history.with_native(NativeDemand::None),
+            all.with_native(NativeDemand::None),
+        ] {
+            let decoded = decode(demand);
+            let ir = decoded.ir();
+            let validation =
+                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, decoded.source_fidelity())
+                    .unwrap();
+            assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
+            assert_eq!(ir.geometry, original.geometry);
+            assert_eq!(ir.model, original.model);
+            assert_eq!(
+                ir.design.scopes[0].active_configuration.as_ref(),
+                Some(active)
+            );
+            assert_eq!(configuration(ir), configuration(original));
+            assert_eq!(globals(ir), globals(original));
+            assert_eq!(
+                ir.design.evaluations.is_empty(),
+                !demand.wants(Product::StoredStates)
+            );
+            assert_eq!(
+                ir.design.features.is_empty(),
+                !demand.wants(Product::ModelingHistory)
+            );
+            for product in Product::ALL {
+                assert_eq!(ir.omitted().contains(product), !demand.wants(product));
+            }
+            if !demand.wants_native("sldprt") {
+                assert!(ir
+                    .native
+                    .namespace("sldprt")
+                    .is_none_or(|ns| !ns.arenas().contains_key("feature_histories")));
+            }
+            if demand.wants(Product::StoredStates) {
+                assert_eq!(decoded.report().losses, full.report().losses);
+            }
+            for loss in &decoded.report().losses {
+                assert!(
+                    loss.code.local_code() == "demand.not-delivered"
+                        || full.report().losses.contains(loss),
+                    "{demand:?} {loss:?}"
+                );
+            }
+        }
+    }
 }

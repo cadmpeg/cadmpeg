@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Neutral-binary transmit streams built node by node.
+
+/// A neutral-binary transmit header of schema 13006 with no node data.
+#[must_use]
+pub fn transmit_header() -> Vec<u8> {
+    const DESCRIPTION: &[u8; 27] = b": TRANSMIT FILE (partition)";
+    const SCHEMA: &[u8; 17] = b"SCH_999_999_13006";
+    let mut stream = b"PS".to_vec();
+    stream.extend_from_slice(&27_u32.to_be_bytes());
+    stream.extend_from_slice(DESCRIPTION);
+    stream.extend_from_slice(&17_u32.to_be_bytes());
+    stream.extend_from_slice(SCHEMA);
+    stream.extend_from_slice(&250_u16.to_be_bytes());
+    stream.extend_from_slice(&0_u32.to_be_bytes());
+    stream
+}
+
+/// A transmit-file preamble that declares `FORMAT=<format>`, with every line
+/// ended by `newline`.
+#[must_use]
+pub fn transmit_file_preamble(format: &str, newline: &str) -> Vec<u8> {
+    let pad = |head: &str| format!("{head}{}", "*".repeat(80 - head.len()));
+    let lines = [
+        pad("**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
+        pad("**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789"),
+        "**PART1;".to_owned(),
+        "MC=fixture;".to_owned(),
+        format!("FORMAT={format};"),
+        "GUISE=transmit;".to_owned(),
+        "**PART2;".to_owned(),
+        "SCH=SCH_999_999;".to_owned(),
+        "USFLD_SIZE=0;".to_owned(),
+        "**PART3;".to_owned(),
+        pad("**END_OF_HEADER"),
+    ];
+    let mut out = Vec::new();
+    for line in lines {
+        out.extend_from_slice(line.as_bytes());
+        out.extend_from_slice(newline.as_bytes());
+    }
+    out
+}
+
+/// Appends one 16-bit node pointer.
+pub fn tx_pointer(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+/// Appends one 64-bit real.
+pub fn tx_real(out: &mut Vec<u8>, value: f64) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+/// Appends the two-word node sequence terminator to one transmit stream.
+#[must_use]
+pub fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
+    stream.extend_from_slice(&1_u16.to_be_bytes());
+    stream.extend_from_slice(&1_u16.to_be_bytes());
+    stream
+}
+
+/// One transmit stream with a wire BODY, its SHELL, EDGE, two FINs, two
+/// VERTEX records, and their two POINT records.
+#[must_use]
+pub fn transferable_wire_stream() -> Vec<u8> {
+    fn vector(out: &mut Vec<u8>, xyz: [f64; 3]) {
+        for value in xyz {
+            tx_real(out, value);
+        }
+    }
+
+    let mut stream = transmit_header();
+
+    stream.extend_from_slice(&12_u16.to_be_bytes());
+    stream.push(0xff);
+    tx_pointer(&mut stream, 2);
+    stream.extend_from_slice(&20_u32.to_be_bytes());
+    for _ in 0..6 {
+        tx_pointer(&mut stream, 1);
+    }
+    tx_real(&mut stream, 1.0e-8);
+    tx_real(&mut stream, 1.0e-8);
+    for _ in 0..3 {
+        tx_pointer(&mut stream, 1);
+    }
+    stream.push(1);
+    tx_pointer(&mut stream, 1);
+    stream.push(2);
+    stream.push(1);
+    tx_pointer(&mut stream, 3);
+    for _ in 0..3 {
+        tx_pointer(&mut stream, 1);
+    }
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+
+    stream.extend_from_slice(&13_u16.to_be_bytes());
+    stream.push(0xff);
+    tx_pointer(&mut stream, 3);
+    stream.extend_from_slice(&3_u32.to_be_bytes());
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 2);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 6);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+
+    stream.extend_from_slice(&16_u16.to_be_bytes());
+    stream.push(0xff);
+    tx_pointer(&mut stream, 6);
+    stream.extend_from_slice(&60_u32.to_be_bytes());
+    tx_pointer(&mut stream, 1);
+    tx_real(&mut stream, 3.0e-4);
+    tx_pointer(&mut stream, 7);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+
+    for (index, (fin, vertex, other)) in [(7_u16, 9_u16, 8_u16), (8, 10, 7)].into_iter().enumerate()
+    {
+        stream.extend_from_slice(&17_u16.to_be_bytes());
+        if index == 0 {
+            stream.push(0xff);
+        }
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, vertex);
+        tx_pointer(&mut stream, other);
+        tx_pointer(&mut stream, 6);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        stream.push(b'+');
+    }
+
+    for (index, (vertex, fin, point, node_id)) in [(9_u16, 7_u16, 12_u16, 9_u32), (10, 8, 13, 10)]
+        .into_iter()
+        .enumerate()
+    {
+        stream.extend_from_slice(&18_u16.to_be_bytes());
+        if index == 0 {
+            stream.push(0xff);
+        }
+        tx_pointer(&mut stream, vertex);
+        stream.extend_from_slice(&node_id.to_be_bytes());
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, point);
+        tx_real(&mut stream, 1.0e-4);
+        tx_pointer(&mut stream, 1);
+    }
+
+    for (index, (point, node_id, position)) in [
+        (12_u16, 12_u32, [0.0, 0.0, 0.0]),
+        (13, 13, [0.01, 0.0, 0.0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        stream.extend_from_slice(&29_u16.to_be_bytes());
+        if index == 0 {
+            stream.push(0xff);
+        }
+        tx_pointer(&mut stream, point);
+        stream.extend_from_slice(&node_id.to_be_bytes());
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        vector(&mut stream, position);
+    }
+    stream
+}
+
+/// The null real of an unset transmitted real field.
+const NULL_REAL: f64 = -3.14158e13;
+
+/// Appends the type tag, the first-use base-layout byte when `first`, and the
+/// identity of one node.
+fn node_head(out: &mut Vec<u8>, kind: u16, first: bool, xmt: u16) {
+    out.extend_from_slice(&kind.to_be_bytes());
+    if first {
+        out.push(0xff);
+    }
+    tx_pointer(out, xmt);
+}
+
+/// Appends one ASSEMBLY node of the base field list whose `sub_instance`
+/// chain starts at `sub_instance`.
+pub fn push_assembly(out: &mut Vec<u8>, first: bool, xmt: u16, sub_instance: u16) {
+    node_head(out, 10, first, xmt);
+    out.extend_from_slice(&0_u32.to_be_bytes());
+    for _ in 0..7 {
+        tx_pointer(out, 1);
+    }
+    tx_real(out, 1000.0);
+    tx_real(out, 1.0e-8);
+    for _ in 0..3 {
+        tx_pointer(out, 1);
+    }
+    out.push(1);
+    tx_pointer(out, 1);
+    out.push(1);
+    tx_pointer(out, sub_instance);
+}
+
+/// The pointer fields of one INSTANCE node.
+#[derive(Debug, Clone, Copy)]
+pub struct InstanceNode {
+    /// Node identity.
+    pub xmt: u16,
+    /// The `type` byte.
+    pub kind: u8,
+    /// The placed BODY or ASSEMBLY.
+    pub part: u16,
+    /// The TRANSFORM, or `1` for none.
+    pub transform: u16,
+    /// The owning ASSEMBLY.
+    pub assembly: u16,
+    /// The next INSTANCE of the owning assembly, or `1`.
+    pub next_in_part: u16,
+}
+
+/// Appends one INSTANCE node of the base field list.
+pub fn push_instance(out: &mut Vec<u8>, first: bool, node: InstanceNode) {
+    node_head(out, 11, first, node.xmt);
+    out.extend_from_slice(&u32::from(node.xmt).to_be_bytes());
+    tx_pointer(out, 1);
+    out.push(node.kind);
+    tx_pointer(out, node.part);
+    tx_pointer(out, node.transform);
+    tx_pointer(out, node.assembly);
+    tx_pointer(out, node.next_in_part);
+    for _ in 0..3 {
+        tx_pointer(out, 1);
+    }
+}
+
+/// Appends one TRANSFORM node of the base field list. A `None` perspective
+/// writes the null real in every component.
+pub fn push_transform(
+    out: &mut Vec<u8>,
+    first: bool,
+    xmt: u16,
+    rotation: [f64; 9],
+    translation: [f64; 3],
+    scale: f64,
+    perspective: Option<[f64; 3]>,
+) {
+    node_head(out, 100, first, xmt);
+    out.extend_from_slice(&u32::from(xmt).to_be_bytes());
+    for _ in 0..3 {
+        tx_pointer(out, 1);
+    }
+    for value in rotation.into_iter().chain(translation) {
+        tx_real(out, value);
+    }
+    tx_real(out, scale);
+    out.extend_from_slice(&0_u32.to_be_bytes());
+    for value in perspective.unwrap_or([NULL_REAL; 3]) {
+        tx_real(out, value);
+    }
+}
+
+/// The text tokens of [`transferable_wire_stream`] and its terminator
+/// (`parasolid.md` §3.2), unwrapped.
+pub const TRANSFERABLE_WIRE_TEXT: &str = concat!(
+    "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 0 ",
+    "12 255 1 20 0 0 0 0 0 0 1e-8 1e-8 0 0 0 1 0 2 1 2 0 0 0 0 0 0 ",
+    "13 255 2 3 0 1 0 0 5 0 0 0 ",
+    "16 255 5 60 0 3e-4 6 0 0 0 0 0 0 ",
+    "17 255 6 0 0 6 6 8 7 5 0 0 +",
+    "17 7 0 0 7 7 9 6 5 0 0 +",
+    "18 255 8 9 0 6 0 0 11 1e-4 0 ",
+    "18 9 10 0 7 0 0 12 1e-4 0 ",
+    "29 255 11 12 0 0 0 0 0 0 0 ",
+    "29 12 13 0 0 0 0 .01 0 0 ",
+    "1 0",
+);
+
+/// `text` divided into lines of `width` bytes, each ended by `newline`. The
+/// breaks fall inside tokens.
+#[must_use]
+pub fn wrap_text_lines(text: &str, width: usize, newline: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in text.as_bytes().chunks(width) {
+        out.extend_from_slice(line);
+        out.extend_from_slice(newline.as_bytes());
+    }
+    out
+}

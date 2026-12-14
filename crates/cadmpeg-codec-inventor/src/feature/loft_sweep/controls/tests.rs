@@ -262,7 +262,7 @@ fn native_loft_refusals_pin_the_operand_result_and_scalar_losses() {
     ] {
         assert_eq!(
             reason.note().message,
-            format!("Retained Inventor solid loft natively: {detail}.")
+            format!("Inventor solid loft construction operands remain native: {detail}.")
         );
     }
     assert_eq!(

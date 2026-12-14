@@ -215,8 +215,16 @@ fn sphere_equation(
 }
 
 pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
+    spline_with_terminal(bytes, false)
+}
+
+pub(super) fn padded_spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
+    spline_with_terminal(bytes, true)
+}
+
+fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGeometry, [f64; 2])> {
     if let Some(decoded) = uncompressed_spline(bytes) {
-        return Some(decoded);
+        return (!padded_terminal).then_some(decoded);
     }
     let mut at = 0;
     compact_int(bytes, &mut at)?;
@@ -229,6 +237,9 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         Some(value)
     };
     let kind = view.u8()?;
+    if padded_terminal && kind != 0x7e {
+        return None;
+    }
     if kind == 0x0e {
         return explicit_domain_cubic(&mut view);
     }
@@ -304,8 +315,13 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     } else {
         0
     };
-    if kind == 0x7e && compact_uint(&mut view)? != 1 {
-        return None;
+    if kind == 0x7e {
+        let terminal = compact_uint(&mut view)?;
+        if terminal != if padded_terminal { 2 } else { 1 }
+            || padded_terminal && leading == 0 && trailing == 0
+        {
+            return None;
+        }
     }
     let stop = leading.checked_add(spans)?;
     if stop.checked_add(trailing)? != last

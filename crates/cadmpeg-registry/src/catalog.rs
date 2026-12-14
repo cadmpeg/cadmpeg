@@ -94,18 +94,9 @@ impl InputDescriptor {
         budget: &cadmpeg_core::scan::ScanBudget<'_>,
     ) -> cadmpeg_core::scan::DesignScan {
         if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(scan) = native.scanner {
-                return scan(input, budget);
-            }
+            return native.scan_with_budget(input, budget);
         }
-        let mut scan = cadmpeg_core::scan::DesignScan::new(Some(self.format_id().as_str()));
-        scan.finish(
-            budget,
-            Err(cadmpeg_core::scan::StopReason::Unsupported(
-                "reader has no design scan".into(),
-            )),
-        );
-        scan
+        crate::scan::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -263,6 +254,7 @@ impl InputCatalog {
                             feature = "step",
                             feature = "iges",
                             feature = "sat",
+                            feature = "xt",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",

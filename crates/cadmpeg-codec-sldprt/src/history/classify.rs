@@ -81,6 +81,46 @@ pub(crate) fn feature_tree_node_role(
     reserved_feature_tree_node_role(feature, history_features)
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
         .or_else(|| equation_container_role(feature))
+        .or_else(|| mate_reference_role(feature, history_features))
+}
+
+/// Keywords type token of the node that opens a mate-reference group.
+const MATE_REFERENCES_TOKEN: &str = "MateReferences";
+
+/// Suffix of the name of the folder that closes a group of nodes.
+const END_TAG_SUFFIX: &str = "___EndTag___";
+
+/// The node of the mate-reference group that `feature` belongs to.
+///
+/// The group is a classless opening node of type `MateReferences`, the
+/// classless folder next in order whose name is the opener's name and the end
+/// tag, and the classless node written just before the opener. None of them
+/// holds a parameter, a property, or text.
+fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
+    if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
+        return None;
+    }
+    let sibling = |ordinal: Option<u32>| {
+        let ordinal = ordinal?;
+        history_features
+            .iter()
+            .find(|candidate| candidate.ordinal == ordinal)
+    };
+    let opens_group = |node: &Feature| {
+        classless_builtin_node(node)
+            && node.kind == MATE_REFERENCES_TOKEN
+            && sibling(node.ordinal.checked_add(1)).is_some_and(|closer| {
+                classless_builtin_node(closer)
+                    && closer.kind == "Folder"
+                    && closer.name.strip_suffix(END_TAG_SUFFIX) == Some(node.name.as_str())
+            })
+    };
+    let before = sibling(feature.ordinal.checked_sub(1));
+    let after = sibling(feature.ordinal.checked_add(1));
+    (opens_group(feature)
+        || (feature.kind == "Folder" && before.is_some_and(opens_group))
+        || after.is_some_and(opens_group))
+    .then_some(TreeNodeRole::MateReferences)
 }
 
 /// Keywords operation-family token of the equations container.

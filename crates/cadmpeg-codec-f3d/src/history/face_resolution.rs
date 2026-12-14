@@ -260,13 +260,15 @@ pub(crate) fn effective_faces(
     }
 }
 
+/// The threaded face that the transition changes, and whether its radius lies
+/// above half the major diameter of its external thread.
 pub(super) fn resolve_thread_face_by_transition(
     scope: &crate::records::feature::scope::DesignParameterScope,
     candidates: &[cadmpeg_ir::ids::FaceId],
     history: &AsmHistory,
     topology: &AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
-) -> Option<i64> {
+) -> Option<(i64, bool)> {
     let construction = scope.thread_construction()?;
     let source = historical_brep_source(&history.id)?;
     let mut source_candidates = candidates
@@ -282,7 +284,7 @@ pub(super) fn resolve_thread_face_by_transition(
         return None;
     }
     let tolerance = EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9 * (1.0 + maximum_radius.abs());
-    let mut matching_faces = topology
+    let cylinders = topology
         .faces
         .iter()
         .copied()
@@ -301,15 +303,32 @@ pub(super) fn resolve_thread_face_by_transition(
                 .iter()
                 .filter(|cylinder| cylinder.surface == binding.carrier);
             let cylinder = cylinders.next()?;
-            (cylinders.next().is_none()
-                && cylinder.radius + tolerance >= minimum_radius
-                && cylinder.radius <= maximum_radius + tolerance)
-                .then_some(face)
-        });
-    let face = matching_faces.next()?;
-    matching_faces
-        .all(|candidate| candidate == face)
-        .then_some(face)
+            cylinders
+                .next()
+                .is_none()
+                .then_some((face, cylinder.radius))
+        })
+        .filter(|(_, radius)| radius + tolerance >= minimum_radius)
+        .collect::<Vec<_>>();
+    let sole = |admitted: Vec<i64>| {
+        let face = *admitted.first()?;
+        admitted
+            .iter()
+            .all(|candidate| *candidate == face)
+            .then_some(face)
+    };
+    let within = cylinders
+        .iter()
+        .filter(|(_, radius)| *radius <= maximum_radius + tolerance)
+        .map(|(face, _)| *face)
+        .collect::<Vec<_>>();
+    if !within.is_empty() {
+        return sole(within).map(|face| (face, false));
+    }
+    if construction.external() != Some(true) {
+        return None;
+    }
+    sole(cylinders.iter().map(|(face, _)| *face).collect()).map(|face| (face, true))
 }
 
 pub(super) fn grouped_reference_face_candidate(

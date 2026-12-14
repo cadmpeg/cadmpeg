@@ -19,7 +19,7 @@ use std::sync::{mpsc, Mutex};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
-use super::state::{Applied, State};
+use super::state::{Applied, RegionRecords, State};
 use crate::document::Topology;
 use crate::native::view::NativeView;
 use crate::report::check::{Check, Finding};
@@ -82,7 +82,7 @@ struct Job<'a> {
     at: usize,
     holder: &'a str,
     caches: bool,
-    region: (Topology, Topology),
+    region: RegionRecords<'a>,
 }
 
 /// What a worker read of one job, with the context operations it made:
@@ -127,9 +127,10 @@ impl<'a> Checks<'_, '_, '_, 'a> {
             return Ok(());
         }
         let rules = self.rules;
-        let region = state.region_topologies(rules.ctx, applied)?;
+        let region = state.region_records(rules.ctx, applied)?;
         let Some(queue) = &self.queue else {
-            let mut compared = Compared::of(rules.ctx, rules.document, region, caches)?;
+            let mut compared =
+                Compared::of(rules.ctx, rules.document, region.topologies(), caches)?;
             if compared.limited() {
                 let whole = state.whole_topologies(applied);
                 compared = Compared::of(rules.ctx, rules.document, whole, caches)?;
@@ -217,7 +218,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
                             let arena = DecodeArena::new();
                             let ctx = checkpoint.resume(&arena);
                             let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                                Compared::of(&ctx, document, job.region, job.caches)
+                                Compared::of(&ctx, document, job.region.topologies(), job.caches)
                             }))
                             .ok()
                             .and_then(Result::ok);

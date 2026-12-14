@@ -443,6 +443,46 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
+    /// The model-space second derivative at `t`; `None` for a curve with no
+    /// second-derivative evaluator: a procedural curve without a solved
+    /// cache, a degenerate curve, or one without a parameterization.
+    pub(crate) fn second_derivative(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+    ) -> Measure<Option<Vector3>> {
+        match &self.shape {
+            CurveShape::Line { .. } => Ok(Some(Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Conic {
+                e1,
+                e2,
+                major,
+                minor,
+                ..
+            } => {
+                let (sine, cosine) = t.sin_cos();
+                Ok(Some(combine(&[
+                    (-major * cosine, *e1),
+                    (-minor * sine, *e2),
+                ])))
+            }
+            CurveShape::Degenerate { .. } | CurveShape::Unsupported(_) => Ok(None),
+            CurveShape::Evaluated => {
+                if matches!(
+                    self.curve.geometry,
+                    CurveGeometry::Procedural { cache: None, .. }
+                ) {
+                    return Ok(None);
+                }
+                eval.charge(1)?;
+                let local = eval.work.evaluate(eval.ctx, |admission| {
+                    cadmpeg_ir::eval::curve_second_derivative(admission, &self.curve.geometry, t)
+                })?;
+                Ok(Some(self.body.vector(local.get())))
+            }
+        }
+    }
+
     /// The parameter of `point` on a closed-form chart, or `None` for an
     /// evaluated chart.
     pub(crate) fn closed_form_parameter(&self, point: Point3) -> Option<f64> {

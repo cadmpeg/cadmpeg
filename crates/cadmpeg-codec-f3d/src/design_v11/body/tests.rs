@@ -36,6 +36,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
 mod split_sketch_tool;
+mod stored_form;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -384,7 +385,8 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
-        let read = Read::new(&index, &self.sketches, &ids, scope);
+        let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -1467,6 +1469,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: None,
+                solid_flag: None,
             }),
             sweep_profile: None,
         });
@@ -1664,6 +1667,7 @@ fn sweep_states_its_stored_section_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: stored.map(|value| DesignSweepOrientation { value, offset: 0 }),
+                solid_flag: None,
             }),
             sweep_profile: None,
         });

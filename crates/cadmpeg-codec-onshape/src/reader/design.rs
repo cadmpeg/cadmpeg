@@ -85,6 +85,7 @@ pub(super) struct Source<'a> {
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
+    pub(super) derived: Option<super::derived::Captured>,
 }
 
 /// The feature records of a Part Studio, in history order.
@@ -127,6 +128,7 @@ impl<'a> Source<'a> {
             legacy: None,
             parameters: Vec::new(),
             dependencies: BTreeMap::new(),
+            derived: None,
         };
         for &(key, _, dimension) in quantity_roles(record) {
             let Ok(row) = features::parameter(record, source.hole_key(key)) else {
@@ -379,6 +381,9 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("bendAngle", "Angle", Angle),
             ("bendRadius", "Radius", Length),
         ],
+        Some("sheetMetalCornerBreak") => {
+            &[("radius", "Radius", Length), ("width", "Distance", Length)]
+        }
         Some("sheetMetalHem") => &[
             ("length", "Length", Length),
             ("innerRadius", "Radius", Length),
@@ -461,6 +466,8 @@ impl Source<'_> {
             (Some("fillet"), "otherRadius") => {
                 flag("isAsymmetric") && tag("blendControlType") != Some("WIDTH")
             }
+            (Some("sheetMetalCornerBreak"), "radius") => tag("blendType") == Some("FILLET"),
+            (Some("sheetMetalCornerBreak"), "width") => tag("blendType") == Some("CHAMFER"),
             (Some("chamfer"), "width1" | "width2") => tag("chamferType") == Some("TWO_OFFSETS"),
             (Some("chamfer"), "width") => tag("chamferType") != Some("TWO_OFFSETS"),
             (Some("chamfer"), "angle") => {
@@ -652,6 +659,9 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
+                true
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
@@ -660,6 +670,23 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if matches!(operation, FeatureOperation::Split(_)) {
+                    if let Some(assumed) = operation::split_side_assumed(source) {
+                        note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
+                    }
+                    let tools = operation::retained_split_tools(source, &context);
+                    if !tools.is_empty() {
+                        note(
+                            notes,
+                            OnshapeLossCode::SplitConsumedToolRetained,
+                            name,
+                            &format!(
+                                "split retains sheet or wire body tools consumed by the source: {}",
+                                tools.join(", ")
+                            ),
+                        );
+                    }
+                }
                 if let Some((code, assumed)) = assumed {
                     note(notes, code, name, assumed);
                 }
@@ -747,17 +774,24 @@ pub(super) fn project<'a>(
         );
     }
     for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("importDerived") && !features::is_custom(source.record)
+        super::derived::is_derived(source.record) && !features::is_custom(source.record)
     }) {
         let Ok((document, version, element)) = super::derived::reference(source.record) else {
             continue;
         };
         let id = external_definition_id(document, version, element).map_err(malformed)?;
-        if ir
-            .model
-            .product_definitions
-            .iter()
-            .any(|definition| definition.id == id)
+        let retained = sources.features.iter().any(|candidate| {
+            candidate
+                .derived
+                .as_ref()
+                .is_some_and(|captured| captured.definition == id)
+        });
+        if retained
+            || ir
+                .model
+                .product_definitions
+                .iter()
+                .any(|definition| definition.id == id)
         {
             continue;
         }
@@ -777,7 +811,7 @@ pub(super) fn project<'a>(
     Ok(thin_refused)
 }
 
-fn external_definition_id(
+pub(super) fn external_definition_id(
     document: &str,
     version: &str,
     element: &str,

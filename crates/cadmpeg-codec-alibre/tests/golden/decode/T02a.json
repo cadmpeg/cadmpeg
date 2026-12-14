@@ -327,7 +327,11 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -1263,6 +1267,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#172",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#201",
           "plane": {
@@ -7838,7 +7843,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "56499829d41aa749fb1fcf79d1e2758dff3474cf07d8ef2f568fb337cbeca9b9",
+    "content_digest": "d10544b9ddc271fb5fe0eae79305d69d29285900f1404e14c6fd27741e51a4dc",
     "decode_digest": "d10487368c55365573865e910194860b1534b9db1adb2c9415162ccd7e8ae09f",
     "file_digests": {},
     "retained_records": {},

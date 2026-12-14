@@ -479,6 +479,68 @@ fn an_f3d_geometry_depth_step_conversion_writes_the_full_decode_bytes() {
     );
 }
 
+#[cfg(all(feature = "fcstd", feature = "step"))]
+#[test]
+fn only_the_default_step_conversion_skips_foreign_native_checks() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("part.FCStd");
+    fs::write(
+        &input,
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/design_history.FCStd"),
+    )
+    .unwrap();
+    for (name, flags) in [
+        ("default", &[][..]),
+        ("full", &["--full-decode"][..]),
+        ("strict", &["--reject-errors"][..]),
+        (
+            "strict-container",
+            &["--reject-errors", "--container-only"][..],
+        ),
+    ] {
+        let path = dir.path().join(format!("{name}.json"));
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .arg("convert")
+            .arg(&input)
+            .args(["-f", "step", "--report"])
+            .arg(&path)
+            .args(flags)
+            .assert()
+            .success();
+        let report: serde_json::Value = json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let check = &report["check_report"];
+        assert!(check.is_object());
+        if name == "default" {
+            assert_eq!(
+                check["coverage"]["skipped_native"],
+                cadmpeg_core::json!(["fcstd"])
+            );
+            let output = Command::cargo_bin("cadmpeg")
+                .unwrap()
+                .args(["query", "summary"])
+                .arg(&path)
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            let summary = String::from_utf8(output).unwrap();
+            assert!(
+                summary.contains("check_skipped_native\t[\"fcstd\"]"),
+                "{summary}"
+            );
+            assert!(
+                summary.contains("check_excluded_classes\t[\"design\",\"process\"]"),
+                "{summary}"
+            );
+        } else {
+            assert_eq!(report["decode_report"]["transfer"]["kind"], "design");
+            assert!(check.get("coverage").is_none(), "{check}");
+        }
+    }
+}
+
 /// A loss policy judges the whole source, so every `--reject-lossy` scope
 /// decodes at full depth. A geometry-depth decode of this part holds none of
 /// its design history, so STEP export would report none of it lost.
@@ -1835,4 +1897,60 @@ fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
     assert!(written
         .pointer("/native/cadir/unknowns")
         .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
+}
+
+/// A USD layer is written the same with one worker thread as with several.
+#[cfg(feature = "usd")]
+#[test]
+fn the_worker_count_does_not_change_a_written_usd_layer() {
+    let dir = tempdir().unwrap();
+    #[allow(unused_mut)]
+    let mut inputs = vec![
+        (
+            "cylinder.usda",
+            include_bytes!(
+                "../../../cadmpeg-codec-usd/tests/golden/fixtures/brep_array_cylinder.usda"
+            )
+            .as_slice(),
+        ),
+        (
+            "patch.usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/nurbs_patch.usda")
+                .as_slice(),
+        ),
+    ];
+    #[cfg(feature = "f3d")]
+    inputs.push((
+        "spline.f3d",
+        include_bytes!("../../../cadmpeg-codec-f3d/tests/golden/fixtures/cyl_spline_surface.f3d")
+            .as_slice(),
+    ));
+    for (name, bytes) in inputs {
+        let input = dir.path().join(name);
+        fs::write(&input, bytes).unwrap();
+        for (target, extension) in [("usd:usda", "usda"), ("usd:usdc-0.8.0", "usdc")] {
+            let written: Vec<Vec<u8>> = ["1", "8"]
+                .into_iter()
+                .map(|threads| {
+                    let output = dir.path().join(format!("{name}.{threads}.{extension}"));
+                    Command::cargo_bin("cadmpeg")
+                        .unwrap()
+                        .env("CADMPEG_THREADS", threads)
+                        .args([
+                            "convert",
+                            input.to_str().unwrap(),
+                            "--to",
+                            target,
+                            "-o",
+                            output.to_str().unwrap(),
+                        ])
+                        .assert()
+                        .success();
+                    fs::read(output).unwrap()
+                })
+                .collect();
+            assert!(!written[0].is_empty(), "{name} {target}");
+            assert!(written[0] == written[1], "{name} {target}");
+        }
+    }
 }

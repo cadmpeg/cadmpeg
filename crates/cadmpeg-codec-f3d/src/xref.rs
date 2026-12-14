@@ -11,6 +11,7 @@ pub(crate) mod api_export;
 pub(crate) mod lineage;
 pub(crate) mod operation_pose;
 
+use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
 
 use std::collections::HashSet;
@@ -1819,6 +1820,8 @@ struct LegacyExternalPlacementDetails<'a> {
     transform_offset: Option<usize>,
     /// Bytes that path elements before the target add to the fixed prefix.
     lead: usize,
+    leading_null_discriminator_assumed: bool,
+    leading_target_differs_assumed: bool,
 }
 
 fn legacy_external_placement(
@@ -1836,6 +1839,20 @@ fn legacy_external_placement(
         link_names: vec![details.role.to_string()],
         transform: details.transform,
     }
+}
+
+pub(crate) fn legacy_placement_path_assumptions(body: &[u8]) -> Vec<F3dLossCode> {
+    let Some(details) = legacy_external_placement_details(body) else {
+        return Vec::new();
+    };
+    let mut codes = Vec::new();
+    if details.leading_null_discriminator_assumed {
+        codes.push(F3dLossCode::XrefPlacementLeadingNullDiscriminatorAssumed);
+    }
+    if details.leading_target_differs_assumed {
+        codes.push(F3dLossCode::XrefPlacementLeadingTargetDiffersAssumed);
+    }
+    codes
 }
 
 /// The attributed or compact legacy external placement of `body`, in the
@@ -1952,6 +1969,8 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         transform,
         transform_offset,
         lead: 0,
+        leading_null_discriminator_assumed: false,
+        leading_target_differs_assumed: false,
     })
 }
 
@@ -1962,7 +1981,7 @@ fn legacy_attributed_placement_details(body: &[u8]) -> Option<LegacyExternalPlac
 }
 
 /// The attributed legacy placement whose path holds elements before its
-/// target. Each leading element is a null reference or a repeat of the target,
+/// target. Each leading element is a null reference or a target reference,
 /// and each stores a u32 discriminator. The frame after them is the
 /// single-element frame, so the elements are retained in the source frame and
 /// every later offset shifts by their length.
@@ -1984,21 +2003,22 @@ fn legacy_leading_path_placement_details(
             }
             _ => Some(take_legacy_occurrence_reference(body, &mut at)?),
         };
-        View::u32_le_at(body, at)?;
+        let discriminator = View::u32_le_at(body, at)?;
         at += 4;
-        elements.push((start, target));
+        elements.push((start, target, discriminator));
     }
-    let (last_start, last) = elements.pop()?;
+    let (last_start, last, _) = elements.pop()?;
     let last = last?;
-    if elements.iter().any(|(_, element)| {
+    let leading_null_discriminator_assumed = elements
+        .iter()
+        .any(|(_, element, discriminator)| element.is_none() && *discriminator != u32::MAX);
+    let leading_target_differs_assumed = elements.iter().any(|(_, element, _)| {
         element.as_ref().is_some_and(|element| {
             element.entity != last.entity
                 || element.source_occurrence_identity != last.source_occurrence_identity
                 || !element.type_guid.eq_ignore_ascii_case(last.type_guid)
         })
-    }) {
-        return None;
-    }
+    });
     let lead = last_start - legacy_prefix::TARGET_REFERENCE;
     let mut single = body.get(..legacy_prefix::PATH_COUNT)?.to_vec();
     single.extend_from_slice(&legacy_prefix::PATH_COUNT_VALUE.to_le_bytes());
@@ -2020,6 +2040,8 @@ fn legacy_leading_path_placement_details(
             None => None,
         },
         lead,
+        leading_null_discriminator_assumed,
+        leading_target_differs_assumed,
     })
 }
 
@@ -2031,10 +2053,22 @@ fn legacy_attributed_placement_generation(
     body: &[u8],
     leading_placement: bool,
 ) -> Option<LegacyExternalPlacementDetails<'_>> {
-    let first = legacy_external_placement_prefix(body)?;
-    let attributes = body.get(legacy_prefix::LEN..)?;
+    use crate::layout::pathless_attributed_external_placement_prefix as pathless;
+    let first = legacy_external_placement_prefix(body);
+    let prefix_len = if first.is_some() {
+        legacy_prefix::LEN
+    } else {
+        let (tag, _) = lp_ascii_strict(body, 0, 3..=3)?;
+        if !tag.as_bytes().iter().all(u8::is_ascii_digit)
+            || body.get(pathless::EMPTY_NAME..pathless::LEN)? != [0; 5]
+        {
+            return None;
+        }
+        pathless::LEN
+    };
+    let attributes = body.get(prefix_len..)?;
     let attributes_len = legacy_placement_attributes_len(attributes)?;
-    let members_start = legacy_prefix::LEN + attributes_len;
+    let members_start = prefix_len + attributes_len;
     let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
@@ -2096,9 +2130,16 @@ fn legacy_attributed_placement_generation(
     let mut repeated_end = member_offset(legacy_members::REPEATED_TARGET_REFERENCE);
     let repeated = take_legacy_occurrence_reference(members, &mut repeated_end)?;
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
-        || repeated.entity != first.entity
-        || repeated.source_occurrence_identity != first.source_occurrence_identity
-        || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        || repeated.entity == 0
+        || repeated.source_occurrence_identity == 0
+        || !repeated
+            .type_guid
+            .eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        || first.as_ref().is_some_and(|first| {
+            repeated.entity != first.entity
+                || repeated.source_occurrence_identity != first.source_occurrence_identity
+                || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        })
     {
         return None;
     }
@@ -2161,6 +2202,8 @@ fn legacy_attributed_placement_generation(
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
         lead: 0,
+        leading_null_discriminator_assumed: false,
+        leading_target_differs_assumed: false,
     })
 }
 

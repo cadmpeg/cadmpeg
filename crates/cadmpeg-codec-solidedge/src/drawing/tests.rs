@@ -493,14 +493,14 @@ fn dimension_types_units_and_reference_stride() {
     }
 }
 
-fn assert_non_linear_dimension(selector: u16, kind: PmiDimensionKind, stored: f64, expected: f64) {
+fn assert_non_linear_dimension(selector: u16, kind: &PmiDimensionKind, stored: f64, expected: f64) {
     let shift = usize::from(selector == 258) * 4;
     let base = dh::LEN - shift;
     let mut body = vec![0; base + dv::LEN];
     body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
     body[base..base + 8].copy_from_slice(&stored.to_le_bytes());
     let (actual, value, at) = dimension(&body).expect("dimension");
-    assert_eq!(actual, kind);
+    assert_eq!(&actual, kind);
     assert_eq!(
         value.quantity,
         if selector == 259 {
@@ -519,19 +519,19 @@ fn assert_non_linear_dimension(selector: u16, kind: PmiDimensionKind, stored: f6
 
 #[test]
 fn diameter_dimension_converts_metres_to_millimetres() {
-    assert_non_linear_dimension(261, PmiDimensionKind::Diameter, 0.012, 12.0);
+    assert_non_linear_dimension(261, &PmiDimensionKind::Diameter, 0.012, 12.0);
 }
 
 #[test]
 fn radius_dimension_uses_short_prefix() {
-    assert_non_linear_dimension(258, PmiDimensionKind::Radius, 0.006, 6.0);
+    assert_non_linear_dimension(258, &PmiDimensionKind::Radius, 0.006, 6.0);
 }
 
 #[test]
 fn angular_dimension_retains_radians() {
     assert_non_linear_dimension(
         259,
-        PmiDimensionKind::Angular,
+        &PmiDimensionKind::Angular,
         std::f64::consts::FRAC_PI_3,
         std::f64::consts::FRAC_PI_3,
     );

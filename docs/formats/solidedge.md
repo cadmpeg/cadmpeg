@@ -270,20 +270,7 @@ little-endian `u32` values.
 | entries | `M` pairs of `0` and an object identifier |
 | final word | |
 
-The final word does not depend on the kind of any feature. Let `n` be the
-number of feature-tree items that are not feature-tree folders. A mirror copy
-and a pattern each count once, as do a swept, lofted, revolved or sheet-metal
-feature. A feature-tree folder adds an entry and does not change `n`. In a
-document with no suppressed feature, no failed feature and no earlier
-unsuppression, the word is `n` + 1. Each suppressed feature adds the number of
-non-folder items that follow it in the feature-tree order, including a mirror
-copy that failed because its source is suppressed. Each feature whose recompute
-failed subtracts one. Unsuppressing a feature adds the number of non-folder items that follow it,
-plus one, and does not restore the word: the word of a document with no
-suppressed feature stays above `n` + 1 after an unsuppression. Suppressing the
-same feature again adds the number of following non-folder items again. A SaveAs
-sequence and a save in place after the same actions store the same word.
-The word is not a feature count, and the reader does not use it.
+The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
 One more `u32` can follow the final word. The object then ends. The first
 three entries are the three base reference planes, of class
@@ -293,6 +280,9 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 `CLSID_JMFeatureGroup`.
 
 ### 4.2 Feature kind
+
+The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
+Bit `0x10` set states that the feature is suppressed.
 
 A `CLSID_JMPart` object stores its function name. The `u32` at object offset
 132 is a byte count `L`, and `L` bytes follow it. A `u32` byte count `s`
@@ -318,9 +308,6 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 ### 4.3 Feature state and folders
 
-The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
-Bit `0x10` set states that the feature is suppressed.
-
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
 states that it is not.
@@ -328,7 +315,9 @@ states that it is not.
 The last-feature identifier of the navigator (§4.1) is the rollback
 position. The features up to and including that feature are built. The
 listed features after it are rolled back. When the identifier is the last
-listed feature, no feature is rolled back. The `CLSID_JMPartOwner` object
+listed feature, no feature is rolled back. The navigator order gives this
+position even when the referenced object is unreadable: decoded features
+after that entry are rolled back. The `CLSID_JMPartOwner` object
 stores the same position: after the ASCII text
 `JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
 60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built
@@ -426,6 +415,10 @@ as `u32` object identifiers after the end of its function name (§4.2):
 An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
+
+A protrusion adds material to the part body and a cutout removes material
+from it. The feature stores no target body. A protrusion that is the first
+function or pattern feature in the feature order (§4) creates the part body.
 
 ### 6.2 Extent kind and side
 
@@ -572,9 +565,9 @@ direction. The unit normal of a planar face points out of the material.
 
 ### 7.6 Thin walls
 
-A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores the
-`CLSID_JMTopologyProxy` of the open face 124 bytes after the end of its
-function name.
+A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores a
+`CLSID_JMTopologyProxy` of its open faces after the end of its function name.
+DR-1021 records the position of the proxy and the faces after the first.
 
 ## 8. Patterns and mirrors
 
@@ -960,7 +953,11 @@ The decoder gives up a primary partition (CADIR §3.3) whose stream does not
 open, whose text header or binary signature is absent, or whose node framing
 does not read, with `record.unreadable`. It gives up a partition whose header
 names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`.
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
 
 ## 12. Geometry
 
@@ -971,7 +968,7 @@ schema named in the binary header. Kernel model-space lengths are in metres.
 Direction vectors are dimensionless. A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §4 over
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
 the bodies of every primary partition.
 
 A REGION node has a `type` character, `S` for a solid region or `V` for a
@@ -1011,8 +1008,15 @@ does not resolve charges `record.undecoded`: the node can lie past the stop.
 A swept surface (type 67) is the linear extrusion of its `section` curve
 along its unit `sweep` direction. The surface does not store the extent along
 the sweep; the face loops bound it. A null `scale` makes the sweep parameter
-the distance along the direction. Open item DR-1053 holds the role of a
-stated `scale`.
+the distance along the direction. When `scale` is finite and non-null, the
+decoder reads the same linear extrusion along `sweep` and charges
+`surface.swept-scale-assumed` (DR-1053; [`parasolid.md`](parasolid.md) §6.1).
+A swept surface with a non-finite or unreadable `scale` keeps an unknown
+carrier with `surface.swept-scale-unsupported`; one with a missing,
+unresolved, or unsupported `section` curve keeps an unknown carrier with
+`surface.swept-section-unsupported`; one with an unreadable, non-unit, or
+degenerate `sweep` vector keeps an unknown carrier with
+`surface.swept-vector-unsupported`.
 
 An intersection record references two support surfaces, a chart, and start
 and end limits. A chart carries a counted array of model-space points, a
@@ -1065,56 +1069,94 @@ are little-endian.
 | 4 | `u32` `8` |
 | 8 | `u32` flag word |
 | 12 | `u32` |
-| 16 | `u32` entry kind: `1` design body, `2` construction body |
+| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |
 | 20 | `u32` body identifier |
 | 24 | `u32` entry ordinal |
-| 28 | `u32` name count `n` |
+| 28 | `u32` feature name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The entry kind agrees with the role number of §12.1: kind 1 for role number
-86 and kind 2 for role number 96. The body identifier equals the first value
+The feature name is the name of the feature that created the body. The
+entry continues after the feature name. Offsets below count from the end of
+the feature name, `32 + 2n`.
+
+| Offset | Field |
+| ---: | --- |
+| 76 | `u32` body name count `k` |
+| 80 | body name: `k` UTF-16LE code units, without a NUL code unit |
+
+The body name changes when the body is renamed; the feature name does not.
+
+The entry kind agrees with the role number of §12.1: kinds 1 and 15 for role
+number 86 and kind 2 for role number 96. A sheet-metal body is a design
+body. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
-name does not fit in the stream, is not a body entry.
+feature name does not fit in the stream, is not a body entry.
 
 Bit `0x0800` of the flag word is set while the body is displayed and clear
-while it is hidden. No other bit of the flag word changes with the display
+while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
+features are all suppressed; that entry has no ordinal field, its name count
+is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
-A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
-body records of 41 bytes each. A record whose byte 3 is `0x84` has this
-layout. All integers are little-endian.
+A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
+offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
+feature object identifier, the bytes `2c 04 02 01`, the owner object
+identifier, and the feature object identifier again. The `u32` body record
+count `c` is at offset `60 + 16N + 399`, and the first body record starts at
+offset `60 + 16N + 403`. The records follow one another; the `u32` value 15
+follows the last record.
+
+A record whose byte 3 is `0x84` has this layout. All integers are
+little-endian.
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u8` display: `1` displayed, `0` hidden |
+| 0 | `u8` flags: bit `0x01` set while the body is displayed |
 | 1 | `u8` `0` |
 | 2 | `u8` kind: `1` design body, `2` construction body |
 | 3 | `u8` `0x84` |
-| 4 | `u32` with bit 31 set |
+| 4 | `u32` record form, with bit 31 set |
 | 8 | 8 zero bytes |
 | 16 | `u32` body identifier |
-| 20 | `u32` `0` |
+| 20 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
 | 24 | `u8` `1` |
 | 25 | `u32` identifier of the feature object |
-| 29 | `u32` `1` |
-| 33 | `u32` identifier of the feature object, as at offset 25 |
-| 37 | `u32` entry ordinal |
+| 29 | `u32` feature count `m` |
+| 33 | `m` `u32` feature object identifiers |
+| 33 + 4m | `u32` tail value `x` |
 
-The body identifier and the entry ordinal equal those of the entry of §12.2
-with the same kind. The feature object is the object that created the body:
-of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
-kind 1. A document with `k` construction bodies holds `k` such objects. The
-display byte and bit `0x0800` of the flag word of the entry with the same body
-identifier hold the same state.
+The low byte of the record form is `0x0c` for the first design body and for a
+closed construction body, `0x0d` for a design body added after the first,
+`0x14` for an open construction body, and `0x10` for the record of the base
+coordinate system. When bit 0 of the record form is clear, `x` is 1 and the
+record ends. When it is set, `x` is the length of the body name, and `x`
+UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
+
+Bit `0x20` of the flags byte is set in the first record of a document with
+two or more design bodies. The display bit and bit `0x0800` of the flag word
+of the §12.2 entry with the same body identifier hold the same state. The
+feature object is the object that created the body: of class
+`CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
+document with `k` construction bodies holds `k` such objects. A sheet-metal
+body is a design body. The body ordinal of a named record equals the number
+in its default name.
 
 ## 13. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
+
+A navigator that lists items but states no feature charges
+`feature.storage-unread`. Unknown body role numbers retain design geometry
+and charge `body.role-assumed` with the number. A present empty or unreadable
+`PartsLiteData` stream charges `body.display-unread`. The decoder states the body name
+of §12.2 as the name of the body with the same identifier and charges
+`body.name-assumed`: the body name and the display name agree in every
+document read, so the entry does not separate them.
 
 ## 14. Drawings
 

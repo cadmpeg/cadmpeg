@@ -1050,8 +1050,8 @@ fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
             && matches!(
                 *entity.geometry.definition(),
                 SketchGeometryDefinition::Point { position }
-                    if (position.get().u - 100.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
-                        && (position.get().v - 30.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
+                    if (position.get().u - 100.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                        && (position.get().v - 30.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
             )
     }));
     let note = unbound_note(&decoded);

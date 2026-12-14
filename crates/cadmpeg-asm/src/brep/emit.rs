@@ -72,8 +72,8 @@ pub fn is_saved_free_edge_body(id: &BodyId) -> bool {
 
 #[derive(Clone, Copy)]
 pub(super) struct CurveSenseRefs<'a> {
-    pub(super) reversed_curve_refs: &'a HashSet<i64>,
-    pub(super) forward_curve_refs: &'a HashSet<i64>,
+    pub(super) reversed_curve_refs: &'a FastSet<i64>,
+    pub(super) forward_curve_refs: &'a FastSet<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +141,6 @@ fn map_law_formula(
         }
     }
 }
-use std::collections::{HashMap, HashSet};
 
 use super::attributes::{
     attribute_chain_color, attribute_chain_name_text, attribute_owner, collect_attributes,
@@ -149,14 +148,15 @@ use super::attributes::{
 };
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, is_asm_stream_delimiter, is_coedge_record,
-    is_edge_record, is_known_record_head, is_vertex_record, norm3, pcurve_inline_tail_flags,
+    is_edge_record, is_known_record_head, is_vertex_record, pcurve_inline_tail_flags,
     pcurve_uv_offset, record_reversed, reverse_curve_geometry, scale_point, sense_at,
-    tolerant_coedge_extension, vertex_point_ref,
+    straight_parameter_scale, tolerant_coedge_extension, vertex_point_ref,
 };
 use super::topology::{
     loop_chain, region_chain, ring_coedges, shell_chain, shell_faces, subshell_ancestor_shells,
 };
 use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
+use super::{FastMap, FastSet};
 const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
@@ -168,7 +168,7 @@ const EPS_TOLERANT_COEDGE_KNOT_END: f64 = 1.0e-12;
 fn retained_attribute_name(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
 ) -> Result<Option<String>, cadmpeg_core::CodecError> {
     attribute_chain_name_text(entity, by_index)
         .map(|name| {
@@ -3306,8 +3306,8 @@ fn emit_carrier_curve(
     out: &mut AsmBrep,
     i: i64,
     carriers: &mut Carriers,
-    reversed_curve_refs: &HashSet<i64>,
-    forward_curve_refs: &HashSet<i64>,
+    reversed_curve_refs: &FastSet<i64>,
+    forward_curve_refs: &FastSet<i64>,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_ir::geometry::curve_payloads::{
@@ -4266,7 +4266,7 @@ fn emit_law_curve(
 /// deterministic output.
 pub(super) fn emit_carrier_records(
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     carriers: &mut Carriers,
     reach: &Reachable,
     senses: CurveSenseRefs<'_>,
@@ -4276,7 +4276,7 @@ pub(super) fn emit_carrier_records(
         reversed_curve_refs,
         forward_curve_refs,
     } = senses;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Carriers, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4315,7 +4315,7 @@ pub(super) fn emit_carrier_records(
 /// Emit reachable pcurve carriers with their wrapper and fit-tolerance tails.
 pub(super) fn emit_pcurves(
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     carriers: &mut Carriers,
     reach: &Reachable,
     format: IdFormat,
@@ -4325,7 +4325,7 @@ pub(super) fn emit_pcurves(
         pcurves: kept_pcurves,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Pcurves, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4342,6 +4342,7 @@ pub(super) fn emit_pcurves(
                 let fit_tolerance = match (r.chunk(3), r.chunk(4)) {
                     (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
                         nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
+                            .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
                             .and_then(nurbs::pcurve::pcurve_fit_tolerance)
                     }
                     _ => None,
@@ -4404,7 +4405,7 @@ pub(super) fn emit_pcurves(
 /// Emit reachable point carriers, scaled to millimetres.
 pub(super) fn emit_points(
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     reach: &Reachable,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -4412,7 +4413,7 @@ pub(super) fn emit_points(
         points: kept_points,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Points, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4454,8 +4455,8 @@ fn invalid_vertex_tolerance(record: &Record) -> bool {
 /// Emit reachable vertices with their tolerant tails and ownership records.
 pub(super) fn emit_vertices(
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -4464,7 +4465,7 @@ pub(super) fn emit_vertices(
         points: kept_points,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Vertices, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4495,6 +4496,9 @@ pub(super) fn emit_vertices(
                                     "vertex leading tolerance must be finite",
                                 ));
                             };
+                            if reach.neutral {
+                                continue;
+                            }
                             out.tolerant_vertex_tails.push(TolerantVertexTail {
                                 source_namespace:
                                     crate::brep::records::identity::NativeRecordNamespace::new(
@@ -4524,6 +4528,9 @@ pub(super) fn emit_vertices(
                                 },
                             });
                         }
+                    }
+                    if reach.neutral {
+                        continue;
                     }
                     if let (Some(owning_edge), Some(endpoint_index)) = (
                         r.ref_at(3).filter(|owner| {
@@ -4574,8 +4581,8 @@ fn edge_tolerance(record: &Record) -> Option<f64> {
 /// continuity records, folding reversed senses onto the shared carrier.
 pub(super) fn emit_edges(
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
     senses: CurveSenseRefs<'_>,
     format: IdFormat,
@@ -4597,7 +4604,7 @@ pub(super) fn emit_edges(
             CurveId::from(id(format, c))
         }
     };
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Edges, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4633,13 +4640,13 @@ pub(super) fn emit_edges(
                             }
                         } else if curve_record.head() == "straight" {
                             // Native line parameters are multiples of the
-                            // stored direction vector, whose length is the
-                            // parameter scale; the IR carrier's unit direction
-                            // lives in millimeter space.
-                            let scale = collect_carrier(curve_record)
-                                .vectors
-                                .first()
-                                .map_or(1.0, |vector| norm3(*vector));
+                            // stored direction vector, scaled by the explicit
+                            // parameter scale that follows it where one is
+                            // stored (a variable-radius blend boundary has a
+                            // unit direction and a scale above 1); the IR
+                            // carrier's unit direction lives in millimeter
+                            // space.
+                            let scale = straight_parameter_scale(curve_record);
                             a *= scale * LEN_TO_MM;
                             b *= scale * LEN_TO_MM;
                         }
@@ -4697,6 +4704,9 @@ pub(super) fn emit_edges(
                 )),
                 tolerance,
             });
+            if reach.neutral {
+                continue;
+            }
             if let Some((entity_revision, trailing_field)) = tolerant_tail {
                 out.tolerant_edge_tails.push(TolerantEdgeTail {
                     source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
@@ -4748,7 +4758,7 @@ pub(super) fn emit_edges(
 /// embedded use-curve carrier.
 pub(super) fn emit_coedges(
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     decode_inputs: CoedgeDecodeInputs<'_>,
     carriers: &Carriers,
     reach: &Reachable,
@@ -4769,7 +4779,7 @@ pub(super) fn emit_coedges(
         pcurves: kept_pcurves,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Coedges, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4899,6 +4909,9 @@ pub(super) fn emit_coedges(
                     .collect::<Vec<_>>(),
                 use_curve,
             });
+            if reach.neutral {
+                continue;
+            }
             if let Some((parameter_range, extension)) = tolerant {
                 out.tolerant_coedge_parameters
                     .push(TolerantCoedgeParameters {
@@ -4922,8 +4935,8 @@ pub(super) fn emit_coedges(
 /// Emit reachable loops with their coedge rings filtered to kept coedges.
 pub(super) fn emit_loops(
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -4932,7 +4945,7 @@ pub(super) fn emit_loops(
         coedges: kept_coedges,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Loops, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -4958,10 +4971,10 @@ pub(super) fn emit_loops(
 pub(super) fn emit_faces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     reach: &Reachable,
-    inward_normal_surfaces: &HashSet<i64>,
+    inward_normal_surfaces: &FastSet<i64>,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let Reachable {
@@ -4972,7 +4985,7 @@ pub(super) fn emit_faces(
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
     let attribute_color = |entity: &Record| attribute_chain_color(entity, by_index);
     let attribute_name = |entity: &Record| retained_attribute_name(ctx, entity, by_index);
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::FaceRows, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5039,16 +5052,21 @@ pub(super) fn emit_faces(
                 (Some(Token::True), Some(Token::False)) => Some(FaceContainment::Out),
                 _ => None,
             };
-            out.face_sidedness.push(FaceSidedness {
-                source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
-                    format,
-                ),
-                face: <FaceId>::from(id(format, i)),
-                record_index,
-                native_sense,
-                carrier_flipped,
-                containment,
-            });
+            if !reach.neutral || containment.is_some() {
+                out.face_sidedness.push(FaceSidedness {
+                    source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
+                        format,
+                    ),
+                    face: <FaceId>::from(id(format, i)),
+                    record_index,
+                    native_sense,
+                    carrier_flipped,
+                    containment,
+                });
+            }
+            if reach.neutral {
+                continue;
+            }
             if let Some(Token::Long(key)) = r.chunk(1) {
                 let face_id = <FaceId>::from(id(format, i));
                 out.face_native_keys.push(FaceNativeKey {
@@ -5067,13 +5085,13 @@ pub(super) fn emit_faces(
 
 /// Source records and decode settings for emitting shell containers.
 #[derive(Clone, Copy)]
-pub struct ContainerInputs<'a, 'record> {
+pub struct ContainerInputs<'a, 'record, R> {
     /// Container records and records needed by their chains.
-    pub records: &'record [Record],
+    pub records: &'a [R],
     /// Source bytes for retained records.
     pub shell_bytes: Option<&'a [u8]>,
     /// Records indexed by stable slot.
-    pub by_index: &'a HashMap<i64, &'record Record>,
+    pub by_index: &'a FastMap<i64, &'record Record>,
     /// Admitted topology slots.
     pub reach: &'a Reachable,
     /// Wire and free-vertex members for each shell.
@@ -5088,7 +5106,7 @@ pub struct ContainerInputs<'a, 'record> {
 pub fn emit_containers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    inputs: ContainerInputs<'_, '_>,
+    inputs: &ContainerInputs<'_, '_, impl AsRef<Record>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let ContainerInputs {
         records,
@@ -5098,7 +5116,7 @@ pub fn emit_containers(
         wire,
         stream,
         format,
-    } = inputs;
+    } = *inputs;
     let Reachable {
         faces: kept_faces, ..
     } = reach;
@@ -5109,10 +5127,14 @@ pub fn emit_containers(
     } = wire;
     let attribute_color = |entity: &Record| attribute_chain_color(entity, by_index);
     let attribute_name = |entity: &Record| retained_attribute_name(ctx, entity, by_index);
-    let mut emitted_shells = HashSet::new();
+    let mut emitted_shells = FastSet::default();
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
 
-    for r in records.iter().filter(|record| record.head() == "shell") {
+    for r in records
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|record| record.head() == "shell")
+    {
         out.mark(super::units::Pass::Shells, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5152,7 +5174,11 @@ pub fn emit_containers(
         out.chain_order.shell_faces.insert(i, faces);
         emitted_shells.insert(i);
     }
-    for r in records.iter().filter(|record| record.head() != "shell") {
+    for r in records
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|record| record.head() != "shell")
+    {
         out.mark(super::units::Pass::Containers, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5197,7 +5223,7 @@ pub fn emit_containers(
                     });
                 }
                 let transform_record = r.ref_at(5).and_then(|reference| by_index.get(&reference));
-                if let Some(transform) = transform_record {
+                if let Some(transform) = transform_record.filter(|_| !reach.neutral) {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
                         Token::False => Some(false),
@@ -5269,11 +5295,11 @@ pub fn emit_containers(
 /// An attribute holding a NaN or infinite number refuses the stream.
 pub fn emit_attributes(
     out: &mut AsmBrep,
-    records: &[Record],
-    by_index: &HashMap<i64, &Record, std::collections::hash_map::RandomState>,
+    records: &[impl AsRef<Record>],
+    by_index: &std::collections::HashMap<i64, &Record, impl std::hash::BuildHasher>,
     reach: &Reachable,
     format: IdFormat,
-) -> Result<HashSet<i64>, cadmpeg_core::CodecError> {
+) -> Result<FastSet<i64>, cadmpeg_core::CodecError> {
     let Reachable {
         faces: kept_faces,
         loops: kept_loops,
@@ -5282,9 +5308,9 @@ pub fn emit_attributes(
         vertices: kept_vertices,
         ..
     } = reach;
-    let mut emitted_attributes = HashSet::new();
-    let mut attribute_targets = HashMap::new();
-    for record in records {
+    let mut emitted_attributes = FastSet::default();
+    let mut attribute_targets = FastMap::default();
+    for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Attributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5345,7 +5371,7 @@ pub fn emit_attributes(
         }
     }
 
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5392,7 +5418,7 @@ fn retain_record(
 pub(super) fn emit_passthrough_unknowns(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     reach: &Reachable,
     format: IdFormat,
@@ -5402,7 +5428,7 @@ pub(super) fn emit_passthrough_unknowns(
         cached_unknown_procedural_surfaces,
         ..
     } = reach;
-    for r in records {
+    for r in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::Unknowns, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -5425,9 +5451,9 @@ pub(super) fn emit_passthrough_unknowns(
 /// Count record kinds that were neither emitted nor preserved.
 pub(super) fn count_other_records(
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     reach: &Reachable,
-    emitted_attributes: &HashSet<i64>,
+    emitted_attributes: &FastSet<i64>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let Reachable {
         surfaces: kept_surfaces,
@@ -5437,19 +5463,21 @@ pub(super) fn count_other_records(
         ..
     } = reach;
     // Count remaining record kinds we neither emitted nor preserved.
-    let kept_transforms: HashSet<i64> = records
+    let kept_transforms: FastSet<i64> = records
         .iter()
+        .map(AsRef::as_ref)
         .filter(|record| record.head() == "body")
         .filter_map(|record| record.ref_at(5))
-        .collect::<std::collections::HashSet<_>>();
-    let pcurve_intcurves: HashSet<i64> = records
+        .collect();
+    let pcurve_intcurves: FastSet<i64> = records
         .iter()
+        .map(AsRef::as_ref)
         .filter(|record| {
             i64::try_from(record.index).is_ok_and(|index| kept_pcurves.contains(&index))
         })
         .filter_map(|record| record.ref_at(4))
-        .collect::<std::collections::HashSet<_>>();
-    for r in records {
+        .collect();
+    for r in records.iter().map(AsRef::as_ref) {
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;

@@ -1750,7 +1750,10 @@ impl VariableBlendValuePayload {
                 parameter: FiniteReal::new(parameter)?,
                 radius: FiniteReal::new(radius)?,
                 function,
-                terminal: terminal.admit()?,
+                terminal: match terminal {
+                    Some(terminal) => Some(terminal.admit()?),
+                    None => None,
+                },
             },
             Self::Constant {
                 discriminator,
@@ -1834,7 +1837,7 @@ impl VariableBlendValuePayload<FiniteReal, FiniteVector3, FinitePoint3> {
                 parameter: parameter.get(),
                 radius: radius.get(),
                 function: function.clone(),
-                terminal: terminal.to_raw(),
+                terminal: terminal.as_ref().map(VariableBlendTerminal::to_raw),
             },
             Self::Constant {
                 discriminator,

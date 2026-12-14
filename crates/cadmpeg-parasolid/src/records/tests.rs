@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    positive, read_definition, read_edit_program, BaseVersion, DataType, SchemaField, SchemaPlan,
+    positive, read_definition, BaseVersion, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::test_support::with_decode_context;
 use cadmpeg_core::decode::View;
@@ -218,27 +218,87 @@ fn unestablished_primary_scalar_codes_cannot_enter_status_metadata() {
     });
 }
 
+/// The base-11000 lists that the embedded carrier form states.
+///
+/// The emitter writes typed nodes with the `ff` first-use byte, which declares
+/// the base field list of each type unchanged. BODY is the 23-field base list
+/// plus four pointer-width index-map cells; FACE stops at `sense`; SHELL and
+/// REGION follow the base-11004 lists.
 #[test]
-fn an_edit_program_reports_whether_it_consumed_every_base_field() {
-    // SHELL has nine base fields. A program may end before the base list
-    // does; the remaining base fields then need no explicit `D`.
-    for (program, count, consumed) in [
-        (b"CCCZ".as_slice(), 3, false),
-        (b"CCCDDDDDDZ".as_slice(), 3, true),
-        (b"CCCCCCCCCZ".as_slice(), 9, true),
-    ] {
-        let mut view = View::over_retained(program);
-        let edit = read_edit_program(&mut view, BaseVersion::V13006, 13, count)
-            .unwrap()
-            .unwrap();
-        assert_eq!(edit.plan().fields.len(), usize::from(count));
-        assert_eq!(edit.consumes_base(), consumed);
-        assert_eq!(view.position(), program.len());
-    }
-    let mut view = View::over_retained(&[]);
-    let base = read_edit_program(&mut view, BaseVersion::V13006, 13, 255)
+fn base_11000_lists_follow_the_embedded_carrier_form() {
+    let body: Vec<_> = super::base::fields(BaseVersion::V11000, 12)
         .unwrap()
-        .unwrap();
-    assert_eq!(base.plan().fields.len(), 9);
-    assert!(base.consumes_base());
+        .iter()
+        .map(|field| (field.name, field.data_type, field.pointer_class))
+        .collect();
+    assert_eq!(body.len(), 27);
+    assert_eq!(body[0], ("highest_node_id", DataType::Integer, 0));
+    assert_eq!(body[22], ("vertex", DataType::Pointer, 18));
+    assert_eq!(body[23], ("index_map_offset", DataType::Pointer, 82));
+    assert_eq!(body[26], ("schema_embedding_map", DataType::Pointer, 82));
+
+    let face: Vec<_> = super::base::fields(BaseVersion::V11000, 14)
+        .unwrap()
+        .iter()
+        .map(|field| (field.name, field.data_type))
+        .collect();
+    assert_eq!(face.len(), 9);
+    assert_eq!(face[2], ("tolerance", DataType::Real));
+    assert_eq!(face[8], ("sense", DataType::Char));
+
+    let projected = |version, kind| {
+        super::base::fields(version, kind)
+            .unwrap()
+            .iter()
+            .map(|field| {
+                (
+                    field.name,
+                    field.data_type,
+                    field.pointer_class,
+                    field.n_elements,
+                    field.transmit,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for (kind, list) in [(13, 9), (19, 7), (29, 6), (30, 9), (134, 9)] {
+        assert_eq!(projected(BaseVersion::V11000, kind).len(), list);
+        assert_eq!(
+            projected(BaseVersion::V11000, kind),
+            projected(BaseVersion::V11004, kind)
+        );
+    }
+    assert_eq!(
+        super::base::maximum(BaseVersion::V11000),
+        super::base::maximum(BaseVersion::V11004)
+    );
+    assert!(super::base::fields(BaseVersion::V11000, 184).is_none());
+}
+
+#[test]
+fn a_schema_token_names_an_established_or_unestablished_base() {
+    for (token, expected) in [
+        ("SCH_999_999_13006", SchemaBase::Known(BaseVersion::V13006)),
+        ("SCH_SW_33103_11000", SchemaBase::Known(BaseVersion::V11000)),
+        ("SCH_PART_1_11004", SchemaBase::Known(BaseVersion::V11004)),
+        (
+            "SCH_999_999_12006",
+            SchemaBase::Unestablished { base: 12006 },
+        ),
+        (
+            "SCH_999_999_14000",
+            SchemaBase::Unestablished { base: 14000 },
+        ),
+        (
+            "SCH_999_999_99999",
+            SchemaBase::Unestablished { base: 99999 },
+        ),
+    ] {
+        assert_eq!(SchemaBase::parse(token), Some(expected), "{token}");
+    }
+    for token in ["SCH_999_13006x", "SCH_TEST", "SCH_999_", "SCH_999_999_"] {
+        assert_eq!(SchemaBase::parse(token), None, "{token}");
+    }
+    assert_eq!(SchemaBase::Unestablished { base: 12006 }.number(), 12006);
+    assert_eq!(SchemaBase::Known(BaseVersion::V13006).number(), 13006);
 }

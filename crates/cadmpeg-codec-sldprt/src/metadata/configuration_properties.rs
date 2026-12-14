@@ -147,7 +147,11 @@ fn property<'a>(node: roxmltree::Node<'a, '_>) -> Result<Property<'a>, CodecErro
         name: node.attribute("name").unwrap_or_default(),
         ..Property::default()
     };
-    if row.pid < 2 || node.attribute("IsEquation") != Some("False") {
+    if row.pid < 2
+        || node
+            .attribute("IsEquation")
+            .is_some_and(|value| value != "False")
+    {
         return Ok(row);
     }
     let mut values = node

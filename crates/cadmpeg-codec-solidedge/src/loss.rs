@@ -60,9 +60,6 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
-    FeatureDressupUnread,
-    FeatureThreadUnread,
-    FeatureSelectionUnread,
     FeaturePatternUnread,
     FeaturePatternSenseUnread,
     AssemblyOccurrenceUnread,
@@ -77,9 +74,14 @@ pub(crate) enum SolidEdgeLossCode {
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
+    SurfaceSweptScaleAssumed,
+    SurfaceSweptScaleUnsupported,
+    SurfaceSweptSectionUnsupported,
+    SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
+    KernelSchemaFieldsAssumed,
     AttributesPending,
     WireTopologyUnsupported,
     BodyKindAssumed,
@@ -102,6 +104,12 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    BodyRoleAssumed,
+    BodyDisplayUnread,
+    BodyNameAssumed,
 }
 }
 
@@ -310,11 +318,31 @@ impl SolidEdgeLossCode {
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceSweptScaleAssumed => (
+                "surface.swept-scale-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSweptScaleUnsupported => (
+                "surface.swept-scale-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptSectionUnsupported => (
+                "surface.swept-section-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptVectorUnsupported => (
+                "surface.swept-vector-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::CurveUnsupported => ("curve.unsupported", LossTaxonomy::GeometryNotTransferred),
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelSchemaFieldsAssumed => (
+                "kernel.schema-fields-assumed",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
@@ -386,6 +414,11 @@ impl SolidEdgeLossCode {
                 "body.placement-unread",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
+            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayUnread => {
+                ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };

@@ -559,6 +559,7 @@ fn sketch(
         });
     }
     out.sketches.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: feature.id.clone(),
         name: None,

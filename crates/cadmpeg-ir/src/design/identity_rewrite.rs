@@ -10,7 +10,7 @@ use super::dimension::{Dimension, ParameterRef, RefTarget};
 use super::expr::{Expression, ExpressionToken, Neutral, Node};
 use super::names::{
     CodecId, CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName,
-    NativeNameValue, TopoName,
+    NativeNameValue, SplitSide, TopoName,
 };
 use super::options::NativeOption;
 use super::parameter::Deviations;
@@ -32,7 +32,6 @@ impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSe
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("structured name set")?;
         for value in self {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -90,7 +89,6 @@ impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("selection members")?;
         for value in self.as_slice() {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -114,6 +112,7 @@ rewrite_scalar!(super::units::Quantity);
 rewrite_scalar!(NativeName);
 rewrite_scalar!(NativeNameValue);
 rewrite_enum!(NameKind, []; {Body, Surface, Face, Curve, Edge, Vertex});
+rewrite_enum!(SplitSide, []; {Positive, Negative, Inside, Outside, Left, Right});
 rewrite_scalar!(GenerationRole);
 rewrite_scalar!(InstanceIndex);
 rewrite_scalar!(Fragment);
@@ -136,7 +135,7 @@ rewrite_enum!(TopoName, []; {
     Bounded {faces, ends, index},
     Meeting {faces, index},
     Modified {feature, from},
-    Split {feature, from, piece},
+    Split {feature, from, piece, side},
     Merged {feature, from},
     Root {container},
 });
@@ -176,7 +175,7 @@ rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, ex
 rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved});
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
-    SketchRegion {sketch, region}, SketchFrame {sketch, entity}, Datum {feature, part},
+    SketchRegion {sketch, region}, SketchLoopRegion {sketch, outer, holes}, SketchFrame {sketch, entity}, Datum {feature, part},
     Principal {entity, container}, Feature(value), FeatureResult(value), ContainerResult(value), TemplateInput {instance, input},
     Component, Publication(value),
 });
@@ -192,7 +191,7 @@ rewrite_record!(RuleTerm<O>, [O: MemberOrder]; {rule, seeds, propagation});
 rewrite_enum!(SelectionRule, []; {Explicit, All {kind}, Of {kind}, LoopEdges, Boundary, Chain {end}, Region {boundary}, Intersection {with}, Affected, Native(literal)});
 rewrite_enum!(Propagation, []; {Off, Minimal, Connected {continuity, angle, gap}, Native(literal)});
 rewrite_record!(SketchRegion, []; {outer, holes});
-rewrite_record!(BoundaryUse, []; {entity, fragment});
+rewrite_record!(BoundaryUse, []; {entity, fragment}; literal {reversed});
 rewrite_scalar!(Ordered);
 rewrite_scalar!(Unordered);
 
@@ -375,7 +374,7 @@ one_zero_wrapper!(super::names::Base64Bytes);
 one_zero_wrapper!(InstanceIndex);
 one_zero_record!(NativeName; {codec, value});
 one_zero_enum!(NativeNameValue; {Text(value), Integers(value), Bytes(value)});
-one_zero_record!(Fragment; {index, count});
+one_zero_record!(Fragment; {index, count, ends});
 one_zero_enum!(DatumPart; {Principal(value), Point(value)});
 one_zero_enum!(Continuity; {G0, G1, G2, G3, Native(value)});
 impl crate::one_zero::OneZero for Ordered {
