@@ -2263,7 +2263,7 @@ anchor = "The fixed selector prefix after the content header contains"
 name = "pm_dc_edge_selector_prefix_unqualified"
 kind = "byte"
 section = "13"
-anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
+anchor = "In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word."
 size = 18
 
 [[record.field]]
@@ -2306,7 +2306,7 @@ name = "naming_form"
 offset = 14
 type = "u32"
 source = "spec"
-anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
+anchor = "In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word."
 
 [[record]]
 name = "meta_segment_pair"
