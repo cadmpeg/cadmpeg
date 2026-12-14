@@ -127,13 +127,13 @@ impl ReportBody for FormatsPayload {}
 
 #[derive(Debug, Serialize)]
 struct FormatEntry {
-    id: String,
+    format: String,
     compiled_reader: bool,
     compiled_writer: bool,
     edit_support: Option<&'static str>,
     extensions: &'static [&'static str],
-    write_dialects: Vec<String>,
-    default_write_dialect: Option<String>,
+    write_targets: Vec<String>,
+    default_write_target: Option<String>,
     declared_dialect_count: usize,
 }
 
@@ -146,7 +146,7 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
         seen.insert(id.clone());
         let writable = Format::from_name(&id)?;
         let compiled_writer = writable.is_some();
-        let (edit_support, write_dialects, default_write_dialect) = writable.map_or_else(
+        let (edit_support, write_targets, default_write_target) = writable.map_or_else(
             || (None, Vec::new(), None),
             |format| {
                 let encoder = build_encoder(format);
@@ -168,13 +168,13 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
                 .iter()
                 .find(|section| section.format == id)
                 .map_or(0, |section| section.rows.len()),
-            id,
+            format: id,
             compiled_reader: true,
             compiled_writer,
             edit_support,
             extensions: row.extensions,
-            write_dialects,
-            default_write_dialect,
+            write_targets,
+            default_write_target,
         });
     }
     for section in declared {
@@ -183,13 +183,13 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
         }
         formats.push(FormatEntry {
             declared_dialect_count: section.rows.len(),
-            id: section.format,
+            format: section.format,
             compiled_reader: false,
             compiled_writer: false,
             edit_support: None,
             extensions: NO_EXTENSIONS,
-            write_dialects: Vec::new(),
-            default_write_dialect: None,
+            write_targets: Vec::new(),
+            default_write_target: None,
         });
     }
     Ok(FormatsPayload { formats })
