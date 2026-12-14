@@ -204,14 +204,8 @@ struct WriteArgs {
     /// report. Write no CAD file, temporary file, or decode sidecar.
     #[arg(long)]
     dry_run: bool,
-    /// Do not write if the check finds an error in what the output writes
-    /// (`export:record.invalid`), or cannot run to its end.
-    #[arg(long)]
-    reject_errors: bool,
-    /// Do not write if the output holds no geometry
-    /// (`export:output.empty`).
-    #[arg(long)]
-    reject_empty: bool,
+    #[command(flatten)]
+    refusals: WriteRefusals,
     /// Also report the geometry findings of `cadmpeg check` (ring and
     /// pcurve order, orientation, closure). They are warnings or
     /// information and change neither the output nor the exit status, so
@@ -249,6 +243,19 @@ struct WriteArgs {
     missing_states: MissingStates,
 }
 
+/// The check results that refuse a write.
+#[derive(Debug, Args)]
+struct WriteRefusals {
+    /// Do not write if the check finds an error in what the output writes
+    /// (`export:record.invalid`), or cannot run to its end.
+    #[arg(long)]
+    reject_errors: bool,
+    /// Do not write if the output holds no geometry
+    /// (`export:output.empty`).
+    #[arg(long)]
+    reject_empty: bool,
+}
+
 impl WriteArgs {
     /// The conversion arguments of these flags.
     fn conversion(
@@ -259,8 +266,8 @@ impl WriteArgs {
     ) -> (Option<String>, commands::ConversionArgs) {
         let conversion = commands::ConversionArgs {
             strictness: StrictnessFlags {
-                reject_errors: self.reject_errors,
-                reject_empty: self.reject_empty,
+                reject_errors: self.refusals.reject_errors,
+                reject_empty: self.refusals.reject_empty,
                 reject_lossy: self.reject_lossy,
                 lossy_floor: self.reject_lossy_floor,
                 no_salvage,

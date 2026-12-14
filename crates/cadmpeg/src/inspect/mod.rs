@@ -880,7 +880,7 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
             let text = if args.json {
                 comparison.render_json()?
             } else {
-                comparison.render()
+                comparison.render()?
             };
             (comparison.is_identical(), text)
         }

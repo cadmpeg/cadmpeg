@@ -89,7 +89,6 @@ impl Cell {
 
     /// A count.
     pub(super) fn count(value: usize) -> Self {
-        let value = u64::try_from(value).unwrap_or(u64::MAX);
         Self {
             text: value.to_string(),
             json: Value::from(value),

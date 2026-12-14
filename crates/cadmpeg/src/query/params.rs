@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -91,7 +92,7 @@ fn row(ir: &CadIr, choice: &ScopeChoice, parameter: &ProjectedParameter<'_>) -> 
     vec![
         Cell::text(choice.definition.as_str()),
         Cell::text(record.id.as_str()),
-        Cell::optional(record.name.as_ref().map(|name| name.as_str())),
+        Cell::optional(record.name.as_ref().map(NonBlankString::as_str)),
         Cell::optional(parameter.owner.clone()),
         Cell::optional(record.kind.as_ref().map(kind_text)),
         Cell::optional(unit.map(unit_text)),

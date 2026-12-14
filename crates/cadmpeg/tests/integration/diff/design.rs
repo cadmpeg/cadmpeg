@@ -116,7 +116,7 @@ fn design_diff_disagree_and_inconclusive_exit_1() {
     assert_eq!(report["design"]["verdict"], "inconclusive");
     let reason = &report["design"]["inconclusive_reasons"][0];
     assert_eq!(reason["code"], "design.no-history");
-    assert_eq!(reason["subjects"], serde_json::json!([]));
+    assert_eq!(reason["subjects"], cadmpeg_core::json!([]));
     assert!(reason["next_step"].as_str().unwrap().contains("--geometry"));
     assert_eq!(report["verdict"], "inconclusive");
     assert_eq!(report["different"], false);
