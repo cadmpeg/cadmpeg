@@ -320,7 +320,7 @@ pub(crate) fn inspect(
                 return Err(loader::detection_failure(&error).into());
             }
             Err(InspectError::Cadir | InspectError::Unrecognized) => {
-                return Err(inspect_unrecognized(path).into());
+                return Err(inspect_unrecognized(inputs, path).into());
             }
             Err(InspectError::Codec {
                 format,
@@ -407,10 +407,13 @@ pub(crate) fn inspect(
     })
 }
 
-fn inspect_unrecognized(path: &Path) -> anyhow::Error {
+fn inspect_unrecognized(inputs: &InputCatalog, path: &Path) -> anyhow::Error {
     anyhow!(
-        "no codec recognized {}; inspect supports container inputs only, not .cadir.json IR documents; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usd; use --input-format to override detection",
-        path.display()
+        "no codec recognized {}; inspect reads native CAD files, not CADIR documents; \
+         supported formats: {}; `cadmpeg formats` lists their extensions; use \
+         --input-format to override detection",
+        path.display(),
+        loader::supported_formats(inputs, false)
     )
 }
 

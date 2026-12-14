@@ -28,6 +28,18 @@ pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
     anyhow!("{error}; pass --input-format")
 }
 
+/// The ids of the formats this build reads, comma-separated, for a refusal
+/// that names no recognized format. `with_cadir` keeps the CADIR document
+/// format in the list.
+pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> String {
+    cadmpeg_registry::format_rows(catalog)
+        .iter()
+        .map(|row| row.id.as_str())
+        .filter(|id| with_cadir || *id != "cadir")
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Load CADIR from a native CAD file or CADIR JSON.
 ///
 /// A native decode failure is classified into an [`ApplicationError`] here,
@@ -182,8 +194,10 @@ fn load(
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
             return Err(anyhow!(
-                "unrecognized format for {}; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, ASM sat/smt/smb/sab, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usdc/usd/usdz, .cadir.json; use --input-format to override detection",
-                path.display()
+                "unrecognized format for {}; supported formats: {}; `cadmpeg formats` lists \
+                 their extensions; use --input-format to override detection",
+                path.display(),
+                supported_formats(catalog, true)
             )
             .into());
         }

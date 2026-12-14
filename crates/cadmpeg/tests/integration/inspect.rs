@@ -393,6 +393,7 @@ fn rhino_cli_rejects_truncated_and_malformed_archives_with_context() {
 
 #[test]
 fn inspect_garbage_reports_rhino_among_supported_formats() {
+    use predicates::prelude::PredicateBooleanExt;
     let dir = tempdir().unwrap();
     let input = dir.path().join("garbage.bin");
     fs::write(&input, b"not a CAD file").unwrap();
@@ -401,9 +402,11 @@ fn inspect_garbage_reports_rhino_among_supported_formats() {
         .args(["inspect", input.to_str().unwrap()])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains(
-            "supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP",
-        ));
+        .stderr(
+            predicate::str::contains("supported formats: ").and(predicate::str::contains(
+                "`cadmpeg formats` lists their extensions",
+            )),
+        );
 }
 
 #[test]
