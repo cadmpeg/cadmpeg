@@ -317,6 +317,87 @@ impl<const N: usize> AxisBasis<N> {
                     differentiate_window_const::<3>(window, curvatures)?;
                 }
             }
+            4 if N > 4 => {
+                let right_d = [window[5] - t, window[6] - t, window[7] - t, window[8] - t];
+                let left_d = [t - window[4], t - window[3], t - window[2], t - window[1]];
+                if !right_d[0].is_finite()
+                    || !right_d[1].is_finite()
+                    || !right_d[2].is_finite()
+                    || !right_d[3].is_finite()
+                    || !left_d[0].is_finite()
+                    || !left_d[1].is_finite()
+                    || !left_d[2].is_finite()
+                    || !left_d[3].is_finite()
+                {
+                    return None;
+                }
+                values[0] = 1.0;
+                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                if ORDER >= 2 {
+                    curvatures[..3].copy_from_slice(&values[..3]);
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                if ORDER >= 1 {
+                    slopes[..4].copy_from_slice(&values[..4]);
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 4)?;
+                if ORDER >= 1 {
+                    differentiate_window_const::<4>(window, slopes)?;
+                }
+                if ORDER >= 2 {
+                    differentiate_window_const::<3>(&window[1..], curvatures)?;
+                    differentiate_window_const::<4>(window, curvatures)?;
+                }
+            }
+            5 if N > 5 => {
+                let right_d = [
+                    window[6] - t,
+                    window[7] - t,
+                    window[8] - t,
+                    window[9] - t,
+                    window[10] - t,
+                ];
+                let left_d = [
+                    t - window[5],
+                    t - window[4],
+                    t - window[3],
+                    t - window[2],
+                    t - window[1],
+                ];
+                if !right_d[0].is_finite()
+                    || !right_d[1].is_finite()
+                    || !right_d[2].is_finite()
+                    || !right_d[3].is_finite()
+                    || !right_d[4].is_finite()
+                    || !left_d[0].is_finite()
+                    || !left_d[1].is_finite()
+                    || !left_d[2].is_finite()
+                    || !left_d[3].is_finite()
+                    || !left_d[4].is_finite()
+                {
+                    return None;
+                }
+                values[0] = 1.0;
+                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                if ORDER >= 2 {
+                    curvatures[..4].copy_from_slice(&values[..4]);
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 4)?;
+                if ORDER >= 1 {
+                    slopes[..5].copy_from_slice(&values[..5]);
+                }
+                cox_de_boor_step(values, &right_d, &left_d, 5)?;
+                if ORDER >= 1 {
+                    differentiate_window_const::<5>(window, slopes)?;
+                }
+                if ORDER >= 2 {
+                    differentiate_window_const::<4>(&window[1..], curvatures)?;
+                    differentiate_window_const::<5>(window, curvatures)?;
+                }
+            }
             _ => {
                 let mut right_d = [0.0; N];
                 let mut left_d = [0.0; N];
@@ -467,6 +548,7 @@ fn differentiate_window_const<const DEGREE: usize>(
 
 /// Replace the basis one degree below `degree` with the derivative
 /// basis over the sliced knot window `[span - degree ..= span + degree + 1]`.
+#[inline]
 fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
     let degree_real = f64_from_index(degree)?;
     if !(window[degree] - window[0]).is_finite()
@@ -764,6 +846,77 @@ fn replays(
         .count()
 }
 
+#[inline]
+fn replays_grid<P: GridPole>(
+    rows: &[Vec<P>],
+    first_pole: [usize; 2],
+    u_values: &[f64],
+    v_values: &[f64],
+    lanes: &Lanes,
+) -> usize {
+    let open = [0, 1, 2, 3].map(|lane| {
+        let (sum, magnitude) = (lanes.sum[lane], lanes.magnitude[lane]);
+        magnitude != 0.0 && sum.abs() < SETTLED * magnitude
+    });
+    if !open[0] && !open[1] && !open[2] && !open[3] {
+        return 0;
+    }
+    replays_grid_slow(rows, first_pole, u_values, v_values, open)
+}
+
+#[cold]
+#[inline(never)]
+fn replays_grid_slow<P: GridPole>(
+    rows: &[Vec<P>],
+    first_pole: [usize; 2],
+    u_values: &[f64],
+    v_values: &[f64],
+    open: [bool; 4],
+) -> usize {
+    let mut sums = [0.0_f64; 4];
+    let mut largest = [0.0_f64; 4];
+    for (row, &u_value) in rows[first_pole[0]..].iter().zip(u_values) {
+        if u_value == 0.0 {
+            continue;
+        }
+        for (pole, &v_value) in row[first_pole[1]..].iter().zip(v_values) {
+            if v_value == 0.0 {
+                continue;
+            }
+            let point = pole.point();
+            let blend = u_value * v_value * pole.weight();
+            for (lane, factor) in [point.x, point.y, point.z, 1.0].into_iter().enumerate() {
+                if open[lane] {
+                    let term = blend * factor;
+                    sums[lane] += term;
+                    largest[lane] = largest[lane].max(term.abs());
+                }
+            }
+        }
+    }
+    (0..4)
+        .filter(|&lane| {
+            open[lane] && largest[lane] != 0.0 && sums[lane].abs() / largest[lane] < f64::EPSILON
+        })
+        .count()
+}
+
+/// Fast-path point-only evaluation without constructing `FastPointCache` or
+/// `SurfaceLanes`.
+#[inline]
+pub(super) fn surface_point_only(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    charged: bool,
+) -> Option<([FiniteReal; 3], usize)> {
+    let lanes = if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
+        surface_with_support::<0, CUBIC_SUPPORT, false>(surface, at, None, charged)?
+    } else {
+        surface_with_support::<0, INLINE_SUPPORT, false>(surface, at, None, charged)?
+    };
+    Some((lanes.point, lanes.point_work))
+}
+
 /// The point of `surface`, with its partials through `ORDER`, at the
 /// parameters `at`, which the caller has mapped into a periodic domain.
 /// `charged` states an admission that counts work steps. `None` states a
@@ -784,9 +937,9 @@ pub(super) fn surface_lanes_hinted<const ORDER: usize>(
     charged: bool,
 ) -> Option<SurfaceLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_with_support::<ORDER, CUBIC_SUPPORT>(surface, at, span_hints, charged)
+        surface_with_support::<ORDER, CUBIC_SUPPORT, true>(surface, at, span_hints, charged)
     } else {
-        surface_with_support::<ORDER, INLINE_SUPPORT>(surface, at, span_hints, charged)
+        surface_with_support::<ORDER, INLINE_SUPPORT, true>(surface, at, span_hints, charged)
     }
 }
 
@@ -816,7 +969,7 @@ fn surface_bases<const ORDER: usize, const N: usize>(
     )
 }
 
-fn surface_with_support<const ORDER: usize, const N: usize>(
+fn surface_with_support<const ORDER: usize, const N: usize, const WANT_CACHE: bool>(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
@@ -825,24 +978,30 @@ fn surface_with_support<const ORDER: usize, const N: usize>(
     let mut bases = [AxisBasis::<N>::EMPTY; 2];
     surface_bases::<ORDER, N>(surface, at, &mut bases, span_hints, charged)?;
     match ORDER {
-        0 => grid::<0, 1, 1, N>(surface, &bases, charged),
-        1 => grid::<1, 3, 2, N>(surface, &bases, charged),
-        _ => grid::<2, 6, 3, N>(surface, &bases, charged),
+        0 => grid::<0, 1, 1, N, WANT_CACHE>(surface, &bases, charged),
+        1 => grid::<1, 3, 2, N, WANT_CACHE>(surface, &bases, charged),
+        _ => grid::<2, 6, 3, N, WANT_CACHE>(surface, &bases, charged),
     }
 }
 
 #[inline]
-fn grid<const ORDER: usize, const S: usize, const L: usize, const N: usize>(
+fn grid<
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const N: usize,
+    const WANT_CACHE: bool,
+>(
     surface: &NurbsSurface,
     bases: &[AxisBasis<N>; 2],
     charged: bool,
 ) -> Option<SurfaceLanes> {
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes::<_, false, ORDER, S, L, N>(rows, bases, charged)
+            grid_lanes::<_, false, ORDER, S, L, N, WANT_CACHE>(rows, bases, charged)
         }
         NurbsPoleGrid::Rational { rows } => {
-            grid_lanes::<_, true, ORDER, S, L, N>(rows, bases, charged)
+            grid_lanes::<_, true, ORDER, S, L, N, WANT_CACHE>(rows, bases, charged)
         }
     }
 }
@@ -968,6 +1127,7 @@ fn grid_lanes<
     const S: usize,
     const L: usize,
     const N: usize,
+    const WANT_CACHE: bool,
 >(
     rows: &[Vec<P>],
     bases: &[AxisBasis<N>; 2],
@@ -987,23 +1147,14 @@ fn grid_lanes<
         }
         let [u_level, v_level] = LEVELS[sum];
         let [u_values, v_values] = [u_basis.level(u_level), v_basis.level(v_level)];
-        let grid = rows[first_pole[0]..]
-            .iter()
-            .zip(u_values)
-            .flat_map(|(row, &u_value)| {
-                row[first_pole[1]..]
-                    .iter()
-                    .zip(v_values)
-                    .map(move |(pole, &v_value)| {
-                        let point = pole.point();
-                        (
-                            [u_value, v_value],
-                            pole.weight(),
-                            [point.x, point.y, point.z],
-                        )
-                    })
-            });
-        terms * (5 + replays(&grid, &sums[sum].untranslated(reference)))
+        terms
+            * (5 + replays_grid(
+                rows,
+                first_pole,
+                u_values,
+                v_values,
+                &sums[sum].untranslated(reference),
+            ))
     };
     let partials = Partials::of::<RATIONAL, ORDER>(&sums);
     let point = accepted_point(reference, &partials, acceptance)?;
@@ -1042,7 +1193,7 @@ fn grid_lanes<
         }),
         _ => None,
     };
-    let point_cache = if ORDER == 0 && N == CUBIC_SUPPORT {
+    let point_cache = if WANT_CACHE && ORDER == 0 && N == CUBIC_SUPPORT {
         let mut u_values = [0.0; CUBIC_SUPPORT];
         let mut v_values = [0.0; CUBIC_SUPPORT];
         let mut u_lower = [0.0; CUBIC_SUPPORT];
@@ -1149,10 +1300,10 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
     let u_first = u_span - u_deg;
     let v_first = v_span - v_deg;
     let columns = v_first..v_first + v_deg + 1;
-    let rows = rows.get(u_first..u_first + u_deg + 1)?;
+    let support_rows = rows.get(u_first..u_first + u_deg + 1)?;
     let mut sums = [cache.point_sum, Lanes::default(), Lanes::default()];
     if RATIONAL {
-        for (a, row) in rows.iter().enumerate() {
+        for (a, row) in support_rows.iter().enumerate() {
             let mut along = [Lanes::default(); 2];
             for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
                 let point = pole.point();
@@ -1191,7 +1342,7 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
             unit_sum_1 += val;
             unit_mag_1 += val.abs();
         }
-        for (a, row) in rows.iter().enumerate() {
+        for (a, row) in support_rows.iter().enumerate() {
             let mut along_sum = [[0.0_f64; 3]; 2];
             let mut along_mag = [[0.0_f64; 3]; 2];
             for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
@@ -1250,20 +1401,14 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
     let work = if charged {
         let terms = (u_deg + 1) * (v_deg + 1);
         let sum_work = |sum: usize, u_vals: &[f64], v_vals: &[f64]| {
-            let grid = rows.iter().zip(u_vals).flat_map(|(row, &u_value)| {
-                row[v_first..]
-                    .iter()
-                    .zip(v_vals)
-                    .map(move |(pole, &v_value)| {
-                        let point = pole.point();
-                        (
-                            [u_value, v_value],
-                            pole.weight(),
-                            [point.x, point.y, point.z],
-                        )
-                    })
-            });
-            terms * (5 + replays(&grid, &sums[sum].untranslated(cache.reference)))
+            terms
+                * (5 + replays_grid(
+                    rows,
+                    [u_first, v_first],
+                    u_vals,
+                    v_vals,
+                    &sums[sum].untranslated(cache.reference),
+                ))
         };
         slope_work(u_deg)
             + slope_work(v_deg)

@@ -273,6 +273,30 @@ impl ExactLocal {
 /// it reached. A parameter that is not finite, a knot vector or pole net that
 /// states no span at the parameter, and a zero weight sum have no value.
 #[inline]
+pub(super) fn nurbs_surface_point_only(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
+        if fast_nurbs::enabled() {
+            if let Some((point, work)) = fast_nurbs::surface_point_only(
+                surface,
+                at,
+                scratch.admission.counted_work().is_some(),
+            ) {
+                if pay_at_once(scratch, work).is_some() {
+                    return Ok(point);
+                }
+            }
+        }
+        nurbs_surface_local_unsettled(scratch, surface, at).map(|local| local.point)
+    });
+    scratch.settle(result)
+}
+
+#[inline]
 pub(super) fn nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,

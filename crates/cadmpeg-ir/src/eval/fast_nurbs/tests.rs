@@ -931,8 +931,10 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
                 lanes.second.map(|x| x.1),
             )
         };
-        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4>(rows, &bases, true).unwrap();
-        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4>(rows, &bases, true).unwrap();
+        let polynomial =
+            super::grid_lanes::<_, false, ORDER, S, L, 4, true>(rows, &bases, true).unwrap();
+        let weighted =
+            super::grid_lanes::<_, true, ORDER, S, L, 4, true>(rows, &bases, true).unwrap();
         assert_eq!(read(polynomial), read(weighted));
     }
     fn compare_all(surface: &NurbsSurface, at: [f64; 2]) {

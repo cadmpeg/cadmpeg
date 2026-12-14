@@ -14,7 +14,7 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
-use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_local};
+use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_point_only};
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
@@ -5849,8 +5849,7 @@ fn surface_point_evaluation(
     let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            nurbs_surface_local(scratch, nurbs, u, v).map(|local| {
-                let [point_x, point_y, point_z] = local.point;
+            nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
                 FinitePoint3::from_coordinates(point_x, point_y, point_z)
             })
         }
