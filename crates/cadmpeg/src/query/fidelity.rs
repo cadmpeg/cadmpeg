@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::source_fidelity::arena_class_name;
+use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
 use super::{print_json, read_input, sniff_kind, ArtifactKind};
@@ -81,7 +82,8 @@ pub(in crate::query) enum Sink<'a> {
 }
 
 /// Runs `query fidelity` against one artifact.
-pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
+pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) -> Result<()> {
+    super::load::refuse_native(inputs, file, "fidelity", "a .fidelity.json decode sidecar")?;
     let bytes = read_input(file)?;
     match sniff_kind(&bytes, file)? {
         ArtifactKind::Sidecar => {}

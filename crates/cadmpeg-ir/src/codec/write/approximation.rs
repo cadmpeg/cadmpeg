@@ -238,10 +238,14 @@ fn lowest_bit(node: usize) -> usize {
 
 /// Takes `amount` from `pool`, or nothing where it holds less.
 fn draw(pool: &AtomicUsize, amount: usize) -> bool {
-    pool.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-        left.checked_sub(amount)
-    })
-    .is_ok()
+    let mut left = pool.load(Ordering::Relaxed);
+    while let Some(next) = left.checked_sub(amount) {
+        match pool.compare_exchange_weak(left, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return true,
+            Err(actual) => left = actual,
+        }
+    }
+    false
 }
 
 impl AheadPools {

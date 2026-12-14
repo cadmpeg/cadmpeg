@@ -32,7 +32,7 @@ use crate::design::ids::{
 };
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
-use crate::design::selection::{OrderedSelection, PrincipalEntity, SetSelection};
+use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, SetSelection};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
@@ -62,6 +62,10 @@ pub struct Sketch {
     pub plane: SketchPlane,
     /// The solve state and the status of the solved values.
     pub solve: SketchSolve,
+    /// The source's profile loops of the sketch, in source order, including
+    /// the loops that no operation selects. A loop's index in the list is
+    /// its identity, which a `SketchLoopRegion` pick names.
+    pub loops: Vec<SketchLoop>,
     /// Source options whose effect is not established.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub native_options: NativeOptions,
@@ -75,6 +79,24 @@ pub struct Sketch {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
+}
+
+/// One profile loop of a sketch's loop inventory.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum SketchLoop {
+    /// The source holds the loop, and the decoder did not read its boundary.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Unread,
+    /// The boundary uses of the loop, in the order they join.
+    Boundary(Vec<BoundaryUse>),
 }
 
 /// The placement of a planar sketch.

@@ -876,13 +876,30 @@ pub(crate) struct VertexComparison<'ir> {
     /// The edge or coedge the comparison is made for.
     pub(crate) subject: &'ir str,
     /// The records the compared positions are evaluated from.
-    pub(crate) records: Vec<&'ir str>,
+    pub(crate) records: ComparedRecords<'ir>,
     pub(crate) carrier: ComparedCarrier<'ir>,
     pub(crate) ends: [ComparedEnd<'ir>; 2],
     /// Whether the positions agree with the vertices within the allowances.
     pub(crate) agrees: bool,
     /// The measure a finding states where the positions disagree.
     pub(crate) mismatch: f64,
+}
+
+/// The records a comparison's positions are evaluated from: the pcurves of
+/// its coedge's uses, then the others in order.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ComparedRecords<'ir> {
+    pcurves: &'ir [crate::topology::PcurveUse],
+    others: [Option<&'ir str>; 4],
+}
+
+impl<'ir> ComparedRecords<'ir> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &'ir str> + '_ {
+        self.pcurves
+            .iter()
+            .map(|pcurve| pcurve.pcurve.as_str())
+            .chain(self.others.iter().flatten().copied())
+    }
 }
 
 /// The two ends of a curve evaluated against two vertices.
@@ -1032,14 +1049,22 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
     fn comparison(
         subject: &'ir str,
         curve: &'ir crate::geometry::Curve,
-        mut records: Vec<&'ir str>,
+        edge: Option<&'ir str>,
         vertices: [&'ir str; 2],
         measured: &MeasuredEnds,
     ) -> VertexComparison<'ir> {
-        records.push(curve.id.as_str());
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            records.push(construction.as_str());
-        }
+        let records = ComparedRecords {
+            pcurves: &[],
+            others: [
+                edge,
+                Some(curve.id.as_str()),
+                curve
+                    .geometry
+                    .procedural_construction()
+                    .map(crate::ids::ProceduralCurveId::as_str),
+                None,
+            ],
+        };
         let distances = [
             Point3::distance(measured.at[0], measured.vertices[0]),
             Point3::distance(measured.at[1], measured.vertices[1]),
@@ -1075,9 +1100,8 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         };
         let vertices = [ends.start.as_str(), ends.end.as_str()];
         let measured = self.measure(ctx, edge, curve, vertices, range.get())?;
-        Ok(measured.map(|measured| {
-            Self::comparison(edge.id.as_str(), curve, Vec::new(), vertices, &measured)
-        }))
+        Ok(measured
+            .map(|measured| Self::comparison(edge.id.as_str(), curve, None, vertices, &measured)))
     }
 
     /// The ends of a coedge's use curve against the vertices it traverses.
@@ -1113,7 +1137,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             Self::comparison(
                 coedge.id.as_str(),
                 curve,
-                vec![edge.id.as_str()],
+                Some(edge.id.as_str()),
                 vertices,
                 &measured,
             )
@@ -1643,17 +1667,17 @@ fn compare_images<'ir>(
         let (Some(mismatch), Some(ends)) = (minimum_mismatch, nearest) else {
             continue;
         };
-        let mut records: Vec<&'ir str> = coedge
-            .pcurves
-            .iter()
-            .map(|pcurve| pcurve.pcurve.as_str())
-            .collect();
-        records.extend([edge.id.as_str(), face.id.as_str(), face.surface.as_str()]);
-        records.extend(
-            geometry
-                .procedural_construction()
-                .map(crate::ids::ProceduralSurfaceId::as_str),
-        );
+        let records = ComparedRecords {
+            pcurves: &coedge.pcurves,
+            others: [
+                Some(edge.id.as_str()),
+                Some(face.id.as_str()),
+                Some(face.surface.as_str()),
+                geometry
+                    .procedural_construction()
+                    .map(crate::ids::ProceduralSurfaceId::as_str),
+            ],
+        };
         visit(VertexComparison {
             subject: coedge.id.as_str(),
             records,

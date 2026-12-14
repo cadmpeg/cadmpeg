@@ -121,6 +121,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeSelectorGeneratorsAssumed,
     /// An input edge assumes that secondary names preserve the matching pair join.
     FeatureEdgeSelectorSecondaryAssumed,
+    /// An input edge witness samples the fitted spline approximation of a procedural carrier.
+    FeatureEdgeSampleFitted,
     /// A Move Face feature retains a face operand that does not join exactly one stored face revision.
     FeatureMoveFaceSelectionNative,
     /// A Thread face stores a cone axis ratio that is not a finite number.
@@ -185,6 +187,14 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalCornerControlsRetained,
     /// Projected attached plates retain construction controls in native records.
     FeatureSheetMetalAttachmentControlsRetained,
+    /// A wall states its profile and thickness while its joining edge stays unread.
+    FeatureSheetMetalAttachmentUnresolved,
+    /// A wall retains a thickness-side control without a mapped direction.
+    FeatureSheetMetalThicknessSideUnresolved,
+    /// A sheet-metal profile retains its native reference without neutral curves.
+    FeatureSheetMetalProfileUnresolved,
+    /// A bend states its inside radius while its developed line stays unread.
+    FeatureSheetMetalBendLineUnresolved,
     /// Projected bends retain construction controls in native records.
     FeatureSheetMetalBendControlsRetained,
     /// Projected sheet-metal relief and transition forms remain in native style records.
@@ -205,6 +215,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalPlateAttachmentNotStored,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// An attached contour keeps its setback and width controls unresolved.
+    FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
     /// names the first refused admission check.
     FeatureSheetMetalContourFlangeRefused,
@@ -272,6 +284,8 @@ pub(crate) enum InventorLossCode {
     FeatureSweepControlsUnresolved,
     /// A sweep retains its path identity for a directed source curve join.
     FeatureSweepPathNative,
+    /// A sweep wire assumes chain order from the stored first edge and chord tangents.
+    FeatureSweepPathWireAssumed,
     /// Loft construction controls and section conditions have no exact neutral interpretation.
     FeatureLoftControlsUnresolved,
     /// Section scalar operands do not close a positional loft construction.
@@ -284,6 +298,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceLoftSectionsNative,
     /// A surface loft keeps its face-loop section selection native.
     FeatureSurfaceLoftFaceLoopNative,
+    /// A solid loft keeps its face-loop section selection native.
+    FeatureLoftFaceLoopNative,
     /// A surface loft reads part-operation value 5 as a new-body creation.
     FeatureSurfaceLoftOperationAssumed,
     /// A named face of the final model contradicts a loft that its history state proves.
@@ -355,6 +371,12 @@ pub(crate) enum InventorLossCode {
     /// An occurrence record does not match the known layout, so the table read
     /// ends and the remaining bytes stay unread.
     AssemblyOccurrenceRecordUnread,
+    /// An occurrence record stores a name block whose role is not stated: the
+    /// name stays in the native occurrence record and is not used as an
+    /// occurrence name.
+    AssemblyOccurrenceNameBlockUnattributed,
+    /// Extended level-of-detail table fields have no neutral interpretation.
+    AssemblyLodTableUnattributed,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -424,6 +446,9 @@ pub(crate) enum InventorLossCode {
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
     RsePmDcRecordUnread,
+    /// A `PmDc` segment has a segment major version without a record grammar;
+    /// its records, the feature timeline among them, are retained unread.
+    RsePmDcVersionUnread,
     /// An RSe record selector has no paged index in its type table, and its
     /// low byte is read as the type index.
     RseRecordSelectorAssumed,
@@ -499,6 +524,7 @@ impl InventorLossCode {
                 "feature.edge-selector-generators-assumed"
             }
             Self::FeatureEdgeSelectorSecondaryAssumed => "feature.edge-selector-secondary-assumed",
+            Self::FeatureEdgeSampleFitted => "feature.edge-sample-fitted",
             Self::FeatureMoveFaceSelectionNative => "feature.move-face-selection-native",
             Self::FeatureFaceJoinThreadRatioNonfinite => "feature.face-join-thread-ratio-nonfinite",
             Self::FeatureFaceJoinThreadToleranceAssumed => {
@@ -536,6 +562,14 @@ impl InventorLossCode {
             Self::FeatureSheetMetalAttachmentControlsRetained => {
                 "feature.sheet-metal-attachment-controls-retained"
             }
+            Self::FeatureSheetMetalAttachmentUnresolved => {
+                "feature.sheet-metal-attachment-unresolved"
+            }
+            Self::FeatureSheetMetalThicknessSideUnresolved => {
+                "feature.sheet-metal-thickness-side-unresolved"
+            }
+            Self::FeatureSheetMetalProfileUnresolved => "feature.sheet-metal-profile-unresolved",
+            Self::FeatureSheetMetalBendLineUnresolved => "feature.sheet-metal-bend-line-unresolved",
             Self::FeatureSheetMetalBendControlsRetained => {
                 "feature.sheet-metal-bend-controls-retained"
             }
@@ -555,6 +589,9 @@ impl InventorLossCode {
             }
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
+            }
+            Self::FeatureSheetMetalContourPositionUnresolved => {
+                "feature.sheet-metal-contour-position-unresolved"
             }
             Self::FeatureSheetMetalContourFlangeRefused => {
                 "feature.sheet-metal-contour-flange-refused"
@@ -595,12 +632,14 @@ impl InventorLossCode {
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
             Self::FeatureSweepPathNative => "feature.sweep-path-native",
+            Self::FeatureSweepPathWireAssumed => "feature.sweep-path-wire-assumed",
             Self::FeatureLoftControlsUnresolved => "feature.loft-controls-unresolved",
             Self::FeatureLoftSectionScalarsNative => "feature.loft-section-scalars-native",
             Self::FeatureLoftOperandsNative => "feature.loft-operands-native",
             Self::FeatureLoftResultOperandsNative => "feature.loft-result-operands-native",
             Self::FeatureSurfaceLoftSectionsNative => "feature.surface-loft-sections-native",
             Self::FeatureSurfaceLoftFaceLoopNative => "feature.surface-loft-face-loop-native",
+            Self::FeatureLoftFaceLoopNative => "feature.loft-face-loop-native",
             Self::FeatureSurfaceLoftOperationAssumed => "feature.surface-loft-operation-assumed",
             Self::FeatureLoftFinalModelContradicts => "feature.loft-final-model-contradicts",
             Self::FeatureStateUnresolved => "feature.state-unresolved",
@@ -635,7 +674,11 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
+            Self::AssemblyOccurrenceNameBlockUnattributed => {
+                "assembly.occurrence-name-block-unattributed"
+            }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -664,6 +707,7 @@ impl InventorLossCode {
             Self::PmiHoleParametersAssumed => "pmi.hole-parameters-assumed",
             Self::PmiThreadDiameterAssumed => "pmi.thread-diameter-assumed",
             Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
+            Self::RsePmDcVersionUnread => "rse.pmdc-version-unread",
             Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
         }
     }
@@ -695,7 +739,10 @@ impl InventorLossCode {
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
-            | Self::RsePmDcRecordUnread => LossTaxonomy::RecordNotTyped,
+            | Self::AssemblyLodTableUnattributed
+            | Self::AssemblyOccurrenceNameBlockUnattributed
+            | Self::RsePmDcRecordUnread
+            | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -716,6 +763,7 @@ impl InventorLossCode {
             | Self::FeatureEdgeInputStateAssumed
             | Self::FeatureEdgeOwnerIdenticalGeometry
             | Self::FeatureEdgeSelectorSecondaryAssumed
+            | Self::FeatureEdgeSampleFitted
             | Self::FeatureEdgeSelectorGeneratorsAssumed
             | Self::FeatureMoveFaceSelectionNative
             | Self::FeatureFaceJoinThreadRatioNonfinite
@@ -754,6 +802,10 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalCornerRoundOperandsNative
             | Self::FeatureSheetMetalCornerControlsRetained
             | Self::FeatureSheetMetalAttachmentControlsRetained
+            | Self::FeatureSheetMetalAttachmentUnresolved
+            | Self::FeatureSheetMetalThicknessSideUnresolved
+            | Self::FeatureSheetMetalProfileUnresolved
+            | Self::FeatureSheetMetalBendLineUnresolved
             | Self::FeatureSheetMetalBendControlsRetained
             | Self::FeatureSheetMetalStyleFormsNative
             | Self::FeatureSheetMetalUnfoldFactorNative
@@ -764,6 +816,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalPlateRefused
             | Self::FeatureSheetMetalPlateAttachmentNotStored
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
             | Self::FeatureSheetMetalRefoldSourceUnresolved
@@ -797,12 +850,14 @@ impl InventorLossCode {
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
             | Self::FeatureSweepPathNative
+            | Self::FeatureSweepPathWireAssumed
             | Self::FeatureLoftControlsUnresolved
             | Self::FeatureLoftSectionScalarsNative
             | Self::FeatureLoftOperandsNative
             | Self::FeatureLoftResultOperandsNative
             | Self::FeatureSurfaceLoftSectionsNative
             | Self::FeatureSurfaceLoftFaceLoopNative
+            | Self::FeatureLoftFaceLoopNative
             | Self::FeatureSurfaceLoftOperationAssumed
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
@@ -962,6 +1017,7 @@ mod tests {
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-selector-generators-assumed",
                 "feature.edge-selector-secondary-assumed",
+                "feature.edge-sample-fitted",
                 "feature.move-face-selection-native",
                 "feature.face-join-thread-ratio-nonfinite",
                 "feature.face-join-thread-tolerance-assumed",
@@ -996,6 +1052,10 @@ mod tests {
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
                 "feature.sheet-metal-attachment-controls-retained",
+                "feature.sheet-metal-attachment-unresolved",
+                "feature.sheet-metal-thickness-side-unresolved",
+                "feature.sheet-metal-profile-unresolved",
+                "feature.sheet-metal-bend-line-unresolved",
                 "feature.sheet-metal-bend-controls-retained",
                 "feature.sheet-metal-style-forms-native",
                 "feature.sheet-metal-unfold-factor-native",
@@ -1006,6 +1066,7 @@ mod tests {
                 "feature.sheet-metal-plate-refused",
                 "feature.sheet-metal-plate-attachment-not-stored",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
                 "feature.sheet-metal-refold-source-unresolved",
@@ -1039,12 +1100,14 @@ mod tests {
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
                 "feature.sweep-path-native",
+                "feature.sweep-path-wire-assumed",
                 "feature.loft-controls-unresolved",
                 "feature.loft-section-scalars-native",
                 "feature.loft-operands-native",
                 "feature.loft-result-operands-native",
                 "feature.surface-loft-sections-native",
                 "feature.surface-loft-face-loop-native",
+                "feature.loft-face-loop-native",
                 "feature.surface-loft-operation-assumed",
                 "feature.loft-final-model-contradicts",
                 "feature.state-unresolved",
@@ -1080,6 +1143,8 @@ mod tests {
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
                 "assembly.occurrence-record-unread",
+                "assembly.occurrence-name-block-unattributed",
+                "assembly.lod-table-unattributed",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
@@ -1108,6 +1173,7 @@ mod tests {
                 "pmi.hole-parameters-assumed",
                 "pmi.thread-diameter-assumed",
                 "rse.pmdc-record-unread",
+                "rse.pmdc-version-unread",
                 "rse.record-selector-assumed",
             ]
         );

@@ -128,8 +128,8 @@ use std::io::Write;
 
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    ArenaCoverage, ArenaDispositions, Consumption, EncodeInput, EncoderBackend, ExportBody,
-    NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
+    ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
+    ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
@@ -565,7 +565,7 @@ impl EncoderBackend for SldprtCodec {
     /// rewrites.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));

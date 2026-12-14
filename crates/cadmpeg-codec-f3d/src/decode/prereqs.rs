@@ -97,6 +97,8 @@ pub(super) struct ProductPrereqs {
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
     pub(super) design_new_components:
         Vec<crate::records::feature::new_component::DesignNewComponent>,
+    pub(super) design_timeline_groups:
+        Vec<crate::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     /// Registered component entities with no context-UUID binding in this
@@ -169,6 +171,7 @@ impl ProductPrereqs {
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
+            design_timeline_groups,
             design_record_losses: _,
             design_component_naming_spaces,
             design_unbound_component_naming_spaces: _,
@@ -181,6 +184,7 @@ impl ProductPrereqs {
             native.design_feature_timelines = timelines;
         }
         native.design_new_components = design_new_components;
+        native.design_timeline_groups = design_timeline_groups;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
         native.design_types = design_types;
@@ -222,8 +226,8 @@ fn read(
     scan: &ContainerScan,
     geometry_only: bool,
 ) -> Result<ProductPrereqs, CodecError> {
-    let (history_index, construction_recipes) = if geometry_only {
-        (Vec::new(), Vec::new())
+    let history_index = if geometry_only {
+        Vec::new()
     } else {
         // Scope-variant admission reads state identities and chain links only.
         let breps = container::history_breps(scan).collect::<Vec<_>>();
@@ -239,11 +243,75 @@ fn read(
         for header in headers {
             history_index.extend(header?);
         }
-        let construction_recipes = crate::design::decode::parameters::decode_recipes(scan)?;
-        (history_index, construction_recipes)
+        history_index
     };
-    let design_material_assignments = crate::materials::decode_design_assignments(scan)?;
-    let design_types = crate::design::decode::meta::decode_types(scan)?;
+    let workers = cadmpeg_core::parallelism();
+    let (recipes, materials, types, parameters, headers, settings, occurrences) =
+        crate::scoped::scope(|scope| {
+            macro_rules! scan_on {
+                ($lane:literal, $read:expr) => {{
+                    let read = $read;
+                    let task = (workers > $lane).then(|| scope.spawn(read));
+                    move || {
+                        task.map_or_else(read, |handle| {
+                            handle
+                                .join()
+                                .unwrap_or_else(|error| std::panic::resume_unwind(error))
+                        })
+                    }
+                }};
+            }
+            let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
+            let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+            let recipes = scan_on!(3, || if geometry_only {
+                Ok(Vec::new())
+            } else {
+                crate::design::decode::parameters::decode_recipes(scan)
+            });
+            let parameters = scan_on!(4, || if geometry_only {
+                Ok(crate::design::decode::parameters::DecodedParameters::default())
+            } else {
+                crate::design::decode::parameters::decode_parameters(scan)
+            });
+            let headers = scan_on!(5, || if geometry_only {
+                Ok(Vec::new())
+            } else {
+                crate::design::decode::sketch::decode_entity_headers(scan)
+            });
+            let settings = scan_on!(6, || {
+                let mut given_up = Vec::new();
+                let settings = if geometry_only {
+                    Vec::new()
+                } else {
+                    crate::design::decode::sheet_metal_settings::decode_settings(
+                        scan,
+                        &mut given_up,
+                    )?
+                };
+                Ok::<_, CodecError>((settings, given_up))
+            });
+            let occurrences = if workers > 1 {
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = ctx.checkpoint().resume(&arena);
+                crate::design::decode::components::decode_component_occurrences(&local, scan)
+                    .ok()
+                    .map(|decoded| (decoded, local.take_trace()))
+            } else {
+                None
+            };
+            (
+                recipes(),
+                materials(),
+                types(),
+                parameters(),
+                headers(),
+                settings(),
+                occurrences,
+            )
+        });
+    let construction_recipes = recipes?;
+    let design_material_assignments = materials?;
+    let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
         unparsed: design_parameter_unparsed,
@@ -251,11 +319,7 @@ fn read(
         driven_flags: design_parameter_driven_flags,
         null_owners: design_parameter_null_owners,
         header_flags: design_parameter_header_flags,
-    } = if geometry_only {
-        crate::design::decode::parameters::DecodedParameters::default()
-    } else {
-        crate::design::decode::parameters::decode_parameters(scan)?
-    };
+    } = parameters?;
     let (design_entity_headers, design_record_headers, design_owner_record_headers, owners) =
         if geometry_only {
             (
@@ -265,7 +329,7 @@ fn read(
                 crate::design::decode::parameters::DecodedParameterOwners::default(),
             )
         } else {
-            let design_entity_headers = crate::design::decode::sketch::decode_entity_headers(scan)?;
+            let design_entity_headers = headers?;
             let design_record_headers =
                 crate::design::decode::sketch::decode_record_headers(scan, &design_entity_headers)?;
             let design_owner_record_headers = related_record_headers(
@@ -297,16 +361,11 @@ fn read(
         losses: design_component_occurrence_losses,
         given_up: design_component_occurrence_given_up,
         paths: design_component_paths,
-    } = crate::design::decode::components::decode_component_occurrences(ctx, scan)?;
-    let mut design_sheet_metal_settings_given_up = Vec::new();
-    let design_sheet_metal_settings = if geometry_only {
-        Vec::new()
-    } else {
-        crate::design::decode::sheet_metal_settings::decode_settings(
-            scan,
-            &mut design_sheet_metal_settings_given_up,
-        )?
+    } = match occurrences {
+        Some((occurrences, trace)) if ctx.accept_trace(&trace) => occurrences,
+        _ => crate::design::decode::components::decode_component_occurrences(ctx, scan)?,
     };
+    let (design_sheet_metal_settings, design_sheet_metal_settings_given_up) = settings?;
     let crate::design::decode::scopes::parameter_scope::DecodedParameterScopes {
         mut given_up,
         scopes: mut design_parameter_scopes,
@@ -375,6 +434,11 @@ fn read(
         Vec::new()
     } else {
         crate::design::decode::new_component::decode(ctx, scan)?
+    };
+    let design_timeline_groups = if geometry_only {
+        Vec::new()
+    } else {
+        crate::design::decode::timeline_group::decode(ctx, scan, &mut design_record_losses)?
     };
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
@@ -454,6 +518,7 @@ fn read(
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,
+        design_timeline_groups,
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,

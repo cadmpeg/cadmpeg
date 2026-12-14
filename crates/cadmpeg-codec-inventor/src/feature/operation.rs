@@ -154,7 +154,23 @@ pub(crate) enum PatternLaw {
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
-    Curves { curves: Vec<SketchEntityId> },
+    Curves {
+        curves: Vec<SketchEntityId>,
+    },
+    /// The stored wire edges, each a straight line, in chain order from the
+    /// first end of the path. They join no sketch curve.
+    Wire {
+        native: String,
+        edges: Vec<WireEdge>,
+    },
+}
+
+/// One straight edge of a stored sweep path wire, run from its start to its
+/// end along the path.
+#[derive(Clone)]
+pub(crate) struct WireEdge {
+    pub(crate) name: i64,
+    pub(crate) geometry: crate::feature::edge_selection::geometry::EdgeGeometry,
 }
 
 /// What partitions a body.
@@ -162,6 +178,18 @@ pub(crate) enum PathRead {
 pub(crate) enum SplitTool {
     Plane { plane: FeatureId },
     Surface { native: String },
+}
+
+/// What divides selected faces.
+#[derive(Clone)]
+pub(crate) enum SplitFaceTool {
+    Plane {
+        plane: FeatureId,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
 }
 
 /// The operation a feature record states.
@@ -190,7 +218,7 @@ pub(crate) enum Operation {
     },
     SplitFace {
         targets: String,
-        plane: FeatureId,
+        tool: SplitFaceTool,
     },
     MoveBody {
         bodies: BodyOperand,
@@ -247,6 +275,7 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
         inside_radius: NonNegativeLength,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
+        attachment: Option<operands::ContourAttachment>,
     },
     Fillet {
         sets: Vec<FilletSet>,
@@ -300,6 +329,17 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
         side: PlateSide,
     },
+    WallWithUnreadAttachment {
+        profile: ProfileRead,
+        thickness: PositiveLength,
+        side: Option<PlateSide>,
+        attachment: String,
+        selection: Option<EdgeRead>,
+    },
+    BendWithUnreadLine {
+        native: String,
+        inside_radius: NonNegativeLength,
+    },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {
         profile: ProfileRead,
@@ -343,6 +383,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&bend.attachment],
             _ => Vec::new(),
@@ -355,6 +399,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&mut bend.attachment],
             _ => Vec::new(),
@@ -468,6 +516,8 @@ impl Operation {
             | Self::Hole(_)
             | Self::Thread { .. }
             | Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -506,6 +556,8 @@ impl Operation {
             Self::Thread { .. } => OperationFamily::Thread,
             Self::MirrorBodies { .. } => OperationFamily::Pattern,
             Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -524,6 +576,8 @@ impl Operation {
                 unread_control: true,
                 ..
             } | Self::Contour { .. }
+                | Self::WallWithUnreadAttachment { .. }
+                | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
                 | Self::Thicken { .. }
                 | Self::OffsetFaces {
@@ -622,9 +676,9 @@ impl Operation {
             Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
             Self::Hole(_) => "hole",
             Self::Thread { .. } => "thread",
-            Self::Wall { .. } => "sheet_metal_face",
+            Self::Wall { .. } | Self::WallWithUnreadAttachment { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
-            Self::Bend(_) => "sheet_metal_bend",
+            Self::Bend(_) | Self::BendWithUnreadLine { .. } => "sheet_metal_bend",
             Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",

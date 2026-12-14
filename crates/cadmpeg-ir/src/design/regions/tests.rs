@@ -271,7 +271,7 @@ fn an_arc_is_cut_in_its_stored_direction() {
             .iter()
             .map(|piece| piece.fragment)
             .collect::<Vec<_>>(),
-        vec![Some(Fragment { index: 0, count: 2 })]
+        vec![Some(Fragment::of(0, 2))]
     );
 }
 
@@ -338,6 +338,90 @@ fn a_construction_curve_cuts_nothing_and_cannot_be_used() {
 
 /// A strip along the u axis from 5 to 15 and 5 high, with posts at both
 /// ends and a spur that rises from the long edge between them.
+/// The direction of a use and the ends of its piece.
+type Traversal = (Option<bool>, Option<[(f64, f64); 2]>);
+
+/// The direction and the ends of each use of a ring, in order.
+fn traversal(ring: &[BoundaryUse]) -> Vec<Traversal> {
+    ring.iter()
+        .map(|usage| {
+            let ends = usage
+                .fragment
+                .and_then(|fragment| fragment.ends)
+                .map(|ends| ends.map(|end| (end.get().u, end.get().v)));
+            (usage.reversed, ends)
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_traversal(actual: &[Traversal], expected: &[Traversal]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_eq!(actual.0, expected.0, "{actual:?}");
+        match (actual.1, expected.1) {
+            (None, None) => {}
+            (Some(actual), Some(expected)) => {
+                for (end, wanted) in actual.iter().zip(expected) {
+                    assert!(
+                        (end.0 - wanted.0).abs() <= EPS_TEST_PARAMETER
+                            && (end.1 - wanted.1).abs() <= EPS_TEST_PARAMETER,
+                        "{actual:?} is not {expected:?}"
+                    );
+                }
+            }
+            _ => panic!("{actual:?} is not {expected:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_ring_states_the_direction_of_each_use_and_the_ends_of_each_piece() {
+    let entities = square_and_cut();
+    let arrangement = arrange(&entities);
+    let right = arrangement
+        .region(
+            &[
+                stored("bottom", [0.5, 1.0], false),
+                stored("right", [0.0, 1.0], false),
+                stored("top", [0.0, 0.5], false),
+                stored("cut", [0.25, 0.75], true),
+            ],
+            NO_HOLES,
+        )
+        .expect("right half");
+    assert_traversal(
+        &traversal(&right.outer),
+        &[
+            (Some(false), Some([(5.0, 0.0), (10.0, 0.0)])),
+            (Some(false), None),
+            (Some(false), Some([(10.0, 10.0), (5.0, 10.0)])),
+            (Some(true), Some([(5.0, 0.0), (5.0, 10.0)])),
+        ],
+    );
+    // The left half runs the same piece of the cut line upwards.
+    let left = arrangement
+        .region(
+            &[
+                stored("bottom", [0.0, 0.5], false),
+                stored("cut", [0.25, 0.75], false),
+                stored("top", [0.5, 1.0], false),
+                stored("left", [0.0, 1.0], false),
+            ],
+            NO_HOLES,
+        )
+        .expect("left half");
+    assert_eq!(
+        traversal(&left.outer)[1],
+        (Some(false), traversal(&right.outer)[3].1)
+    );
+    // A whole closed curve states neither.
+    let circle = arrange(&[circle("free", (0.0, 0.0), 10.0)])
+        .ring(&[stored("free", [0.0, TAU], false)], false)
+        .expect("circle");
+    assert_eq!(traversal(&circle), vec![(None, None)]);
+}
+
 fn strip() -> Vec<SketchEntity<Planar>> {
     vec![
         line("base", (0.0, 0.0), (20.0, 0.0)),
@@ -577,7 +661,7 @@ fn a_stored_end_matches_the_nearest_bound() {
             .iter()
             .map(|piece| piece.fragment)
             .collect::<Vec<_>>(),
-        vec![Some(Fragment { index: 0, count: 2 })]
+        vec![Some(Fragment::of(0, 2))]
     );
 }
 
@@ -718,7 +802,7 @@ fn an_arc_across_angle_zero_is_cut_in_its_stored_direction() {
         .expect("second piece");
     assert_eq!(
         upper.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment { index: 1, count: 2 })]
+        vec![Some(Fragment::of(1, 2))]
     );
     let wedge = arrangement
         .region(
@@ -766,12 +850,12 @@ fn a_cut_at_angle_zero_is_one_cut_whether_it_is_just_above_or_just_below() {
     let upper = arrangement.cover(0, [0.0, PI]).expect("upper half");
     assert_eq!(
         upper.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment { index: 0, count: 2 })]
+        vec![Some(Fragment::of(0, 2))]
     );
     let lower = arrangement.cover(0, [PI, TAU]).expect("lower half");
     assert_eq!(
         lower.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment { index: 1, count: 2 })]
+        vec![Some(Fragment::of(1, 2))]
     );
 }
 

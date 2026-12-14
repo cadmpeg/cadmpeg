@@ -107,13 +107,15 @@ impl Brep {
         &self,
         selectors: &HashSet<u64>,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
+        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
+        ordered.sort_unstable();
         let mut resolved = HashMap::new();
-        for selector in selectors {
-            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), *selector)?
+        for selector in ordered {
+            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), selector)?
             else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), *selector) {
+            if let Some(previous) = resolved.insert(body.clone(), selector) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "F3D body {} is selected by both {previous} and {selector}",
                     body.as_str()
@@ -129,7 +131,7 @@ impl Brep {
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $(self.asm.$field.append(&mut asm.$field);)+
+                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
             };
         }
         append_vecs!(
@@ -184,7 +186,7 @@ impl Brep {
         let mut other = Self { asm, ..other };
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
-                $(self.$field.append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_derived!(
@@ -193,6 +195,16 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
         );
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 
