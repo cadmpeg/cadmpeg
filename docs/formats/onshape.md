@@ -855,9 +855,15 @@ reference does not resolve, or a `Part` instance whose part record the decoder
 cannot read, charges `assembly.reference-unresolved`; the instance keeps the
 reference.
 
-A part definition lists the final bodies its instances bind. The definition of
-the Part Studio lists the bodies that no part instance binds. A body belongs to
-one definition.
+When a Part Studio has no design scope, a part definition lists the final bodies
+its instances bind, and the Part Studio definition lists the bodies that no part
+instance binds. When a Part Studio retains a design scope, the Part Studio
+definition retains its final bodies and design scope; each bound instance
+places that Part Studio definition, with a named representation listing its
+body when the Part Studio holds more than one final body. Unresolved part
+references retain unstated part definitions without studio history. A body
+belongs to one definition. When a Part Studio scope spans several embedded
+definitions, each feature states its owning definition in `Feature.component`.
 
 A `subAssemblies` or `parts` record whose reference equals an earlier record's
 defines nothing new. The later record is the same definition when its fields
