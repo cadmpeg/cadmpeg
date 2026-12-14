@@ -39,20 +39,19 @@ pub(crate) fn test_step_exporter(ir: &CadIr) -> Result<Vec<u8>, CodecError> {
     for loss in &plan.report().losses {
         if loss.severity >= Severity::Error
             || (loss.severity >= Severity::Warning
-                && matches!(
+                && (matches!(
                     loss.code.category(),
                     LossCategory::Geometry | LossCategory::Topology
-                ))
-            || matches!(
-                loss.code.taxonomy(),
-                LossTaxonomy::GeometryNotTransferred
-                    | LossTaxonomy::TopologyNotTransferred
-                    | LossTaxonomy::MissingGeometryStream
-                    | LossTaxonomy::SourceTopologyInvalid
-                    | LossTaxonomy::NoExportableSolids
-                    | LossTaxonomy::HiddenBodyOmitted
-                    | LossTaxonomy::BodyTransformNotApplied
-            )
+                ) || matches!(
+                    loss.code.taxonomy(),
+                    LossTaxonomy::GeometryNotTransferred
+                        | LossTaxonomy::TopologyNotTransferred
+                        | LossTaxonomy::MissingGeometryStream
+                        | LossTaxonomy::SourceTopologyInvalid
+                        | LossTaxonomy::NoExportableSolids
+                        | LossTaxonomy::HiddenBodyOmitted
+                        | LossTaxonomy::BodyTransformNotApplied
+                )))
         {
             return Err(CodecError::NotImplemented(format!(
                 "STEP export loss: {}",
@@ -71,6 +70,8 @@ pub(super) type Blob = (String, Vec<u8>);
 pub(super) fn record(
     ir: &CadIr,
     encoding: Encoding,
+    id: u64,
+    name: &str,
     names: &[String],
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<(Value, Option<Blob>), CodecError> {
@@ -86,7 +87,7 @@ pub(super) fn record(
             "STEP export is not a Part 21 document".into(),
         ));
     }
-    let mut feature = json!({"id": 1, "name": "Import1", "type": "import", "file": "imported.step", "step": "", "body_names": names});
+    let mut feature = json!({"id": id, "name": name, "type": "import", "file": "imported.step", "step": "", "body_names": names});
     let blob = match encoding {
         Encoding::Container => {
             let path = format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes));
@@ -107,14 +108,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn construction_carriers_allow_step_import_only_at_info_severity() {
+        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut local = ir.geometry.curves[0].clone();
+        local.id = "solidcraft:test:curve#construction".try_into().unwrap();
+        ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+            curve: local.id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+        ir.geometry.curves.push(local);
+
+        let check_loss = |ir: &CadIr, code: &str, severity: Severity| {
+            let plan = cadmpeg_codec_step::StepCodec::default()
+                .plan(EncodeInput::new(ir, None))
+                .unwrap();
+            assert!(plan.report().losses.iter().any(|loss| {
+                loss.code.local_code() == code
+                    && loss.severity == severity
+                    && loss.code.taxonomy() == LossTaxonomy::GeometryNotTransferred
+            }));
+        };
+        check_loss(
+            &ir,
+            "geometry.construction-carrier-not-written",
+            Severity::Info,
+        );
+        test_step_exporter(&ir).unwrap();
+
+        let edge = &ir.geometry.coedges[0].edge;
+        ir.geometry
+            .edges
+            .iter_mut()
+            .find(|candidate| &candidate.id == edge)
+            .unwrap()
+            .set_curve(None)
+            .unwrap();
+        check_loss(&ir, "geometry.carrier-not-written", Severity::Warning);
+        assert!(matches!(
+            test_step_exporter(&ir),
+            Err(CodecError::NotImplemented(_))
+        ));
+    }
+
+    #[test]
     fn rejects_missing_and_invalid_exporters() {
         let ir = CadIr::empty();
-        let error = record(&ir, Encoding::Json, &[], None).unwrap_err();
+        let error = record(&ir, Encoding::Json, 1, "Import1", &[], None).unwrap_err();
         assert!(error.to_string().contains("STEP export is unavailable"));
         let exporters: [crate::StepExporter; 2] =
             [|_| Ok(vec![0xff]), |_| Ok(b"ISO-10303-21;".to_vec())];
         for exporter in exporters {
-            assert!(record(&ir, Encoding::Json, &[], Some(exporter)).is_err());
+            assert!(record(&ir, Encoding::Json, 1, "Import1", &[], Some(exporter)).is_err());
         }
     }
 }

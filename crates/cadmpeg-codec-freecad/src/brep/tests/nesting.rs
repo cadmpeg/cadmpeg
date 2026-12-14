@@ -2,8 +2,8 @@
 //! Recursive BREP geometry nesting contracts.
 
 use super::{
-    BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, TextCurve, TextCurve2d, TextSurface,
-    TokenCursor,
+    BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, TextCurve, TextCurve2d, TextLexer,
+    TextSurface,
 };
 
 /// `wrappers` offset surface records over one plane leaf, as text tokens.
@@ -101,13 +101,14 @@ fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
 
     let tokens = text_extrusion_tokens(admitted);
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     super::super::parse_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert!(cursor.is_empty());
 
     let tokens = text_extrusion_tokens(admitted + 1);
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let error = super::super::parse_surface(&mut TokenCursor::new(&tokens), 0, 1)
+    let error = super::super::parse_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
@@ -136,7 +137,8 @@ fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
 fn the_text_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
     let admitted = text_offset_surface_tokens(super::super::MAX_GEOMETRY_NESTING_DEPTH);
     let tokens: Vec<&str> = admitted.iter().map(String::as_str).collect();
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let surface = super::super::parse_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert_eq!(
         text_offset_surface_wrappers(&surface),
@@ -146,7 +148,7 @@ fn the_text_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
 
     let refused = text_offset_surface_tokens(super::super::MAX_GEOMETRY_NESTING_DEPTH + 1);
     let tokens: Vec<&str> = refused.iter().map(String::as_str).collect();
-    let error = super::super::parse_surface(&mut TokenCursor::new(&tokens), 0, 1)
+    let error = super::super::parse_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error

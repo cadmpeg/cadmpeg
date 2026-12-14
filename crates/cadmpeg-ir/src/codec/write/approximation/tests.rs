@@ -13,7 +13,36 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId};
 use crate::math::{Point2, Point3};
 use crate::transform::Transform2;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+#[test]
+fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let faces = &mut ir.geometry.faces;
+    let surface = faces[0].surface.clone();
+    let unused = faces[2].surface.clone();
+    faces[2].surface = surface.clone();
+    faces.push(faces[0].clone());
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut fits = Approximator::new(&ir, &context);
+    assert!(fits.surface(surface.as_str()).is_none());
+    assert!(fits.faces.by_surface.get().is_none());
+
+    let faces = &ir.geometry.faces;
+    let group = fits.faces.get(&surface);
+    assert_eq!(group.len(), 3);
+    for (face, expected) in group
+        .iter()
+        .zip([&faces[0], &faces[2], faces.last().unwrap()])
+    {
+        assert!(std::ptr::eq(*face, expected));
+    }
+    assert!(fits.faces.get(&unused).is_empty());
+    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
+}
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -49,7 +78,13 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     .unwrap();
     let cache = crate::geometry::legacy_cache::LegacyCache::try_new(1e-3).unwrap();
 
-    let snapped = chart_ending_on_edge_vertices(&ir, &index, curve, &chart, Some(&cache)).unwrap();
+    let edges: Vec<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.curve() == Some(curve))
+        .collect();
+    let snapped = chart_ending_on_edge_vertices(&index, &edges, &chart, Some(&cache)).unwrap();
 
     let poles = snapped.pole_rows().raw_points();
     assert_eq!(poles[0].distance(start), 0.0);
@@ -846,4 +881,83 @@ fn plane_projection_retains_conic_carriers() {
         super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
         Some(SolvedCurveGeometry::Line(_))
     ));
+}
+
+#[test]
+fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
+    let linear = 1.0e-5;
+    let (mut ir, curve) = cylinder_on_spline_intersection(linear);
+    let mut twin = ir.geometry.curves.last().unwrap().clone();
+    twin.id = CurveId::mint("test:approximation:curve#cylinder-on-spline-twin").unwrap();
+    ir.geometry.curves.push(twin.clone());
+    let curves = [curve.as_str(), twin.id.as_str()];
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut asked = Approximator::new(&ir, &context);
+    let expected = curves.map(|curve| asked.exact_intersection(curve));
+    assert!(expected.iter().all(Option::is_some));
+
+    let mut ahead = Approximator::new(&ir, &context);
+    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
+    for curve in curves {
+        assert!(ahead.exact_ahead[curve]
+            .value
+            .as_ref()
+            .is_some_and(|fit| fit.fit.is_some()));
+    }
+    assert_eq!(
+        curves.map(|curve| ahead.exact_intersection(curve)),
+        expected
+    );
+    assert!(ahead.exact_ahead.is_empty());
+    assert_eq!(ahead.budget.samples, asked.budget.samples);
+    assert_eq!(
+        ahead.evaluation.counters().map(WorkBudget::consumed),
+        asked.evaluation.counters().map(WorkBudget::consumed),
+    );
+    assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
+}
+
+#[test]
+fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance() {
+    let ir = crate::examples::unit_cube().unwrap();
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for earlier in [0, 1] {
+        let mut writer = Approximator::new(&ir, &context);
+        writer.evaluation.strict_curve_work = WorkBudget::new(5);
+        let pools = super::AheadPools::new(
+            2,
+            writer.evaluation.counters().map(WorkBudget::remaining),
+            writer.budget,
+        );
+        let jobs = [0, 1];
+        let mut forks = context.fork_each(2, &jobs, |ctx, &item| {
+            Some(pools.run(
+                ctx,
+                item,
+                |relaxed: &bool| *relaxed,
+                |evaluation, _| {
+                    if item == 1 {
+                        return false;
+                    }
+                    assert!(!evaluation.strict_curve_work.charge_by(6));
+                    assert!(evaluation.exact_curve_work.charge_by(2));
+                    true
+                },
+            ))
+        });
+        assert_eq!(forks.len(), 2);
+        assert!(forks[0].value.is_some());
+        assert!(writer.evaluation.strict_curve_work.charge_by(earlier));
+        assert_eq!(writer.take(forks.remove(0)).is_some(), earlier == 0);
+        assert_eq!(
+            writer.evaluation.strict_curve_work.exhausted(),
+            earlier == 0
+        );
+        assert_eq!(
+            writer.evaluation.exact_curve_work.consumed(),
+            if earlier == 0 { 2 } else { 0 }
+        );
+    }
 }

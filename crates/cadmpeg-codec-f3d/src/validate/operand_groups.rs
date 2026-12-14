@@ -2,7 +2,9 @@
 //! Validation of edge identity, body recipe, and operand group carriers.
 
 use super::assembly::body_recipe_reference_table_is_admitted;
-use super::{design_stream, push_constant_finding, reload_native_arena, Ctx};
+use super::{
+    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
+};
 use crate::{design, history, records};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -382,7 +384,7 @@ pub(super) fn validate_operand_group_carriers<'a>(
             || has_exact_native_profile_members
             || has_exact_group_members;
         if !has_exact_member_carrier {
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design construction operand group has no exact typed member",

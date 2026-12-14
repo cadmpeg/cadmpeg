@@ -33,7 +33,8 @@ use super::super::surfaces::cylinders::{
 };
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
-    transfer_positional_tori, transfer_tabulated_cylinder_spline_extrusions,
+    transfer_positional_ruled_arc_z_surfaces, transfer_positional_tori,
+    transfer_tabulated_cylinder_spline_extrusions,
 };
 use super::super::surfaces::prototypes::{
     transfer_first_instance_prototype_surfaces, transfer_legacy_ascii_surface_carriers,
@@ -131,6 +132,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_positional_tori(ctx, scan, ir, annotations, source_carriers)?;
     let positional_line_extrusion_plane_count =
         transfer_positional_line_extrusion_planes(ctx, scan, ir, annotations, source_carriers)?;
+    let _positional_ruled_arc_z_surface_count =
+        transfer_positional_ruled_arc_z_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     let tabulated_cylinder_spline_extrusion_count = transfer_tabulated_cylinder_spline_extrusions(
         ctx,
         scan,

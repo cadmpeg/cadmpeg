@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower planar sketch geometry to `SolidCraft` records.
 
+mod offset;
+mod pattern;
+
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
+    SketchRelation,
 };
-use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane,
+};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +44,57 @@ impl Points {
             let index = self.0.len();
             self.0.push(point);
             index
+        }
+    }
+
+    fn weld(
+        &mut self,
+        welds: &BTreeMap<usize, usize>,
+        entities: &mut SketchEntityMap,
+        curves: &mut [Value],
+    ) {
+        if welds.is_empty() {
+            return;
+        }
+        let mut indices = Vec::with_capacity(self.0.len());
+        let mut kept = 0;
+        self.0.retain(|_| {
+            if let Some(&earlier) = welds.get(&indices.len()) {
+                indices.push(indices[earlier]);
+                false
+            } else {
+                indices.push(kept);
+                kept += 1;
+                true
+            }
+        });
+        for entity in entities.0.values_mut() {
+            for index in [
+                &mut entity.point,
+                &mut entity.start,
+                &mut entity.end,
+                &mut entity.center,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                *index = indices[*index];
+            }
+        }
+        let remap = |value: &mut Value| {
+            if let Some(index) = indexed_point(value) {
+                *value = json!(indices[index]);
+            }
+        };
+        for curve in curves {
+            for key in ["a", "b", "c", "m"] {
+                if let Some(value) = curve.get_mut(key) {
+                    remap(value);
+                }
+            }
+            if let Some(points) = curve.get_mut("pts").and_then(Value::as_array_mut) {
+                points.iter_mut().for_each(remap);
+            }
         }
     }
 }
@@ -142,6 +199,67 @@ pub(super) struct EntityIndices {
     pub(super) center: Option<usize>,
 }
 
+struct Construct<'a> {
+    ir: &'a CadIr,
+    names: &'a super::expr::Names,
+    map: &'a SketchEntityMap,
+    curves: &'a [Value],
+    points: &'a [[f64; 2]],
+}
+
+// A count edit can delete a copy. A distance edit moves chain endpoints.
+// Neither edit may move or delete a point of an unrelated curve.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Driver {
+    Offset(usize),
+    Copy(usize, usize),
+}
+
+fn check_output_points(
+    outputs: &BTreeMap<&SketchEntityId, Driver>,
+    map: &SketchEntityMap,
+    curves: &[Value],
+    fixed: &BTreeSet<usize>,
+) -> Result<(), CodecError> {
+    let mut owners = BTreeMap::new();
+    for (id, indices) in &map.0 {
+        let driver = outputs.get(id).copied();
+        let mut claim = |point: usize, owner: Option<Driver>| {
+            if (owner.is_some() && fixed.contains(&point))
+                || owners.insert(point, owner).is_some_and(|old| old != owner)
+            {
+                return Err(refuse("has a shared or fixed output point"));
+            }
+            Ok(())
+        };
+        if let (Some(p), Some(owner)) = (indices.point, driver) {
+            claim(p, Some(owner))?;
+        }
+        let Some(index) = indices.curve else {
+            continue;
+        };
+        let curve = &curves[index];
+        if driver.is_some() && curve["fixed"] == true {
+            return Err(refuse("has a fixed offset or pattern output"));
+        }
+        for key in ["a", "b", "c", "m"] {
+            if let Some(point) = indexed_point(&curve[key]) {
+                let owner = match (driver, key) {
+                    (Some(Driver::Offset(_)), "c") => None,
+                    _ => driver,
+                };
+                claim(point, owner)?;
+            }
+        }
+        if let Some(points) = curve["pts"].as_array() {
+            for point in points.iter().filter_map(indexed_point) {
+                claim(point, driver)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl SketchEntityMap {
     fn point(&self, operand: &Operand<Planar>, origin: usize) -> Option<usize> {
         match operand {
@@ -159,6 +277,694 @@ impl SketchEntityMap {
     }
 }
 
+/// Millimetres. A line end this close to one circle or arc is moved onto that
+/// carrier. Profile splitting already treats a point this close as on the
+/// carrier. Side matching rejects the rebuilt piece unless the radius agrees
+/// within about one part in a billion of the carrier size.
+const CARRIER_SNAP_MM: f64 = 1.0e-5;
+
+/// Millimetres. A stored distance matches one circle edge gap when the two
+/// differ by at most this. A centre distance misses that gap by about a radius.
+const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
+
+/// Sine of the angle between two line directions. Directions at or under this
+/// sine are parallel. A sine of this size is about 5.7e-5 degrees, above float
+/// noise and below a visible sketch angle.
+const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
+
+/// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
+/// that comes before the start is the long turn. A sweep of one full turn is
+/// zero, the same rule the region arrangement uses.
+pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
+    let sweep = end - start;
+    if sweep > 0.0 && sweep < std::f64::consts::TAU {
+        sweep
+    } else {
+        sweep.rem_euclid(std::f64::consts::TAU)
+    }
+}
+
+struct Carrier {
+    center: [f64; 2],
+    radius: f64,
+    /// `None` is a full circle. An arc stores its counter-clockwise start and sweep.
+    span: Option<(f64, f64)>,
+}
+
+fn is_construction_or_centerline(curve: &Value) -> bool {
+    curve.get("construction").and_then(Value::as_bool) == Some(true)
+        || curve.get("centerline").and_then(Value::as_bool) == Some(true)
+}
+
+fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
+    let mut carriers = Vec::new();
+    for curve in curves {
+        if is_construction_or_centerline(curve) {
+            continue;
+        }
+        let Some(center) = curve
+            .get("c")
+            .and_then(indexed_point)
+            .and_then(|index| points.get(index).copied())
+        else {
+            continue;
+        };
+        match curve.get("type").and_then(Value::as_str) {
+            Some("circle") => {
+                let Some(radius) = curve.get("r").and_then(Value::as_f64) else {
+                    continue;
+                };
+                if radius > 0.0 {
+                    carriers.push(Carrier {
+                        center,
+                        radius,
+                        span: None,
+                    });
+                }
+            }
+            Some("arc") => {
+                let Some(start) = curve
+                    .get("a")
+                    .and_then(indexed_point)
+                    .and_then(|index| points.get(index).copied())
+                else {
+                    continue;
+                };
+                let Some(end) = curve
+                    .get("b")
+                    .and_then(indexed_point)
+                    .and_then(|index| points.get(index).copied())
+                else {
+                    continue;
+                };
+                let radius = (start[0] - center[0]).hypot(start[1] - center[1]);
+                if radius <= 0.0 {
+                    continue;
+                }
+                let start_angle = (start[1] - center[1]).atan2(start[0] - center[0]);
+                let end_angle = (end[1] - center[1]).atan2(end[0] - center[0]);
+                carriers.push(Carrier {
+                    center,
+                    radius,
+                    span: Some((start_angle, ccw_sweep(start_angle, end_angle))),
+                });
+            }
+            _ => {}
+        }
+    }
+    carriers
+}
+
+fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
+    let du = point[0] - carrier.center[0];
+    let dv = point[1] - carrier.center[1];
+    let radial = du.hypot(dv);
+    if (radial - carrier.radius).abs() > CARRIER_SNAP_MM || radial == 0.0 {
+        return false;
+    }
+    let Some((start, sweep)) = carrier.span else {
+        return true;
+    };
+    let along = (dv.atan2(du) - start).rem_euclid(std::f64::consts::TAU);
+    let margin = CARRIER_SNAP_MM / carrier.radius;
+    along <= sweep + margin || along >= std::f64::consts::TAU - margin
+}
+
+/// Millimetres. Two round carriers count as the same circle when their centers
+/// and radii agree within this floating-point rounding bound.
+const SAME_CARRIER_AGREEMENT_MM: f64 = 1.0e-9;
+
+/// Move a profile line end that lies within [`CARRIER_SNAP_MM`] of exactly one
+/// profile circle or arc carrier onto that carrier. The fixed origin, every
+/// fixed point, round center, ellipse major point, and spline control point
+/// stay where they are. Two distinct carriers in range leave the point.
+fn snap_line_ends_onto_rounds(
+    points: &mut [[f64; 2]],
+    curves: &[Value],
+    fixed_points: &BTreeSet<usize>,
+) {
+    let carriers = round_carriers(points, curves);
+    if carriers.is_empty() {
+        return;
+    }
+    let mut reserved = BTreeSet::from([0]);
+    reserved.extend(fixed_points.iter().copied());
+    let mut ends = BTreeSet::new();
+    for curve in curves {
+        for field in ["c", "m"] {
+            if let Some(index) = curve.get(field).and_then(indexed_point) {
+                reserved.insert(index);
+            }
+        }
+        if let Some(pts) = curve.get("pts").and_then(Value::as_array) {
+            for index in pts.iter().filter_map(indexed_point) {
+                reserved.insert(index);
+            }
+        }
+        if is_construction_or_centerline(curve)
+            || curve.get("type").and_then(Value::as_str) != Some("line")
+        {
+            continue;
+        }
+        for field in ["a", "b"] {
+            if let Some(index) = curve.get(field).and_then(indexed_point) {
+                ends.insert(index);
+            }
+        }
+    }
+    for index in ends {
+        if reserved.contains(&index) {
+            continue;
+        }
+        let Some(point) = points.get(index).copied() else {
+            continue;
+        };
+        let mut found: Option<([f64; 2], f64)> = None;
+        for carrier in &carriers {
+            if !on_carrier(carrier, point) {
+                continue;
+            }
+            if let Some((prev_center, prev_radius)) = found {
+                let same_circle = (carrier.center[0] - prev_center[0])
+                    .hypot(carrier.center[1] - prev_center[1])
+                    <= SAME_CARRIER_AGREEMENT_MM
+                    && (carrier.radius - prev_radius).abs() <= SAME_CARRIER_AGREEMENT_MM;
+                if same_circle {
+                    continue;
+                }
+                found = None;
+                break;
+            }
+            found = Some((carrier.center, carrier.radius));
+        }
+        let Some((center, radius)) = found else {
+            continue;
+        };
+        let du = point[0] - center[0];
+        let dv = point[1] - center[1];
+        let radial = du.hypot(dv);
+        if radial == 0.0 {
+            continue;
+        }
+        let scale = radius / radial;
+        points[index] = [center[0] + du * scale, center[1] + dv * scale];
+    }
+}
+
+fn planar_of<'a>(ir: &'a CadIr, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
+    let entity = ir.design.sketch_entities.iter().find(|e| &e.id == id)?;
+    match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DistEnd {
+    Point {
+        index: usize,
+        at: [f64; 2],
+    },
+    Line {
+        index: usize,
+        a: [f64; 2],
+        b: [f64; 2],
+    },
+    Round {
+        index: usize,
+        center: [f64; 2],
+        radius: f64,
+    },
+}
+
+fn dist_end(
+    ir: &CadIr,
+    map: &SketchEntityMap,
+    origin: usize,
+    operand: &Operand<Planar>,
+) -> Option<DistEnd> {
+    if let Some(index) = map.point(operand, origin) {
+        let at = match operand {
+            Operand::Frame(PrincipalEntity::Origin) => [0.0, 0.0],
+            Operand::Entity(id) => {
+                let PlanarCurve::Point(point) = planar_of(ir, id)? else {
+                    return None;
+                };
+                position(*point)
+            }
+            _ => return None,
+        };
+        return Some(DistEnd::Point { index, at });
+    }
+    let Operand::Entity(id) = operand else {
+        return None;
+    };
+    let index = map.curve(operand)?;
+    match planar_of(ir, id)? {
+        PlanarCurve::Line { start, end } => Some(DistEnd::Line {
+            index,
+            a: position(*start),
+            b: position(*end),
+        }),
+        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
+            Some(DistEnd::Round {
+                index,
+                center: position(*center),
+                radius: radius.get(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn line_to_center(a: [f64; 2], b: [f64; 2], center: [f64; 2]) -> Option<f64> {
+    let du = b[0] - a[0];
+    let dv = b[1] - a[1];
+    let len = du.hypot(dv);
+    if len == 0.0 {
+        return None;
+    }
+    let cross = (center[0] - a[0]) * dv - (center[1] - a[1]) * du;
+    Some(cross.abs() / len)
+}
+
+fn gap_matches(stored: f64, gap: f64) -> bool {
+    (stored - gap).abs() <= DISTANCE_GAP_AGREEMENT_MM
+}
+
+fn circle_edge(distance: f64, radius: f64) -> (f64, bool) {
+    ((distance - radius).abs(), distance < radius)
+}
+
+fn with_inside(mut record: Value, inside: bool) -> Value {
+    if inside {
+        record["inside"] = json!(true);
+    }
+    record
+}
+
+fn two_circles(distance: f64, left: f64, right: f64) -> (&'static str, f64) {
+    if distance >= left + right {
+        ("apart", distance - left - right)
+    } else if distance <= (left - right).abs() {
+        ("nested", (left - right).abs() - distance)
+    } else {
+        ("crossing", left + right - distance)
+    }
+}
+
+fn line_entity(operand: &Operand<Planar>) -> Option<&SketchEntityId> {
+    match operand {
+        Operand::Entity(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn operands_are(
+    a: &Operand<Planar>,
+    b: &Operand<Planar>,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    match (line_entity(a), line_entity(b)) {
+        (Some(a), Some(b)) => (a == left && b == right) || (a == right && b == left),
+        _ => false,
+    }
+}
+
+fn lines_already_parallel(
+    ir: &CadIr,
+    sketch: &SketchId,
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+) -> bool {
+    let mut horizontal = BTreeSet::new();
+    let mut vertical = BTreeSet::new();
+    let mut perpendicular = Vec::new();
+    for entry in ir.design.sketch_constraints.iter().filter(|entry| {
+        &entry.sketch == sketch && !matches!(entry.active, Some(Dimension::Literal(false)))
+    }) {
+        match &entry.relation {
+            SketchRelation::Parallel { a, b } if operands_are(a, b, left, right) => return true,
+            SketchRelation::Horizontal { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    horizontal.insert(id.clone());
+                }
+            }
+            SketchRelation::Vertical { a, b: None } => {
+                if let Some(id) = line_entity(a) {
+                    vertical.insert(id.clone());
+                }
+            }
+            SketchRelation::Perpendicular { a, b } => {
+                if let (Some(a), Some(b)) = (line_entity(a), line_entity(b)) {
+                    perpendicular.push((a.clone(), b.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if horizontal.contains(left) && horizontal.contains(right) {
+        return true;
+    }
+    if vertical.contains(left) && vertical.contains(right) {
+        return true;
+    }
+    perpendicular.iter().any(|(a, b)| {
+        let third = if a == left {
+            Some(b)
+        } else if b == left {
+            Some(a)
+        } else {
+            None
+        };
+        third.is_some_and(|third| {
+            third != left
+                && third != right
+                && perpendicular
+                    .iter()
+                    .any(|(c, d)| (c == right && d == third) || (d == right && c == third))
+        })
+    })
+}
+
+fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+    let du = to[0] - from[0];
+    let dv = to[1] - from[1];
+    let len = du.hypot(dv);
+    if !len.is_finite() || len == 0.0 {
+        return None;
+    }
+    Some([du / len, dv / len])
+}
+
+/// `None` leaves every other distance to [`distance_record`]. Two parallel
+/// lines use the distance from the first line's start to the second line.
+/// A parallel constraint is added only when the sketch does not already
+/// keep the lines parallel.
+fn line_line_distance(
+    ir: &CadIr,
+    names: &super::expr::Names,
+    map: &SketchEntityMap,
+    origin: usize,
+    sketch: &SketchId,
+    relation: &SketchRelation<Planar>,
+) -> Result<Option<Vec<Value>>, CodecError> {
+    let SketchRelation::Distance {
+        a,
+        b,
+        along,
+        doubled,
+        value,
+    } = relation
+    else {
+        return Ok(None);
+    };
+    if !matches!(along, None | Some(DistanceAxis::Aligned)) || *doubled == Some(true) {
+        return Ok(None);
+    }
+    let (
+        Some(DistEnd::Line {
+            index: first,
+            a: from,
+            b: to,
+        }),
+        Some(DistEnd::Line {
+            index: second,
+            a: other_from,
+            b: other_to,
+        }),
+    ) = (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b))
+    else {
+        return Ok(None);
+    };
+    let (Some(left), Some(right)) = (line_entity(a), line_entity(b)) else {
+        return Ok(None);
+    };
+    if first == second || left == right {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (Some(u1), Some(u2)) = (
+        unit_direction(from, to),
+        unit_direction(other_from, other_to),
+    ) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    let sine = (u1[0] * u2[1] - u1[1] * u2[0]).abs();
+    if !sine.is_finite() || sine > PARALLEL_LINE_SIN_TOLERANCE {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let Some(gap) = line_to_center(other_from, other_to, from) else {
+        return Err(refuse("distance has unsupported operands"));
+    };
+    if gap <= DISTANCE_GAP_AGREEMENT_MM && number <= DISTANCE_GAP_AGREEMENT_MM {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    if !gap_matches(number, gap) {
+        return Err(refuse("distance has unsupported operands"));
+    }
+    let start = map
+        .0
+        .get(left)
+        .and_then(|entry| entry.start)
+        .ok_or_else(|| refuse("distance has unsupported operands"))?;
+    let mut distance =
+        json!({"type": "point_line_distance", "p": start, "l": second, "value": number});
+    if let Some(param) = binding {
+        distance["param"] = json!(param);
+    }
+    let mut records = Vec::new();
+    if !lines_already_parallel(ir, sketch, left, right) {
+        records.push(json!({"type": "parallel", "a": first, "b": second}));
+    }
+    records.push(distance);
+    Ok(Some(records))
+}
+
+fn distance_record(
+    ir: &CadIr,
+    names: &super::expr::Names,
+    map: &SketchEntityMap,
+    origin: usize,
+    ends: (&Operand<Planar>, &Operand<Planar>),
+    along: Option<&DistanceAxis<Planar>>,
+    measure: (bool, &Dimension<cadmpeg_ir::scalar::Length>),
+) -> Result<(Value, Option<String>), CodecError> {
+    let (a, b) = ends;
+    let (doubled, value) = measure;
+    let kind = match along {
+        None | Some(DistanceAxis::Aligned) => "distance",
+        Some(DistanceAxis::Horizontal) => "distance_x",
+        Some(DistanceAxis::Vertical) => "distance_y",
+        Some(DistanceAxis::Along(_)) => return Err(refuse("has an unsupported distance axis")),
+    };
+    let (number, binding) = scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+    let record = match (dist_end(ir, map, origin, a), dist_end(ir, map, origin, b)) {
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Point { index: q, .. }))
+            if !doubled =>
+        {
+            json!({"type": kind, "p": p, "q": q, "value": number})
+        }
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Line { index: l, .. }))
+        | (Some(DistEnd::Line { index: l, .. }), Some(DistEnd::Point { index: p, .. }))
+            if kind == "distance" && !doubled =>
+        {
+            json!({"type": "point_line_distance", "p": p, "l": l, "value": number})
+        }
+        (Some(DistEnd::Point { index: p, .. }), Some(DistEnd::Line { index: l, .. }))
+        | (Some(DistEnd::Line { index: l, .. }), Some(DistEnd::Point { index: p, .. }))
+            if kind == "distance" && doubled =>
+        {
+            json!({"type": "linear_diameter", "p": p, "l": l, "value": number})
+        }
+        (
+            Some(DistEnd::Point { index: p, at }),
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+        )
+        | (
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+            Some(DistEnd::Point { index: p, at }),
+        ) if kind == "distance" && !doubled => {
+            let radial = (at[0] - center[0]).hypot(at[1] - center[1]);
+            let (gap, inside) = circle_edge(radial, radius);
+            if !gap_matches(number, gap)
+                || gap_matches(number, radial)
+                || gap <= DISTANCE_GAP_AGREEMENT_MM
+            {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            with_inside(
+                json!({"type": "point_circle_distance", "p": p, "c": c, "value": number}),
+                inside,
+            )
+        }
+        (
+            Some(DistEnd::Line {
+                index: l,
+                a: from,
+                b: to,
+            }),
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+        )
+        | (
+            Some(DistEnd::Round {
+                index: c,
+                center,
+                radius,
+            }),
+            Some(DistEnd::Line {
+                index: l,
+                a: from,
+                b: to,
+            }),
+        ) if kind == "distance" && !doubled => {
+            let Some(radial) = line_to_center(from, to, center) else {
+                return Err(refuse("distance has unsupported operands"));
+            };
+            let (gap, inside) = circle_edge(radial, radius);
+            if !gap_matches(number, gap)
+                || gap_matches(number, radial)
+                || gap <= DISTANCE_GAP_AGREEMENT_MM
+            {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            with_inside(
+                json!({"type": "line_circle_distance", "l": l, "c": c, "value": number}),
+                inside,
+            )
+        }
+        (
+            Some(DistEnd::Round {
+                index: left,
+                center: ca,
+                radius: ra,
+            }),
+            Some(DistEnd::Round {
+                index: right,
+                center: cb,
+                radius: rb,
+            }),
+        ) if kind == "distance" && !doubled => {
+            if left == right {
+                return Err(refuse("distance has unsupported operands"));
+            }
+            let radial = (ca[0] - cb[0]).hypot(ca[1] - cb[1]);
+            let (circles, gap) = two_circles(radial, ra, rb);
+            let near_tangency = gap <= DISTANCE_GAP_AGREEMENT_MM
+                || (radial - (ra + rb)).abs() <= DISTANCE_GAP_AGREEMENT_MM
+                || (radial - (ra - rb).abs()).abs() <= DISTANCE_GAP_AGREEMENT_MM;
+            if !gap_matches(number, gap) || gap_matches(number, radial) || near_tangency {
+                return Err(refuse("distance does not match a circle edge gap"));
+            }
+            let mut record =
+                json!({"type": "circle_circle_distance", "a": left, "b": right, "value": number});
+            if circles != "apart" {
+                record["circles"] = json!(circles);
+            }
+            record
+        }
+        _ => return Err(refuse("distance has unsupported operands")),
+    };
+    Ok((record, binding))
+}
+
+/// `line_angle` is the stored start-to-end direction from the sketch x axis.
+/// A directed angle runs counter-clockwise from the first operand to the
+/// second. An axis in the first place adds its direction. An axis in the
+/// second place subtracts the value from its direction.
+fn axis_line_angle(
+    map: &SketchEntityMap,
+    a: &Operand<Planar>,
+    b: &Operand<Planar>,
+    sector: Option<&AngleSector>,
+    value: f64,
+) -> Option<(usize, f64, bool)> {
+    let directed = matches!(
+        sector,
+        Some(AngleSector::Directed {
+            second_reversed: false,
+            clockwise: false,
+        })
+    );
+    let x_first = sector.is_none() && matches!(a, Operand::Frame(PrincipalEntity::XAxis));
+    if !directed && !x_first {
+        return None;
+    }
+    let from_axis = match a {
+        Operand::Frame(PrincipalEntity::XAxis) => Some((0.0, true)),
+        Operand::Frame(PrincipalEntity::YAxis) if directed => {
+            Some((std::f64::consts::FRAC_PI_2, false))
+        }
+        _ => None,
+    };
+    if let Some((offset, identity)) = from_axis {
+        return Some((map.curve(b)?, value + offset, identity));
+    }
+    if !directed {
+        return None;
+    }
+    let offset = match b {
+        Operand::Frame(PrincipalEntity::XAxis) => 0.0,
+        Operand::Frame(PrincipalEntity::YAxis) => std::f64::consts::FRAC_PI_2,
+        _ => return None,
+    };
+    Some((map.curve(a)?, offset - value, false))
+}
+
+fn point_id(index: usize) -> String {
+    if index == 0 {
+        "origin".to_owned()
+    } else {
+        format!("p{}", index + 1)
+    }
+}
+
+fn push_named(constraints: &mut Vec<Value>, mut value: Value) {
+    value["id"] = json!(format!("k{}", constraints.len() + 1));
+    constraints.push(value);
+}
+
+fn cached_number(value: &ParameterValue) -> Option<f64> {
+    match value {
+        ParameterValue::Number(value) => Some(value.get()),
+        ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::Text(_) => None,
+    }
+}
+
+fn configured_number(ir: &CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> Option<f64> {
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)?;
+    let configuration = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == parameter.scope)?
+        .active_configuration
+        .as_ref()?;
+    ir.configured_parameters(&parameter.scope, configuration)
+        .ok()?
+        .get(id)?
+        .value
+        .as_ref()
+        .and_then(cached_number)
+}
+
 fn scalar<T: Copy>(
     ir: &CadIr,
     names: &super::expr::Names,
@@ -170,15 +976,14 @@ fn scalar<T: Copy>(
     match value {
         Dimension::Literal(value) => Ok((get(*value), None)),
         Dimension::Parameter(id) => {
-            let cached = ir
+            let parameter = ir
                 .design
                 .parameters
                 .iter()
-                .find(|p| p.id == *id)
-                .and_then(|p| p.value.as_ref())
-                .and_then(|v| match v {
-                    ParameterValue::Number(v) => Some(v.get()),
-                    _ => None,
+                .find(|parameter| &parameter.id == id);
+            let cached = configured_number(ir, id)
+                .or_else(|| {
+                    parameter.and_then(|parameter| parameter.value.as_ref().and_then(cached_number))
                 })
                 .ok_or_else(|| refuse("dimension has no cached value"))?;
             Ok((cached, Some(expression)))
@@ -243,11 +1048,6 @@ fn constraint(
         SketchRelation::Perpendicular { a, b } => pair("perpendicular", a, b)?,
         SketchRelation::Collinear { a, b } => pair("collinear", a, b)?,
         SketchRelation::Concentric { a, b } => pair("concentric", a, b)?,
-        SketchRelation::Tangent {
-            a,
-            b,
-            contact: None,
-        } => pair("tangent", a, b)?,
         SketchRelation::Midpoint { point: p, of } => {
             json!({"type":"midpoint","p":point(&Operand::Entity(p.clone()))?,"l":curve(of)?})
         }
@@ -260,42 +1060,54 @@ fn constraint(
             along,
             doubled,
             value,
-        } if *doubled != Some(true) => {
-            let kind = match along {
-                None | Some(DistanceAxis::Aligned) => "distance",
-                Some(DistanceAxis::Horizontal) => "distance_x",
-                Some(DistanceAxis::Vertical) => "distance_y",
-                _ => return Err(refuse("has an unsupported distance axis")),
-            };
-            let (number, binding) =
-                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+        } => {
+            let (record, binding) = distance_record(
+                ir,
+                names,
+                map,
+                origin,
+                (a, b),
+                along.as_ref(),
+                (*doubled == Some(true), value),
+            )?;
             param = binding;
-            match (
-                map.point(a, origin),
-                map.point(b, origin),
-                map.curve(a),
-                map.curve(b),
-            ) {
-                (Some(p), Some(q), _, _) => json!({"type":kind,"p":p,"q":q,"value":number}),
-                (Some(p), _, _, Some(l)) | (_, Some(p), Some(l), _) if kind == "distance" => {
-                    json!({"type":"point_line_distance","p":p,"l":l,"value":number})
-                }
-                _ => return Err(refuse("distance has unsupported operands")),
-            }
+            record
         }
         SketchRelation::Angle {
             between: AngleOperands::Between([a, b]),
-            sector: None,
+            sector,
             value,
         } => {
             let (number, binding) =
                 scalar(ir, names, value, cadmpeg_ir::scalar::Angle::get, " rad")?;
-            param = binding;
-            if matches!(a, Operand::Frame(PrincipalEntity::XAxis)) {
-                json!({"type":"line_angle","l":curve(b)?,"value":number})
-            } else {
+            if let Some((line, angle, identity)) =
+                axis_line_angle(map, a, b, sector.as_ref(), number)
+            {
+                if !identity && binding.is_some() {
+                    return Err(refuse("has a parameterized transformed axis angle"));
+                }
+                param = binding;
+                json!({"type":"line_angle","l":line,"value":angle})
+            } else if sector.is_none() {
+                param = binding;
                 json!({"type":"angle","a":curve(a)?,"b":curve(b)?,"value":number})
+            } else {
+                return Err(refuse("has an unsupported angle"));
             }
+        }
+        SketchRelation::Length { of, value } => {
+            let [id] = of.as_slice() else {
+                return Err(refuse("length has an unsupported curve"));
+            };
+            let Some(DistEnd::Line { index, .. }) =
+                dist_end(ir, map, origin, &Operand::Entity(id.clone()))
+            else {
+                return Err(refuse("length has an unsupported curve"));
+            };
+            let (number, binding) =
+                scalar(ir, names, value, cadmpeg_ir::scalar::Length::get, " mm")?;
+            param = binding;
+            json!({"type":"length","l":index,"value":number})
         }
         SketchRelation::Radial { of, measure, value } => {
             let kind = match measure {
@@ -320,12 +1132,304 @@ fn constraint(
     Ok(Some(record))
 }
 
+/// Millimetres. A point role agrees with the curve point it names when the
+/// distance is at most this value. An arc end built from a center and two
+/// angles can miss the stored point by less than a tenth of a nanometre.
+/// A mismatch of 0.001 mm is refused.
+const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
+
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
+
+fn indexed_point(value: &Value) -> Option<usize> {
+    value.as_u64().and_then(|n| usize::try_from(n).ok())
+}
+
+/// Start and end control indices of a non-periodic spline. `None` for every
+/// other curve, which stores those ends in `a` and `b`.
+fn spline_terminals(item: &Value) -> Option<(Option<usize>, Option<usize>)> {
+    if item.get("type").and_then(Value::as_str) != Some("spline") {
+        return None;
+    }
+    let pts = item.get("pts")?.as_array()?;
+    Some((
+        pts.first().and_then(indexed_point),
+        pts.last().and_then(indexed_point),
+    ))
+}
+
+fn bind_curve_point(curve: &mut Value, field: &str, point: usize) -> Result<(), CodecError> {
+    if curve.get("type").and_then(Value::as_str) == Some("spline") {
+        let pts = curve
+            .get_mut("pts")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| refuse("point role does not match its curve"))?;
+        let slot = match field {
+            "a" => 0,
+            "b" => pts
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| refuse("point role does not match its curve"))?,
+            _ => return Err(refuse("has an unsupported point role")),
+        };
+        if slot >= pts.len() {
+            return Err(refuse("point role does not match its curve"));
+        }
+        pts[slot] = json!(point);
+        return Ok(());
+    }
+    curve[field] = json!(point);
+    Ok(())
+}
+
+fn coincident_pairs(
+    entities: &SketchEntityMap,
+    origin: usize,
+    operands: &[Operand<Planar>],
+) -> Result<Vec<Value>, CodecError> {
+    if operands.len() < 2 {
+        return Err(refuse("coincident constraint has unsupported operands"));
+    }
+    let mut classified = Vec::with_capacity(operands.len());
+    for operand in operands {
+        match (entities.point(operand, origin), entities.curve(operand)) {
+            (Some(point), None) => classified.push((Some(point), None)),
+            (None, Some(curve)) => classified.push((None, Some(curve))),
+            _ => return Err(refuse("coincident constraint has unsupported operands")),
+        }
+    }
+    let mut records = Vec::new();
+    if classified.iter().all(|(point, _)| point.is_some()) {
+        for pair in classified.windows(2) {
+            if let (Some(p), Some(q)) = (pair[0].0, pair[1].0) {
+                if p != q {
+                    records.push(json!({"type":"coincident","p":p,"q":q}));
+                }
+            }
+        }
+        return Ok(records);
+    }
+    let Some(anchor) = classified.iter().find_map(|(point, _)| *point) else {
+        return Err(refuse("coincident constraint has unsupported operands"));
+    };
+    for (point, curve) in classified {
+        match (point, curve) {
+            (Some(point), _) if point != anchor => {
+                records.push(json!({"type":"coincident","p":anchor,"q":point}));
+            }
+            (None, Some(curve)) => {
+                records.push(json!({"type":"point_on_curve","p":anchor,"c":curve}));
+            }
+            _ => {}
+        }
+    }
+    Ok(records)
+}
 
 fn agrees(left: [f64; 3], right: [f64; 3]) -> bool {
     left.iter()
         .zip(right)
         .all(|(left, right)| (left - right).abs() <= EMITTED_FRAME_AGREEMENT)
+}
+
+#[derive(Default)]
+struct OmittedText<'a> {
+    ids: BTreeSet<&'a str>,
+    whole_sketch: Option<Value>,
+}
+
+impl OmittedText<'_> {
+    // A sketch feature and a whole-sketch pick share the same tagged value.
+    // Only the latter occurs as the target of a pick.
+    fn check(&self, value: &Value) -> Result<(), CodecError> {
+        match value {
+            Value::String(id) if self.ids.contains(id.as_str()) => {
+                Err(refuse(&format!("references sketch text {id}")))
+            }
+            Value::Array(items) => items.iter().try_for_each(|item| self.check(item)),
+            Value::Object(fields) => {
+                if self
+                    .whole_sketch
+                    .as_ref()
+                    .is_some_and(|pick| fields.get("target") == Some(pick))
+                {
+                    return Err(refuse("whole-sketch pick includes omitted text"));
+                }
+                fields.values().try_for_each(|item| self.check(item))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn inspect(&self, value: impl serde::Serialize) -> Result<(), CodecError> {
+        let record = cadmpeg_core::serde_erase::json::to_value(value)
+            .map_err(|_| refuse("cannot check sketch text references"))?;
+        self.check(&record)
+    }
+}
+
+fn check_text_references(ir: &CadIr, text: &OmittedText<'_>) -> Result<(), CodecError> {
+    for entity in &ir.design.sketch_entities {
+        if entity
+            .roles
+            .iter()
+            .any(|role| text.ids.contains(role.of.as_str()))
+        {
+            return Err(refuse("has a point role on sketch text"));
+        }
+        if !text.ids.contains(entity.id.as_str()) {
+            text.inspect((&entity.native_options, &entity.source_settings))?;
+        }
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            text.inspect(form)?;
+        }
+    }
+    for entry in &ir.design.sketch_constraints {
+        text.inspect((
+            &entry.relation,
+            &entry.native_options,
+            &entry.source_settings,
+        ))?;
+    }
+    for entry in &ir.design.spatial_sketch_constraints {
+        text.inspect((
+            &entry.relation,
+            &entry.native_options,
+            &entry.source_settings,
+        ))?;
+    }
+    for entity in &ir.design.spatial_sketch_entities {
+        text.inspect((&entity.native_options, &entity.source_settings))?;
+        if let EntityDefinition::Defined { form, .. } = &entity.definition {
+            text.inspect(form)?;
+        }
+    }
+    for sketch in &ir.design.sketches {
+        text.inspect((
+            &sketch.plane,
+            &sketch.native_options,
+            &sketch.source_settings,
+        ))?;
+    }
+    for sketch in &ir.design.spatial_sketches {
+        text.inspect((&sketch.native_options, &sketch.source_settings))?;
+    }
+    for parameter in &ir.design.parameters {
+        text.inspect(parameter)?;
+    }
+    for program in &ir.design.programs {
+        text.inspect(program)?;
+    }
+    for config in &ir.design.configurations {
+        text.inspect(&config.materials)?;
+    }
+    for feature in &ir.design.features {
+        text.inspect((&feature.definition, &feature.placement))?;
+    }
+    let configurations = ir.design.configurations.iter().map(|c| &c.overrides);
+    let arrangements = ir.design.arrangements.iter().map(|a| &a.overrides);
+    for overrides in configurations.chain(arrangements) {
+        for state in overrides.features.values() {
+            if let Some(definition) = &state.definition {
+                text.inspect(definition)?;
+            }
+        }
+    }
+    for publication in &ir.design.publications {
+        text.inspect(&publication.target)?;
+    }
+    Ok(())
+}
+
+fn principal_plane(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<PrincipalEntity> {
+    use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
+        return None;
+    }
+    let [input] = plane.inputs.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        input.role.as_ref(),
+        Some(role)
+            if role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident)
+    ) {
+        return None;
+    }
+    if input.value.is_some() || input.reversed == Some(true) {
+        return None;
+    }
+    let InputReference::Picks(selection) = input.reference.as_ref()? else {
+        return None;
+    };
+    if selection.at != Anchor::Input || selection.native.is_some() {
+        return None;
+    }
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let [pick] = picks.as_slice() else {
+        return None;
+    };
+    if pick.context.is_some() || pick.domain.is_some() {
+        return None;
+    }
+    let PickTarget::Principal {
+        entity,
+        container: None,
+    } = &pick.target
+    else {
+        return None;
+    };
+    Some(*entity)
+}
+
+fn principal_origin_plane(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<Value> {
+    let name = match principal_plane(plane)? {
+        PrincipalEntity::XyPlane => "XY",
+        PrincipalEntity::XzPlane => "XZ",
+        PrincipalEntity::YzPlane => "YZ",
+        PrincipalEntity::XAxis
+        | PrincipalEntity::YAxis
+        | PrincipalEntity::ZAxis
+        | PrincipalEntity::Origin
+        | PrincipalEntity::Frame => return None,
+    };
+    Some(json!({"type": "origin", "name": name}))
+}
+
+pub(super) fn sketch_plane_frame(
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+) -> Option<([f64; 3], [f64; 3])> {
+    if let Some(frame) = &plane.resolved {
+        let origin = frame.origin.get();
+        let normal = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+        return Some((
+            [origin.x, origin.y, origin.z],
+            [normal.x, normal.y, normal.z],
+        ));
+    }
+    let normal = match principal_plane(plane)? {
+        PrincipalEntity::XyPlane => [0.0, 0.0, 1.0],
+        PrincipalEntity::XzPlane => [0.0, 1.0, 0.0],
+        PrincipalEntity::YzPlane => [1.0, 0.0, 0.0],
+        PrincipalEntity::XAxis
+        | PrincipalEntity::YAxis
+        | PrincipalEntity::ZAxis
+        | PrincipalEntity::Origin
+        | PrincipalEntity::Frame => return None,
+    };
+    Some(([0.0, 0.0, 0.0], normal))
 }
 
 pub(super) fn record(
@@ -347,63 +1451,74 @@ pub(super) fn record(
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return Err(refuse("has no plane"));
     };
-    let frame = plane
-        .resolved
-        .as_ref()
-        .ok_or_else(|| refuse("has an unresolved plane"))?;
     let mut plane_ref = None;
-    for input in &plane.inputs {
-        if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
-            &input.reference
-        {
-            if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
-                if let [pick] = picks.as_slice() {
-                    if let cadmpeg_ir::design::selection::PickTarget::Datum { feature, .. } =
-                        &pick.target
-                    {
-                        if let Some(target) = lineage.datum_planes.get(feature) {
-                            let origin = frame.origin.get();
-                            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-                            let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-                            let matching =
-                                lineage
-                                    .datum_plane_frames
-                                    .get(feature)
-                                    .is_some_and(|datum| {
-                                        agrees(datum.origin, [origin.x, origin.y, origin.z])
-                                            && agrees(datum.x_axis, [x.x, x.y, x.z])
-                                            && agrees(datum.normal, [z.x, z.y, z.z])
-                                    });
-                            if matching {
-                                plane_ref =
-                                    Some(json!({"type": "construction", "feature": target}));
+    if let Some(frame) = plane.resolved.as_ref() {
+        for input in &plane.inputs {
+            if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
+                &input.reference
+            {
+                if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
+                    if let [pick] = picks.as_slice() {
+                        if let cadmpeg_ir::design::selection::PickTarget::Datum {
+                            feature, ..
+                        } = &pick.target
+                        {
+                            if let Some(target) = lineage.datum_planes.get(feature) {
+                                let origin = frame.origin.get();
+                                let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+                                let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                                let matching =
+                                    lineage
+                                        .datum_plane_frames
+                                        .get(feature)
+                                        .is_some_and(|datum| {
+                                            agrees(datum.origin, [origin.x, origin.y, origin.z])
+                                                && agrees(datum.x_axis, [x.x, x.y, x.z])
+                                                && agrees(datum.normal, [z.x, z.y, z.z])
+                                        });
+                                if matching {
+                                    plane_ref =
+                                        Some(json!({"type": "construction", "feature": target}));
+                                }
                             }
+                        } else if matches!(
+                            pick.target,
+                            cadmpeg_ir::design::selection::PickTarget::Entity(_)
+                        ) {
+                            if non_root_component {
+                                return Err(refuse(
+                                    "cannot attach a sketch to a face in a non-root component",
+                                ));
+                            }
+                            let face =
+                                super::references::resolve_face(ir, lineage, pick, Some(frame))?;
+                            plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
                         }
-                    } else if matches!(
-                        pick.target,
-                        cadmpeg_ir::design::selection::PickTarget::Entity(_)
-                    ) {
-                        if non_root_component {
-                            return Err(refuse(
-                                "cannot attach a sketch to a face in a non-root component",
-                            ));
-                        }
-                        let face = super::references::resolve_face(ir, lineage, pick, Some(frame))?;
-                        plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
                     }
                 }
             }
         }
+    } else {
+        plane_ref =
+            Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
     }
-    let origin = frame.origin.get();
-    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-    let y = cadmpeg_ir::math::Vector3::from(frame.y_axis);
     let mut points = Points(vec![[0.0, 0.0]], true);
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
+    let mut text = OmittedText::default();
     for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
         let geometry = match &entity.definition {
             EntityDefinition::Free(geometry) => geometry,
+            EntityDefinition::Defined { form, solved: None }
+                if matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text")
+                    && entity.roles.is_empty() =>
+            {
+                text.ids.insert(entity.id.as_str());
+                if entity.construction != Some(true) {
+                    text.whole_sketch = Some(json!(PickTarget::Sketch(id.clone())));
+                }
+                continue;
+            }
             EntityDefinition::Defined { .. } => {
                 return Err(refuse(
                     "has a defined entity which cannot yet be serialized",
@@ -421,12 +1536,18 @@ pub(super) fn record(
         };
         let curve_index = curves.len();
         let curve_id = format!("c{}", curve_index + 1);
+        let mut start = index("a");
+        let mut end = index("b");
+        if let Some((spline_start, spline_end)) = spline_terminals(&item) {
+            start = spline_start;
+            end = spline_end;
+        }
         let indices = EntityIndices {
             curve: Some(curve_index),
             curve_id: Some(curve_id.clone()),
             point: None,
-            start: index("a"),
-            end: index("b"),
+            start,
+            end,
             center: index("c"),
         };
         item["id"] = json!(indices.curve_id);
@@ -434,6 +1555,9 @@ pub(super) fn record(
         item["construction"] = json!(entity.construction.unwrap_or(false));
         item["centerline"] = json!(entity.centerline.unwrap_or(false));
         curves.push(item);
+    }
+    if !text.ids.is_empty() {
+        check_text_references(ir, &text)?;
     }
     let mut claimed = BTreeSet::new();
     for entity in ir.design.sketch_entities.iter().filter(|e| e.sketch == *id) {
@@ -457,11 +1581,9 @@ pub(super) fn record(
             let Some(stored) = points.0.get(index) else {
                 return Err(refuse("point role does not match its curve"));
             };
-            if stored
-                .iter()
-                .zip(coords)
-                .any(|(a, b)| (a - b).abs() > 32.0 * f64::EPSILON * a.abs().max(b.abs()).max(1.0))
-            {
+            let du = stored[0] - coords[0];
+            let dv = stored[1] - coords[1];
+            if du.hypot(dv) > POINT_ROLE_AGREEMENT_MM {
                 return Err(refuse("point role does not match its curve"));
             }
             role_indices.push((role.of.clone(), field, index));
@@ -484,7 +1606,7 @@ pub(super) fn record(
             let curve_index = target
                 .curve
                 .ok_or_else(|| refuse("point role has a missing curve"))?;
-            curves[curve_index][field] = json!(point);
+            bind_curve_point(&mut curves[curve_index], field, point)?;
             match field {
                 "a" => target.start = Some(point),
                 "b" => target.end = Some(point),
@@ -501,19 +1623,98 @@ pub(super) fn record(
         );
     }
     let origin_index = 0;
-    let mut constraints = Vec::new();
-    for entry in ir
+    let mut fixed_points = BTreeSet::new();
+    let mut offsets = Vec::new();
+    let mut outputs = BTreeMap::new();
+    let mut relations = Vec::new();
+    for (index, entry) in ir
         .design
         .sketch_constraints
         .iter()
         .filter(|c| c.sketch == *id)
+        .enumerate()
     {
         match &entry.active {
             Some(Dimension::Literal(false)) => continue,
             None | Some(Dimension::Literal(true)) => {}
             _ => return Err(refuse("has parameterized constraint activity")),
         }
-        if let SketchRelation::Equal { members } = &entry.relation {
+        match &entry.relation {
+            SketchRelation::Fixed { of } => {
+                if let Some(curve) = entities.curve(of) {
+                    curves[curve]["fixed"] = json!(true);
+                    continue;
+                }
+                if let Some(point) = entities.point(of, origin_index) {
+                    fixed_points.insert(point);
+                }
+            }
+            SketchRelation::Offset(offset) => {
+                if offset
+                    .pairs
+                    .iter()
+                    .any(|[_, out]| outputs.insert(out, Driver::Offset(offsets.len())).is_some())
+                {
+                    return Err(refuse("offset output has more than one driver"));
+                }
+                offsets.push(offset);
+                continue;
+            }
+            SketchRelation::Pattern(pattern) => {
+                for (instance, copy) in pattern.instances.iter().enumerate() {
+                    let driver = Driver::Copy(index, instance);
+                    if copy
+                        .entities
+                        .iter()
+                        .any(|out| outputs.insert(out, driver).is_some())
+                    {
+                        return Err(refuse("pattern output has more than one driver"));
+                    }
+                }
+            }
+            SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:circular_pattern" => {
+                return Err(refuse(
+                    "circular pattern lacks seed groups and angular spacing",
+                ));
+            }
+            _ => {}
+        }
+        relations.push(&entry.relation);
+    }
+    if !outputs.is_empty() {
+        check_output_points(&outputs, &entities, &curves, &fixed_points)?;
+    }
+    snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
+    let mut constraints = Vec::new();
+    let mut welds = BTreeMap::new();
+    let offsets = offset::lower_all(
+        &Construct {
+            ir,
+            names,
+            map: &entities,
+            curves: &curves,
+            points: &points.0,
+        },
+        &offsets,
+        &outputs,
+        &mut welds,
+        &mut constraints,
+    )?;
+    points.weld(&welds, &mut entities, &mut curves);
+    let mut patterns = Vec::new();
+    for relation in relations {
+        if let SketchRelation::Pattern(pattern) = relation {
+            let ctx = Construct {
+                ir,
+                names,
+                map: &entities,
+                curves: &curves,
+                points: &points.0,
+            };
+            patterns.push(pattern::lower(&ctx, pattern, &mut constraints)?);
+            continue;
+        }
+        if let SketchRelation::Equal { members } = relation {
             if members.len() < 2 {
                 return Err(refuse("equal constraint needs two curves"));
             }
@@ -528,13 +1729,80 @@ pub(super) fn record(
             }
             continue;
         }
-        if let SketchRelation::Fixed { of } = &entry.relation {
-            if let Some(index) = entities.curve(of) {
-                curves[index]["fixed"] = json!(true);
+        if let SketchRelation::Tangent { a, b, contact } = relation {
+            let left = entities
+                .curve(a)
+                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+            let right = entities
+                .curve(b)
+                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+            push_named(
+                &mut constraints,
+                json!({"type": "tangent", "a": left, "b": right}),
+            );
+            match contact {
+                None => {}
+                Some(Contact::Via(point)) => {
+                    let index = entities
+                        .point(&Operand::Entity(point.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    for (curve, curve_index) in [(a, left), (b, right)] {
+                        let Operand::Entity(id) = curve else {
+                            return Err(refuse("tangent constraint has an unsupported curve"));
+                        };
+                        let already = entities.0.get(id).is_some_and(|entry| {
+                            entry.start == Some(index) || entry.end == Some(index)
+                        });
+                        if !already {
+                            push_named(
+                                &mut constraints,
+                                json!({"type": "point_on_curve", "p": index, "c": curve_index}),
+                            );
+                        }
+                    }
+                }
+                Some(Contact::Ends([p, q])) => {
+                    let first = entities
+                        .point(&Operand::Entity(p.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    let second = entities
+                        .point(&Operand::Entity(q.clone()), origin_index)
+                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                    if first != second {
+                        push_named(
+                            &mut constraints,
+                            json!({"type": "coincident", "p": first, "q": second}),
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(records) = line_line_distance(ir, names, &entities, origin_index, id, relation)?
+        {
+            for record in records {
+                push_named(&mut constraints, record);
+            }
+            continue;
+        }
+        if let SketchRelation::Native {
+            kind,
+            operands,
+            values,
+        } = relation
+        {
+            if kind.as_str() == "f3d:coincident" {
+                if !values.is_empty() {
+                    return Err(refuse("coincident constraint has a parameter"));
+                }
+                for mut value in coincident_pairs(&entities, origin_index, operands)? {
+                    value["id"] = json!(format!("k{}", constraints.len() + 1));
+                    constraints.push(value);
+                }
                 continue;
             }
         }
-        if let Some(mut value) = constraint(ir, names, &entities, origin_index, &entry.relation)? {
+        if let Some(mut value) = constraint(ir, names, &entities, origin_index, relation)? {
             value["id"] = json!(format!("k{}", constraints.len() + 1));
             constraints.push(value);
         }
@@ -547,13 +1815,39 @@ pub(super) fn record(
             if i == 0 {
                 json!({"id": "origin", "pos": p, "fixed": true})
             } else {
-                json!({"id": format!("p{}", i + 1), "pos": p})
+                json!({"id": point_id(i), "pos": p})
             }
         })
         .collect();
-    let plane_ref = plane_ref.unwrap_or_else(|| json!({"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}));
+    let plane_ref = match plane_ref {
+        Some(plane_ref) => plane_ref,
+        None => {
+            let frame = plane
+                .resolved
+                .as_ref()
+                .ok_or_else(|| refuse("has an unresolved plane"))?;
+            let origin = frame.origin.get();
+            let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+            let y = cadmpeg_ir::math::Vector3::from(frame.y_axis);
+            json!({"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}})
+        }
+    };
+    let mut data = json!({"points": points, "curves": curves, "constraints": constraints});
+    if !offsets.is_empty() {
+        data["offsets"] = Value::Array(offsets);
+    }
+    if !patterns.is_empty() {
+        data["patterns"] = Value::Array(patterns);
+    }
+    for entity in text.ids {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterSketchTextOmitted.note(format!(
+                "The writer omits unreferenced sketch text {entity} in sketch {id}."
+            )),
+        );
+    }
     Ok((
-        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": {"points": points, "curves": curves, "constraints": constraints}}),
+        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": data}),
         entities,
     ))
 }
@@ -601,5 +1895,1280 @@ mod tests {
             json!([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
         );
         assert_eq!(result["nurbs"]["weights"], json!([1.0, 0.5, 1.0]));
+    }
+
+    fn write_sketch(ir: &CadIr, key: &str) -> Result<Value, CodecError> {
+        Ok(record(
+            ir,
+            &cadmpeg_test_support::design::sketch_id(key),
+            1,
+            key,
+            false,
+            false,
+            &super::super::lower::Lineage::default(),
+        )?
+        .0)
+    }
+
+    #[test]
+    fn a_principal_plane_without_a_resolved_frame_is_an_origin_plane() {
+        use cadmpeg_ir::design::construction::{
+            ConstructionInput, InputReference, InputRole, Relation, Subject,
+        };
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::line([0.0, 0.0], [1.0, 0.0])],
+        );
+        let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+            panic!("placed sketch");
+        };
+        plane.resolved = None;
+        plane.inputs = vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(design::picked(
+                PickTarget::Principal {
+                    entity: PrincipalEntity::XyPlane,
+                    container: None,
+                },
+            ))),
+            value: None,
+            reversed: None,
+        }];
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
+    }
+
+    #[test]
+    fn a_non_coincident_or_qualified_principal_plane_without_a_resolved_frame_is_refused() {
+        use cadmpeg_ir::design::construction::{
+            ConstructionInput, InputReference, InputRole, Relation, Subject,
+        };
+        use cadmpeg_ir::design::selection::{
+            Anchor, DefinitionRef, Members, OrderedSelection, PickContext, Picked, Picks,
+            PrincipalEntity,
+        };
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        fn principal_input(relation: Relation, context: Option<PickContext>) -> ConstructionInput {
+            ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation,
+                }),
+                reference: Some(InputReference::Picks(OrderedSelection {
+                    at: Anchor::Input,
+                    picks: Picks::Named(
+                        Members::new(vec![Picked {
+                            target: PickTarget::Principal {
+                                entity: PrincipalEntity::XyPlane,
+                                container: None,
+                            },
+                            context,
+                            native: None,
+                            domain: None,
+                            witness: None,
+                            resolved: None,
+                        }])
+                        .unwrap(),
+                    ),
+                    native: None,
+                })),
+                value: None,
+                reversed: None,
+            }
+        }
+
+        fn place(relation: Relation, context: Option<PickContext>, solution: Option<u32>) -> CadIr {
+            let mut ir = design::cube();
+            design::push_sketch(
+                &mut ir,
+                "Sketch",
+                design::frame(UnitVector3::Z_AXIS),
+                vec![design::line([0.0, 0.0], [1.0, 0.0])],
+            );
+            let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+                panic!("placed sketch");
+            };
+            plane.resolved = None;
+            plane.solution = solution;
+            plane.inputs = vec![principal_input(relation, context)];
+            ir
+        }
+
+        let perpendicular = place(Relation::Perpendicular, None, None);
+        assert!(
+            refused(&perpendicular).contains("unresolved plane"),
+            "{}",
+            refused(&perpendicular)
+        );
+        let definition = perpendicular.design.scopes[0].definition.clone();
+        let qualified = place(
+            Relation::Coincident,
+            Some(PickContext::Definition(DefinitionRef {
+                definition,
+                configuration: None,
+            })),
+            None,
+        );
+        assert!(
+            refused(&qualified).contains("unresolved plane"),
+            "{}",
+            refused(&qualified)
+        );
+        let solved = place(Relation::Coincident, None, Some(1));
+        assert!(
+            refused(&solved).contains("unresolved plane"),
+            "{}",
+            refused(&solved)
+        );
+    }
+
+    #[test]
+    fn a_dimension_uses_the_active_configuration_cache() {
+        use std::collections::BTreeSet;
+
+        use cadmpeg_ir::design::configuration::{
+            DesignConfiguration, Overrides, ParameterOverride,
+        };
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ids::ConfigurationId;
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::parameter::ParameterValue;
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::{FiniteReal, Length};
+        use cadmpeg_test_support::design;
+
+        let mut ir = line_sketch(Vec::new());
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "end",
+            PlanarCurve::Point(design::point(20.0, 0.0)),
+        ));
+        let Dimension::Parameter(width) =
+            design::push_length::<Length>(&mut ir, "Sketch", "w", 20.0)
+        else {
+            panic!("parameter");
+        };
+        let configuration: ConfigurationId = "test:sketch:configuration#wide".try_into().unwrap();
+        let mut overrides = Overrides::default();
+        overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration {
+            id: configuration.clone(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides,
+            active_arrangements: BTreeSet::new(),
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.scopes[0].active_configuration = Some(configuration);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "width",
+            SketchRelation::Distance {
+                a: Operand::Frame(PrincipalEntity::Origin),
+                b: Operand::Entity(design::entity_id("end")),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: Dimension::Parameter(width.clone()),
+            },
+        );
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(width, "w".to_owned());
+        let value = record(
+            &ir,
+            &design::sketch_id("Sketch"),
+            1,
+            "Sketch",
+            false,
+            false,
+            &lineage,
+        )
+        .unwrap()
+        .0;
+        let constraint = value["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|constraint| constraint["param"] == "w")
+            .unwrap();
+        assert_eq!(constraint["value"], json!(35.0));
+    }
+
+    #[test]
+    fn an_active_arrangement_override_reaches_the_sketch_constraint() {
+        use std::collections::BTreeSet;
+
+        use cadmpeg_ir::design::configuration::{
+            Arrangement, ArrangementKind, DesignConfiguration, Overrides, ParameterOverride,
+        };
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::parameter::ParameterValue;
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::{FiniteReal, Length};
+        use cadmpeg_test_support::design;
+
+        let mut ir = line_sketch(Vec::new());
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "end",
+            PlanarCurve::Point(design::point(20.0, 0.0)),
+        ));
+        let Dimension::Parameter(width) =
+            design::push_length::<Length>(&mut ir, "Sketch", "w", 20.0)
+        else {
+            panic!("parameter");
+        };
+        let configuration: ConfigurationId = "test:sketch:configuration#wide".try_into().unwrap();
+        let arrangement_id: ArrangementId =
+            "test:sketch:arrangement#positional".try_into().unwrap();
+        let mut configuration_overrides = Overrides::default();
+        configuration_overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+            },
+        );
+        let mut arrangement_overrides = Overrides::default();
+        arrangement_overrides.parameters.insert(
+            width.clone(),
+            ParameterOverride {
+                expression: None,
+                value: Some(ParameterValue::Number(FiniteReal::new(42.0).unwrap())),
+            },
+        );
+        let mut active_arrangements = BTreeSet::new();
+        active_arrangements.insert(arrangement_id.clone());
+        ir.design.configurations.push(DesignConfiguration {
+            id: configuration.clone(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides: configuration_overrides,
+            active_arrangements,
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.arrangements.push(Arrangement {
+            id: arrangement_id,
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            kind: Some(ArrangementKind::Positional),
+            configuration: Some(configuration.clone()),
+            overrides: arrangement_overrides,
+            appearances: Vec::new(),
+            moves: Vec::new(),
+            nested: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.scopes[0].active_configuration = Some(configuration);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "width",
+            SketchRelation::Distance {
+                a: Operand::Frame(PrincipalEntity::Origin),
+                b: Operand::Entity(design::entity_id("end")),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: Dimension::Parameter(width.clone()),
+            },
+        );
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(width, "w".to_owned());
+        let value = record(
+            &ir,
+            &design::sketch_id("Sketch"),
+            1,
+            "Sketch",
+            false,
+            false,
+            &lineage,
+        )
+        .unwrap()
+        .0;
+        let constraint = value["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|constraint| constraint["param"] == "w")
+            .unwrap();
+        assert_eq!(constraint["value"], json!(42.0));
+    }
+
+    fn arc_with_start(drift: f64) -> CadIr {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Arc",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::arc(
+                [0.0, 0.0],
+                10.0,
+                0.0,
+                std::f64::consts::FRAC_PI_2,
+            )],
+        );
+        let mut point = design::entity(
+            &design::sketch_id("Arc"),
+            "start",
+            PlanarCurve::Point(design::point(10.0 + drift, 0.0)),
+        );
+        point.roles.push(EntityRole {
+            of: design::entity_id("Arc-0"),
+            role: DefiningRole::Start,
+        });
+        ir.design.sketch_entities.push(point);
+        ir
+    }
+
+    #[test]
+    fn an_arc_end_within_the_point_role_tolerance_shares_the_curve_point() {
+        for drift in [0.0, 2.5e-8, POINT_ROLE_AGREEMENT_MM] {
+            let value = write_sketch(&arc_with_start(drift), "Arc").unwrap();
+            let curve = &value["sketch"]["curves"][0];
+            assert_eq!(curve["a"], json!(2), "drift {drift}");
+            assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn an_arc_end_a_thousandth_of_a_millimetre_away_is_refused() {
+        for drift in [1.0e-3, POINT_ROLE_AGREEMENT_MM + 1.0e-6] {
+            let Err(CodecError::NotImplemented(message)) =
+                write_sketch(&arc_with_start(drift), "Arc")
+            else {
+                panic!("drift {drift} was accepted");
+            };
+            assert!(message.contains("point role does not match its curve"));
+        }
+    }
+
+    #[test]
+    fn a_spline_binds_start_and_end_in_its_control_points() {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let spline = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2 { u: 0.0, v: 0.0 },
+                Point2 { u: 1.0, v: 1.0 },
+                Point2 { u: 2.0, v: 0.0 },
+            ],
+            Some(vec![1.0, 1.0, 1.0]),
+            false,
+        )
+        .unwrap();
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Spline",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![PlanarCurve::Nurbs(spline)],
+        );
+        for (key, at, role) in [
+            ("start", [1.0e-8, 0.0], DefiningRole::Start),
+            ("end", [2.0, 0.0], DefiningRole::End),
+        ] {
+            let mut point = design::entity(
+                &design::sketch_id("Spline"),
+                key,
+                PlanarCurve::Point(design::point(at[0], at[1])),
+            );
+            point.roles.push(EntityRole {
+                of: design::entity_id("Spline-0"),
+                role,
+            });
+            ir.design.sketch_entities.push(point);
+        }
+        let value = write_sketch(&ir, "Spline").unwrap();
+        let curve = &value["sketch"]["curves"][0];
+        assert!(curve.get("a").is_none());
+        assert!(curve.get("b").is_none());
+        assert_eq!(curve["pts"], json!([1, 2, 3]));
+        assert_eq!(value["sketch"]["points"].as_array().unwrap().len(), 4);
+    }
+
+    fn push_points(ir: &mut CadIr, key: &str, points: &[[f64; 2]]) {
+        use cadmpeg_test_support::design;
+        for (index, point) in points.iter().enumerate() {
+            ir.design.sketch_entities.push(design::entity(
+                &design::sketch_id(key),
+                &format!("p{index}"),
+                PlanarCurve::Point(design::point(point[0], point[1])),
+            ));
+        }
+    }
+
+    #[test]
+    fn a_multi_entity_coincident_chains_points_and_anchors_curves() {
+        use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![design::line([0.0, 0.0], [10.0, 0.0])],
+        );
+        push_points(&mut ir, "Sketch", &[[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]);
+        let point = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "points",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![point("p0"), point("p1"), point("p2")],
+                values: Vec::new(),
+            },
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "mixed",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![
+                    point("p0"),
+                    Operand::Entity(design::entity_id("Sketch-0")),
+                    point("p1"),
+                ],
+                values: Vec::new(),
+            },
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "same",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![
+                    Operand::Frame(PrincipalEntity::Origin),
+                    Operand::Frame(PrincipalEntity::Origin),
+                ],
+                values: Vec::new(),
+            },
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let constraints = value["sketch"]["constraints"].as_array().unwrap();
+        assert_eq!(constraints.len(), 4);
+        assert_eq!(constraints[0]["type"], "coincident");
+        assert_eq!(constraints[0]["p"], json!(3));
+        assert_eq!(constraints[0]["q"], json!(4));
+        assert_eq!(constraints[1]["p"], json!(4));
+        assert_eq!(constraints[1]["q"], json!(5));
+        assert_eq!(constraints[2]["type"], "point_on_curve");
+        assert_eq!(constraints[2]["p"], json!(3));
+        assert_eq!(constraints[2]["c"], json!(0));
+        assert_eq!(constraints[3]["type"], "coincident");
+        assert_eq!(constraints[3]["p"], json!(3));
+        assert_eq!(constraints[3]["q"], json!(4));
+    }
+
+    #[test]
+    fn unsupported_coincident_and_offset_relations_are_refused() {
+        use cadmpeg_ir::design::construction::ScalarDimension;
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::{Operand, SketchOffset, SketchRelation};
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::line([0.0, 0.0], [10.0, 0.0]),
+                design::line([0.0, 1.0], [10.0, 1.0]),
+            ],
+        );
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "curves",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![line("Sketch-0"), line("Sketch-1")],
+                values: Vec::new(),
+            },
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("two curves were accepted");
+        };
+        assert!(message.contains("unsupported operands"));
+
+        ir.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "valued",
+            SketchRelation::Native {
+                kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
+                operands: vec![line("Sketch-0"), line("Sketch-1")],
+                values: vec![ScalarDimension::Length(Dimension::Literal(
+                    Length::new(1.0).unwrap(),
+                ))],
+            },
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("a valued coincident was accepted");
+        };
+        assert!(message.contains("has a parameter"));
+
+        ir.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "offset",
+            SketchRelation::Offset(SketchOffset {
+                pairs: vec![[design::entity_id("Sketch-0"), design::entity_id("Sketch-1")]],
+                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+            }),
+        );
+        let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
+            panic!("an offset was accepted");
+        };
+        assert!(message.contains("unsupported constraint relation"));
+    }
+
+    /// Millimetres. A point moved onto a carrier lies on that radius within this residual.
+    const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
+
+    fn point_index(value: &Value) -> usize {
+        usize::try_from(value.as_u64().unwrap()).unwrap()
+    }
+
+    fn point_xy(value: &Value, index: usize) -> [f64; 2] {
+        let pos = &value["sketch"]["points"][index]["pos"];
+        [pos[0].as_f64().unwrap(), pos[1].as_f64().unwrap()]
+    }
+
+    #[test]
+    fn a_line_end_near_one_circle_moves_onto_that_circle() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
+        assert!((end[0].hypot(end[1]) - 10.0).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+        assert_eq!(point_xy(&value, 0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_line_end_off_the_arc_or_near_two_circles_stays_put() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::arc([0.0, 0.0], 10.0, 0.0, 0.2),
+                design::line([-(10.0 + gap), 0.0], [-(10.0 + gap), 3.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
+        assert!((end[0] + 10.0 + gap).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+
+        let near = CARRIER_SNAP_MM / 2.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::circle([0.0, 0.0], 10.0 + near),
+                design::line([10.0 + near / 2.0, 0.0], [10.0 + near / 2.0, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let end = point_xy(&value, point_index(&value["sketch"]["curves"][2]["a"]));
+        assert!((end[0] - (10.0 + near / 2.0)).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+    }
+
+    #[test]
+    fn a_circle_center_is_not_moved_onto_another_circle() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let gap = CARRIER_SNAP_MM / 10.0;
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            vec![
+                design::circle([0.0, 0.0], 10.0),
+                design::circle([10.0 + gap, 0.0], 1.0),
+                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+            ],
+        );
+        let value = write_sketch(&ir, "Sketch").unwrap();
+        let center = point_index(&value["sketch"]["curves"][1]["c"]);
+        let at = point_xy(&value, center);
+        assert!((at[0] - (10.0 + gap)).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
+        assert_eq!(at[1], 0.0);
+    }
+
+    fn line_sketch(curves: Vec<PlanarCurve>) -> CadIr {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let mut ir = design::cube();
+        design::push_sketch(
+            &mut ir,
+            "Sketch",
+            design::frame(UnitVector3::Z_AXIS),
+            curves,
+        );
+        ir
+    }
+
+    fn refused(ir: &CadIr) -> String {
+        match write_sketch(ir, "Sketch") {
+            Err(CodecError::NotImplemented(message)) => message,
+            Ok(value) => panic!("accepted {value}"),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    fn annotated_sketch() -> CadIr {
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![design::circle([0.0, 0.0], 10.0)]);
+        let mut text = design::entity(
+            &design::sketch_id("Sketch"),
+            "label",
+            PlanarCurve::Point(design::point(1.0, 1.0)),
+        );
+        text.definition = EntityDefinition::Defined {
+            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:text"
+            ))),
+            solved: None,
+        };
+        ir.design.sketch_entities.push(text);
+        ir
+    }
+
+    #[test]
+    fn an_omitted_annotation_cannot_be_used_by_a_later_region() {
+        use cadmpeg_ir::design::options::Boolean;
+        use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+        use cadmpeg_test_support::design;
+        let mut ir = annotated_sketch();
+        let record = write_sketch(&ir, "Sketch").unwrap();
+        assert_eq!(record["sketch"]["curves"].as_array().unwrap().len(), 1);
+        design::push_extrusion(&mut ir, "Solid", "Sketch", Boolean::NewBody, 3.0);
+        refused(&ir);
+        design::extrude(&mut ir, "Solid").profile = design::picked(PickTarget::SketchRegion {
+            sketch: design::sketch_id("Sketch"),
+            region: SketchRegion {
+                outer: vec![BoundaryUse::whole(design::entity_id("Sketch-0"))],
+                holes: vec![vec![BoundaryUse::whole(design::entity_id("label"))]],
+            },
+        });
+        refused(&ir);
+    }
+
+    #[test]
+    fn an_omitted_annotation_cannot_be_referenced_by_a_parameter_or_native_option() {
+        use cadmpeg_ir::design::expr::{
+            Expression, Measure, MeasureKind, MeasureTarget, Neutral, Node,
+        };
+        use cadmpeg_ir::design::options::NativeOption;
+        use cadmpeg_ir::design::parameter::ParameterDefinition;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+
+        let ir = annotated_sketch();
+        let label = design::entity_id("label");
+
+        let mut native_option = ir.clone();
+        native_option.design.sketch_entities[0]
+            .native_options
+            .insert(
+                cadmpeg_ir::codec_name!("f3d:annotation_ref"),
+                NativeOption::Selection(design::picked(PickTarget::SketchEntity(label.clone()))),
+            );
+        refused(&native_option);
+
+        let mut parameter = ir;
+        design::push_length::<Length>(&mut parameter, "Sketch", "measured", 1.0);
+        parameter.design.parameters.last_mut().unwrap().definition =
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Measure(Box::new(
+                Measure {
+                    kind: MeasureKind::Length,
+                    of: MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
+                    cached: None,
+                },
+            )))));
+        refused(&parameter);
+    }
+
+    #[test]
+    fn a_full_turn_divides_the_circle_by_the_count_including_the_seed() {
+        use cadmpeg_ir::design::names::InstanceIndex;
+        use cadmpeg_ir::design::ops::shared::Spacing;
+        use cadmpeg_ir::design::ops::sketch::{
+            SketchPattern, SketchPatternInstance, SketchPatternLayout,
+        };
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(
+            [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
+                .map(|p| design::circle(p, 1.0))
+                .to_vec(),
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "turn",
+            SketchRelation::Pattern(Box::new(SketchPattern {
+                seeds: vec![design::entity_id("Sketch-0")],
+                layout: SketchPatternLayout::Circular {
+                    center: Operand::Frame(PrincipalEntity::Origin),
+                    spacing: Spacing::Fit {
+                        count: Some(Dimension::Literal(4)),
+                    },
+                    sides: None,
+                },
+                instances: (1..=3)
+                    .map(|i| SketchPatternInstance {
+                        index: InstanceIndex(vec![i]),
+                        entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                        suppressed: None,
+                    })
+                    .collect(),
+            })),
+        );
+        let record = write_sketch(&ir, "Sketch").unwrap();
+        let kind = &record["sketch"]["patterns"][0]["kind"];
+        assert_eq!(kind["angle"], 360.0);
+        assert_eq!(kind["center"], "origin");
+        assert_eq!(kind["count"], 4);
+        let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
+            unreachable!()
+        };
+        pattern.instances[0].suppressed = Some(true);
+        refused(&ir);
+    }
+
+    fn offset_sketch(curves: Vec<PlanarCurve>) -> CadIr {
+        use cadmpeg_ir::design::ops::sketch::SketchOffset;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        let n = curves.len() / 2;
+        let mut ir = line_sketch(curves);
+        let id = |i| design::entity_id(&format!("Sketch-{i}"));
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "chain",
+            SketchRelation::Offset(SketchOffset {
+                pairs: (0..n).map(|i| [id(i), id(i + n)]).collect(),
+                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+            }),
+        );
+        ir
+    }
+
+    #[test]
+    fn offsets_refuse_a_cycle_even_when_the_stored_radii_agree() {
+        use cadmpeg_ir::design::ops::sketch::SketchOffset;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        let mut ir = offset_sketch(vec![
+            design::circle([0.0, 0.0], 10.0),
+            design::circle([0.0, 0.0], 9.0),
+        ]);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "back",
+            SketchRelation::Offset(SketchOffset {
+                pairs: vec![[design::entity_id("Sketch-1"), design::entity_id("Sketch-0")]],
+                distance: Dimension::Literal(Length::new(-1.0).unwrap()),
+            }),
+        );
+        refused(&ir);
+    }
+
+    #[test]
+    fn offset_distance_must_be_below_the_native_coordinate_limit() {
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design::circle;
+        let mut ir = offset_sketch(vec![
+            circle([0.0, 0.0], 1.0e9 + 1.0),
+            circle([0.0, 0.0], 1.0),
+        ]);
+        let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
+            unreachable!()
+        };
+        offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
+        refused(&ir);
+    }
+
+    #[test]
+    fn separate_offset_point_roles_share_the_joint_before_constraints_are_written() {
+        use cadmpeg_ir::design::ops::sketch::EntityRole;
+        use cadmpeg_test_support::design::{self, entity_id, line};
+        let mut ir = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            line([10.0, 0.0], [10.0, 10.0]),
+            line([0.0, 1.0], [9.0, 1.0]),
+            line([9.0, 1.0], [9.0, 10.0]),
+        ]);
+        push_points(&mut ir, "Sketch", &[[9.0, 1.0], [9.0, 1.0]]);
+        for (index, role) in [(2, DefiningRole::End), (3, DefiningRole::Start)] {
+            ir.design.sketch_entities[index + 2].roles.push(EntityRole {
+                of: entity_id(&format!("Sketch-{index}")),
+                role,
+            });
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "join",
+            SketchRelation::Coincident {
+                a: Operand::Entity(entity_id("p0")),
+                b: Operand::Entity(entity_id("p1")),
+            },
+        );
+        ir.design.sketch_constraints.reverse();
+        let doc = write_sketch(&ir, "Sketch").unwrap();
+        let sketch = &doc["sketch"];
+        assert_eq!(sketch["curves"][2]["b"], sketch["curves"][3]["a"]);
+        assert_eq!(sketch["constraints"].as_array().unwrap().len(), 1);
+        assert_eq!(sketch["constraints"][0]["type"], "offset_distance");
+
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "lock",
+            SketchRelation::Fixed {
+                of: Operand::Entity(entity_id("p1")),
+            },
+        );
+        refused(&ir);
+        ir.design.sketch_constraints.pop();
+        ir.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "external",
+            line([9.0, 1.0], [8.0, 5.0]),
+        ));
+        refused(&ir);
+    }
+
+    #[test]
+    fn an_open_offset_follows_the_line_and_the_tangent_arc() {
+        use cadmpeg_test_support::design::{arc, line};
+        use std::f64::consts::FRAC_PI_2;
+        let ir = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            arc([10.0, 5.0], 5.0, -FRAC_PI_2, 0.0),
+            line([0.0, 1.0], [10.0, 1.0]),
+            arc([10.0, 5.0], 4.0, -FRAC_PI_2, 0.0),
+        ]);
+        let doc = write_sketch(&ir, "Sketch").unwrap();
+        let chain = &doc["sketch"]["offsets"][0];
+        assert_eq!(chain["closed"], false);
+        assert_eq!(chain["sources"], json!([["c1", true], ["c2", true]]));
+        assert_eq!(chain["outputs"], json!(["c3", "c4"]));
+        assert_eq!(chain["distance"], 1.0);
+    }
+
+    #[test]
+    fn an_open_offset_trims_each_round_at_the_near_intersection() {
+        use cadmpeg_test_support::design::{arc, line};
+        use std::f64::consts::FRAC_PI_2;
+        let corner = offset_sketch(vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            arc([5.0, 0.0], 5.0, 0.0, FRAC_PI_2),
+            line([0.0, 1.0], [5.0 + 15.0_f64.sqrt(), 1.0]),
+            arc([5.0, 0.0], 4.0, 0.25_f64.asin(), FRAC_PI_2),
+        ]);
+        let x = 5.0_f64.midpoint(7.0_f64.sqrt());
+        let angle = (5.0 - x).atan2(x);
+        let rounds = offset_sketch(vec![
+            arc([0.0, 0.0], 5.0, -FRAC_PI_2, 0.0),
+            arc([5.0, 5.0], 5.0, -FRAC_PI_2, 0.0),
+            arc([0.0, 0.0], 4.0, -FRAC_PI_2, angle),
+            arc([5.0, 5.0], 4.0, -FRAC_PI_2 - angle, 0.0),
+        ]);
+        for ir in [corner, rounds] {
+            let doc = write_sketch(&ir, "Sketch").unwrap();
+            assert_eq!(doc["sketch"]["offsets"][0]["closed"], false);
+        }
+    }
+
+    #[test]
+    fn offsets_refuse_branching_disconnected_reversed_and_unsupported_pairs() {
+        use cadmpeg_test_support::design::line;
+        let a = line([0.0, 0.0], [10.0, 0.0]);
+        let b = line([10.0, 0.0], [10.0, 10.0]);
+        let x = line([0.0, 1.0], [9.0, 1.0]);
+        let y = line([9.0, 1.0], [9.0, 10.0]);
+        let branch = vec![
+            a.clone(),
+            b.clone(),
+            line([10.0, 0.0], [20.0, 0.0]),
+            x.clone(),
+            y.clone(),
+            line([10.0, 1.0], [20.0, 1.0]),
+        ];
+        let disconnected = vec![
+            a.clone(),
+            line([11.0, 0.0], [11.0, 10.0]),
+            line([0.0, 1.0], [10.0, 1.0]),
+            line([10.0, 0.0], [10.0, 10.0]),
+        ];
+        let reversed = vec![
+            a.clone(),
+            b.clone(),
+            x.clone(),
+            line([9.0, 10.0], [9.0, 1.0]),
+        ];
+        let wrong = vec![a, b, line([1.0, 1.0], [9.0, 1.0]), y];
+        let ellipse = |a, b| PlanarCurve::Ellipse {
+            center: cadmpeg_test_support::design::point(0.0, 0.0),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [a, b].map(|r| cadmpeg_ir::scalar::PositiveLength::new(r).unwrap()),
+            range: None,
+        };
+        let unsupported = vec![ellipse(10.0, 5.0), ellipse(9.0, 4.0)];
+        for curves in [branch, disconnected, reversed, wrong, unsupported] {
+            refused(&offset_sketch(curves));
+        }
+    }
+
+    #[test]
+    fn distance_operands_outside_the_native_constraints_stay_refused() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+
+        let length = || Dimension::Literal(Length::new(4.0).unwrap());
+        let mut parallel = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        design::push_constraint(
+            &mut parallel,
+            "Sketch",
+            "gap",
+            SketchRelation::Distance {
+                a: line("Sketch-0"),
+                b: line("Sketch-1"),
+                along: None,
+                doubled: None,
+                value: length(),
+            },
+        );
+        let written = write_sketch(&parallel, "Sketch").unwrap();
+        let kinds: Vec<_> = written["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["parallel", "point_line_distance"]);
+
+        parallel.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut parallel,
+            "Sketch",
+            "doubled",
+            SketchRelation::Distance {
+                a: line("Sketch-0"),
+                b: line("Sketch-1"),
+                along: None,
+                doubled: Some(true),
+                value: length(),
+            },
+        );
+        assert!(refused(&parallel).contains("unsupported operands"));
+
+        let mut point_line = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
+        point_line.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "p",
+            PlanarCurve::Point(design::point(2.0, 4.0)),
+        ));
+        design::push_constraint(
+            &mut point_line,
+            "Sketch",
+            "horizontal",
+            SketchRelation::Distance {
+                a: Operand::Entity(design::entity_id("p")),
+                b: line("Sketch-0"),
+                along: Some(DistanceAxis::Horizontal),
+                doubled: None,
+                value: length(),
+            },
+        );
+        assert!(refused(&point_line).contains("unsupported operands"));
+
+        let mut center = line_sketch(vec![design::circle([0.0, 0.0], 5.0)]);
+        center.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            "p",
+            PlanarCurve::Point(design::point(10.0, 0.0)),
+        ));
+        design::push_constraint(
+            &mut center,
+            "Sketch",
+            "centers",
+            SketchRelation::Distance {
+                a: Operand::Entity(design::entity_id("p")),
+                b: line("Sketch-0"),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(10.0).unwrap()),
+            },
+        );
+        assert!(refused(&center).contains("does not match a circle edge gap"));
+
+        let mut axis = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
+        design::push_constraint(
+            &mut axis,
+            "Sketch",
+            "y",
+            SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Frame(PrincipalEntity::YAxis),
+                    line("Sketch-0"),
+                ]),
+                sector: None,
+                value: Dimension::Literal(cadmpeg_ir::scalar::Angle::new(0.0).unwrap()),
+            },
+        );
+        assert!(refused(&axis).contains("unsupported curve"));
+
+        axis.design.sketch_constraints.clear();
+        design::push_constraint(
+            &mut axis,
+            "Sketch",
+            "clockwise",
+            SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Frame(PrincipalEntity::XAxis),
+                    line("Sketch-0"),
+                ]),
+                sector: Some(AngleSector::Directed {
+                    second_reversed: false,
+                    clockwise: true,
+                }),
+                value: Dimension::Literal(
+                    cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+                ),
+            },
+        );
+        assert!(refused(&axis).contains("unsupported angle"));
+    }
+
+    fn constraint_kinds(ir: &CadIr) -> Vec<String> {
+        write_sketch(ir, "Sketch").unwrap()["sketch"]["constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|constraint| constraint["type"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn distance(
+        a: &str,
+        b: &str,
+        value: f64,
+        along: Option<DistanceAxis<cadmpeg_ir::design::ops::sketch::Planar>>,
+    ) -> SketchRelation<cadmpeg_ir::design::ops::sketch::Planar> {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_ir::scalar::Length;
+        use cadmpeg_test_support::design;
+        SketchRelation::Distance {
+            a: Operand::Entity(design::entity_id(a)),
+            b: Operand::Entity(design::entity_id(b)),
+            along,
+            doubled: None,
+            value: Dimension::Literal(Length::new(value).unwrap()),
+        }
+    }
+
+    #[test]
+    fn parallel_lines_that_are_already_horizontal_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        for (key, line) in [("h0", "Sketch-0"), ("h1", "Sketch-1")] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Horizontal {
+                    a: Operand::Entity(design::entity_id(line)),
+                    b: None,
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["horizontal", "horizontal", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn shared_perpendicular_lines_omit_a_second_parallel() {
+        use cadmpeg_ir::design::ops::sketch::Operand;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+            design::line([0.0, 0.0], [0.0, 4.0]),
+        ]);
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        for (key, a, b) in [
+            ("p0", "Sketch-0", "Sketch-2"),
+            ("p1", "Sketch-1", "Sketch-2"),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                key,
+                SketchRelation::Perpendicular {
+                    a: line(a),
+                    b: line(b),
+                },
+            );
+        }
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert_eq!(
+            constraint_kinds(&ir),
+            ["perpendicular", "perpendicular", "point_line_distance"]
+        );
+    }
+
+    #[test]
+    fn non_parallel_same_line_mismatch_and_collinear_zero_stay_refused() {
+        use cadmpeg_test_support::design;
+        let mut crossed = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 0.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut crossed,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 4.0, None),
+        );
+        assert!(refused(&crossed).contains("unsupported operands"));
+
+        let mut same = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
+        design::push_constraint(
+            &mut same,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-0", 4.0, None),
+        );
+        assert!(refused(&same).contains("unsupported operands"));
+
+        let mut mismatch = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 4.0], [10.0, 4.0]),
+        ]);
+        design::push_constraint(
+            &mut mismatch,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 9.0, None),
+        );
+        assert!(refused(&mismatch).contains("unsupported operands"));
+
+        let mut collinear = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([2.0, 0.0], [12.0, 0.0]),
+        ]);
+        design::push_constraint(
+            &mut collinear,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", 0.0, None),
+        );
+        assert!(refused(&collinear).contains("unsupported operands"));
     }
 }

@@ -213,7 +213,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
         let empty = HashMap::new();
         let walk = crate::design_v11::Walk {
-            scan: &scan,
+            histories: crate::design_v11::states::HistorySource::Member(&scan),
             scope_histories: if bound { &scope_histories } else { &empty },
             history_owners: &history_owners,
             fidelity: &fidelity,
@@ -337,6 +337,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         ..Default::default()
     };
     let sources = super::super::Sources {
+        body_tails: Ok(Vec::new()),
         records: &records,
         sketches: &sketches,
         parameters: &[],
@@ -360,7 +361,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
             &[],
             &HashMap::new(),
             super::super::Reads {
-                document: Some(&sources),
+                document: Some(sources),
                 member_scope_histories: Some(&histories),
                 ..Default::default()
             },

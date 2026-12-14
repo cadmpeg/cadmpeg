@@ -105,6 +105,7 @@ fn operand_group_missing_member_preserves_finding_text() {
             findings[0].message,
             "Fusion Design construction operand group has no exact typed member"
         );
+        assert_eq!(findings[0].severity, cadmpeg_ir::report::Severity::Warning);
     })
 }
 

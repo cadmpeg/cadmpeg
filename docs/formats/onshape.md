@@ -243,14 +243,14 @@ before design projection.
 
 ### 3.1 Referenced Part Studios
 
-An `importDerived` feature inserts the bodies of another Part Studio. Its
-`partStudio` parameter is a `BTMParameterReferencePartStudio` record with
-`documentId`, `versionId` and `elementId`, each 24 hexadecimal digits. The
-record also has `partQuery` (a query list), `partIdentity`, `configuration` (an
-array), `namespace`, `standardContentParametersId` and `elementLibraryData`.
-The default of `partIdentity` and `elementLibraryData` is null, of `namespace` and
-`standardContentParametersId` the empty string, and of `configuration` and of
-the queries of `partQuery` the empty array.
+An `importDerived` or legacy `derived` feature inserts the bodies of another
+Part Studio. Its `partStudio` parameter is a `BTMParameterReferencePartStudio`
+record with `documentId`, `versionId` and `elementId`, each 24 hexadecimal
+digits. The record also has `partQuery` (a query list), `partIdentity`,
+`configuration` (an array), `namespace`, `standardContentParametersId` and
+`elementLibraryData`. The default of `partIdentity` and `elementLibraryData` is
+null, of `namespace` and `standardContentParametersId` the empty string, and of
+`configuration` and of the queries of `partQuery` the empty array.
 
 The other parameters of the feature are `newUI` (Boolean, default true),
 `preserveActiveSheetMetal` (Boolean, default false), `location` (query list),
@@ -285,6 +285,18 @@ then carries that name. The `partQuery` of the
 `partStudio` parameter lists deterministic body IDs. It selects the whole
 captured studio when it lists every solid of the final rollback state, or
 when it lists none.
+
+When a derived feature resolves its captured studio, the decoder retains that
+studio as a `File` product definition under `<documentId>/<versionId>/<elementId>`
+with its `export.step` asset path, its source metadata, its final bodies, and its
+design scope, timeline, sketches, and parameters qualified by
+`<documentId>/<versionId>/<elementId>@`. The linked `Stored` operation names
+that definition in `document` and `source` (with `resolved` body references)
+and stores the host-to-reference body pairs in `source_settings` under
+`onshape:body_bindings` (Rule N case (b)), each entry pairing the host
+deterministic body ID text with a selection of the referenced body. When the
+derived feature is suppressed or refused, its product definition stays
+`External` with no retained design or bodies.
 
 A `booleanBodies` feature has `operationType`, `tools`, `targets` and
 `keepTools` parameters. `operationType` is `UNION`, `SUBTRACTION` or

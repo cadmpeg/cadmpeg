@@ -51,15 +51,16 @@ pub(super) fn fit(
     };
     let mut evaluate = |curve: &CurveId, t| {
         budget.samples = budget.samples.checked_sub(1)?;
-        keep_refusal(
+        let point = keep_refusal(
             &evaluation.refusal,
             evaluation
                 .admission()
                 .within_work_slice(&evaluation.work, |admission| {
                     model_curve_point_by_id(admission, index, curve, t)
                 }),
-        )
-        .map(crate::units::FinitePoint3::get)
+        );
+        evaluation.settle(1);
+        point.map(crate::units::FinitePoint3::get)
     };
     let mut breaks = vec![range[0]];
     if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {

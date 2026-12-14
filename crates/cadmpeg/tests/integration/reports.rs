@@ -290,6 +290,33 @@ fn inspect_report_writes_summary_to_file() {
 }
 
 #[test]
+fn a_report_file_holds_the_json_that_stdout_prints() {
+    let dir = tempdir().unwrap();
+    let input = fixture(
+        dir.path(),
+        "cube.cadir.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let report = dir.path().join("diff-report.json");
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "diff",
+            input.to_str().unwrap(),
+            input.to_str().unwrap(),
+            "--json",
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["command"], "diff");
+    assert_eq!(fs::read(report).unwrap(), output.stdout);
+}
+
+#[test]
 fn validate_report_writes_result_to_file() {
     let dir = tempdir().unwrap();
     let input = fixture(

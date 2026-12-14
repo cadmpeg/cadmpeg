@@ -5,9 +5,10 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::pole_hull_bounds;
+use super::surface_local::{nurbs_surface_local, NurbsSurfaceLocal};
 use super::{
-    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_local,
-    nurbs_surface_partials_evaluation_cost, EvaluationFailure, NurbsSurfaceLocal, SurfacePartials,
+    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_partials_evaluation_cost,
+    EvaluationFailure, SurfacePartials,
 };
 use crate::geometry::nurbs::NurbsSurface;
 use crate::math::solve::least_squares_step;
@@ -330,7 +331,7 @@ impl PaidPoint {
 /// with the steps it charged a counting work slice.
 pub(super) struct KeptLocal<'a> {
     paid: PaidPoint,
-    local: Box<NurbsSurfaceLocal<'a>>,
+    local: NurbsSurfaceLocal<'a>,
 }
 
 impl<'a> KeptLocal<'a> {
@@ -340,7 +341,7 @@ impl<'a> KeptLocal<'a> {
         at: FinitePoint2,
     ) -> Result<Self, EvaluationFailure<Point3>> {
         let before = scratch.admission.counted_work();
-        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
+        let local = nurbs_surface_local(scratch, surface, at.u, at.v)?;
         let work = before
             .zip(scratch.admission.counted_work())
             .map(|(before, after)| after - before);

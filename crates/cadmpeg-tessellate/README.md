@@ -4,7 +4,7 @@ Display tessellation for B-rep faces in a [`cadmpeg-ir`][ir] model.
 
 `Tessellator` triangulates each face in its surface parameter plane, and `Tessellator::faces` meshes several faces on worker threads. Face loops build from coedge pcurves when they lie on their edges, falling back to inverted 3D edge samples. Adjacent faces share edge samples so face meshes meet cleanly along shared edges. The trimmed domain refines until chordal deviation and normal-angle bounds hold.
 
-Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`, usable as derived pcurves) and the maximum boundary-to-surface deviation.
+Each `FaceMesh` also returns directed parameter-space coedge traces (`CoedgeTrace`) and the maximum boundary-to-surface deviation. Under a pcurve tolerance, a trace whose chords miss the tolerance also carries a cubic B-spline pcurve (`DerivedPcurve`) of Hermite spans checked against the edge curve at their middles and quarters.
 
 ## Install
 
@@ -28,7 +28,7 @@ assert_eq!(mesh.triangles.len(), 2);
 
 - `chord`: maximum chordal distance (model units, default `0.01`).
 - `angle`: maximum normal angle between adjacent vertices or boundary segments (radians, default `0.25`).
-- `pcurve_tolerance`: optional tighter tolerance for derived coedge traces.
+- `pcurve_tolerance`: optional tighter tolerance for derived pcurves.
 - `max_vertices`: vertex cap per face mesh (default `200_000`).
 
 ## Documentation
