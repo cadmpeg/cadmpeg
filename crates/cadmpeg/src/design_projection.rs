@@ -333,7 +333,7 @@ pub(crate) fn number_text(value: f64) -> String {
     let Some(decimals) = cadmpeg_core::convert::truncate_f64_to_usize(decimals) else {
         return value.to_string();
     };
-    let text = format!("{value:.*}", decimals);
+    let text = format!("{value:.decimals$}");
     let text = if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
