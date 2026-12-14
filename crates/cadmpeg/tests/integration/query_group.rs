@@ -618,7 +618,7 @@ mod f3d_corpus {
             "id",
         ]));
         assert_eq!(planes[0], "id");
-        assert_eq!(Some(planes.len() as u64 - 1), surfaces);
+        assert_eq!(u64::try_from(planes.len() - 1).ok(), surfaces);
     }
 
     #[test]
