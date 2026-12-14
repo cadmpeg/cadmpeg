@@ -271,14 +271,12 @@ impl DecodeContext<'_> {
     }
 
     /// [`Self::fork_each`] under `options`, with `weigh` giving the weight
-    /// of each item. Items start in order of decreasing weight, items of
-    /// equal weight in item order, and the forks return in item order.
-    /// Where `options` bounds the weight in flight, an item starts only
-    /// when its weight and that of the running items stay within the bound,
-    /// or when no other item runs.
+    /// of each item. Each tier starts items in decreasing weight order,
+    /// breaking ties by item order. Forks return in input order across
+    /// both tiers. See [`ForkOptions::with_heavy_weight`].
     pub fn fork_each_with<'i, I: Sync, T: Send>(
         &self,
-        options: ForkOptions,
+        options: impl Into<ForkSchedule>,
         items: &'i [I],
         weigh: impl Fn(&I) -> u64,
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
@@ -292,12 +290,14 @@ impl DecodeContext<'_> {
     fn fan_out<'i, I: Sync, T: Send, B>(
         &self,
         workers_pool: &WorkerPool,
-        options: ForkOptions,
+        options: impl Into<ForkSchedule>,
         items: &'i [I],
         weigh: impl Fn(&I) -> u64,
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
         beside: Option<impl FnOnce(&DecodeContext<'_>) -> Option<B>>,
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
+        let schedule = options.into();
+        let options = schedule.options;
         let workers = options.workers.min(items.len());
         if workers < 2 || self.resource_refusal().is_some() {
             return (Vec::new(), None);
@@ -326,18 +326,20 @@ impl DecodeContext<'_> {
         let weights: Vec<u64> = items.iter().map(weigh).collect();
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|&item| Reverse(weights[item]));
-        let inflight = options.max_inflight_weight.map(Inflight::new);
+        let split = schedule.heavy_weight.map_or(0, |threshold| {
+            order.partition_point(|&item| weights[item] >= threshold)
+        });
+        let (heavy, normal) = order.split_at(split);
         let items_fan_out = fan_out(items.len());
-        let next = AtomicUsize::new(0);
         let ran = Mutex::new(Vec::new());
-        let work = || {
+        let work = |order: &[usize], next: &AtomicUsize, inflight: Option<&Inflight>| {
             let mut forks = Vec::new();
             while let Some(&item) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let gone = || items_fan_out.end.load(Ordering::Relaxed) <= item;
                 if gone() {
                     continue;
                 }
-                let admitted = match &inflight {
+                let admitted = match inflight {
                     Some(inflight) => match inflight.admit(weights[item], gone) {
                         Some(admitted) => Some(admitted),
                         None => continue,
@@ -349,12 +351,29 @@ impl DecodeContext<'_> {
             }
             lock(&ran).append(&mut forks);
         };
-        let helpers = workers - usize::from(beside.is_none());
-        let beside = workers_pool.join(helpers, &work, || {
-            let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
-            work();
-            beside
-        });
+        let beside = if normal.is_empty() && beside.is_none() {
+            None
+        } else {
+            let next = AtomicUsize::new(0);
+            let inflight = options.max_inflight_weight.map(Inflight::new);
+            let run = || work(normal, &next, inflight.as_ref());
+            let helpers = normal.len().min(workers - usize::from(beside.is_none()));
+            workers_pool.join(helpers, &run, || {
+                let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
+                run();
+                beside
+            })
+        };
+        if !heavy.is_empty() {
+            let outer = schedule
+                .max_heavy_concurrent
+                .max(1)
+                .min(heavy.len())
+                .min(workers);
+            let next = AtomicUsize::new(0);
+            let run = || work(heavy, &next, None);
+            workers_pool.join(outer - 1, &run, run);
+        }
         let end = items_fan_out.end.load(Ordering::Relaxed);
         let mut slots: Vec<Option<Forked<T>>> = std::iter::repeat_with(|| None).take(end).collect();
         for forked in ran.into_inner().unwrap_or_else(PoisonError::into_inner) {
@@ -383,6 +402,39 @@ pub struct ForkOptions {
     /// bound. An item that alone weighs more runs only while no other item
     /// runs.
     pub max_inflight_weight: Option<u64>,
+}
+
+impl ForkOptions {
+    /// Run items weighing at least `threshold` after the other items. Only
+    /// the first tier uses the weight limit. The second limits outer tasks
+    /// instead so that idle workers can take nested forks.
+    #[must_use]
+    pub fn with_heavy_weight(self, threshold: u64) -> ForkSchedule {
+        ForkSchedule {
+            heavy_weight: Some(threshold),
+            ..self.into()
+        }
+    }
+}
+
+/// A weighted fan-out with an optional second tier for nested work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForkSchedule {
+    options: ForkOptions,
+    heavy_weight: Option<u64>,
+    /// Most simultaneous second-tier tasks, clamped to at least one
+    /// and at most the fan-out's worker count. Defaults to two.
+    pub max_heavy_concurrent: usize,
+}
+
+impl From<ForkOptions> for ForkSchedule {
+    fn from(options: ForkOptions) -> Self {
+        Self {
+            options,
+            heavy_weight: None,
+            max_heavy_concurrent: 2,
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

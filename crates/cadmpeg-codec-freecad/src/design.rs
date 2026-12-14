@@ -36,7 +36,7 @@ use self::v11::sketches::{
     OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
     StoredSketches,
 };
-use crate::brep::ShapePayloadRecord;
+use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 
@@ -126,7 +126,7 @@ pub(crate) fn transfer(
     ir: &CadIr,
     graph: DesignObjects<'_>,
     properties: &[PropertyRecord],
-    payloads: &[ShapePayloadRecord],
+    payloads: &[ShapePayloadMeta],
     entries: &[EntryRecord],
     program_version: Option<&str>,
 ) -> Result<Transfer, CodecError> {
@@ -3799,7 +3799,7 @@ struct ProfileFeatureOrder<'a> {
 fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
-    payloads: &[ShapePayloadRecord],
+    payloads: &[ShapePayloadMeta],
     bodies: &[cadmpeg_ir::topology::Body],
     feature_order: ProfileFeatureOrder<'a>,
     cycle_affected: &BTreeSet<String>,
@@ -3815,7 +3815,7 @@ fn preceding_profile_feature_dependencies<'a>(
     let mut payload_states = payloads
         .iter()
         .map(|payload| WireProfileOutput {
-            roots: crate::brep::Tables::from_payload(payload).map(|tables| tables.roots.len()),
+            roots: payload.root_count,
             bodies: 0,
             all_wires: true,
         })
@@ -4813,7 +4813,7 @@ fn is_chamfer(kind: &str) -> bool {
 /// `Tip` result through its own `Shape`.
 pub(crate) struct IntermediatePayload<'a> {
     /// The payload.
-    pub(crate) payload: &'a ShapePayloadRecord,
+    pub(crate) payload: &'a ShapePayloadMeta,
     /// The object that stores it.
     pub(crate) owner: &'a str,
     /// The name of its shape property.
@@ -4824,7 +4824,7 @@ pub(crate) struct IntermediatePayload<'a> {
 pub(crate) fn intermediate_payloads<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
-    payloads: &'a [ShapePayloadRecord],
+    payloads: &'a [ShapePayloadMeta],
 ) -> Vec<IntermediatePayload<'a>> {
     let members = intermediate_shape_owners(objects, properties);
     let mut property_by_id = HashMap::<&str, &PropertyRecord>::new();

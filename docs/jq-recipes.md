@@ -4,12 +4,13 @@ Use `cadmpeg query` first:
 
 - `query summary FILE`: identifies the artifact kind.
 - `query counts FILE`: lists present arenas.
-- `query item FILE ARENA [ID...] [--fields a,b.c]`: fetches records or projects TSV columns.
+- `query item FILE ARENA [ID...] [--where PATH=VALUE ...] [--head N] [--fields a,b.c]`: fetches records or projects TSV columns. `--where` is typed equality and runs before `--head`. A missing field matches nothing, including `null`.
+- `query group FILE ARENA --by PATH [--where PATH=VALUE ...]`: counts records by the value at `PATH`.
 - `query schema file FILE ARENA`: prints inferred paths (`relation=ref|refs` marks `--follow` paths and join keys).
 - `query graph FILE ARENA [ID...] [--hops N] [--follow PATH,...] [--reverse]`: traverses ID references.
 - `query join FILE LEFT RIGHT --left-key PATH --right-key PATH`: joins two arenas.
 
-Use `jq` for arbitrary field predicates (`select(...)`) and custom aggregations.
+Use `jq` for comparisons other than equality and for aggregations `query group` does not cover.
 
 ## Common `cadmpeg query` commands
 

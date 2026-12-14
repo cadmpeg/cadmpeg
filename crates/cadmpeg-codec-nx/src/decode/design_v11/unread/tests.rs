@@ -58,7 +58,7 @@ fn a_topology_optimization_is_reported_as_a_native_construction() {
 fn an_unread_operand_is_charged_by_the_label_of_its_operation() {
     let operations = || {
         vec![
-            operation("a", "SKIN", Definition::Loft),
+            operation("a", "THRU_CURVE", Definition::Loft),
             operation("b", "CHAMFER", Definition::Chamfer),
             operation("c", "DATUM_AXIS", Definition::Datum(DatumKind::Axis)),
             operation(
@@ -75,7 +75,7 @@ fn an_unread_operand_is_charged_by_the_label_of_its_operation() {
             operations(),
             NxLossCode::FeatureFamilyConstructionUnresolved
         ),
-        ["The decoder reads the family and no operand of these NX feature operations: SKIN (1)."]
+        ["The decoder reads the family and no operand of these NX feature operations: THRU_CURVE (1)."]
     );
     assert_eq!(
         of(operations(), NxLossCode::FeatureConstructionIncomplete),

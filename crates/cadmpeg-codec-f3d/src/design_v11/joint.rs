@@ -400,9 +400,12 @@ pub(super) fn motion_suppression(
 
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
-pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossNote> {
+pub(super) fn unbound<'a>(
+    joints: &[ScopeJoint],
+    design: impl IntoIterator<Item = &'a Feature>,
+) -> Option<LossNote> {
     let joined = design
-        .iter()
+        .into_iter()
         .filter(|feature| {
             matches!(
                 feature.definition.operation,

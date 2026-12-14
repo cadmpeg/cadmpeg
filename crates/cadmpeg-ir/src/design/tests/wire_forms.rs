@@ -14,10 +14,12 @@ use crate::design::construction::SourceMode;
 use crate::design::dimension::Dimension;
 use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
 use crate::design::names::{NameTable, SplitSide, TopoName};
+use crate::design::ops::sketch::SketchLoop;
 use crate::design::options::{Boolean, BooleanOp, Hand};
 use crate::design::refs::{Evaluated, StateRef};
 use crate::design::selection::{
-    Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
+    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks,
+    Unordered, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
@@ -627,4 +629,81 @@ fn unit_system_omits_an_unstated_angle_and_refuses_null() {
         units
     );
     refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
+}
+
+/// A boundary use states its direction and its ends only where the source
+/// gives them, and refuses `null` for either.
+#[test]
+fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
+    let whole = BoundaryUse::whole(id("sketch-entity", 1));
+    let entity = to_value(&whole.entity);
+    assert_eq!(to_value(&whole), json!({"entity": entity}));
+    let piece = fixtures::sketch_region().outer.remove(1);
+    let written = to_value(&piece);
+    assert_eq!(written["reversed"], json!(true));
+    assert_eq!(
+        written["fragment"],
+        json!({"index": 0, "count": 2, "ends": [{"u": 1.0, "v": 0.0}, {"u": 1.0, "v": 2.0}]})
+    );
+    assert_eq!(
+        read_desktop::<BoundaryUse>(&written.to_string()).unwrap(),
+        piece
+    );
+    refuses::<BoundaryUse>(&json!({"entity": entity, "reversed": null}).to_string());
+    refuses::<BoundaryUse>(&json!({"entity": entity, "direction": "reverse"}).to_string());
+    let point = json!({"u": 1.0, "v": 0.0});
+    refuses::<BoundaryUse>(&json!({"entity": entity, "ends": [point, point]}).to_string());
+    let fragment = |ends: serde_json::Value| {
+        json!({"entity": entity, "fragment": {"index": 0, "count": 2, "ends": ends}}).to_string()
+    };
+    refuses::<BoundaryUse>(&fragment(serde_json::Value::Null));
+    refuses::<BoundaryUse>(&fragment(json!([point])));
+}
+
+/// A loop of a sketch's inventory is `unread` with no value, or its boundary.
+#[test]
+fn a_sketch_loop_is_unread_or_a_boundary() {
+    assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
+    let entity = to_value(&id::<crate::design::ids::SketchEntityId>(
+        "sketch-entity",
+        1,
+    ));
+    assert_eq!(
+        to_value(&SketchLoop::Boundary(vec![BoundaryUse::whole(id(
+            "sketch-entity",
+            1
+        ))])),
+        json!({"kind": "boundary", "value": [{"entity": entity}]})
+    );
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": []}"#);
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": null}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary"}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
+}
+
+/// A region picked by loop index writes every index list, also an empty one.
+#[test]
+fn a_loop_region_pick_names_its_loops_by_index() {
+    let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
+    let target = PickTarget::SketchLoopRegion {
+        sketch: sketch.clone(),
+        outer: 0,
+        holes: Vec::new(),
+    };
+    let sketch = to_value(&sketch);
+    assert_eq!(
+        to_value(&target),
+        json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": []}})
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0}}).to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": -1, "holes": []}})
+            .to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
+            .to_string(),
+    );
 }

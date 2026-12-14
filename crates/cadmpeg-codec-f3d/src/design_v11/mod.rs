@@ -83,6 +83,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
@@ -153,6 +154,7 @@ pub(crate) struct Projected {
     /// Whether the source holds stored states that the walk skipped because
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
+    pub(crate) modeling_history_omitted: bool,
 }
 
 /// Project the design of a decoded Fusion document into `ir.design`, and push
@@ -210,6 +212,7 @@ pub(crate) fn project_with_states(
         }
         (None, None) => return Ok(Projected::default()),
     };
+    let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
     let ordinals = features::ordinals(scope_records, timelines);
@@ -225,12 +228,22 @@ pub(crate) fn project_with_states(
     let sketches = match sources {
         Some(sources) => sources.sketches,
         // The decode of each document raises the losses of this read.
+        None if !history => {
+            merged = crate::design::sketches::Sketches::default();
+            &merged
+        }
         None => {
             merged =
                 records.sketches(ctx, &stored, ir.tolerances.linear.get(), linear_tolerances)?;
             &merged
         }
     };
+    let mut modeling_history_omitted = !history
+        && scope_records.iter().any(|scope| {
+            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Sketch
+                || operation::family(&scope.kind())
+                    == operation::Family::Typed(OperationFamily::Datum)
+        });
     let no_history = sketches.planar.is_empty()
         && sketches.spatial.is_empty()
         && timelines
@@ -238,9 +251,14 @@ pub(crate) fn project_with_states(
             .all(|timeline| timeline.frame().items().is_empty())
         && !stored.iter().any(sketch::construction);
     if no_history && records.design_configurations.is_empty() {
-        gaps::report(records, &stored, &ir.design, &incomplete, losses);
+        if history {
+            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+        }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
-        return Ok(Projected::default());
+        return Ok(Projected {
+            modeling_history_omitted,
+            ..Projected::default()
+        });
     }
     // Archive composition has qualified the native identities and reads its
     // merged records. A single document reuses its earlier parameter read.
@@ -277,9 +295,14 @@ pub(crate) fn project_with_states(
                 )),
             );
         }
-        gaps::report(records, &stored, &ir.design, &incomplete, losses);
+        if history {
+            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+        }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
-        return Ok(Projected::default());
+        return Ok(Projected {
+            modeling_history_omitted,
+            ..Projected::default()
+        });
     }
     let documents = timeline::project(
         ctx,
@@ -287,6 +310,7 @@ pub(crate) fn project_with_states(
         scope_records,
         timelines,
         &records.design_types,
+        &records.design_timeline_groups,
         losses,
     )?;
     let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));
@@ -358,6 +382,48 @@ pub(crate) fn project_with_states(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
+    let owners = stored
+        .iter()
+        .filter_map(|feature| {
+            let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
+            Some((feature.id.clone(), owner))
+        })
+        .collect::<HashMap<_, _>>();
+    let unstated = unstated_components(
+        scope_records,
+        &records.design_body_bindings,
+        &ir.model.product_definitions,
+    );
+    // Joint projection needs the component assignments before parameter
+    // selection. Report placement losses after parameters and configuration
+    // cells, in the document's original diagnostic order.
+    let mut placement_losses = Vec::new();
+    let spanned =
+        settle_projected_components(ir, &mut scopes, &owners, &unstated, &mut placement_losses);
+    let mut spans = span(&ir.model.product_definitions, &spanned, &scopes);
+    restrict_group_spans(
+        ir,
+        &placers,
+        &owners,
+        &scopes,
+        &mut spans,
+        &mut placement_losses,
+    );
+    let joints = joint_inputs(records, &ir.model, scope_joints);
+    if !history {
+        for (definition, projected) in scopes.values_mut() {
+            joint::project(&mut projected.features, definition, &joints, losses);
+        }
+        losses.extend(joint::unbound(
+            scope_joints,
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+        ));
+        for (_, projected) in scopes.values_mut() {
+            modeling_history_omitted |= projected.retain_assembly();
+        }
+    }
     let mut scoped_parameters;
     let scoped_configurations;
     let places =
@@ -376,21 +442,17 @@ pub(crate) fn project_with_states(
             &features,
             losses,
         );
-        drop(features);
-        pattern::type_counts(
-            scopes
-                .values()
-                .flat_map(|(_, projected)| &projected.features),
-            scope_records,
-            &mut scoped_parameters,
-            &places,
-        );
-        pattern::type_sketch_counts(sketches, &mut scoped_parameters, &places);
-        let features = scopes
-            .values()
-            .flat_map(|(_, projected)| &projected.features)
-            .map(|feature| feature.id.as_str())
-            .collect::<BTreeSet<_>>();
+        if history {
+            pattern::type_counts(
+                scopes
+                    .values()
+                    .flat_map(|(_, projected)| &projected.features),
+                scope_records,
+                &mut scoped_parameters,
+                &places,
+            );
+            pattern::type_sketch_counts(sketches, &mut scoped_parameters, &places);
+        }
         scoped_configurations = configurations::project(
             &configuration_rows,
             &definitions,
@@ -400,30 +462,71 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
-    let incidence =
+    losses.append(&mut placement_losses);
+    if !history {
+        let named = scoped_parameters
+            .iter()
+            .map(|p| &p.scope)
+            .chain(scoped_configurations.active.keys())
+            .chain(ir.process.setups.iter().map(|setup| &setup.scope))
+            .collect::<BTreeSet<_>>();
+        for (prefix, (definition, projected)) in scopes {
+            if projected.features.is_empty() && !named.contains(&definition) {
+                continue;
+            }
+            ctx.charge_entities(1, "project F3D v11 design scope")?;
+            ir.design.scopes.push(DesignScope {
+                active_configuration: scoped_configurations.active.get(&definition).cloned(),
+                definition,
+                roots: projected.roots(),
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: Vec::new(),
+                unproduced: spans.remove(&prefix).unwrap_or_default().bodies,
+                unstated: None,
+            });
+            ir.design.containers.extend(projected.containers);
+            ir.design.features.extend(projected.features);
+        }
+        let active = scoped_configurations
+            .records
+            .into_iter()
+            .filter(|row| scoped_configurations.active.get(&row.scope) == Some(&row.id))
+            .collect::<Vec<_>>();
+        ctx.charge_entities(
+            cadmpeg_core::decode::u64_from_index(scoped_parameters.len() + active.len()),
+            "project F3D v11 parameters and configurations",
+        )?;
+        ir.design.parameters.extend(scoped_parameters);
+        ir.design.configurations.extend(active);
+        native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
+        return Ok(Projected {
+            modeling_history_omitted,
+            ..Projected::default()
+        });
+    }
+    let mut incidence =
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
+    incidence.derive(
+        &records.sketch_derivations,
+        records
+            .sketch_curve_identities
+            .iter()
+            .map(|curve| (curve.id.as_str(), curve.record_index))
+            .chain(
+                records
+                    .sketch_points
+                    .iter()
+                    .map(|point| (point.id.as_str(), point.record_index)),
+            ),
+        losses,
+    );
     let sketch_records = sketch::Records::new(sketches, stated);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
         .filter_map(|feature| Some((&feature.id, feature.sketch.as_ref()?)))
         .collect::<sketch::Placed<'_>>();
-    let owners = stored
-        .iter()
-        .filter_map(|feature| {
-            let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
-            Some((feature.id.clone(), owner))
-        })
-        .collect::<HashMap<_, _>>();
-    let unstated = unstated_components(
-        scope_records,
-        &records.design_body_bindings,
-        &ir.model.product_definitions,
-    );
-    let spanned = settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
-    let mut spans = span(&ir.model.product_definitions, &spanned, &scopes);
-    restrict_group_spans(ir, &placers, &owners, &scopes, &mut spans, losses);
-    let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
@@ -721,7 +824,7 @@ pub(crate) fn project_with_states(
     let mut projected_ends = 0;
     let mut states_omitted = false;
     match (root, walk) {
-        (Some(_), Some(_)) if !ctx.wants(Product::StoredStates) => {
+        (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
         }
         (Some(root), Some(walk)) => {
@@ -759,6 +862,7 @@ pub(crate) fn project_with_states(
         member_scopes,
         bound_move_faces,
         states_omitted,
+        modeling_history_omitted,
     })
 }
 
