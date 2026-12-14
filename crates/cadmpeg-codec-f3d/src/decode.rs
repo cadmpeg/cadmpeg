@@ -4699,6 +4699,9 @@ fn populate_annotations(
         for entity in &native.sketch_geometry_groups {
             note!(&entity.id, "sketch_geometry_group");
         }
+        for entity in &native.sketch_derivations {
+            note!(&entity.id, "sketch_derivation");
+        }
         note_family!(native.sketch_curve_links, "sketch_curve_link");
         for entity in &native.persistent_design_links {
             note!(&entity.id, "persistent_design_link");

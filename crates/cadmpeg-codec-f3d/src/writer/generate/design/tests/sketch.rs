@@ -1790,3 +1790,72 @@ fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
         "{reported:#?}"
     );
 }
+
+#[test]
+fn a_derived_entity_is_written_as_its_solved_curve_without_its_derivation() {
+    use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, EntityForm};
+    let mut ir = scoped_cube();
+    let mut sketch = Source::new(
+        "derived",
+        picked(principal(PrincipalEntity::XyPlane)),
+        frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    );
+    sketch
+        .entity("p", PlanarCurve::Point(point2(2.0, 3.0)), &[])
+        .entity(
+            "l",
+            PlanarCurve::Line {
+                start: point2(0.0, 0.0),
+                end: point2(4.0, 0.0),
+            },
+            &[],
+        );
+    let id = sketch.add_to(&mut ir);
+    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
+        panic!("the cube's timeline");
+    };
+    members.insert(0, Member::Feature(id));
+    let free = ir.clone();
+    for entity in &mut ir.design.sketch_entities {
+        let EntityDefinition::Free(curve) = &entity.definition else {
+            continue;
+        };
+        if entity.sketch != sketch_id("derived") {
+            continue;
+        }
+        entity.definition = EntityDefinition::Defined {
+            form: Box::new(EntityForm::Derived(Box::new(Derivation {
+                mode: DerivationMode::Project,
+                source: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native: None,
+                },
+                piece: None,
+                link: None,
+            }))),
+            solved: Some(curve.clone()),
+        };
+    }
+    let (report, decoded) = write(&ir);
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+    );
+    for name in ["p", "l"] {
+        let derivation = format!("{}'s derivation", entity_id("derived", name));
+        assert!(
+            omitted.iter().any(|message| message.contains(&derivation)),
+            "{omitted:#?}"
+        );
+    }
+    let curves = |ir: &CadIr| {
+        ir.design
+            .sketch_entities
+            .iter()
+            .map(|entity| &entity.definition)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(curves(&decoded), curves(&write(&free).1));
+}
