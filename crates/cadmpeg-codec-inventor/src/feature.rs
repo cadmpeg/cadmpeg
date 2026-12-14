@@ -3483,6 +3483,7 @@ fn project_extrusion(
         None
     };
     let extrusion::Operands {
+        profile_normal,
         op,
         direction,
         origin,
@@ -3505,6 +3506,7 @@ fn project_extrusion(
         None => native_profile?,
     };
     let operation = Operation::Extrude {
+        profile_normal,
         profile,
         direction,
         origin,
@@ -3574,12 +3576,14 @@ fn project_surface_extrusion(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let profile = surface_extrusion_profile(source, label, index)?;
     let extrusion::Operands {
+        profile_normal,
         op,
         direction,
         origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
     let operation = Operation::Extrude {
+        profile_normal,
         profile,
         direction,
         origin,

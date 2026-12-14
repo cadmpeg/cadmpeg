@@ -223,6 +223,7 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Extrude {
+        profile_normal: Option<bool>,
         profile: ProfileRead,
         direction: UnitVector3,
         origin: ExtrudeOrigin,
