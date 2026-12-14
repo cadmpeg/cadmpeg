@@ -103,3 +103,44 @@ fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     assert!(finish(&mut reader).is_err());
     assert_eq!(reader.p, 2);
 }
+
+#[test]
+fn body_scope_keeps_pointer_and_identifier_only_forms() {
+    use crate::carchive::reader::V;
+    use crate::test_support::carchive::declaration;
+
+    for explicit in [false, true] {
+        let mut bytes = Vec::new();
+        if explicit {
+            bytes.extend(1_u16.to_le_bytes());
+            bytes.extend(declaration("moCompSolidBody_c"));
+            bytes.extend(declaration("moUnitComponent_c"));
+            bytes.extend([2, 0, 0, 0]);
+            bytes.extend([0; 39]);
+            bytes.extend([0xff; 16]);
+            bytes.extend([0; 22]);
+        }
+        bytes.extend(2_u32.to_le_bytes());
+        for word in [103_u32, 107, 27, 109, 53, 1] {
+            bytes.extend(word.to_le_bytes());
+        }
+        let end = bytes.len();
+        bytes.extend(declaration("moPMarkRecord_c"));
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(16000));
+        let scope = read_body_scope(&mut reader).unwrap();
+        assert_eq!(reader.p, end);
+        assert_eq!(scope.get("ids"), &V::List(vec![V::Int(103), V::Int(107)]));
+        assert_eq!(
+            scope.get("words"),
+            &V::List(vec![V::Int(27), V::Int(109), V::Int(53), V::Int(1)])
+        );
+        if explicit {
+            assert!(matches!(scope.get("bodies"), V::List(bodies) if bodies.len() == 1));
+        } else {
+            assert_eq!(scope.get("bodies"), &V::None);
+        }
+    }
+}
