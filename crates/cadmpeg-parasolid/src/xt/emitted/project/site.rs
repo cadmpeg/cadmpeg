@@ -415,7 +415,9 @@ pub fn refine_intersection_charts(
     for (index, solved) in refined {
         let curve = &brep.curves[index];
         let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-        if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
+        if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+            && keeps_support_pcurves(ctx, brep, index, &solved)?
+        {
             kept.push((index, solved));
         }
     }
@@ -442,6 +444,67 @@ pub fn refine_intersection_charts(
         }
     }
     Ok(out)
+}
+
+fn keeps_support_pcurves(
+    ctx: &DecodeContext<'_>,
+    brep: &ProjectedBrep,
+    slot: usize,
+    refined: &super::super::chart_refine::RefinedChart,
+) -> Result<bool, CodecError> {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let curve = &brep.curves[slot];
+    let Some(procedural) = brep
+        .procedural_curves
+        .iter()
+        .find(|procedural| curve.geometry.procedural_construction() == Some(&procedural.id))
+    else {
+        return Ok(true);
+    };
+    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
+        return Ok(true);
+    };
+    if context.sides().iter().all(|side| side.pcurve.is_none()) {
+        return Ok(true);
+    }
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.surfaces.clone_from(&brep.surfaces);
+    ir.geometry
+        .procedural_surfaces
+        .clone_from(&brep.procedural_surfaces);
+    ir.geometry.edges.clone_from(&brep.edges);
+    ir.geometry.coedges.clone_from(&brep.coedges);
+    ir.geometry.curves.push(curve.clone());
+    let failures = |ir: &cadmpeg_ir::CadIr, tolerance| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+            ctx,
+            &index,
+            &ir.geometry.curves[0],
+            context,
+            Some(tolerance),
+        )
+    };
+    let stored_failures = failures(
+        &ir,
+        procedural
+            .cache_fit_tolerance()
+            .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+    )?;
+    ir.geometry.curves[0].geometry =
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone()));
+    let refined_failures = failures(
+        &ir,
+        refined
+            .chord_error_mm
+            .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
+    )?;
+    Ok(refined_failures
+        .iter()
+        .all(|side| stored_failures.contains(side)))
 }
 
 /// Whether the refined chart passes each vertex of the `edges` the stored
