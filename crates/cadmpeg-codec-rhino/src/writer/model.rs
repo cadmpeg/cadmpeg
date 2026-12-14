@@ -422,6 +422,7 @@ impl<'a> WritableModel<'a> {
         ctx: &DecodeContext<'_>,
         ir: &'a CadIr,
         measured: &BTreeSet<String>,
+        write_face_colors: bool,
     ) -> Result<Self, CodecError> {
         let model = &ir.model;
         let geometry = &ir.geometry;
@@ -1250,14 +1251,23 @@ impl<'a> WritableModel<'a> {
                 ),
             ));
         }
-        result.losses.extend(RhinoLossCode::WriterAttributesOmitted.listed(
-            "writes these Brep faces without their name or color, which a 3DM Brep face does not hold",
-            geometry
-                .faces
-                .iter()
-                .filter(|face| face.name.is_some() || face.color.is_some())
-                .map(|face| face.id.as_str().to_owned()),
-        ));
+        let face_attr_msg = if write_face_colors {
+            "writes these Brep faces without their name, which a 3DM Brep face does not hold"
+        } else {
+            "writes these Brep faces without their name or color, which a 3DM Brep face does not hold"
+        };
+        result.losses.extend(
+            RhinoLossCode::WriterAttributesOmitted.listed(
+                face_attr_msg,
+                geometry
+                    .faces
+                    .iter()
+                    .filter(|face| {
+                        face.name.is_some() || (!write_face_colors && face.color.is_some())
+                    })
+                    .map(|face| face.id.as_str().to_owned()),
+            ),
+        );
         Ok(result)
     }
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
-use std::collections::{HashMap, HashSet};
+use cadmpeg_ir::index::FastBuildHasher;
+type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
+type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 mod locations;
 mod ring_order;
@@ -46,7 +48,7 @@ use crate::brep::{
     TextTShapeGeometry,
 };
 use crate::loss::FreecadLossCode;
-use crate::native::PropertyRecord;
+
 use cadmpeg_ir::report::loss::LossNote;
 
 const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
@@ -114,55 +116,43 @@ pub(crate) struct TopologyOccurrence {
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    payloads: &[ShapePayloadRecord],
-    properties: &[PropertyRecord],
+    payload: &ShapePayloadRecord,
+    source_object: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
-    let mut property_owners = HashMap::new();
-    for property in properties {
-        property_owners
-            .entry(property.id.as_str())
-            .or_insert(property.owner.as_str());
-    }
     let mut positions = ArenaPositions::default();
-    for payload in payloads {
-        let Some(tables) = Tables::from_payload(payload) else {
-            continue;
-        };
-        let source_object = property_owners
-            .get(payload.property.as_str())
-            .copied()
-            .unwrap_or(payload.property.as_str());
-        let source_object = source_object.to_owned();
-        let source_object = cadmpeg_core::text::NonBlankString::new(source_object)
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?;
-        let mut builder = match Builder::new(ctx, payload, tables, source_object, &mut positions) {
-            Ok(builder) => builder,
-            Err(LocationIdentityError::Decode(error)) => return Err(error),
-            Err(LocationIdentityError::Bounded) => {
-                losses.push(FreecadLossCode::TopologyLocationIdentityBounded.note(format!(
+    let Some(tables) = Tables::from_payload(payload) else {
+        return Ok(occurrences);
+    };
+    let source_object = source_object.to_owned();
+    let source_object = cadmpeg_core::text::NonBlankString::new(source_object)
+        .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?;
+    let mut builder = match Builder::new(ctx, payload, tables, source_object, &mut positions) {
+        Ok(builder) => builder,
+        Err(LocationIdentityError::Decode(error)) => return Err(error),
+        Err(LocationIdentityError::Bounded) => {
+            losses.push(FreecadLossCode::TopologyLocationIdentityBounded.note(format!(
                     "shape payload {} retains native topology because location identity expansion reached its local work bound",
                     payload.id,
                 )));
-                continue;
-            }
-        };
-        let starts = RepeatableStarts::of(ir);
-        builder.emit_pcurves(ir)?;
-        for root in builder.body_roots()? {
-            builder.append_body(ctx, ir, root)?;
+            return Ok(occurrences);
         }
-        builder.emit_unowned_triangulations(ir)?;
-        occurrences.extend(builder.occurrences);
-        losses.extend(builder.losses);
-        starts.keep_first(ir, payload, losses);
-        retain_wire_owners(
-            &mut ir.geometry.shells[starts.shells..],
-            &ir.geometry.coedges[starts.coedges..],
-            losses,
-        );
+    };
+    let starts = RepeatableStarts::of(ir);
+    builder.emit_pcurves(ir)?;
+    for root in builder.body_roots()? {
+        builder.append_body(ctx, ir, root)?;
     }
+    builder.emit_unowned_triangulations(ir)?;
+    occurrences.extend(builder.occurrences);
+    losses.extend(builder.losses);
+    starts.keep_first(ir, payload, losses);
+    retain_wire_owners(
+        &mut ir.geometry.shells[starts.shells..],
+        &ir.geometry.coedges[starts.coedges..],
+        losses,
+    );
     close_radial_rings(&mut ir.geometry.coedges);
     let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
     ir.geometry
@@ -244,7 +234,7 @@ fn keep_first_from<T: PartialEq>(
     payload: &ShapePayloadRecord,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut stated = HashMap::new();
+    let mut stated = HashMap::default();
     let mut repeated = Vec::new();
     let appended = if start == 0 {
         let records = std::mem::take(arena);
@@ -275,7 +265,7 @@ fn keep_first_from<T: PartialEq>(
 }
 
 fn referenced_pcurve_ids(coedges: &[Coedge]) -> HashSet<&PcurveId> {
-    let mut referenced = HashSet::new();
+    let mut referenced = HashSet::default();
     for coedge in coedges {
         for pcurve in &coedge.pcurves {
             referenced.insert(&pcurve.pcurve);
@@ -391,7 +381,7 @@ impl<I> Default for Positions<I> {
     fn default() -> Self {
         Self {
             indexed: 0,
-            first: HashMap::new(),
+            first: HashMap::default(),
         }
     }
 }
@@ -446,14 +436,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             procedural_admission: None,
             payload,
             tables,
-            vertices: HashMap::new(),
-            edges: HashMap::new(),
-            emitted_curves: HashSet::new(),
-            emitted_surfaces: HashSet::new(),
-            emitted_triangulations: HashSet::new(),
+            vertices: HashMap::default(),
+            edges: HashMap::default(),
+            emitted_curves: HashSet::default(),
+            emitted_surfaces: HashSet::default(),
+            emitted_triangulations: HashSet::default(),
             body_scope: Located::identity(),
             root_discriminator: None,
-            face_uses: HashMap::new(),
+            face_uses: HashMap::default(),
             current_body: None,
             source_object,
             source_indices,
@@ -979,7 +969,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         for face_use in face_uses {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
-            let mut keys = HashSet::new();
+            let mut keys = HashSet::default();
             for wire_use in face
                 .children
                 .iter()
@@ -1867,7 +1857,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     fn body_kind(&self, index: usize) -> Result<Option<BodyKind>, CodecError> {
         let mut shared = None;
         let mut pending = vec![(index, Located::identity())];
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = HashSet::default();
         while let Some((index, local)) = pending.pop() {
             if !visited.insert(index) {
                 continue;
@@ -1919,7 +1909,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     /// An occurrence is an edge shape at its composed face, wire, and edge
     /// location, so one shape placed at two locations is two edges.
     fn shell_closed(&self, index: usize, shell: Located) -> Result<bool, CodecError> {
-        let mut uses = HashMap::<OccurrenceKey, [u32; 2]>::new();
+        let mut uses = HashMap::<OccurrenceKey, [u32; 2]>::default();
         for face_use in &self.shape(index)?.children {
             let face_transform = self.compose(shell, self.location(face_use.location)?)?;
             let face_reversed = is_reversed(face_use.orientation);
@@ -2057,7 +2047,7 @@ fn connected_components(
     for (face, slot) in parent.iter_mut().enumerate() {
         *slot = face;
     }
-    let mut first_face_by_key = HashMap::<&str, usize>::new();
+    let mut first_face_by_key = HashMap::<&str, usize>::default();
     for (face, keys) in connectivity.iter().enumerate() {
         for key in keys {
             match first_face_by_key.entry(key.as_str()) {
@@ -2431,7 +2421,7 @@ fn admit_topology_locations(
 ) -> Result<(), LocationIdentityError> {
     for root in tables.roots {
         let root_location = locations.source(tables, root.location)?;
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         let mut stack = vec![(root.shape, Located::identity())];
         while let Some((shape_index, local)) = stack.pop() {
             if !locations.visit(ctx, &mut visited, shape_index, local)? {
@@ -2472,7 +2462,7 @@ fn source_topology_indices(
     tables: Tables<'_>,
     locations: &mut Locations,
 ) -> Result<HashMap<(TextShapeKind, SourceOccurrenceKey), usize>, LocationIdentityError> {
-    let mut indices = HashMap::new();
+    let mut indices = HashMap::default();
     for target in [
         TextShapeKind::Vertex,
         TextShapeKind::Edge,
@@ -2484,7 +2474,7 @@ fn source_topology_indices(
         TextShapeKind::Compound,
     ] {
         let mut next_index = 1;
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         for root in tables.roots {
             let mut stack = Vec::new();
             stack.push((root.clone(), Located::identity()));
@@ -2594,7 +2584,7 @@ fn retain_free_vertex_incidence(
     {
         return;
     }
-    let mut removed_shells = HashSet::new();
+    let mut removed_shells = HashSet::default();
     for shell in &mut ir.geometry.shells[starts.shells..] {
         let before = shell.members.len();
         shell.members.retain(|member| {
@@ -2620,7 +2610,7 @@ fn retain_free_vertex_incidence(
     ir.geometry
         .shells
         .retain(|shell| !removed_shells.contains(&shell.id));
-    let mut removed_regions = HashSet::new();
+    let mut removed_regions = HashSet::default();
     for region in &mut ir.geometry.regions[starts.regions..] {
         let before = region.stated_shells().count();
         region.retain_stated_shells(|id| !removed_shells.contains(id));
@@ -2638,13 +2628,13 @@ fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {
         return;
     }
     let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
-    let mut retained = HashSet::new();
+    let mut retained = HashSet::default();
     edges.retain(|edge| !boundary.contains(edge) && retained.insert(edge.clone()));
 }
 
 fn retain_wire_owners(shells: &mut [Shell], coedges: &[Coedge], losses: &mut Vec<LossNote>) {
     let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
-    let mut owned = HashSet::new();
+    let mut owned = HashSet::default();
     for shell in shells {
         shell.members.retain(|member| {
             let ShellMember::WireEdge { id } = member else {
@@ -2682,7 +2672,7 @@ fn sense(reversed: bool) -> Sense {
 }
 
 fn close_radial_rings(coedges: &mut [Coedge]) {
-    let mut by_edge: HashMap<EdgeId, Vec<usize>> = HashMap::new();
+    let mut by_edge: HashMap<EdgeId, Vec<usize>> = HashMap::default();
     for (index, coedge) in coedges.iter().enumerate() {
         if !by_edge.contains_key(&coedge.edge) {
             let key = coedge.edge.clone();

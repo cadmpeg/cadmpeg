@@ -69,6 +69,8 @@ pub(super) struct MacroTree {
     /// `$`.
     pub(super) name: String,
     pub(super) line: usize,
+    /// Module scope from the crate root where this tree appears.
+    pub(super) scope: Vec<String>,
     /// Every token of the tree, groups flattened.
     pub(super) tokens: Vec<String>,
     /// The tree itself, delimiters kept.
@@ -89,13 +91,6 @@ impl MacroTree {
             TreeKind::Call => format!("the call to {}! at {relative}:{}", self.name, self.line),
             TreeKind::Attribute => format!("the attribute at {relative}:{}", self.line),
         }
-    }
-
-    /// The first of `names` the tree spells as a token.
-    pub(super) fn names<'a>(&self, names: &'a [String]) -> Option<&'a String> {
-        names
-            .iter()
-            .find(|name| self.tokens.iter().any(|token| token == *name))
     }
 
     /// Whether the tree's own tokens spell a keyword that binds a name a type
@@ -123,17 +118,12 @@ pub(super) fn position(span: proc_macro2::Span) -> Position {
 /// One trait impl header outside a token tree: an `impl` whose tokens up to
 /// its body spell `for`.
 pub(super) struct ImplHeader {
-    /// Every identifier its tokens spell, groups included.
-    pub(super) names: Vec<String>,
+    /// Tokens of the trait path between `impl[<...>]` and `for`.
+    pub(super) trait_stream: TokenStream,
+    /// Module scope from the crate root where this impl header appears.
+    pub(super) scope: Vec<String>,
     /// Where its `impl` keyword starts.
     pub(super) at: Position,
-}
-
-impl ImplHeader {
-    /// The first of `names` the header spells.
-    pub(super) fn names<'a>(&self, names: &'a [String]) -> Option<&'a String> {
-        names.iter().find(|name| self.names.contains(name))
-    }
 }
 
 /// What one source states in tokens.
@@ -148,10 +138,14 @@ pub(super) struct FileTokens {
 /// Reads `text` as tokens, skipping every token that starts in one of
 /// `excluded`, the half-open spans of its test modules. `None` when it does
 /// not lex.
-pub(super) fn scan(text: &str, excluded: &[(Position, Position)]) -> Option<FileTokens> {
+pub(super) fn scan(
+    text: &str,
+    base_scope: &[String],
+    excluded: &[(Position, Position)],
+) -> Option<FileTokens> {
     let stream: TokenStream = text.parse().ok()?;
     let mut found = FileTokens::default();
-    walk(stream, excluded, false, &mut found);
+    walk(stream, excluded, false, base_scope, &mut found);
     Some(found)
 }
 
@@ -219,6 +213,7 @@ fn walk(
     stream: TokenStream,
     excluded: &[(Position, Position)],
     in_function: bool,
+    scope: &[String],
     found: &mut FileTokens,
 ) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
@@ -244,6 +239,7 @@ fn walk(
                 kind,
                 name,
                 line,
+                scope: scope.to_vec(),
                 tokens,
                 stream,
                 in_function,
@@ -253,12 +249,29 @@ fn walk(
             continue;
         }
         match &trees[index] {
+            TokenTree::Ident(keyword) if !in_function && keyword == "mod" => {
+                if let (Some(TokenTree::Ident(name)), Some(TokenTree::Group(nested))) =
+                    (trees.get(index + 1), trees.get(index + 2))
+                {
+                    if nested.delimiter() == Delimiter::Brace {
+                        let mut nested_scope = scope.to_vec();
+                        nested_scope.push(name.to_string());
+                        walk(nested.stream(), excluded, false, &nested_scope, found);
+                        index += 3;
+                        continue;
+                    }
+                }
+            }
             TokenTree::Ident(keyword) if keyword == "use" => {
                 renames(&trees[index + 1..], &mut found.renames);
             }
             TokenTree::Ident(keyword) if keyword == "impl" => {
-                if let Some(names) = impl_header_names(&trees[index + 1..]) {
-                    found.impl_headers.push(ImplHeader { names, at });
+                if let Some(trait_stream) = impl_header_trait(&trees[index + 1..]) {
+                    found.impl_headers.push(ImplHeader {
+                        trait_stream,
+                        scope: scope.to_vec(),
+                        at,
+                    });
                 }
             }
             TokenTree::Ident(keyword) if keyword == "fn" => signature = true,
@@ -268,7 +281,7 @@ fn walk(
                 if body {
                     signature = false;
                 }
-                walk(nested.stream(), excluded, in_function || body, found);
+                walk(nested.stream(), excluded, in_function || body, scope, found);
             }
             _ => {}
         }
@@ -302,14 +315,15 @@ fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
     }
 }
 
-/// Every identifier the tokens after an `impl` keyword spell up to its body,
-/// when they spell `for`, as every trait impl header does; `None` otherwise.
+/// The trait tokens between `impl[<...>]` and `for`, when the tokens after an
+/// `impl` keyword up to its body spell `for`, as every trait impl header does;
+/// `None` otherwise.
 ///
 /// The body is the first brace group; a `;` or the end of the enclosing
 /// group ends a header that has none. No other shape is required, so a
 /// header no parser reads is still a header.
-fn impl_header_names(after: &[TokenTree]) -> Option<Vec<String>> {
-    let mut header = Vec::new();
+fn impl_header_trait(after: &[TokenTree]) -> Option<TokenStream> {
+    let mut header_trees = Vec::new();
     let mut spells_for = false;
     for tree in after {
         match tree {
@@ -318,14 +332,35 @@ fn impl_header_names(after: &[TokenTree]) -> Option<Vec<String>> {
             TokenTree::Ident(ident) if ident == "for" => spells_for = true,
             _ => {}
         }
-        flatten(tree.clone().into(), &mut header);
+        header_trees.push(tree.clone());
     }
-    spells_for.then(|| {
-        header
-            .into_iter()
-            .filter(|token| token.starts_with(|c: char| c.is_alphabetic() || c == '_'))
-            .collect()
-    })
+    if !spells_for {
+        return None;
+    }
+    let mut cursor = 0;
+    if is_punct(header_trees.first(), '<') {
+        let mut depth = 0_usize;
+        for (at, tree) in header_trees.iter().enumerate() {
+            if let TokenTree::Punct(punct) = tree {
+                match punct.as_char() {
+                    '<' => depth += 1,
+                    '>' if at == 0 || !is_punct(header_trees.get(at - 1), '-') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            cursor = at + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let trait_end = header_trees[cursor..]
+        .iter()
+        .position(|tree| matches!(tree, TokenTree::Ident(ident) if ident == "for"))
+        .map_or(header_trees.len(), |offset| cursor + offset);
+    Some(header_trees[cursor..trait_end].iter().cloned().collect())
 }
 
 fn is_punct(tree: Option<&TokenTree>, wanted: char) -> bool {
@@ -364,8 +399,8 @@ pub(super) fn binding_macro(
     })
 }
 
-/// Each `Name<..>` with `Name` one of `names` that `stream` spells, at any
-/// depth, as the type the name and its arguments parse as, or `Err` with
+/// Each `[path::]Name<..>` with `Name` one of `names` that `stream` spells, at
+/// any depth, as the type the path and its arguments parse as, or `Err` with
 /// the name when the arguments do not parse as a type.
 pub(super) fn spelled_uses(
     stream: &TokenStream,
@@ -381,6 +416,10 @@ pub(super) fn spelled_uses(
         let TokenTree::Ident(ident) = tree else {
             continue;
         };
+        if index > 0 && (is_punct(trees.get(index - 1), '.') || is_punct(trees.get(index - 1), '$'))
+        {
+            continue;
+        }
         let name = ident.to_string();
         if !names.contains(&name) {
             continue;
@@ -410,10 +449,37 @@ pub(super) fn spelled_uses(
                 _ => {}
             }
         }
+        let mut start = index;
+        let mut associated_on_type = false;
+        while start >= 3
+            && is_punct(trees.get(start - 1), ':')
+            && is_punct(trees.get(start - 2), ':')
+        {
+            match &trees[start - 3] {
+                TokenTree::Ident(_) if !(start >= 4 && is_punct(trees.get(start - 4), '$')) => {
+                    start -= 3;
+                }
+                TokenTree::Punct(p) if p.as_char() == '>' => {
+                    associated_on_type = true;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if associated_on_type {
+            continue;
+        }
+        if start >= 2
+            && is_punct(trees.get(start - 1), ':')
+            && is_punct(trees.get(start - 2), ':')
+            && !matches!(trees.get(start - 3), Some(TokenTree::Punct(p)) if p.as_char() == '>')
+            && !matches!(trees.get(start - 3), Some(TokenTree::Ident(_)))
+            && !matches!(trees.get(start - 3), Some(TokenTree::Group(_)))
+        {
+            start -= 2;
+        }
         let parsed = close.and_then(|close| {
-            let spelled: TokenStream = std::iter::once(tree.clone())
-                .chain(trees[open..=close].iter().cloned())
-                .collect();
+            let spelled: TokenStream = trees[start..=close].iter().cloned().collect();
             syn::parse2::<syn::Type>(spelled).ok()
         });
         found.push(parsed.ok_or(name));

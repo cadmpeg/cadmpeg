@@ -53,6 +53,7 @@
       "sketches": [
         {
           "id": "creo:model:sketch#40",
+          "loops": [],
           "native_options": {},
           "native_ref": "creo:featdefs:sketch#40",
           "owner": "creo:model:sketch_feature#40",

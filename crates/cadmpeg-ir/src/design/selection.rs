@@ -27,8 +27,8 @@ use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::structural_order::StructuralOrd;
-use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
+use crate::units::{FinitePoint2, FinitePoint3};
 
 mod sealed {
     pub trait Order {}
@@ -436,6 +436,17 @@ pub enum PickTarget {
         sketch: SketchId,
         /// The region.
         region: SketchRegion,
+    },
+    /// One region of a sketch, by the loops of the sketch's loop inventory
+    /// that bound it.
+    SketchLoopRegion {
+        /// The sketch.
+        sketch: SketchId,
+        /// The index in the sketch's `loops` of the outer boundary.
+        outer: u32,
+        /// The index in the sketch's `loops` of the boundary of each hole, in
+        /// source order.
+        holes: Vec<u32>,
     },
     /// A sketch's plane, axes, normal, or origin.
     SketchFrame {
@@ -996,10 +1007,30 @@ pub struct BoundaryUse {
         deserialize_with = "deserialize_fragment"
     )]
     pub fragment: Option<Fragment>,
+    /// Whether the ring runs the use against the entity's parameter
+    /// direction. `None` means not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_reversed"
+    )]
+    pub reversed: Option<bool>,
+}
+
+impl BoundaryUse {
+    /// A use of the whole entity, with no stated direction.
+    #[must_use]
+    pub const fn whole(entity: SketchEntityId) -> Self {
+        Self {
+            entity,
+            fragment: None,
+            reversed: None,
+        }
+    }
 }
 
 /// One fragment of a curve that its neighbours cut into pieces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Fragment {
@@ -1007,6 +1038,43 @@ pub struct Fragment {
     pub index: u32,
     /// The number of fragments.
     pub count: u32,
+    /// The start and the end of the fragment, in sketch coordinates, in the
+    /// curve's parameter direction. `None` means not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ends"
+    )]
+    pub ends: Option<[FinitePoint2; 2]>,
+}
+
+impl Fragment {
+    /// The `index`-th of `count` fragments, with no stated ends.
+    #[must_use]
+    pub const fn of(index: u32, count: u32) -> Self {
+        Self {
+            index,
+            count,
+            ends: None,
+        }
+    }
+}
+
+impl Eq for Fragment {}
+
+impl PartialOrd for Fragment {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Fragment {
+    /// By its fields in declared order, the ends by value (§2.5).
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.index, self.count)
+            .cmp(&(other.index, other.count))
+            .then_with(|| self.ends.structural_cmp(&other.ends))
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_angle, Dimension<Angle>, "angle");
@@ -1019,6 +1087,7 @@ cadmpeg_core::named_optional_field!(deserialize_direction, UnitVector3, "directi
 cadmpeg_core::named_optional_field!(deserialize_domain, PickDomain, "domain");
 cadmpeg_core::named_optional_field!(deserialize_end, Box<Picked>, "end");
 cadmpeg_core::named_optional_field!(deserialize_endpoints, [FinitePoint3; 2], "endpoints");
+cadmpeg_core::named_optional_field!(deserialize_ends, [FinitePoint2; 2], "ends");
 cadmpeg_core::named_optional_field!(deserialize_fragment, Fragment, "fragment");
 cadmpeg_core::named_optional_field!(deserialize_frame, FrameValue, "frame");
 cadmpeg_core::named_optional_field!(deserialize_gap, Dimension<Length>, "gap");
@@ -1030,6 +1099,7 @@ cadmpeg_core::named_optional_field!(deserialize_point, FinitePoint3, "point");
 cadmpeg_core::named_optional_field!(deserialize_propagation, Propagation, "propagation");
 cadmpeg_core::named_optional_field!(deserialize_resolved_members<O>, Members<Picked, O>, "resolved");
 cadmpeg_core::named_optional_field!(deserialize_resolved_entities, Vec<EntityRef>, "resolved");
+cadmpeg_core::named_optional_field!(deserialize_reversed, bool, "reversed");
 cadmpeg_core::named_optional_field!(deserialize_start, Box<Picked>, "start");
 cadmpeg_core::named_optional_field!(deserialize_surface, InlineSurface, "surface");
 cadmpeg_core::named_optional_field!(deserialize_target, OccurrencePath, "target");

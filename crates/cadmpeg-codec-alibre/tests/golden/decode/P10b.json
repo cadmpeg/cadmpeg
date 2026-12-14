@@ -786,6 +786,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#161",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#192",
           "plane": {
@@ -853,6 +854,7 @@
         },
         {
           "id": "alibre:step:sketch#162",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#193",
           "plane": {
@@ -3352,7 +3354,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3f9bf7e176a1410540401e9b7f9e186ea4500a21aad34256a42e6342ba893c4a",
+    "content_digest": "76f0922686b93301fd2df6c1c025c3e8d723fbbfa767f0c1aa9998d0ea9ef3ba",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

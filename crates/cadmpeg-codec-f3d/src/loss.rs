@@ -437,6 +437,10 @@ pub(crate) enum F3dLossCode {
     /// reference tails names body browser nodes that bind no body, so those
     /// picks stay native.
     FeatureBodyTailUnbound,
+    /// A pick resolves to entities of a state that the document does not
+    /// store at the anchor of its selection, so the pick keeps its native
+    /// reference and states no resolved entity.
+    FeaturePickStateUnstored,
     /// A body browser node of a whole-body reference tail is assumed to name
     /// the one body that the transition into the state of its creating scope
     /// inserts.
@@ -568,6 +572,15 @@ pub(crate) enum F3dLossCode {
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve state their native kind.
     DesignSketchEntityNative,
+    /// Derived sketch entities whose source is the native selection record
+    /// that follows their derivation record.
+    DesignSketchDerivationSourceNative,
+    /// Derived sketch entities whose derivation kind has no typed mode.
+    DesignSketchDerivationModeNative,
+    /// Sketch derivation records that do not decode, or whose results name
+    /// no decoded sketch record: their results stay free entities.
+    SketchDerivationUndecoded,
+    SketchSpatialConstructionAssumed,
     /// Body ownership outside a sketch group scope stays in the model.
     DesignScopeBodyUnspanned,
     /// Sketch dimensions that bind no design parameter of their scope state
@@ -591,6 +604,10 @@ pub(crate) enum F3dLossCode {
     HistoryRollbackUnread,
     /// An unread timeline item precedes the first rolled-back item; the rollback marker can stand before it.
     HistoryRollbackBoundUnread,
+    /// A timeline group record does not match the group grammar, or its members form no folder of their timeline; its items stand in no folder.
+    HistoryTimelineGroupUnread,
+    /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
+    HistoryTimelineGroupNestingAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -871,6 +888,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormSourceUnavailable,
     FeatureFormDefinitionUnavailable,
     FeatureFormMembershipUnresolved,
+    /// A Form scope that no Form body record names and whose tracking
+    /// selections declare zero members is read as owning no cage.
+    FeatureFormEmptyMembershipAssumed,
     FeatureFormLegacySerializerMembershipAssumed,
     FeatureFormLegacySerializerOrderAssumed,
     FeatureFormCageBindingAmbiguous,
@@ -1074,6 +1094,7 @@ pub(crate) enum F3dLossCode {
     MeshScopePrefixUninterpreted,
     XrefLineageDisagrees,
     XrefIdentityBlank,
+    XrefPropertyUninterpreted,
     XrefArchiveIdentityDisagrees,
     /// A reference resolved to its archive member by lineage and version
     /// URNs because the document has no redirection table.
@@ -1315,6 +1336,8 @@ pub(crate) enum F3dLossCode {
     DesignIntentUnreadable,
     /// A body presentation display name matches multiple body bindings or conflicts on one body.
     BodyDisplayNameAmbiguous,
+    /// A body presentation owner's material envelope does not resolve to one model body.
+    BodyPresentationOwnerUnresolved,
     /// Constructed planes assign conflicting display names to one `WorkPlane` scope.
     WorkPlaneDisplayNameAmbiguous,
     /// Constructed plane display names could not be decoded.
@@ -1620,6 +1643,7 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
+            Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
@@ -1709,7 +1733,11 @@ impl F3dLossCode {
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
+            Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
+            Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
+            Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
@@ -1725,6 +1753,8 @@ impl F3dLossCode {
             Self::ConfigurationPropertyUnprojected => "configuration.property-unprojected",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
+            Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
+            Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -1903,6 +1933,7 @@ impl F3dLossCode {
             Self::FeatureFormSourceUnavailable => "feature.form-source-unavailable",
             Self::FeatureFormDefinitionUnavailable => "feature.form-definition-unavailable",
             Self::FeatureFormMembershipUnresolved => "feature.form-membership-unresolved",
+            Self::FeatureFormEmptyMembershipAssumed => "feature.form-empty-membership-assumed",
             Self::FeatureFormLegacySerializerMembershipAssumed => {
                 "feature.form-legacy-serializer-membership-assumed"
             }
@@ -2114,6 +2145,7 @@ impl F3dLossCode {
             Self::MeshOwnerBytesUninterpreted => "mesh.owner-bytes-uninterpreted",
             Self::MeshScopePrefixUninterpreted => "mesh.scope-prefix-uninterpreted",
             Self::XrefLineageDisagrees => "xref.lineage-disagrees",
+            Self::XrefPropertyUninterpreted => "xref.property-uninterpreted",
             Self::XrefIdentityBlank => "xref.identity-blank",
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
             Self::XrefRedirectionFromLineage => "xref.redirection-from-lineage",
@@ -2239,6 +2271,7 @@ impl F3dLossCode {
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
+            Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
         }
@@ -2472,6 +2505,7 @@ impl F3dLossCode {
             | Self::AssemblyRootPathIdentitiesNative
             | Self::DrawingDocumentOmitted
             | Self::DesignBodyBindingUnresolved
+            | Self::BodyPresentationOwnerUnresolved
             | Self::HistoryOnlyBodyOmitted
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
@@ -2511,6 +2545,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureBodyTailUnbound
+            | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -2585,6 +2620,8 @@ impl F3dLossCode {
             | Self::ConfigurationPropertyUnprojected
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
+            | Self::HistoryTimelineGroupUnread
+            | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2706,6 +2743,7 @@ impl F3dLossCode {
             | Self::FeatureFormSourceUnavailable
             | Self::FeatureFormDefinitionUnavailable
             | Self::FeatureFormMembershipUnresolved
+            | Self::FeatureFormEmptyMembershipAssumed
             | Self::FeatureFormLegacySerializerMembershipAssumed
             | Self::FeatureFormLegacySerializerOrderAssumed
             | Self::FeatureFormCageBindingAmbiguous
@@ -2829,6 +2867,7 @@ impl F3dLossCode {
             | Self::MeshBodyWordsNative
             | Self::MeshCollectionWordsNative
             | Self::XrefLineageDisagrees
+            | Self::XrefPropertyUninterpreted
             | Self::XrefIdentityBlank
             | Self::XrefRedirectionFromLineage
             | Self::XrefLineageAmbiguous
@@ -2888,7 +2927,11 @@ impl F3dLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
             | Self::DesignScopeBodyUnspanned
+            | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
+            | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationModeNative
+            | Self::SketchDerivationUndecoded
             | Self::SketchConicConstructionAssumed
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
@@ -3045,6 +3088,7 @@ impl F3dLossCode {
             | Self::MeshScopePrefixUninterpreted
             | Self::SketchConicConstructionAssumed
             | Self::XrefLineageDisagrees
+            | Self::XrefPropertyUninterpreted
             | Self::XrefIdentityBlank
             | Self::SketchRelationFinalByteAssumed
             | Self::XrefArchiveIdentityDisagrees => LossTaxonomy::MetadataNotTransferred,
@@ -3102,6 +3146,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureBodyTailUnbound
+            | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3187,6 +3232,8 @@ impl F3dLossCode {
             | Self::ConfigurationPropertyUnprojected
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
+            | Self::HistoryTimelineGroupUnread
+            | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3303,6 +3350,7 @@ impl F3dLossCode {
             | Self::FeatureFormSourceUnavailable
             | Self::FeatureFormDefinitionUnavailable
             | Self::FeatureFormMembershipUnresolved
+            | Self::FeatureFormEmptyMembershipAssumed
             | Self::FeatureFormLegacySerializerMembershipAssumed
             | Self::FeatureFormLegacySerializerOrderAssumed
             | Self::FeatureFormCageBindingAmbiguous
@@ -3486,6 +3534,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnlisted
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::DesignBodyBindingUnresolved
+            | Self::BodyPresentationOwnerUnresolved
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
@@ -3520,7 +3569,11 @@ impl F3dLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
             | Self::DesignScopeBodyUnspanned
+            | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
+            | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationModeNative
+            | Self::SketchDerivationUndecoded
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
             | Self::DesignIntentUnreadable => LossTaxonomy::DecodeDiagnostic,
@@ -3843,6 +3896,7 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
                 "feature.body-tail-unbound",
+                "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
@@ -3907,6 +3961,10 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.sketch-derivation-source-native",
+                "design.sketch-derivation-mode-native",
+                "sketch.derivation-undecoded",
+                "sketch.spatial-construction-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
@@ -3918,6 +3976,8 @@ mod tests {
                 "configuration.property-unprojected",
                 "history.rollback-unread",
                 "history.rollback-bound-unread",
+                "history.timeline-group-unread",
+                "history.timeline-group-nesting-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4042,6 +4102,7 @@ mod tests {
                 "feature.form-source-unavailable",
                 "feature.form-definition-unavailable",
                 "feature.form-membership-unresolved",
+                "feature.form-empty-membership-assumed",
                 "feature.form-legacy-serializer-membership-assumed",
                 "feature.form-legacy-serializer-order-assumed",
                 "feature.form-cage-binding-ambiguous",
@@ -4172,6 +4233,7 @@ mod tests {
                 "mesh.scope-prefix-uninterpreted",
                 "xref.lineage-disagrees",
                 "xref.identity-blank",
+                "xref.property-uninterpreted",
                 "xref.archive-identity-disagrees",
                 "xref.redirection-from-lineage",
                 "xref.lineage-ambiguous",
@@ -4271,6 +4333,7 @@ mod tests {
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
+                "design.body-presentation-owner-unresolved",
                 "work-plane.display-name-ambiguous",
                 "work-plane.display-name-undecoded",
                 "writer.integer-as-real",

@@ -468,7 +468,7 @@ impl StreamUnits {
     pub fn decode(
         &mut self,
         ctx: &DecodeContext<'_>,
-        records: &[Record],
+        records: &[impl AsRef<Record> + Sync],
         source: Source<'_, '_>,
     ) -> Result<Decoded, CodecError> {
         let last = self.graph.take();
@@ -488,13 +488,13 @@ impl StreamUnits {
     fn decode_from(
         &mut self,
         ctx: &DecodeContext<'_>,
-        records: &[Record],
+        records: &[impl AsRef<Record> + Sync],
         mut last: AsmBrep,
         source: Source<'_, '_>,
     ) -> Result<Decoded, CodecError> {
         if records
             .windows(2)
-            .any(|pair| pair[0].index >= pair[1].index)
+            .any(|pair| pair[0].as_ref().index >= pair[1].as_ref().index)
         {
             return Err(malformed("an ASM record table is not in slot order"));
         }
@@ -504,7 +504,7 @@ impl StreamUnits {
         let mut from = vec![NONE; records.len()];
         let mut broken = vec![false; self.units.len()];
         let mut old = 0;
-        for (at, record) in records.iter().enumerate() {
+        for (at, record) in records.iter().map(AsRef::as_ref).enumerate() {
             while self
                 .records
                 .get(old)
@@ -535,13 +535,14 @@ impl StreamUnits {
         }
         let position = |slot: usize| {
             records
-                .binary_search_by_key(&slot, |record| record.index)
+                .binary_search_by_key(&slot, |record| record.as_ref().index)
                 .ok()
         };
         // A record that the last table does not hold joins each unit it
         // refers to.
         for (record, _) in records
             .iter()
+            .map(AsRef::as_ref)
             .zip(&labels)
             .filter(|(_, label)| **label == NONE)
         {
@@ -555,7 +556,7 @@ impl StreamUnits {
         let region = |label: usize| label == NONE || broken[label];
         let mut parent = (0..records.len()).collect::<Vec<_>>();
         let mut dangling = Vec::new();
-        for (at, record) in records.iter().enumerate() {
+        for (at, record) in records.iter().map(AsRef::as_ref).enumerate() {
             if !region(labels[at]) {
                 continue;
             }
@@ -576,7 +577,7 @@ impl StreamUnits {
         let dangling = dangling
             .into_iter()
             .map(|at| find(&mut parent, at))
-            .collect::<std::collections::HashSet<_>>();
+            .collect::<super::FastSet<_>>();
         let mut members = std::collections::BTreeMap::<usize, Vec<usize>>::new();
         for (at, label) in labels.iter().enumerate() {
             if region(*label) {
@@ -628,26 +629,64 @@ impl StreamUnits {
         let mut fresh = std::mem::take(&mut self.free);
         let mut decoded = Vec::with_capacity(members.len());
         let mut units = Vec::with_capacity(members.len());
+        let members = members.into_iter().collect::<Vec<_>>();
+        let table = source.carriers.table();
+        let decode = |local: &DecodeContext<'_>,
+                      positions: &[usize],
+                      carriers: &super::carriers::StreamCarriers<'_>| {
+            let rows = positions
+                .iter()
+                .map(|&at| records[at].as_ref())
+                .collect::<Vec<_>>();
+            local.record_trace(|| {
+                super::decode_graph(
+                    local,
+                    &rows,
+                    (source.header, table),
+                    source.stream,
+                    source.format,
+                    Purpose::Unit(source.bytes),
+                    Some(carriers),
+                )
+            })
+        };
+        let workers = (cadmpeg_core::parallelism() / 2).max(1);
+        let mut pending = Vec::new();
+        if workers > 1
+            && members.len() >= 2
+            && members.iter().map(|(_, rows)| rows.len()).sum::<usize>() >= 512
+        {
+            // Bound the number of private subtype reach tables even when
+            // the stream holds many disconnected single-record units.
+            let chunks = members
+                .chunks(members.len().div_ceil(2 * workers))
+                .collect::<Vec<_>>();
+            for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
+                let carriers = super::carriers::StreamCarriers::new(table);
+                chunk
+                    .iter()
+                    .map(|(_, positions)| {
+                        let (graph, trace) = decode(local, positions, &carriers);
+                        Some((graph.ok()?, trace))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            }) {
+                if !ctx.commit_fork(&fork) {
+                    break;
+                }
+                pending.extend(fork.value);
+            }
+        }
+        let mut pending = pending.into_iter();
         for (root, positions) in members {
             let label = fresh.pop().unwrap_or_else(|| {
                 next_label += 1;
                 next_label - 1
             });
-            let table = positions
-                .iter()
-                .map(|&at| records[at].clone())
-                .collect::<Vec<_>>();
-            let (graph, trace) = ctx.record_trace(|| {
-                super::decode_graph(
-                    ctx,
-                    &table,
-                    (source.header, source.carriers.table()),
-                    source.stream,
-                    source.format,
-                    Purpose::Unit(source.bytes),
-                    Some(source.carriers),
-                )
-            });
+            let (graph, trace) = match pending.next() {
+                Some((graph, trace)) => (Ok(graph), trace),
+                None => decode(ctx, &positions, source.carriers),
+            };
             let mut graph = graph?;
             if ctx.resource_refusal().is_some() {
                 return Err(malformed("an ASM unit's decode is refused"));
@@ -803,6 +842,7 @@ impl StreamUnits {
         let mut last_records = std::mem::take(&mut self.records).into_iter().enumerate();
         self.records = records
             .iter()
+            .map(AsRef::as_ref)
             .zip(&from)
             .map(|(record, &from)| {
                 if from == NONE {

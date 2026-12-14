@@ -87,6 +87,7 @@ pub(super) fn record(
         Some(Span::Symmetric {
             amount: Some(value),
             measure: Some(measure),
+            limit: None,
         }) if !reversed => {
             extent["distance"] = json!(dim(value)?);
             extent["direction"] = json!("symmetric");
@@ -175,12 +176,12 @@ fn is_single_closed_non_analytic_sketch(
                 && entity.construction != Some(true)
                 && entity.centerline != Some(true)
         })
-        .filter_map(|entity| match &entity.definition {
+        .map(|entity| match &entity.definition {
             EntityDefinition::Free(curve) => Some(curve),
             EntityDefinition::Defined { solved, .. } => solved.as_ref(),
         })
-        .filter(|curve| !matches!(curve, PlanarCurve::Point(_)));
-    let Some(only) = drawn.next() else {
+        .filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))));
+    let Some(Some(only)) = drawn.next() else {
         return false;
     };
     if drawn.next().is_some() {
@@ -229,6 +230,42 @@ fn whole_sketch_profiles(
     }
 }
 
+fn picked_ellipse<'a>(
+    ir: &CadIr,
+    map: &'a super::sketch::SketchEntityMap,
+    pick: &cadmpeg_ir::design::selection::Picked,
+) -> Option<&'a str> {
+    if pick.context.is_some() || pick.domain.is_some() {
+        return None;
+    }
+    let id = match &pick.target {
+        PickTarget::SketchEntity(id) => id,
+        PickTarget::SketchRegion { region, .. } if region.holes.is_empty() => {
+            let [usage] = region.outer.as_slice() else {
+                return None;
+            };
+            if usage.fragment.is_some() {
+                return None;
+            }
+            &usage.entity
+        }
+        _ => return None,
+    };
+    let curve = map.0.get(id)?.curve_id.as_deref()?;
+    let entity = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id == *id)?;
+    (entity.construction != Some(true)
+        && entity.centerline != Some(true)
+        && matches!(
+            entity.definition,
+            EntityDefinition::Free(PlanarCurve::Ellipse { range: None, .. })
+        ))
+    .then_some(curve)
+}
+
 pub(super) fn profile<'a>(
     ir: &'a CadIr,
     lineage: &Lineage,
@@ -261,6 +298,8 @@ pub(super) fn profile<'a>(
             && pick.domain.is_none()
         {
             whole_sketch_profiles(ir, sketch, entity_map, profile, pick.native.is_none())?
+        } else if let Some(curve) = picked_ellipse(ir, entity_map, pick) {
+            json!({"type":"curves","loops":[[curve]]})
         } else {
             profile_selection(ir, sketch, entity_map, profile)?
         }
