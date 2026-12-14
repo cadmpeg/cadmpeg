@@ -277,11 +277,12 @@ fn step_export_losses_remain_on_the_plan_without_rejection() {
     );
 }
 
-/// A Rhino write omits product structure it cannot represent. The wrapper
-/// charges that omission as an export loss, so the shared gate refuses it.
+/// A Rhino write omits model arenas it cannot represent, such as physical
+/// materials. The wrapper charges that omission as an export loss, so the
+/// shared gate refuses it.
 #[cfg(feature = "rhino")]
 #[test]
-fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
+fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
@@ -290,30 +291,15 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         None,
     ));
     ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            id: "cadir:model:product#group"
-                .try_into()
+        .physical_materials
+        .push(cadmpeg_ir::physics::PhysicalMaterial {
+            id: cadmpeg_ir::ids::PhysicalMaterialId::mint("cadir:model:physical-material#steel")
                 .expect("valid identity"),
-            kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Group),
-            source_name: Some("Group".into()),
-            label: None,
-            description: None,
-            part_number: None,
-            title: None,
-            bom_properties: std::collections::BTreeMap::new(),
-            generated_from: None,
-            bodies: Vec::new(),
-            native_ref: None,
-            storage: cadmpeg_ir::products::Storage::Embedded,
-            occurrences: Vec::new(),
-            instance_bodies: Vec::new(),
-            representations: None,
-            default_representation: None,
-            units: None,
-            general_tolerance: None,
-            unstated: None,
-            active: None,
+            name: Some("Steel".into()),
+            density: None,
+            static_friction: None,
+            dynamic_friction: None,
+            restitution: None,
         });
     let conversion = prepared(
         ir,
@@ -322,7 +308,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         EXPORT_LOSSY,
     );
     let Err(error) = conversion.plan() else {
-        panic!("the omitted product definition must refuse");
+        panic!("the omitted physical material must refuse");
     };
     let refusal = error
         .refusal()
@@ -335,7 +321,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         export_report
             .losses
             .iter()
-            .any(|loss| loss.message.contains("model arena `product_definitions`")),
+            .any(|loss| loss.message.contains("model arena `physical_materials`")),
         "{:?}",
         export_report.losses
     );
