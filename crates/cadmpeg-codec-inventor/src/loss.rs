@@ -436,6 +436,9 @@ pub(crate) enum InventorLossCode {
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
     RsePmDcRecordUnread,
+    /// A `PmDc` segment has a segment major version without a record grammar;
+    /// its records, the feature timeline among them, are retained unread.
+    RsePmDcVersionUnread,
     /// An RSe record selector has no paged index in its type table, and its
     /// low byte is read as the type index.
     RseRecordSelectorAssumed,
@@ -688,6 +691,7 @@ impl InventorLossCode {
             Self::PmiHoleParametersAssumed => "pmi.hole-parameters-assumed",
             Self::PmiThreadDiameterAssumed => "pmi.thread-diameter-assumed",
             Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
+            Self::RsePmDcVersionUnread => "rse.pmdc-version-unread",
             Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
         }
     }
@@ -719,7 +723,8 @@ impl InventorLossCode {
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
-            | Self::RsePmDcRecordUnread => LossTaxonomy::RecordNotTyped,
+            | Self::RsePmDcRecordUnread
+            | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -1144,6 +1149,7 @@ mod tests {
                 "pmi.hole-parameters-assumed",
                 "pmi.thread-diameter-assumed",
                 "rse.pmdc-record-unread",
+                "rse.pmdc-version-unread",
                 "rse.record-selector-assumed",
             ]
         );

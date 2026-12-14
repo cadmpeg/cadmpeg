@@ -491,7 +491,7 @@ Parameter ownership requires exactly one document model root in the segment, exa
 
 ## 12. Sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23, 25, and 28 through 31. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 23 and 25 through 31. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32

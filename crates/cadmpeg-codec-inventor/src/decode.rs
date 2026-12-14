@@ -1288,6 +1288,33 @@ fn decode_container<'a>(
                 "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
             )));
         }
+        for segment in &container.rse.segments {
+            if segment.kind != crate::rse::SegmentKind::PmDc {
+                continue;
+            }
+            let Some(version) = segment.registry.map(|join| join.version_major) else {
+                continue;
+            };
+            if crate::pmdc::record_version_supported(version) {
+                continue;
+            }
+            let records = match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => {
+                        format!(
+                            "{} stored record(s)",
+                            table.records.len() + table.unread.len()
+                        )
+                    }
+                    crate::rse::RecordFrameState::Unavailable(_) => "unframed records".to_owned(),
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => "unframed records".to_owned(),
+            };
+            losses.push(InventorLossCode::RsePmDcVersionUnread.note(format!(
+                "PmDc segment {} has segment major version {version}, which has no record grammar; its {records}, with the feature timeline, sketches, and parameters, are retained unread.",
+                segment.pair.token.as_str()
+            )));
+        }
         if !segment_pairs.is_empty() {
             losses.push(InventorLossCode::RseSegmentPairUntyped.note(format!(
                 "Retained {} structurally paired RSe segment(s) without record semantics.",
