@@ -700,9 +700,9 @@ fn check_open_edge(
     let mut sketches = BTreeSet::new();
     for pick in profile {
         let sketch = match &pick.target {
-            PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => {
-                Some(sketch.as_str())
-            }
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch.as_str()),
             PickTarget::SketchEntity(entity) => sketch_of(entity.as_str()),
             _ => None,
         };

@@ -334,8 +334,15 @@ enum Command {
         decode: DecodePolicyArgs,
     },
     /// List the formats this build reads and writes.
-    #[command(display_order = 8)]
-    Formats,
+    #[command(
+        display_order = 8,
+        after_help = "Examples:\n  cadmpeg formats\n  cadmpeg formats --json"
+    )]
+    Formats {
+        /// Write the versioned JSON report.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the dialects of each format, and what this build does with them.
     ///
     /// The identity registry crossed with the capability registry: which
@@ -343,11 +350,14 @@ enum Command {
     /// this build's encoders.
     #[command(
         display_order = 9,
-        after_help = "Examples:\n  cadmpeg dialects\n  cadmpeg dialects rhino"
+        after_help = "Examples:\n  cadmpeg dialects\n  cadmpeg dialects rhino\n  cadmpeg dialects --json\n  cadmpeg dialects step --json"
     )]
     Dialects {
         /// Show only this format's rows.
         format: Option<String>,
+        /// Write the versioned JSON report.
+        #[arg(long)]
+        json: bool,
     },
     /// Show what is inside a CAD file.
     ///
@@ -392,9 +402,9 @@ enum Command {
     },
     /// Print a table from a report, CADIR JSON, or a native CAD file.
     ///
-    /// `summary`, `counts`, `item`, `graph`, `join`, `schema file`, `params`,
-    /// `features`, `history`, `assembly`, and `dependents` decode a native
-    /// CAD file at design depth. `coverage`, `findings`, `losses`, and
+    /// `summary`, `counts`, `item`, `group`, `graph`, `join`, `schema file`,
+    /// `params`, `features`, `history`, `assembly`, and `dependents` decode a
+    /// native CAD file at design depth. `coverage`, `findings`, `losses`, and
     /// `fidelity` read a command report or a decode sidecar. `lowering`
     /// reads `export.lowering` from a `convert` or `edit` report.
     #[command(
@@ -825,12 +835,11 @@ fn main() -> ExitCode {
                 },
             )
         }
-        Command::Formats => print_formats(&inputs)
+        Command::Formats { json } => print_formats(&inputs, json)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
-        Command::Dialects { format } => print_dialects(format.as_deref())
+        Command::Dialects { format, json } => print_dialects(&inputs, format.as_deref(), json)
             .map(|()| ExitCode::SUCCESS)
-            .map_err(anyhow::Error::new)
             .map_err(application::refusal::ApplicationError::from),
     };
     result.unwrap_or_else(|err| {

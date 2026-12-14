@@ -421,6 +421,7 @@
           "solve": {
             "status": "current"
           },
+          "loops": [],
           "native_options": {},
           "source_settings": {},
           "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3182"

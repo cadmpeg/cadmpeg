@@ -194,8 +194,8 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
             .outer
             .iter()
             .map(|edge| BoundaryUse {
-                entity: edge.entity.clone(),
                 fragment: edge.fragment,
+                ..BoundaryUse::whole(edge.entity.clone())
             })
             .collect(),
         holes: Vec::new(),
@@ -261,8 +261,8 @@ fn divided_circle_selects_both_regions() {
                         .outer
                         .iter()
                         .map(|edge| BoundaryUse {
-                            entity: edge.entity.clone(),
                             fragment: edge.fragment,
+                            ..BoundaryUse::whole(edge.entity.clone())
                         })
                         .collect(),
                     holes: Vec::new(),

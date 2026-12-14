@@ -49,6 +49,18 @@ pub(super) struct QueryDecodeArgs {
     max_input_bytes: Option<u64>,
 }
 
+#[cfg(test)]
+impl QueryDecodeArgs {
+    /// A desktop profile with no forced format.
+    pub(super) const fn for_test() -> Self {
+        Self {
+            input_format: None,
+            limits: crate::LimitProfile::Desktop,
+            max_input_bytes: None,
+        }
+    }
+}
+
 impl QueryDecodeArgs {
     /// The same limits with `input_format` replaced.
     pub(super) const fn with_format(self, input_format: Option<ForcedInput>) -> Self {
