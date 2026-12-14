@@ -389,7 +389,9 @@ cadmpeg query summary report.json
 cadmpeg query findings report.json
 cadmpeg query losses report.json
 cadmpeg query coverage report.json
-cadmpeg convert bracket.f3d --to step --dry-run --report - | cadmpeg query lowering -
+cadmpeg convert corpus/f3d/join_absorbs_new_body.f3d -o join.sc --to solidcraft:json-v87 \
+  --dry-run --report - | cadmpeg query lowering -
+cadmpeg query lowering bracket.conversion.json --freeze-boundaries
 cadmpeg query lowering bracket.conversion.json --json
 ```
 
@@ -411,17 +413,19 @@ cadmpeg query graph bracket.cadir.json design.features ID --hops 1
 cadmpeg query graph bracket.cadir.json geometry.bodies ID --reverse --hops 3
 cadmpeg query join bracket.cadir.json model.occurrences model.product_definitions \
   --left-key prototype --right-key id
-cadmpeg query dependents bracket.cadir.json --parameter NAME
-cadmpeg query dependents bracket.cadir.json --feature NAME --upstream
+cadmpeg query dependents corpus/f3d/join_absorbs_new_body.f3d --parameter d9
+cadmpeg query dependents corpus/f3d/join_absorbs_new_body.f3d --feature Extrude3 --upstream
 ```
 
 Inspect design parameters, features, history, and assembly BOMs:
 
 ```sh
+cadmpeg query params corpus/f3d/join_absorbs_new_body.f3d
 cadmpeg query params bracket.cadir.json --scope SCOPE --config CONFIG
-cadmpeg query features corpus/alibre/box.stp
-cadmpeg query history bracket.cadir.json
-cadmpeg query assembly bracket.cadir.json --bom
+cadmpeg query features corpus/f3d/timeline_group_suppressed.f3d
+cadmpeg query history corpus/f3d/timeline_group_suppressed.f3d
+cadmpeg query assembly corpus/alibre/asm_nested.AD_ASM
+cadmpeg query assembly corpus/alibre/asm_nested.AD_ASM --bom
 ```
 
 Inspect schemas, format catalogs, and retained fidelity streams:
@@ -439,18 +443,19 @@ cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
 
 | View | Accepted inputs | Output | Notes |
 | --- | --- | --- | --- |
-| `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp --json`, and `measure --json`. |
+| `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp --json`, and `measure --json`. A native file shows its decode loss count and each dialect once. A `--from cadir` read of a CADIR file gives the same summary as detection. A report shows its `dry_run`, `planned_outputs`, and `edit` sections, and names each other top-level section with its size. TSV prints a structured value as flat text; `--json` keeps the structure. |
 | `counts` (`arenas`) | Report, CADIR, native CAD | TSV | Lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report. |
-| `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). |
+| `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). With no ID, prints the first record, or every record that matches `--where`; `--head N` prints the first `N`. |
 | `group` | CADIR, native CAD | TSV | Counts records in one arena by the scalar at `--by PATH`. |
 | `graph` | CADIR, native CAD | JSON | Walks ID references (`--hops N` default `1`, `0` starts only; `--follow PATH,...`; `--reverse`; `--max-paths` default `10000` truncates with stderr note and exits `0`). |
 | `join` | CADIR, native CAD | JSON | Matches two arenas on `--left-key` and `--right-key` (`matched`, `unmatched`, or `all`). `--right-file` joins across two documents (`--from-right` / `--input-format-right` forces its format). |
 | `schema` | Compile-time, sidecar, CADIR, native CAD | TSV / JSON Schema | `schema` and `schema types [ARENA]` print neutral IR types; `schema sidecar` prints sidecar shape; `schema file FILE [ARENA]` infers paths, types, samples, and `relation` (`id`, `ref`, `refs`). `--raw` prints compiled JSON Schema without an envelope (conflicts with `--json`; refused with an arena name or `schema file`). |
-| `coverage`, `findings`, `losses` | Report, decode sidecar | TSV | Projects coverage, validation findings, or codec losses. |
+| `coverage`, `losses` | Report, decode sidecar | TSV | Projects decode coverage or codec losses. |
+| `findings` | `check` or `convert` report | TSV | Projects validation findings. `index` is the finding's position in the report, the value `repro --finding` takes. |
 | `fidelity` | Decode sidecar | TSV / raw bytes | Lists retained source records; `--stream NAME -o FILE` reassembles that stream byte-exactly and refuses gapped or extent-only records. |
-| `lowering` | `convert` / `edit` report | TSV | Lists each source feature as `editable`, `frozen`, or `omitted` (`source_operation` wire name), then freeze boundaries. Exits `2` on native CAD files, reports without `export`, or exports omitting `lowering`. |
+| `lowering` | `convert` / `edit` report | TSV | Lists each source feature as `editable`, `frozen`, or `omitted` (`source_operation` wire name). `--freeze-boundaries` lists the freeze boundaries in place of the features. Unknown keys are ignored. A writer that reports no lowering prints the header and names the writer on stderr, exit `0`; the SolidCraft writer reports lowering. A refused report states its refusal. Exits `2` on native CAD files and on reports without `export`. |
 | `params` | CADIR, native CAD | TSV | One row per parameter, grouped by `owner` (the feature, container, or attribute that holds it) in timeline order. Each scope resolves its active configuration, else its base with its active arrangements in force; `--scope` and `--config` select by ID, name, or unique suffix. `value_kind` is the value kind; `value` is in `unit` with twelve significant digits. `driver` is `expression`, `driven`, `assigned`, or `unset`; `overridden` is `yes` when a configuration or an arrangement in force states the parameter. |
-| `features` | CADIR, native CAD | TSV | Timeline order of decoded design (omits unplaced features). `suppressed` is `yes`, `no`, or `unknown` where no level states it. `status` is the status of the stored state after the feature, from an evaluation or the scope's current state: `current`, `stale`, `failed`, `stateless`, or `none`. Unlike `inspect features`, reads decoded design rather than running a bounded native scan. |
+| `features` | CADIR, native CAD | TSV | Timeline order of decoded design (omits unplaced features). Columns are `scope`, `container`, `ordinal`, `id`, `name`, `operation`, `suppressed`, `rolled_back`, and `status`. `suppressed` is `yes`, `no`, or `unknown` where no level states it. `status` is the status of the stored state after the feature, from an evaluation or the scope's current state: `current`, `stale`, `failed`, `stateless`, or `none`. Unlike `inspect features`, reads decoded design rather than running a bounded native scan. |
 | `history` | CADIR, native CAD | TSV | Scope order, then timeline position. `kind` is `current_state` or `evaluation`; `name` is the feature the position follows. `bodies` counts the bodies of the resolved state and is empty where the evaluation stores no content or its base chain does not resolve. `base_depth` is `0` for a current state or an evaluation with no content, and empty on a cycle or a missing evaluation. |
 | `assembly` | CADIR, native CAD | TSV | Walks from each root product definition, or from the definition `--scope` names. `--config` applies to occurrences whose owner scope contains it. Columns include `id` and `name` of the occurrence; `path` joins occurrence IDs with ` > ` in TSV and is an array in JSON. `suppressed` and `visible` are `unknown` where no record states them. `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`, within single-precision tolerance. `--bom` prints `count` and `active_count` (instances not known to be suppressed) per prototype. |
 | `dependents` | CADIR, native CAD | TSV | Resolves canonical expression `$i`/`@i` references, `StateRead` anchors, timeline order, owned sketch/sheet rollup, and config/occurrence overrides from `--parameter` or `--feature`. The default lists what reads the seed: the evaluations and current states that an edit of the seed makes stale. `--upstream` lists what the seed reads, without the seed's own output state. `--scope` limits the seed and every row to one product definition. |
@@ -459,7 +464,7 @@ For native decodes inside `query`, native format detection runs first (override 
 
 In the `params`, `features`, `history`, `assembly`, and `dependents` views, a JSON flag is a Boolean, a count or a value is a number, and an absent or unknown value is `null`. TSV prints `yes`, `no`, or `unknown` for a flag and an empty cell for an absent value.
 
-Empty or unreached sections print the header, log a note to stderr, and exit `0`. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact.
+Empty or unreached sections, and a filter with no match, print the header, log a note to stderr, and exit `0`. Views incompatible with the input artifact exit `2` and name the command that produces the required artifact. TSV cells escape backslash, tab, newline, and carriage return as `\\`, `\t`, `\n`, and `\r`.
 
 ### Item filtering (`--where`) and grouping (`--by`)
 
@@ -467,9 +472,12 @@ In `item` and `group`, `--where PATH=VALUE` (repeatable; all predicates must mat
 
 - Unquoted `null`, `true`, `false`, and finite JSON numbers are typed (`1` matches `1.0`); any other unquoted text is a string.
 - Double-quoted values are always JSON strings (`"true"`, `"null"`, `"42"`, `""`).
-- A missing field matches nothing, including `null`. In `item`, an existing ID that fails `--where` is omitted with an error naming the record; `--fields a,b.c` projects TSV columns.
+- A missing field matches nothing, including `null`. A path step through an array reads that key of each element; the predicate holds when one of the values matches.
+- A path that reaches no value in any record of the arena exits `2` and lists the fields the records carry. This holds for `--where`, `--fields`, and `--by`. Every path that `query schema file` lists selects and groups.
+- In `item`, `--where` without an ID returns every match. An existing ID that fails `--where` exits `2` with an error naming the record. `--fields a,b.c` projects TSV columns.
+- A filter with no match prints the header and `(no matching records)` on stderr.
 
-In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by count descending, then kind, then value text (tabs, newlines, and carriage returns in values become spaces; empty matches print only the header). `--json` outputs `total_records`, `matched_records`, and `groups` (`value`, `kind`, `present`, `count`, where `present` is `false` only for `missing`):
+In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by count descending, then kind, then value text. A record counts once in each distinct value its path reaches. `--json` outputs `total_records`, `matched_records`, and `groups` (`value`, `kind`, `count`):
 
 | `kind` | TSV `value` | Notes |
 | --- | --- | --- |
@@ -477,7 +485,7 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 | `number` | Numeric text | `1` and `1.0` share a group. |
 | `bool` | `true` or `false` | Boolean scalar. |
 | `null` | `null` | Explicit JSON `null`. |
-| `missing` | `<missing>` | Field absent from record (`present: false`). |
+| `missing` | `<missing>` | Field absent from record. |
 | `array` | `<array>` | JSON array value. |
 | `object` | `<object>` | JSON object value. |
 
