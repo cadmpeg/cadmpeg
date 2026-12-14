@@ -84,7 +84,8 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     let destination = FileDestination::new(args.output.clone(), args.force);
     destination.check(&args.report)?;
     let text =
-        crate::application::artifact_store::read_bounded_text(&args.report, MAX_REPRO_INPUT_BYTES)?;
+        crate::application::artifact_store::read_bounded_text(&args.report, MAX_REPRO_INPUT_BYTES)
+            .map_err(|error| crate::application::artifact_store::read_error(&args.report, error))?;
     let report: serde_json::Value = serde_json::from_str(&text)?;
     let finding: Finding = json::from_value(
         report["check_report"]["findings"]
@@ -281,7 +282,8 @@ pub(crate) fn check_fragment(
         output,
         Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
     )?;
-    let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)?;
+    let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)
+        .map_err(|error| crate::application::artifact_store::read_error(path, error))?;
     let bundle: Bundle = serde_json::from_str(&text).map_err(anyhow::Error::from)?;
     if !bundle.document.fragment {
         return Err(anyhow::anyhow!("bundle document must carry fragment=true").into());

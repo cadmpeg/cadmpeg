@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `-` as standard input and standard output, and the terminal listing.
+//! `-` as standard input and standard output, and the paths that input
+//! errors name.
 
 #[cfg(feature = "step")]
 use std::fs;
@@ -7,7 +8,6 @@ use std::fs;
 #[cfg(feature = "step")]
 use cadmpeg_core::serde_erase::json;
 
-#[cfg(feature = "step")]
 use crate::binary_support::cadmpeg;
 #[cfg(feature = "step")]
 use crate::support::corpus;
@@ -125,4 +125,36 @@ fn a_report_on_standard_output_is_not_announced_on_standard_error() {
     assert_eq!(report["command"], "convert");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("wrote report"), "{stderr}");
+}
+
+#[test]
+fn a_directory_input_names_its_path_once() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let output = cadmpeg()
+        .arg("check")
+        .arg(dir.path())
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let name = dir.path().display().to_string();
+    assert!(stderr.contains(&format!("reading {name}")), "{stderr}");
+    assert_eq!(stderr.matches("os error").count(), 1, "{stderr}");
+}
+
+#[test]
+fn a_missing_repro_report_names_its_path_once() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let report = dir.path().join("missing-report.json");
+    let output = cadmpeg()
+        .args(["repro", "--finding", "0", "-o"])
+        .arg(dir.path().join("bundle.json"))
+        .arg("--report")
+        .arg(&report)
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing-report.json"), "{stderr}");
+    assert_eq!(stderr.matches("os error").count(), 1, "{stderr}");
 }

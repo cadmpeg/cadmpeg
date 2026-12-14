@@ -227,6 +227,17 @@ impl clap::FromArgMatches for ReportFile {
     }
 }
 
+/// A codec error while reading `path`. An I/O error names the path once; any
+/// other error stays a [`CodecError`] for its classification.
+pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
+    match error {
+        CodecError::Io(error) => {
+            anyhow::Error::new(error).context(format!("reading {}", path.display()))
+        }
+        error => anyhow::Error::new(error),
+    }
+}
+
 /// Reads UTF-8 input under a typed input-byte limit.
 pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
     let mut file = File::open(path)?;

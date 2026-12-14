@@ -159,17 +159,21 @@ fn load(
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
-        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
+        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
+            .map_err(|error| artifact_store::read_error(path, error))?;
     let resolved = catalog
         .resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut file, forced)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => ApplicationError::from(error),
+            ResolveSourceError::Codec(error) => {
+                ApplicationError::from(artifact_store::read_error(path, error))
+            }
             error => ApplicationError::from(detection_failure(&error)),
         })?;
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();
-            ctx.complete_input(&mut file, &mut prefix)?;
+            ctx.complete_input(&mut file, &mut prefix)
+                .map_err(|error| artifact_store::read_error(path, error))?;
             let digest = match readers {
                 DigestReaders::None => ContentDigest::Omit,
                 DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
@@ -204,7 +208,8 @@ fn load(
     }
 
     let max_bytes = options.policy.limits.max_input_bytes;
-    ctx.complete_input(&mut file, &mut prefix)?;
+    ctx.complete_input(&mut file, &mut prefix)
+        .map_err(|error| artifact_store::read_error(path, error))?;
     ctx.finish_session()?;
     // The decode's strictness judges the report of this CADIR read. A restored
     // sidecar's report describes an earlier decode and never decides (CADIR v11
