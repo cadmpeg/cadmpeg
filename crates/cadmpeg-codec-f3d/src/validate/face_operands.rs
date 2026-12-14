@@ -706,7 +706,7 @@ pub(super) fn validate_face_group_member_resolution(
 /// Validate retained Face source carriers and their persistent identities.
 pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     use design::decode::operands::face_sources::{
-        face_source_carrier_spec, face_source_profile_pair_count, face_source_record_is_registered,
+        face_source_carrier_spec, face_source_profile_members, face_source_record_is_registered,
         FaceSourceType,
     };
     let native = ctx.native;
@@ -734,11 +734,23 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
                     scope.class_tag.as_str(),
                     FaceSourceType::Scope,
                 )
-                && face_source_profile_pair_count(&native.design_types, scope, |record| {
+                && face_source_profile_members(&native.design_types, scope, |record| {
                     ctx.records_by_index
                         .get(&(native_stream, record))
                         .map(|header| header.class_tag.as_str())
-                }) == Some(group.source_members.len())
+                })
+                .is_some_and(|members| {
+                    members.len() == group.source_members.len()
+                        && (group.source_profiles.is_empty()
+                            || group.source_profiles.iter().zip(&members).all(
+                                |(profile, (ordinal, record))| {
+                                    profile.as_ref().is_none_or(|profile| {
+                                        profile.record_index == *record
+                                            && profile.scope_reference_ordinal == *ordinal
+                                    })
+                                },
+                            ))
+                })
                 && carrier_ordinal
                     .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
                     == Some(&group.carrier_record_index)

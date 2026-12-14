@@ -2,6 +2,7 @@
 //! Face source groups, carriers, and reference headers.
 
 use super::extrude_selections::parse_extrude_identity_member;
+use super::sketch_profiles::parse_sketch_profile;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::sketch::IndexedRecordOffsets;
@@ -14,6 +15,7 @@ use crate::layout::{
     sheet_metal_region_identity_reference as region_reference,
 };
 use crate::records::decal::DesignRecordHeader;
+use crate::records::entity_header::DesignEntityHeader;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::ConstructionRecipe;
@@ -30,7 +32,9 @@ pub(crate) fn decode_face_source_groups(
     scan: &ContainerScan,
     types: &[SegmentType],
     scopes: &[DesignParameterScope],
+    (headers, entities): (&[DesignRecordHeader], &[DesignEntityHeader]),
 ) -> Result<Vec<DesignFaceSourceGroup>, CodecError> {
+    let operand_headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -110,16 +114,16 @@ pub(crate) fn decode_face_source_groups(
             else {
                 continue;
             };
-            let pair_count = face_source_profile_pair_count(types, scope, |record| {
+            let Some(profile_members) = face_source_profile_members(types, scope, |record| {
                 reference_headers
                     .iter()
                     .flatten()
                     .find(|header| header.record_index == record)
                     .map(|header| header.class_tag)
-            });
-            if pair_count != Some(source_reference_offsets.len()) {
+            })
+            .filter(|members| members.len() == source_reference_offsets.len()) else {
                 continue;
-            }
+            };
             let parsed_source_members = source_reference_offsets.into_iter()
                 .map(|(offset, source_record_index)| -> Result<Option<_>, CodecError> {
                     let Some(source_byte_offset) = carrier_byte_offset.checked_add(indexed_header::LEN).and_then(|at| records.first_at_or_after(at, source_record_index)) else { return Ok(None); };
@@ -185,6 +189,13 @@ pub(crate) fn decode_face_source_groups(
             ) else {
                 continue;
             };
+            let source_profiles = profile_members
+                .iter()
+                .map(|(ordinal, record)| {
+                    let header = operand_headers.get(&(stream, *record))?;
+                    parse_sketch_profile(bytes, stream, *ordinal, header, entities)
+                })
+                .collect::<Vec<_>>();
             out.push(DesignFaceSourceGroup {
                 id: design_record_id(&entry.name, ":design-face-source-group#", carrier_start),
                 scope_record_index: scope.record_index,
@@ -195,6 +206,11 @@ pub(crate) fn decode_face_source_groups(
                 paired_record_index: *paired_record_index,
                 paired_class_tag,
                 source_members,
+                source_profiles: if source_profiles.iter().all(Option::is_none) {
+                    Vec::new()
+                } else {
+                    source_profiles
+                },
             });
         }
     }
@@ -309,14 +325,16 @@ pub(crate) fn face_source_record_is_registered(
         .is_some_and(|value| value.to_string() == class_tag)
 }
 
-pub(crate) fn face_source_profile_pair_count<'a>(
+/// The scope-reference ordinal and record of the sketch-profile member of each
+/// source pair, in scope-reference order.
+pub(crate) fn face_source_profile_members<'a>(
     types: &[SegmentType],
     scope: &DesignParameterScope,
     mut class_for: impl FnMut(u32) -> Option<&'a str>,
-) -> Option<usize> {
-    let mut count = 0usize;
-    let mut references = scope.reference_members().values().peekable();
-    while let Some(group) = references.next() {
+) -> Option<Vec<(u32, u32)>> {
+    let mut members = Vec::new();
+    let mut references = scope.reference_members().values().zip(0u32..).peekable();
+    while let Some((group, _)) = references.next() {
         let Some(class) = class_for(*group) else {
             continue;
         };
@@ -329,19 +347,19 @@ pub(crate) fn face_source_profile_pair_count<'a>(
         ) {
             continue;
         }
-        let member = **references.peek()?;
+        let (member, ordinal) = *references.peek()?;
         if !face_source_record_is_registered(
             types,
             &scope.id,
-            member,
-            class_for(member)?,
+            *member,
+            class_for(*member)?,
             FaceSourceType::Profile,
         ) {
             return None;
         }
-        count = count.checked_add(1)?;
+        members.push((ordinal, *member));
     }
-    (count != 0).then_some(count)
+    (!members.is_empty()).then_some(members)
 }
 
 pub(crate) fn face_source_carrier_spec(source_count: usize) -> Option<FaceSourceCarrierLayout> {
