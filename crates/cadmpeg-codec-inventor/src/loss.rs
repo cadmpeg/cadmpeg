@@ -296,6 +296,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceLoftSectionsNative,
     /// A surface loft keeps its face-loop section selection native.
     FeatureSurfaceLoftFaceLoopNative,
+    /// A solid loft keeps its face-loop section selection native.
+    FeatureLoftFaceLoopNative,
     /// A surface loft reads part-operation value 5 as a new-body creation.
     FeatureSurfaceLoftOperationAssumed,
     /// A named face of the final model contradicts a loft that its history state proves.
@@ -631,6 +633,7 @@ impl InventorLossCode {
             Self::FeatureLoftResultOperandsNative => "feature.loft-result-operands-native",
             Self::FeatureSurfaceLoftSectionsNative => "feature.surface-loft-sections-native",
             Self::FeatureSurfaceLoftFaceLoopNative => "feature.surface-loft-face-loop-native",
+            Self::FeatureLoftFaceLoopNative => "feature.loft-face-loop-native",
             Self::FeatureSurfaceLoftOperationAssumed => "feature.surface-loft-operation-assumed",
             Self::FeatureLoftFinalModelContradicts => "feature.loft-final-model-contradicts",
             Self::FeatureStateUnresolved => "feature.state-unresolved",
@@ -845,6 +848,7 @@ impl InventorLossCode {
             | Self::FeatureLoftResultOperandsNative
             | Self::FeatureSurfaceLoftSectionsNative
             | Self::FeatureSurfaceLoftFaceLoopNative
+            | Self::FeatureLoftFaceLoopNative
             | Self::FeatureSurfaceLoftOperationAssumed
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
@@ -1093,6 +1097,7 @@ mod tests {
                 "feature.loft-result-operands-native",
                 "feature.surface-loft-sections-native",
                 "feature.surface-loft-face-loop-native",
+                "feature.loft-face-loop-native",
                 "feature.surface-loft-operation-assumed",
                 "feature.loft-final-model-contradicts",
                 "feature.state-unresolved",
