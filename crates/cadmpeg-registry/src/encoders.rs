@@ -96,8 +96,8 @@ mod tests {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
                 "step" | "iges" | "rhino" | "xt" | "usd" => EditSupport::EvaluatedOnly,
-                "f3d" | "sldprt" | "fcstd" | "solidcraft" => EditSupport::UnverifiedHistory,
-                "cadir" => EditSupport::VerifiedHistory,
+                "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
+                "cadir" | "solidcraft" => EditSupport::VerifiedHistory,
                 other => panic!("{other}: no pinned edit support"),
             };
             assert_eq!(encoder.edit_support(), expected, "{}", encoder.id());

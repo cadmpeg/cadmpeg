@@ -121,7 +121,7 @@ impl EncoderBackend for SolidcraftCodec {
     /// Generation reads the design layer.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 
@@ -140,7 +140,7 @@ impl EncoderBackend for SolidcraftEncoder {
     const NAME: &'static str = "SolidCraft";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 

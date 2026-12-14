@@ -273,6 +273,35 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "sketch loop inventory with directed fragment uses",
+            design_document(
+                "sketches",
+                json!({
+                    "id": "test:sweep:sketch#0",
+                    "owner": "test:sweep:feature#0",
+                    "plane": {"kind": "block"},
+                    "solve": {"status": "current"},
+                    "loops": [
+                        {"kind": "unread"},
+                        {"kind": "boundary", "value": [
+                            {
+                                "entity": "test:sweep:sketch-entity#0",
+                                "fragment": {
+                                    "index": 0,
+                                    "count": 2,
+                                    "ends": [{"u": 0.0, "v": 0.0}, {"u": 1.0, "v": 0.0}],
+                                },
+                                "reversed": true,
+                            },
+                            {"entity": "test:sweep:sketch-entity#1", "reversed": false},
+                        ]},
+                    ],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
             "current state with poses",
             design_document(
                 "scopes",
@@ -432,7 +461,71 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                 }),
             ),
         ),
+        (
+            "corner seam with a butt seam and a round relief",
+            corner_seam_document(
+                json!({"kind": "butt", "value": {"gap": {"kind": "literal", "value": 0.5}}}),
+                Some(
+                    json!({"kind": "round", "value": {"diameter": {"kind": "literal", "value": 2.0}}}),
+                ),
+            ),
+        ),
+        (
+            "corner seam with an overlap seam and a square relief",
+            corner_seam_document(
+                json!({"kind": "overlap", "value": {"gap": {"kind": "literal", "value": 0.0}, "over": "second"}}),
+                Some(
+                    json!({"kind": "square", "value": {"width": {"kind": "literal", "value": 2.0}}}),
+                ),
+            ),
+        ),
+        (
+            "corner seam with a native seam and no stated relief",
+            corner_seam_document(json!({"kind": "native", "value": "test:seam"}), None),
+        ),
+        (
+            "corner seam with a trim-to-bend relief",
+            corner_seam_document(
+                json!({"kind": "overlap", "value": {}}),
+                Some(json!({"kind": "trim_to_bend"})),
+            ),
+        ),
     ]
+}
+
+/// A design whose one feature is a two-corner seam with `seam` and, where
+/// given, `relief`.
+fn corner_seam_document(seam: Value, relief: Option<Value>) -> Value {
+    let edge = |key: u32| {
+        json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "feature", "value": format!("test:sweep:feature#{key}")}}]},
+        })
+    };
+    let mut value = json!({
+        "corners": [[edge(1), edge(2)], [edge(3), edge(4)]],
+        "rule": "test:sweep:sheet-metal-rule#0",
+    });
+    value["seam"] = seam;
+    if let Some(relief) = relief {
+        value["relief"] = relief;
+    }
+    design_document(
+        "features",
+        json!({
+            "definition": {
+                "operation": {
+                    "kind": "sheet_metal",
+                    "value": {
+                        "kind": {"kind": "corner_seam", "value": value},
+                        "native_options": {},
+                        "source_settings": {},
+                    },
+                },
+            },
+            "id": "test:sweep:feature#0",
+        }),
+    )
 }
 
 /// Heights, radial limits, axial limits, a tool guid, and a neutral process

@@ -163,6 +163,17 @@ impl NativeDescriptor {
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         self.input_extensions
     }
+
+    pub(crate) fn scan_with_budget(
+        &self,
+        input: cadmpeg_core::decode::View<'_>,
+        budget: &cadmpeg_core::scan::ScanBudget<'_>,
+    ) -> cadmpeg_core::scan::DesignScan {
+        if let Some(scan) = self.scanner {
+            return scan(input, budget);
+        }
+        crate::scan::no_design_scan(self.id.as_str(), budget)
+    }
 }
 
 /// Whether a compiled input is neutral CADIR or has a native decoder.

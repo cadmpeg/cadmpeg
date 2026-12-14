@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::materials::bind_body_override;
+use crate::materials::bind_body_overrides;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::ids::{AppearanceId, BodyId};
@@ -34,11 +34,11 @@ fn body_override_replaces_the_material_assignment_binding_of_that_body_only() {
     let mut bindings = vec![assigned, other.clone()];
 
     let mut losses = Vec::new();
-    bind_body_override(
+    bind_body_overrides(
         &mut bindings,
         &mut Default::default(),
         &mut losses,
-        over.clone(),
+        [over.clone()],
     );
 
     let on_first: Vec<_> = bindings
@@ -60,11 +60,11 @@ fn body_override_naming_the_assigned_appearance_keeps_the_assignment_binding() {
     let over = binding("override-1", &first, "material");
     let mut bindings = vec![assigned.clone()];
 
-    bind_body_override(
+    bind_body_overrides(
         &mut bindings,
         &mut Default::default(),
         &mut Vec::new(),
-        over,
+        [over],
     );
 
     assert_eq!(bindings, vec![assigned]);
@@ -83,8 +83,8 @@ fn a_repeat_of_the_assigned_appearance_does_not_consume_the_override() {
     let mut overridden = Default::default();
     let mut losses = Vec::new();
 
-    bind_body_override(&mut bindings, &mut overridden, &mut losses, repeat);
-    bind_body_override(&mut bindings, &mut overridden, &mut losses, over.clone());
+    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [repeat]);
+    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [over.clone()]);
 
     assert_eq!(bindings, vec![over]);
     assert_eq!(losses.len(), 1);
@@ -99,14 +99,14 @@ fn the_first_body_override_wins_over_a_later_one() {
     let mut bindings = vec![assigned];
     let mut overridden = Default::default();
 
-    bind_body_override(
+    bind_body_overrides(
         &mut bindings,
         &mut overridden,
         &mut Vec::new(),
-        earlier.clone(),
+        [earlier.clone()],
     );
     let mut losses = Vec::new();
-    bind_body_override(&mut bindings, &mut overridden, &mut losses, later);
+    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [later]);
 
     assert_eq!(bindings, vec![earlier]);
     assert_eq!(losses.len(), 1);

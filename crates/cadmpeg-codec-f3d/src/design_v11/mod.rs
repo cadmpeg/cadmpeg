@@ -310,6 +310,7 @@ pub(crate) fn project_with_states(
         scope_records,
         timelines,
         &records.design_types,
+        &records.design_timeline_groups,
         losses,
     )?;
     let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));

@@ -220,3 +220,58 @@ fn declaration_order_survives_an_impossible_candidate_join() {
         assert_eq!(read.get(&vector.offset), Some(&vec![list]));
     }
 }
+
+#[test]
+fn face_id_list_builds_persistent_words_and_checks_own_width() {
+    assert_eq!(
+        super::face_id_list("moSurfaceIdRep_c", 47, 0x6523_4178, &[]),
+        Some(vec![36, 47, 0x6523_4178, 0])
+    );
+    assert_eq!(
+        super::face_id_list("moSimpleSurfIdRep_c", 20, 0x520f_b216, &[16, 0, 0, 0]),
+        Some(vec![77, 20, 0x520f_b216, 0, 16])
+    );
+    assert_eq!(
+        super::face_id_list("moSimpleSurfIdRep_c", 20, 0x520f_b216, &[]),
+        None
+    );
+    assert_eq!(super::face_id_list("moUnknown_c", 20, 1, &[]), None);
+}
+
+#[test]
+fn inline_fr_declaration_and_extra_surface_offsets_resolve_hops() {
+    let mut lane = EdgeLane::new().lane();
+    let mut payload = Vec::new();
+    let marker = payload.len() + 20;
+    payload.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
+    payload.extend_from_slice(&crate::layout::identity_reference_header::MARKER_VALUE);
+    payload.extend_from_slice(&[0, 0]);
+    let hop_class = b"moSimpleSurfIdRep_c";
+    let hop_class_off = u64::try_from(payload.len()).unwrap();
+    payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+    payload.extend_from_slice(&u16::try_from(hop_class.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(hop_class);
+    payload.extend_from_slice(&[0, 0]);
+    payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x06, 0x00]);
+    payload.extend_from_slice(b"moFR_c");
+    payload.extend_from_slice(&290_u16.to_le_bytes());
+    payload.extend_from_slice(&55_u32.to_le_bytes());
+    payload.extend_from_slice(&0x520f_b216_u32.to_le_bytes());
+    payload.extend_from_slice(&9_u32.to_le_bytes());
+    lane.native_payload = payload.into();
+    lane.classes.push(crate::records::FeatureInputClass {
+        id: "cls-hop".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: hop_class_off,
+        name: "moSimpleSurfIdRep_c".into(),
+    });
+    let offset = u64::try_from(marker).unwrap();
+    let faces: &[&[u32]] = &[&[77, 55, 0x520f_b216, 0, 9]];
+    let read =
+        super::selection_hops_with(&lane, std::iter::empty(), faces.iter().copied(), &[offset]);
+    assert_eq!(
+        read.hops.get(&offset),
+        Some(&vec![vec![77, 55, 0x520f_b216, 0, 9]])
+    );
+}

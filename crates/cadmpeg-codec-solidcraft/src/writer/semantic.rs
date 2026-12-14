@@ -3,12 +3,13 @@
 //! edits of the neutral model, then packed again.
 //!
 //! The writer knows one edit family, a parameter's expression. It decodes the
-//! retained source image again for its baseline, sets each edited
-//! parameter's baseline expression back in a copy of the edited model, and
-//! digests that copy: only when the digest equals the decode baseline did
-//! nothing else change, and every other edit is refused by name. A model
-//! cache is keyed to the document it was computed for, so a patched container
-//! is written without its `cache/`: `SolidCraft` rebuilds it from the history.
+//! retained source image again for its baseline. The edit stands when the
+//! edited model, after each changed expression is put back, digests to that
+//! baseline, or when applying those expressions to the baseline with the
+//! design editor reproduces the edited model. Every other edit is refused
+//! by name. A model cache is keyed to the document it was computed for, so a
+//! patched container is written without its `cache/`: `SolidCraft` rebuilds
+//! it from the history.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
@@ -19,6 +20,7 @@ use cadmpeg_ir::codec::write::{
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions, PatchConsumption,
     WritePath,
 };
+use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
@@ -42,14 +44,23 @@ struct Edit {
     expression: String,
 }
 
-/// The decode baseline of `image`.
+/// The admitted decode of `image`: the document a caller edits.
 fn baseline(image: &[u8]) -> Result<CadIr, CodecError> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(image, &arena, &policy)?;
-    let decoded = crate::decode::decode(&ctx, root)?;
-    ctx.finish_session()?;
-    Ok(decoded.ir)
+    let decoded = crate::SolidcraftCodec
+        .decode(
+            &mut Cursor::new(image),
+            &cadmpeg_ir::DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                ..cadmpeg_ir::DecodeOptions::default()
+            },
+        )
+        .map_err(|failure| match failure {
+            cadmpeg_ir::DecodeFailure::Codec(error) => error,
+            failure => {
+                CodecError::malformed(format_args!("SolidCraft document baseline: {failure}"))
+            }
+        })?;
+    Ok(decoded.into_parts().0)
 }
 
 /// The parameters whose expression differs from the baseline, proved to be
@@ -83,13 +94,62 @@ fn edits(
             parameter.value.clone_from(&base.value);
         }
     }
-    if super::document_digest(ctx, &reverted)? != *expected {
-        return Err(refuse(
-            "the document changed beyond parameter expressions since decode, and this writer \
-             has no serializer for those edits",
-        ));
+    if super::document_digest(ctx, &reverted)? == *expected
+        || expression_edit_matches(ctx, ir, &before)?
+    {
+        return Ok(edits);
     }
-    Ok(edits)
+    Err(refuse(
+        "the document changed beyond parameter expressions since decode, and this writer \
+         has no serializer for those edits",
+    ))
+}
+
+/// Whether `ir` is `before` after the design editor replaces each changed
+/// parameter expression.
+fn expression_edit_matches(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    before: &CadIr,
+) -> Result<bool, CodecError> {
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    let original: BTreeMap<_, _> = before
+        .design
+        .parameters
+        .iter()
+        .map(|parameter| (parameter.id.clone(), parameter.definition.clone()))
+        .collect();
+    if ir.design.parameters.len() != original.len() {
+        return Ok(false);
+    }
+    let mut replay = before.clone();
+    let Ok(mut editor) = replay.edit(&cadmpeg_ir::report::strictness::Strictness::default()) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    for parameter in &ir.design.parameters {
+        let Some(base) = original.get(&parameter.id) else {
+            return Ok(false);
+        };
+        if &parameter.definition == base {
+            continue;
+        }
+        let ParameterDefinition::Expression(expression) = &parameter.definition else {
+            return Ok(false);
+        };
+        changed = true;
+        if editor
+            .set_parameter_expression(&parameter.id, expression.clone())
+            .is_err()
+        {
+            return Ok(false);
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    Ok(super::document_digest(ctx, editor.document())? == super::document_digest(ctx, ir)?)
 }
 
 /// Set each edit in the `params` records of `document`.
@@ -228,4 +288,205 @@ pub(super) fn write(
         edits.len()
     )];
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_core::json;
+    use cadmpeg_ir::codec::write::target::TargetRequest;
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::edit::{DependencyNode, Literal};
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+    use cadmpeg_ir::report::strictness::Strictness;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    fn rectangle() -> serde_json::Value {
+        json!({
+            "format":"solidcraft/87", "name":"Rectangle", "units":"mm",
+            "params":[{"name":"w","expr":"20 mm","unit":"mm","model":false},
+                      {"name":"h","expr":"10 mm","unit":"mm","model":false},
+                      {"name":"d","expr":"2 * w + 5 mm","unit":"mm","model":false}],
+            "features":[
+                {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
+                 "sketch":{"points":[{"id":"origin","pos":[0.0,0.0],"fixed":true},
+                     {"id":"p1","pos":[0.0,0.0]}, {"id":"p2","pos":[20.0,0.0]},
+                     {"id":"p3","pos":[20.0,10.0]}, {"id":"p4","pos":[0.0,10.0]}],
+                     "curves":[{"id":"l1","type":"line","a":1,"b":2},
+                         {"id":"l2","type":"line","a":2,"b":3},
+                         {"id":"l3","type":"line","a":3,"b":4},
+                         {"id":"l4","type":"line","a":4,"b":1}],
+                     "constraints":[{"id":"k1","type":"coincident","p":0,"q":1},
+                         {"id":"k2","type":"horizontal","l":0},{"id":"k3","type":"vertical","l":1},
+                         {"id":"k4","type":"horizontal","l":2},{"id":"k5","type":"vertical","l":3},
+                         {"id":"k6","type":"distance_x","p":1,"q":2,"value":20.0,"param":"w"},
+                         {"id":"k7","type":"distance_y","p":2,"q":3,"value":10.0,"param":"h"}]}},
+                {"id":2,"name":"Extrude1","type":"extrude","sketch":1,"profiles":{"type":"all"},
+                 "extent":{"distance":"d","direction":"positive"},"operation":"new_body"}
+            ]
+        })
+    }
+
+    fn design_options() -> DecodeOptions {
+        DecodeOptions {
+            demand: DecodeDepth::Design.into(),
+            ..DecodeOptions::default()
+        }
+    }
+
+    #[test]
+    fn a_parameter_edit_marks_dependents_stale_and_patches_the_container() {
+        let source = crate::test_support::container(
+            &rectangle(),
+            &[
+                ("notes.txt", b"sentinel\n"),
+                ("cache/model.json", br#"{"document":"stale"}"#),
+            ],
+        );
+        let (mut ir, _, fidelity) = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&source), &design_options())
+            .unwrap()
+            .into_parts();
+        assert!(
+            ir.design
+                .sketches
+                .iter()
+                .all(|sketch| sketch.solve.status == EvaluationStatus::Current),
+            "sketch solve starts current"
+        );
+        assert!(
+            ir.design.scopes.iter().any(|scope| {
+                scope
+                    .current
+                    .iter()
+                    .any(|state| state.status == EvaluationStatus::Current)
+            }),
+            "a current state starts current"
+        );
+        let width = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "w")
+            })
+            .unwrap()
+            .id
+            .clone();
+        let depth = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "d")
+            })
+            .unwrap()
+            .id
+            .clone();
+        ir.edit(&Strictness::default())
+            .unwrap()
+            .set_dimension(
+                &width,
+                Literal::Number {
+                    value: FiniteReal::new(30.0).unwrap(),
+                    unit: Unit(vec![UnitFactor {
+                        symbol: UnitSymbol::Mm,
+                        power: std::num::NonZeroI8::new(1).unwrap(),
+                    }]),
+                },
+            )
+            .unwrap();
+        assert!(
+            ir.design
+                .sketches
+                .iter()
+                .any(|sketch| sketch.solve.status == EvaluationStatus::Stale),
+            "the sketch solve is stale"
+        );
+        assert!(
+            ir.design.scopes.iter().any(|scope| {
+                scope
+                    .current
+                    .iter()
+                    .any(|state| state.status == EvaluationStatus::Stale)
+            }),
+            "a current state is stale"
+        );
+        let driven = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == depth)
+            .unwrap();
+        assert!(driven.value.is_none(), "driven cache: {:?}", driven.value);
+        let sketch = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Sketch"))
+            .unwrap()
+            .id
+            .clone();
+        let extrude = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Extrude1"))
+            .unwrap()
+            .id
+            .clone();
+        let impact = ir
+            .design_dependencies()
+            .unwrap()
+            .dependents([DependencyNode::Parameter(width)]);
+        assert!(impact.features.contains(&sketch));
+        assert!(impact.features.contains(&extrude));
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .unwrap();
+        assert!(
+            plan.report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string().ends_with("cache.model-stale")),
+            "{:?}",
+            plan.report().losses
+        );
+        let mut out = Vec::new();
+        plan.write_to(&mut out).unwrap();
+        let members = crate::test_support::members(&out);
+        assert!(members
+            .iter()
+            .any(|(name, bytes)| name == "notes.txt" && bytes == b"sentinel\n"));
+        assert!(members.iter().all(|(name, _)| !name.starts_with("cache/")));
+        let document = members
+            .iter()
+            .find(|(name, _)| name == "document.json")
+            .unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&document.1).unwrap();
+        let expression = |name: &str| {
+            document["params"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| parameter["name"] == name)
+                .unwrap()["expr"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(expression("w"), "30 mm");
+        assert_eq!(expression("d"), "2 * w + 5 mm");
+    }
 }

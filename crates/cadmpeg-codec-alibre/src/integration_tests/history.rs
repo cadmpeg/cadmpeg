@@ -947,6 +947,7 @@ mod synthetic {
                     12,
                     "H1",
                     Operation::Hole {
+                        head: None,
                         sketch: 1,
                         diameter: 0,
                         end: End::ThroughAll,
