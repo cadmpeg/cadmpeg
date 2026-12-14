@@ -548,7 +548,8 @@ pub(crate) fn project(
         {
             if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                 let native_options = match &mut feature.definition.operation {
-                    FeatureOperation::Native { native_options, .. } => native_options,
+                    FeatureOperation::Native { native_options, .. }
+                    | FeatureOperation::Unresolved { native_options, .. } => native_options,
                     FeatureOperation::HelicalSweep(sweep) => &mut sweep.native_options,
                     _ => continue,
                 };
