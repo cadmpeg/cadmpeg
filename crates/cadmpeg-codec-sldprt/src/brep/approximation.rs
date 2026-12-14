@@ -225,16 +225,25 @@ fn support_deviation(
         for sample in 0..33 {
             let parameter = low + (high - low) * f64::from(sample) / 32.0;
             let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
-            let uv = match surface.solved() {
+            let image = match surface.solved() {
                 Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                    eval::nurbs_surface_parameter_near_point(admission, nurbs, point.get(), None)
-                        .map_err(EvaluationFailure::ResourceLimit)?
+                    eval::nurbs_surface_parameter_and_point_near_point(
+                        admission,
+                        nurbs,
+                        point.get(),
+                        None,
+                    )
+                    .map_err(EvaluationFailure::ResourceLimit)?
+                    .ok_or(EvaluationFailure::NoValue)?
+                    .1
                 }
-                _ => eval::analytic_surface_parameters(surface, point.get()),
-            }
-            .ok_or(EvaluationFailure::NoValue)?
-            .get();
-            let image = eval::decode::surface_point(admission, surface, uv.u, uv.v)?;
+                _ => {
+                    let uv = eval::analytic_surface_parameters(surface, point.get())
+                        .ok_or(EvaluationFailure::NoValue)?
+                        .get();
+                    eval::decode::surface_point(admission, surface, uv.u, uv.v)?
+                }
+            };
             let distance = point.get().distance(image.get());
             if !distance.is_finite() {
                 return Err(EvaluationFailure::NoValue);
