@@ -99,7 +99,7 @@ pub(crate) fn print_dialects(
             println!(
                 "  {:<34} {:<24} {:<24} {}",
                 row.id.as_str(),
-                row.disposition.read,
+                row.disposition.read.to_string(),
                 if is_target {
                     format!("{} (target)", row.disposition.write)
                 } else {
