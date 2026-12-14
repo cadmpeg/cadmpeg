@@ -390,6 +390,8 @@ pub(super) fn state(
         Definition::Pattern => unresolved(OperationFamily::Pattern),
         Definition::Revolve => unresolved(OperationFamily::Revolve),
         Definition::Sweep => unresolved(OperationFamily::Sweep),
+        Definition::RuledSurface => unresolved(OperationFamily::ImplicitSweep),
+        Definition::BoundedPlane => unresolved(OperationFamily::Patch),
         Definition::Hole(value) => Stated::partly_read(hole::state(value)),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
             Stated::read(native(&operation.label)?)

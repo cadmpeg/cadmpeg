@@ -176,6 +176,7 @@ fn archive_entries_do_not_hide_new_model_entities() {
                 ctx,
                 &scan,
                 crate::report::ReportScope::Standalone,
+                std::collections::BTreeMap::new(),
             )
             .err()
             .unwrap();

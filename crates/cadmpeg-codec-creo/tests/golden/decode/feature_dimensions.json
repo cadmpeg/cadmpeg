@@ -253,6 +253,7 @@
       "sketches": [
         {
           "id": "creo:model:sketch#917",
+          "loops": [],
           "native_options": {},
           "native_ref": "creo:featdefs:sketch#917",
           "owner": "creo:model:feature#40",

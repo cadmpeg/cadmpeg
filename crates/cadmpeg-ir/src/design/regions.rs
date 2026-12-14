@@ -21,6 +21,7 @@ use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveLength;
+use crate::units::FinitePoint2;
 
 mod faces;
 
@@ -744,7 +745,7 @@ impl Arrangement {
         Ok((0..count)
             .zip(bounds.windows(2))
             .map(|(index, bounds)| Covered {
-                fragment: (count > 1).then_some(Fragment { index, count }),
+                fragment: (count > 1).then_some(Fragment::of(index, count)),
                 from: bounds[0],
                 to: bounds[1],
             })
@@ -803,6 +804,44 @@ impl Arrangement {
     where
         &'a U: Into<TrimmedUse<'a>>,
     {
+        if let Some(first) = ring.first().map(Into::<TrimmedUse<'a>>::into) {
+            if let Some(Slot::Curve(index)) = self.slots.get(first.entity) {
+                let curve = self.curves[*index];
+                if curve.closed()
+                    && ring.iter().map(Into::<TrimmedUse<'a>>::into).all(|usage| {
+                        usage.entity == first.entity && usage.reversed == first.reversed
+                    })
+                {
+                    let ends = |usage: TrimmedUse<'_>| {
+                        let range = usage.interval;
+                        let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
+                        if usage.reversed {
+                            [high, low]
+                        } else {
+                            [low, high]
+                        }
+                    };
+                    let span: f64 = ring
+                        .iter()
+                        .map(Into::<TrimmedUse<'a>>::into)
+                        .map(|usage| {
+                            let [start, end] = ends(usage);
+                            (end - start).abs()
+                        })
+                        .sum();
+                    let joins = ring.iter().zip(ring.iter().cycle().skip(1)).all(|(a, b)| {
+                        distance(
+                            curve.point_at(ends(a.into())[1]),
+                            curve.point_at(ends(b.into())[0]),
+                        ) <= EPS_USE_END_MM
+                    });
+                    if joins && (span - TAU).abs() * curve.scale() <= EPS_USE_END_MM {
+                        self.cuts(*index)?;
+                        return Ok(vec![BoundaryUse::whole(first.entity.clone())]);
+                    }
+                }
+            }
+        }
         let mut steps = Vec::new();
         for usage in ring.iter().map(Into::<TrimmedUse<'a>>::into) {
             let index = self.slot(usage.entity)?;
@@ -852,9 +891,18 @@ impl Arrangement {
         }
         Ok(steps
             .into_iter()
-            .map(|step| BoundaryUse {
-                entity: step.entity,
-                fragment: step.fragment,
+            .map(|step| {
+                let curve = self.curves[step.curve];
+                let [low, high] = [step.from.min(step.to), step.from.max(step.to)];
+                let ends = FinitePoint2::try_from(curve.point_at(low))
+                    .ok()
+                    .zip(FinitePoint2::try_from(curve.point_at(high)).ok())
+                    .map(|(start, end)| [start, end]);
+                BoundaryUse {
+                    entity: step.entity,
+                    fragment: step.fragment.map(|fragment| Fragment { ends, ..fragment }),
+                    reversed: Some(step.to < step.from),
+                }
             })
             .collect())
     }
@@ -934,11 +982,10 @@ fn cover_circle(cuts: &[f64], low: f64, high: f64, radius: f64) -> Projected<Vec
     (first..first + pieces)
         .map(|piece| {
             Ok(Covered {
-                fragment: Some(Fragment {
-                    index: u32::try_from(piece % cuts.len())
-                        .map_err(|_| "the piece index overflows")?,
+                fragment: Some(Fragment::of(
+                    u32::try_from(piece % cuts.len()).map_err(|_| "the piece index overflows")?,
                     count,
-                }),
+                )),
                 from: unrolled(piece),
                 to: unrolled(piece + 1),
             })

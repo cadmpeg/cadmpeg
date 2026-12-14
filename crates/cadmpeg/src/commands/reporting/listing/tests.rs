@@ -14,7 +14,7 @@ fn entry<'a>(severity: Severity, label: &str, message: &'a str) -> Entry<'a> {
         severity,
         label: format!("[{severity}/other] {label}"),
         message,
-        tail: None,
+        entity: None,
     }
 }
 

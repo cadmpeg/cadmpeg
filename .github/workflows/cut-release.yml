@@ -3,19 +3,21 @@
 # Dispatch this workflow (Actions tab -> Cut release -> Run workflow) with the
 # target version, e.g. 0.1.5. It performs the entire release in a single run:
 #
-#   1. Lands a version bump on origin/main. Each attempt waits for CI on the
-#      current tip, re-fetches, and starts again if that tip moved. It then
-#      validates the version (strict upgrade, tag absent), regenerates the
-#      Cargo.toml and Cargo.lock bump on that tip, commits, and pushes. A
-#      rejected push starts a new attempt. Concurrent merges to main are
-#      expected.
+#   1. Lands a version bump on origin/main. It first waits until CI has
+#      passed on a tip that did not move during the wait; concurrent merges to
+#      main restart that wait, which can take hours on a busy day. It then
+#      mints the App token, validates the version (strict upgrade, tag
+#      absent), regenerates the Cargo.toml and Cargo.lock bump on the current
+#      tip, commits, and pushes. A rejected push bumps the new tip at once,
+#      without a second CI wait: the bump commit's own CI in step 2 tests it,
+#      and the App token, which expires after one hour, is never held across
+#      a CI wait.
 #   2. Waits for the CI run on the bump commit. The bump changes Cargo.toml, so
 #      that run is the full Linux gate (macOS and Windows tests currently run on
 #      nightly and manual CI dispatches rather than the release critical path).
 #   3. Tags the bump commit, which triggers the Release workflow (release.yml)
 #      that builds artifacts and creates the GitHub Release. The tag push mints
-#      its own App token: an installation token expires after one hour, and
-#      the CI wait in step 2 alone can take longer than that.
+#      its own App token, since the CI wait in step 2 can outlast the first.
 #
 # If the CI run on the bump commit fails, nothing is tagged. Fix main, then
 # dispatch this workflow again with the next version.
@@ -68,40 +70,22 @@ jobs:
     # can take 120 minutes, and a cancelled run is re-run once.
     timeout-minutes: 360
     steps:
-      - name: Mint GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
+      # The checkout keeps GITHUB_TOKEN, which lasts the whole job, for every
+      # fetch. Only the pushes use App tokens, each minted just before it.
       - name: Checkout main
         uses: actions/checkout@v7.0.1
         with:
           ref: main
-          # Check out with the App token so the bump push is authenticated as
-          # the App, which may push to main.
-          token: ${{ steps.app-token.outputs.token }}
 
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Land version bump on main
-        id: commit
+      - name: Wait for CI on main
         shell: bash
         env:
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-
-          version="${VERSION#v}"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-          bot_id="$(gh api "/users/${APP_SLUG}[bot]" --jq '.id')"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
 
           wait_for_ci() {
             local sha="$1"
@@ -138,10 +122,40 @@ jobs:
             wait_for_ci "$(git rev-parse HEAD)"
 
             git fetch origin main
-            if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
-              echo "origin/main moved during the CI wait; restarting"
-              continue
+            if [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]; then
+              break
             fi
+            echo "origin/main moved during the CI wait; restarting"
+          done
+
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Land version bump on main
+        id: commit
+        shell: bash
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ github.token }}
+          TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          version="${VERSION#v}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+          bot_id="$(gh api "/users/${APP_SLUG}[bot]" --jq '.id')"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+          while :; do
+            git fetch origin main
+            git reset --hard origin/main
 
             current="$(
               cargo metadata --no-deps --format-version 1 |
@@ -170,7 +184,11 @@ jobs:
 
             git add Cargo.toml Cargo.lock
             git commit -s -m "Bump workspace version to ${version}"
-            if push_out="$(git push origin HEAD:main 2>&1)"; then
+            # The empty extraheader drops the checkout's GITHUB_TOKEN so the
+            # push authenticates as the App, which may push to main.
+            if push_out="$(git -c http.https://github.com/.extraheader= push \
+              "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" \
+              HEAD:main 2>&1)"; then
               printf '%s\n' "${push_out}"
               echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               break

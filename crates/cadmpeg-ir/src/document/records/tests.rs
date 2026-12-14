@@ -230,3 +230,12 @@ fn a_measure_places_the_records_written_on_workers_as_it_places_the_walks() {
         ))
     );
 }
+
+#[test]
+fn pretty_walk_keeps_separators_at_chunk_boundaries() {
+    let records: Vec<_> = (0..2049).map(record).collect();
+    for count in [0, 1, 255, 256, 257, 1024, 2048, 2049] {
+        let rows = &records[..count];
+        assert_eq!(written(rows, 1, None), written(rows, 4, None));
+    }
+}

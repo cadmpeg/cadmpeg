@@ -314,6 +314,21 @@ fn geometry_diff_tsv() {
     assert!(text
         .lines()
         .any(|line| line.starts_with("document\tdocument\tbody_count\t")));
+    let path = dir.path().join("diff.json");
+    let with_report = cadmpeg()
+        .arg("diff")
+        .arg(&cube)
+        .arg(&cube)
+        .args(["--geometry", "--tsv", "--report"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(with_report.status.code(), Some(0));
+    assert_eq!(with_report.stdout, text.as_bytes());
+    let report: Value = json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(report["diff"].is_object());
+    assert_eq!(report.get("source_fidelity"), Some(&Value::Null));
+    assert!(report["geometry"]["comparison"].is_object());
     cadmpeg()
         .args(["diff"])
         .arg(&cube)

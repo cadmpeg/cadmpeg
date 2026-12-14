@@ -14,7 +14,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 
-use crate::brep::ShapePayloadRecord;
+use crate::brep::ShapePayloadMeta;
 use crate::layout::link_array_side_entry_header as link_array;
 use crate::native::{
     malformed, parse_bool, ContainerNode, CopyOnChangePolicy as NativeCopyOnChangePolicy,
@@ -765,7 +765,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) joints: &'a [JointRecord],
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
-    pub(crate) payloads: &'a [ShapePayloadRecord],
+    pub(crate) payloads: &'a [ShapePayloadMeta],
     pub(crate) bodies: &'a [Body],
     pub(crate) tessellations: &'a [Tessellation],
 }
