@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::edit_dropped;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
@@ -17,6 +18,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::schema::EntityKind;
 
 use super::expr::{self, Names};
 
@@ -414,6 +416,22 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         }
         lineage.parameters.insert(parameter.id.clone(), name);
     }
+    if let Some((params, _)) = &configured {
+        let overridden = parameters.iter().filter_map(|parameter| {
+            let ParameterDefinition::Expression(own) = &parameter.definition else {
+                return None;
+            };
+            let configured = params.get(&parameter.id)?.expression.as_ref()?;
+            (configured != own).then(|| parameter.id.to_string())
+        });
+        lineage.losses.borrow_mut().extend(edit_dropped(
+            EntityKind::DesignParameter,
+            "SolidCraft",
+            "writes these parameters with the expression of the active configuration, and drops \
+             their own expression, which a SolidCraft file cannot state beside it",
+            overridden,
+        ));
+    }
     let mut lowered_parameters = Vec::new();
     for parameter in parameters {
         let expression = if let Some((params, _)) = &configured {
@@ -510,6 +528,24 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         parameters: lowered_parameters,
         features,
     })
+}
+
+/// The stored state at `position`, whatever its status, for the identity of
+/// its bodies: a parameter edit marks the state stale and leaves the body
+/// that each record names, and the picks resolved against it, unchanged.
+pub(super) fn identity_state(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    position: &Position,
+) -> Option<ResolvedState> {
+    let evaluation = ir.design.evaluations.iter().find(|e| {
+        &e.scope == scope
+            && e.configuration.as_ref() == configuration
+            && e.of == Evaluated::State(position.clone())
+    })?;
+    ir.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
+        .ok()
 }
 
 pub(super) fn admit_state(
