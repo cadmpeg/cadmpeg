@@ -522,7 +522,7 @@ mod tests {
         let file = message(&SchemaTarget::File {
             file: "foo.json".to_owned(),
             arena: None,
-            decode: crate::query::load::QueryDecodeArgs::for_test(),
+            decode: crate::query::load::QueryDecodeArgs::DESKTOP,
         });
         assert!(
             file.contains("compiled schemas") && file.contains("not `file`"),

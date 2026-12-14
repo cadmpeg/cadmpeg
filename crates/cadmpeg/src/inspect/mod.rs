@@ -10,7 +10,7 @@
 //! Every offset and length argument accepts hexadecimal with an `0x` prefix or
 //! decimal, with `_` allowed between digits.
 
-mod cmp_container;
+mod cmp;
 mod container;
 mod diff;
 mod features;
@@ -101,14 +101,16 @@ pub(crate) enum ByteCommand {
     /// List native features under the scan budget.
     ///
     /// Writes the detected format, the scanned count, and one row per admitted
-    /// feature: ordinal, kind, suppression, and operand state. A scan that
-    /// stops on a ceiling or a partial record keeps the admitted rows and
-    /// states the stop reason.
+    /// feature: ordinal and native kind. Fusion files have a bounded scan. A
+    /// scan that stops on a ceiling or a partial record keeps the admitted
+    /// rows and states the stop reason. A format with no bounded scan exits 2
+    /// and names `query features`. `--limits` sets the input, expansion,
+    /// retention, feature-count, and nesting ceilings of the scan.
     ///
     /// `query features` reads the decoded design: timeline order, configuration
     /// state, and dependencies.
     #[command(after_help = "Examples:\n  \
-        cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+        cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
         cadmpeg query features corpus/alibre/box.stp")]
     Features(features::FeaturesArgs),
@@ -145,18 +147,15 @@ pub(crate) enum ByteTool {
     Container(ContainerArgs),
     /// Write one ZIP entry or CFB stream.
     Extract(ExtractArgs),
-    /// Compare two files as raw bytes.
+    /// Compare two files byte by byte, or two containers member by member.
     ///
-    /// Compares byte n of one file with byte n of the other.
-    /// `cadmpeg diff` compares decoded models.
-    /// Exit status 1 means the files differ.
+    /// Two ZIP archives or two CFB files compare their decompressed members:
+    /// compression, entry order, timestamps, header offsets, and CFB sector
+    /// layout are ignored. Other files, and containers with `--bytes`, compare
+    /// byte n of one file with byte n of the other. `cadmpeg diff` compares
+    /// decoded models. Exit status 1 means the files differ: a member was
+    /// added, removed, or changed, or a byte differs.
     Cmp(CmpArgs),
-    /// Compare decompressed members of two ZIP or CFB containers.
-    ///
-    /// Compression, entry order, timestamps, header offsets, and CFB sector
-    /// layout are ignored. Exit status 1 means a member was added, removed,
-    /// or its bytes differ.
-    CmpContainer(CmpContainerArgs),
 }
 
 /// One resolved input file.
@@ -500,36 +499,22 @@ pub(crate) struct CmpArgs {
     a: PathBuf,
     /// Second file.
     b: PathBuf,
+    /// Compare raw bytes also when both files are containers of one kind.
+    #[arg(long)]
+    bytes: bool,
     /// Merge two differing spans separated by this many equal bytes or fewer.
     #[arg(long, default_value_t = 8)]
     gap: u64,
-    /// Stop listing after this many runs; 0 lists every run.
+    /// Stop listing after this many runs, per member for containers; 0 lists every run.
     #[arg(long, default_value = "32", value_parser = parse_limit)]
     max_runs: CountLimit,
-    /// Bytes of context dumped on each side of the first difference.
+    /// Bytes of context dumped around the first difference, per member for containers.
     #[arg(long, default_value = "32", value_parser = parse_offset)]
     context: u64,
-    #[command(flatten)]
-    _reject_json: crate::reject_json::RejectJson,
-}
-
-/// Arguments for `cadmpeg inspect cmp-container`.
-#[derive(Debug, Args)]
-pub(crate) struct CmpContainerArgs {
-    /// First ZIP or CFB container.
-    a: PathBuf,
-    /// Second ZIP or CFB container.
-    b: PathBuf,
     /// Print the comparison as a JSON command report.
     #[arg(long)]
     json: bool,
-    /// Merge two differing spans separated by this many equal bytes or fewer.
-    #[arg(long, default_value_t = 8)]
-    gap: u64,
-    /// Stop listing after this many runs per member; 0 lists every run.
-    #[arg(long, default_value = "32", value_parser = parse_limit)]
-    max_runs: CountLimit,
-    /// Resource-limit profile applied while reading both containers.
+    /// Resource-limit profile applied while reading both files.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
     /// Override the profile's maximum number of physical input bytes.
@@ -553,7 +538,7 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
             let subcommand = match &tool {
                 ByteTool::Find(args) if args.json => Some("find"),
                 ByteTool::Container(args) if args.json => Some("container"),
-                ByteTool::CmpContainer(args) if args.json => Some("cmp-container"),
+                ByteTool::Cmp(args) if args.json => Some("cmp"),
                 _ => None,
             };
             let result = match &tool {
@@ -565,7 +550,6 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
                 ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
                 ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
                 ByteTool::Cmp(args) => cmp_files(args),
-                ByteTool::CmpContainer(args) => cmp_containers(args),
             };
             (subcommand, result)
         }
@@ -856,94 +840,72 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
-fn cmp_containers(args: &CmpContainerArgs) -> Result<ExitCode> {
-    let limits = args.limits.limits(args.max_input_bytes);
-    let a = read_container(&args.a, limits)?;
-    let b = read_container(&args.b, limits)?;
-    let comparison = cmp_container::compare(&a, &b, limits, args.gap, args.max_runs)?;
-    if args.json {
-        print!("{}", cmp_container::render_json(&comparison)?);
-    } else {
-        print!("{}", cmp_container::render(&comparison, &args.a, &args.b));
-    }
-    Ok(if comparison.is_identical() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
-}
-
-/// Reads one container under `limits`.
+/// Reads one file under `limits`.
 ///
-/// A file past the input ceiling returns `CodecError::ResourceLimit` with no
-/// added context, so `run` can emit the JSON refusal report.
-fn read_container(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
+/// A file past the input ceiling returns `CodecError::ResourceLimit` under a
+/// context that names the file, so `run` can emit the JSON refusal report.
+fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let mut bytes = Vec::new();
-    ctx.complete_input(&mut file, &mut bytes)?;
-    ctx.finish_session()?;
+    ctx.complete_input(&mut file, &mut bytes)
+        .and_then(|()| ctx.finish_session())
+        .with_context(|| format!("reading {}", path.display()))?;
     Ok(bytes)
 }
 
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
-    let a = read_whole(&args.a)?;
-    let b = read_whole(&args.b)?;
-    let summary = diff::compare(&a, &b, args.gap, args.max_runs);
-    println!(
-        "a: {} ({} bytes)\nb: {} ({} bytes)",
-        args.a.display(),
-        summary.len_a(),
-        args.b.display(),
-        summary.len_b()
-    );
-    if summary.identical() {
-        println!("identical");
-        return Ok(ExitCode::SUCCESS);
-    }
-    if summary.len_a() != summary.len_b() {
-        println!(
-            "length differs by {} bytes; only the first {} bytes are compared",
-            summary.len_a().abs_diff(summary.len_b()),
-            summary.compared()
-        );
-    }
-    let Some(first) = summary.first() else {
-        println!("the common prefix is identical");
-        return Ok(ExitCode::from(1));
+    let limits = args.limits.limits(args.max_input_bytes);
+    let a_bytes = read_bounded(&args.a, limits)?;
+    let b_bytes = read_bounded(&args.b, limits)?;
+    let a = cmp::Input {
+        path: &args.a,
+        bytes: &a_bytes,
     };
-    println!(
-        "first difference: 0x{first:08x} ({first})\ndiffering bytes: {} of {}\nruns (gap {}): {}",
-        summary.differing(),
-        summary.compared(),
-        args.gap,
-        summary.run_count
-    );
-    for run in summary.runs() {
-        println!(
-            "  0x{:08x}..0x{:08x}  {} bytes",
-            run.start(),
-            run.end(),
-            run.len()
-        );
-    }
-    let shown = summary.runs().len();
-    if shown < summary.run_count {
-        println!(
-            "  … {} more runs (raise --max-runs)",
-            summary.run_count - shown
-        );
-    }
-    if args.context > 0 {
-        let window_start = first - (args.context / 2).min(first);
-        println!("\na @ 0x{window_start:x}:");
-        print!("{}", window(&a, window_start, args.context)?);
-        println!("b @ 0x{window_start:x}:");
-        print!("{}", window(&b, window_start, args.context)?);
-    }
-    Ok(ExitCode::from(1))
+    let b = cmp::Input {
+        path: &args.b,
+        bytes: &b_bytes,
+    };
+    let kind = cmp::shared_container(&a_bytes, &b_bytes).filter(|_| !args.bytes);
+    let (identical, text) = match kind {
+        Some(kind) => {
+            let options = cmp::RunOptions {
+                gap: args.gap,
+                max_runs: args.max_runs,
+                context: args.context,
+            };
+            let comparison = cmp::compare(a, b, kind, limits, options)?;
+            let text = if args.json {
+                comparison.render_json()?
+            } else {
+                comparison.render()
+            };
+            (comparison.is_identical(), text)
+        }
+        None => {
+            let comparison = cmp::ByteComparison {
+                a,
+                b,
+                gap: args.gap,
+                context: args.context,
+                summary: diff::compare(&a_bytes, &b_bytes, args.gap, args.max_runs),
+            };
+            let text = if args.json {
+                comparison.render_json()?
+            } else {
+                comparison.render()?
+            };
+            (comparison.is_identical(), text)
+        }
+    };
+    print!("{text}");
+    Ok(if identical {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
 
 /// Renders a bounded hexadecimal window of an in-memory buffer.

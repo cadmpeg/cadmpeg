@@ -99,6 +99,27 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
         .iter()
         .all(|row| row["compiled_reader"] == false && row["compiled_writer"] == false));
 
+    for row in formats {
+        let id = &row["id"];
+        assert_eq!(
+            row["compiled_writer"],
+            !row["edit_support"].is_null(),
+            "{id}"
+        );
+        assert!(
+            row["edit_support"].is_null()
+                || ["verified_history", "unverified_history", "evaluated_only"]
+                    .contains(&row["edit_support"].as_str().unwrap_or_default()),
+            "{id}"
+        );
+        if row["compiled_reader"] == false {
+            assert_eq!(row["extensions"], cadmpeg_core::json!([]), "{id}");
+            assert_eq!(row["write_dialects"], cadmpeg_core::json!([]), "{id}");
+            assert!(row["default_write_dialect"].is_null(), "{id}");
+            assert!(row["declared_dialect_count"].as_u64() > Some(0), "{id}");
+        }
+    }
+
     let cadir = format_row(&report, "cadir");
     assert_eq!(cadir["compiled_writer"], true);
     assert_eq!(cadir["edit_support"], "verified_history");
@@ -123,6 +144,10 @@ fn formats_json_report_distinguishes_compiled_and_declared() {
         let dialects = step["write_dialects"].as_array().expect("step dialects");
         assert!(dialects.iter().any(|id| id == "step:ap214"));
         assert!(dialects.iter().all(|id| id != "step:unknown"));
+        assert!(
+            step["declared_dialect_count"].as_u64()
+                > Some(u64::try_from(dialects.len()).expect("target count"))
+        );
     }
 }
 

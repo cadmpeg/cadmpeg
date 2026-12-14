@@ -228,7 +228,11 @@ impl GeometryDiff {
                     out,
                     "    surface {} {} face {} {}: {}",
                     diagnostic.side,
-                    diagnostic.body,
+                    if diagnostic.side == "a" {
+                        &diagnostic.a
+                    } else {
+                        &diagnostic.b
+                    },
                     diagnostic.face,
                     diagnostic.status,
                     diagnostic.reason,

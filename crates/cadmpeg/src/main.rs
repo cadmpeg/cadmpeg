@@ -397,20 +397,21 @@ enum Command {
     /// Show what is inside a CAD file.
     ///
     /// Prints the format, container layout, and stored streams.
-    /// `inspect features` lists native features under the scan budget.
-    /// `query features` reads the decoded design, configuration state, and
-    /// dependencies.
+    /// `inspect features` lists the native feature kinds of a Fusion file
+    /// under the scan budget. `query features` reads the decoded design,
+    /// configuration state, and dependencies of every format.
     ///
     /// Byte tools (hex, find, extract, ...) dump raw bytes. They work on any file.
     ///
-    /// `query` prints tables from JSON that `convert` and `dump` write. `inspect` reads the CAD file.
+    /// `query` prints tables from a CAD file or from the JSON that `convert`
+    /// and `dump` write. `inspect` reads the CAD file without a decode.
     #[command(
         display_order = 2,
         args_conflicts_with_subcommands = true,
         subcommand_negates_reqs = true,
         subcommand_help_heading = "Tools",
         after_help = "Examples:\n  cadmpeg inspect part.sldprt\n  \
-                      cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+                      cadmpeg inspect features corpus/f3d/combine_join_control.f3d\n  \
                       cadmpeg query features corpus/alibre/box.stp"
     )]
     Inspect(inspect::InspectArgs),
@@ -528,7 +529,8 @@ enum Command {
         /// kg·mm².
         #[arg(long, value_name = "VALUE", value_parser = parse_density)]
         density: Option<cadmpeg_measure::Density>,
-        /// Tessellate every body in scope and report each face's mesh.
+        /// Tessellate every body in scope and report each face's mesh. With
+        /// `--tsv`, the table holds one row per face mesh.
         #[arg(long)]
         mesh: bool,
         /// Chord-deviation tolerance of --mesh, in model length units.

@@ -72,7 +72,7 @@ plane\tstring\t2
 null\tnull\t1
 true\tbool\t1
 2\tstring\t1
-a b\tstring\t1
+a\\tb\tstring\t1
 <array>\tarray\t1
 <object>\tobject\t1
 ";
@@ -291,15 +291,15 @@ fn group_tsv_json_where_and_summary_round_trip() {
     assert_eq!(
         value["payload"]["groups"],
         cadmpeg_core::json!([
-            {"value": 2, "kind": "number", "present": true, "count": 2},
-            {"value": "plane", "kind": "string", "present": true, "count": 2},
-            {"value": null, "kind": "missing", "present": false, "count": 1},
-            {"value": null, "kind": "null", "present": true, "count": 1},
-            {"value": true, "kind": "bool", "present": true, "count": 1},
-            {"value": "2", "kind": "string", "present": true, "count": 1},
-            {"value": "a\tb", "kind": "string", "present": true, "count": 1},
-            {"value": null, "kind": "array", "present": true, "count": 1},
-            {"value": null, "kind": "object", "present": true, "count": 1}
+            {"value": 2, "kind": "number", "count": 2},
+            {"value": "plane", "kind": "string", "count": 2},
+            {"value": null, "kind": "missing", "count": 1},
+            {"value": null, "kind": "null", "count": 1},
+            {"value": true, "kind": "bool", "count": 1},
+            {"value": "2", "kind": "string", "count": 1},
+            {"value": "a\tb", "kind": "string", "count": 1},
+            {"value": null, "kind": "array", "count": 1},
+            {"value": null, "kind": "object", "count": 1}
         ])
     );
 
@@ -565,4 +565,155 @@ fn group_reads_a_native_step_file() {
     assert!(filtered.status.success());
     let filtered: serde_json::Value = json::from_slice(&filtered.stdout).unwrap();
     assert_eq!(filtered["payload"].as_array().unwrap().len(), 0);
+}
+
+#[cfg(feature = "f3d")]
+mod f3d_corpus {
+    use std::path::PathBuf;
+    use std::process::Output;
+
+    use cadmpeg_core::serde_erase::json;
+
+    use crate::binary_support::cadmpeg;
+
+    /// Two sketches, two extrudes of a sketch region, and a combine; the
+    /// solid has plane faces only.
+    fn combine_join() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/f3d/combine_join_control.f3d")
+    }
+
+    fn query(args: &[&str]) -> Output {
+        cadmpeg()
+            .arg("query")
+            .args(&args[..1])
+            .arg(combine_join())
+            .args(&args[1..])
+            .output()
+            .expect("run query")
+    }
+
+    fn stdout_lines(output: &Output) -> Vec<String> {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn where_without_head_returns_every_match() {
+        let faces = stdout_lines(&query(&["counts", "--json"]));
+        let counts: serde_json::Value = json::from_slice(faces.join("\n").as_bytes()).unwrap();
+        let surfaces = counts["payload"]["geometry.surfaces"].as_u64();
+        let planes = stdout_lines(&query(&[
+            "item",
+            "geometry.surfaces",
+            "--where",
+            "geometry.value.kind=plane",
+            "--fields",
+            "id",
+        ]));
+        assert_eq!(planes[0], "id");
+        assert_eq!(Some(planes.len() as u64 - 1), surfaces);
+    }
+
+    #[test]
+    fn a_path_through_an_array_selects_and_groups() {
+        let path = "definition.operation.value.profile.picks.value.target.kind";
+        let rows = stdout_lines(&query(&[
+            "item",
+            "design.features",
+            "--where",
+            &format!("{path}=sketch_region"),
+            "--fields",
+            "name",
+        ]));
+        assert_eq!(rows, ["name", "Extrude1", "Extrude2"]);
+        let groups = stdout_lines(&query(&["group", "design.features", "--by", path]));
+        assert_eq!(groups[0], "value\tkind\tcount");
+        assert!(
+            groups.contains(&"sketch_region\tstring\t2".to_owned()),
+            "{groups:?}"
+        );
+        assert!(
+            groups.contains(&"<missing>\tmissing\t3".to_owned()),
+            "{groups:?}"
+        );
+    }
+
+    #[test]
+    fn a_mistyped_path_exits_2_and_lists_the_fields() {
+        for args in [
+            vec![
+                "item",
+                "geometry.surfaces",
+                "--where",
+                "geometry.value.knd=plane",
+            ],
+            vec!["group", "geometry.surfaces", "--by", "geometry.value.knd"],
+        ] {
+            let output = query(&args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert!(output.stdout.is_empty(), "{args:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("field path \"geometry.value.knd\" reaches no value"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("observed fields:"), "{stderr}");
+            assert!(stderr.contains("kind"), "{stderr}");
+        }
+    }
+
+    #[test]
+    fn no_match_prints_the_header_and_a_note() {
+        for args in [
+            vec![
+                "item",
+                "geometry.surfaces",
+                "--where",
+                "geometry.value.kind=torus",
+                "--fields",
+                "id",
+            ],
+            vec![
+                "group",
+                "geometry.surfaces",
+                "--by",
+                "geometry.value.kind",
+                "--where",
+                "geometry.value.kind=torus",
+            ],
+        ] {
+            let output = query(&args);
+            let lines = stdout_lines(&output);
+            assert_eq!(lines.len(), 1, "{args:?}: {lines:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "(no matching records)\n"
+            );
+        }
+    }
+
+    #[test]
+    fn an_id_that_fails_where_prints_no_ok_envelope() {
+        let first =
+            stdout_lines(&query(&["item", "geometry.surfaces", "--fields", "id"]))[1].clone();
+        let output = query(&[
+            "item",
+            "geometry.surfaces",
+            &first,
+            "--where",
+            "geometry.value.kind=torus",
+            "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("does not match --where"), "{stderr}");
+    }
 }

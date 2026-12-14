@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Logical comparison of two ZIP archives or two CFB files.
+//! `cadmpeg inspect cmp`: a positional byte comparison of two files, or a
+//! member comparison of two ZIP archives or two CFB files.
 //!
 //! Members are the decompressed ZIP entries, the CFB streams, and the non-root
 //! CFB storages. A storage has no payload. The root storage is not a member.
@@ -7,9 +8,10 @@
 //! order, timestamps, header offsets, and CFB sector layout — are ignored.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{
@@ -22,12 +24,164 @@ use super::container::{self, shell_quote, ContainerKind};
 use super::diff::{self, DiffSummary};
 use super::CountLimit;
 
+/// One compared input.
+#[derive(Clone, Copy)]
+pub(super) struct Input<'a> {
+    pub(super) path: &'a Path,
+    pub(super) bytes: &'a [u8],
+}
+
+/// The container kind both inputs share, from their prefixes.
+///
+/// A ZIP archive starts with a local file header or, when empty, with the end
+/// record.
+pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
+    let kind = |bytes: &[u8]| match container::detect(bytes) {
+        ContainerKind::Cfb => Some(ContainerKind::Cfb),
+        ContainerKind::Zip
+            if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") =>
+        {
+            Some(ContainerKind::Zip)
+        }
+        ContainerKind::Zip => None,
+    };
+    match (kind(a), kind(b)) {
+        (Some(left), Some(right)) if left == right => Some(left),
+        _ => None,
+    }
+}
+
+/// Text and JSON for a byte comparison.
+pub(super) struct ByteComparison<'a> {
+    pub(super) a: Input<'a>,
+    pub(super) b: Input<'a>,
+    pub(super) gap: u64,
+    pub(super) context: u64,
+    pub(super) summary: DiffSummary,
+}
+
+impl ByteComparison<'_> {
+    pub(super) const fn is_identical(&self) -> bool {
+        self.summary.identical()
+    }
+
+    pub(super) fn render(&self) -> Result<String> {
+        let summary = &self.summary;
+        let mut out = format!(
+            "a: {} ({} bytes)\nb: {} ({} bytes)\nverdict: {}\n",
+            self.a.path.display(),
+            summary.len_a(),
+            self.b.path.display(),
+            summary.len_b(),
+            verdict(summary.identical()),
+        );
+        if summary.identical() {
+            return Ok(out);
+        }
+        if summary.len_a() != summary.len_b() {
+            writeln!(
+                out,
+                "length differs by {} bytes; only the first {} bytes are compared",
+                summary.len_a().abs_diff(summary.len_b()),
+                summary.compared()
+            )?;
+        }
+        let Some(first) = summary.first() else {
+            out.push_str("the common prefix is identical\n");
+            return Ok(out);
+        };
+        writeln!(
+            out,
+            "first difference: 0x{first:08x} ({first})\ndiffering bytes: {} of {}\nruns (gap {}): {}",
+            summary.differing(),
+            summary.compared(),
+            self.gap,
+            summary.run_count
+        )?;
+        push_runs(&mut out, "  ", summary);
+        if self.context > 0 {
+            push_context(&mut out, self.a.bytes, self.b.bytes, first, self.context)?;
+        }
+        Ok(out)
+    }
+
+    pub(super) fn render_json(&self) -> Result<String> {
+        let summary = &self.summary;
+        let payload = cadmpeg_core::json!({
+            "subcommand": "cmp",
+            "mode": "bytes",
+            "identical": summary.identical(),
+            "gap": self.gap,
+            "a": {"path": self.a.path.display().to_string(), "size": summary.len_a()},
+            "b": {"path": self.b.path.display().to_string(), "size": summary.len_b()},
+            "compared": summary.compared(),
+            "differing_bytes": summary.differing(),
+            "first_difference": summary.first(),
+            "runs": runs_json(summary),
+            "total_runs": summary.run_count,
+            "runs_truncated": summary.runs().len() < summary.run_count,
+        });
+        report(&payload)
+    }
+}
+
+fn verdict(identical: bool) -> &'static str {
+    if identical {
+        "identical"
+    } else {
+        "differ"
+    }
+}
+
+/// One run per line as `0x<start>..0x<end>  <len> bytes`, then the count of
+/// runs left out.
+fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) {
+    for run in summary.runs() {
+        out.push_str(&format!(
+            "{indent}0x{:08x}..0x{:08x}  {} bytes\n",
+            run.start(),
+            run.end(),
+            run.len()
+        ));
+    }
+    let shown = summary.runs().len();
+    if shown < summary.run_count {
+        out.push_str(&format!(
+            "{indent}… {} more runs (raise --max-runs)\n",
+            summary.run_count - shown
+        ));
+    }
+}
+
+/// Hex windows of `context` bytes of both inputs around `first`.
+fn push_context(out: &mut String, a: &[u8], b: &[u8], first: u64, context: u64) -> Result<()> {
+    let start = first - (context / 2).min(first);
+    writeln!(out, "a @ 0x{start:x}:")?;
+    out.push_str(&super::window(a, start, context)?);
+    writeln!(out, "b @ 0x{start:x}:")?;
+    out.push_str(&super::window(b, start, context)?);
+    Ok(())
+}
+
+fn runs_json(summary: &DiffSummary) -> Vec<serde_json::Value> {
+    summary
+        .runs()
+        .iter()
+        .map(|run| cadmpeg_core::json!({"start": run.start(), "len": run.len().get()}))
+        .collect()
+}
+
+fn report(payload: &serde_json::Value) -> Result<String> {
+    let mut rendered = crate::commands::reporting::command_report_json("inspect", payload)?;
+    rendered.push('\n');
+    Ok(rendered)
+}
+
 /// One logical member borrowing its payload from a decode arena.
 struct Member<'a> {
     kind: MemberKind,
     bytes: Option<&'a [u8]>,
 }
-
 /// Which container record a member came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberKind {
@@ -52,40 +206,33 @@ impl MemberKind {
 /// A member present on only one side.
 #[derive(Debug)]
 struct Side {
-    name: String,
+    path: String,
     kind: MemberKind,
     size: Option<u64>,
     sha256: Option<String>,
 }
 
-/// One coalesced differing span inside a changed member.
-#[derive(Debug)]
-struct Run {
-    start: u64,
-    len: u64,
-}
-
 /// A member whose bytes or record kind differ.
 #[derive(Debug)]
 struct Changed {
-    name: String,
+    path: String,
     kind_a: MemberKind,
     kind_b: MemberKind,
     size_a: Option<u64>,
     size_b: Option<u64>,
     sha256_a: Option<String>,
     sha256_b: Option<String>,
-    differing_bytes: u64,
-    first_diff: Option<u64>,
-    runs: Vec<Run>,
-    runs_truncated: bool,
-    total_runs: usize,
+    summary: DiffSummary,
+    /// Hex windows of both payloads around the first difference.
+    context: Option<String>,
 }
 
 /// Member comparison of two containers of one kind.
 #[derive(Debug)]
 pub(super) struct Comparison {
     container_kind: &'static str,
+    a: String,
+    b: String,
     identical: bool,
     unchanged_count: usize,
     gap: u64,
@@ -94,114 +241,103 @@ pub(super) struct Comparison {
     changed: Vec<Changed>,
 }
 
+/// Run selection for a member comparison.
+#[derive(Clone, Copy)]
+pub(super) struct RunOptions {
+    pub(super) gap: u64,
+    pub(super) max_runs: CountLimit,
+    pub(super) context: u64,
+}
+
 impl Comparison {
     /// Returns true when every member name, kind, and payload matches.
     pub(super) const fn is_identical(&self) -> bool {
         self.identical
     }
+
+    /// Formats the comparison as a text summary.
+    ///
+    /// Unchanged members are counted and not listed.
+    pub(super) fn render(&self) -> String {
+        let mut lines = vec![
+            format!("container: {}", self.container_kind),
+            format!("a: {}", self.a),
+            format!("b: {}", self.b),
+            format!(
+                "unchanged: {}  changed: {}  added: {}  removed: {}",
+                self.unchanged_count,
+                self.changed.len(),
+                self.added.len(),
+                self.removed.len(),
+            ),
+            format!("verdict: {}", verdict(self.identical)),
+        ];
+        if !self.added.is_empty() {
+            lines.push("added:".to_owned());
+            lines.extend(self.added.iter().map(side_line));
+        }
+        if !self.removed.is_empty() {
+            lines.push("removed:".to_owned());
+            lines.extend(self.removed.iter().map(side_line));
+        }
+        let mut out = lines.join("\n");
+        out.push('\n');
+        if !self.changed.is_empty() {
+            out.push_str(&format!("changed (gap {}):\n", self.gap));
+            for member in &self.changed {
+                push_changed(&mut out, member);
+            }
+        }
+        out
+    }
+
+    /// Formats the comparison as the JSON command-report envelope.
+    pub(super) fn render_json(&self) -> Result<String> {
+        let payload = cadmpeg_core::json!({
+            "subcommand": "cmp",
+            "mode": "members",
+            "container_kind": self.container_kind,
+            "identical": self.identical,
+            "unchanged_count": self.unchanged_count,
+            "gap": self.gap,
+            "a": {"path": self.a},
+            "b": {"path": self.b},
+            "added": self.added.iter().map(side_json).collect::<Vec<_>>(),
+            "removed": self.removed.iter().map(side_json).collect::<Vec<_>>(),
+            "changed": self.changed.iter().map(changed_json).collect::<Vec<_>>(),
+        });
+        report(&payload)
+    }
 }
 
-/// Compares the logical members of `a` and `b`.
+/// Compares the logical members of two containers of kind `kind`.
 ///
 /// # Errors
 ///
-/// Returns an error when the containers have different kinds, a container does
-/// not parse, a member does not open, or a name is duplicated.
+/// Returns an error that names the file when a container does not parse, a
+/// member does not open, or a name is duplicated.
 pub(super) fn compare(
-    a: &[u8],
-    b: &[u8],
+    a: Input<'_>,
+    b: Input<'_>,
+    kind: ContainerKind,
     limits: ResourceLimits,
-    gap: u64,
-    max_runs: CountLimit,
+    options: RunOptions,
 ) -> Result<Comparison> {
-    let kind = match (container::detect(a), container::detect(b)) {
-        (ContainerKind::Zip, ContainerKind::Zip) => ContainerKind::Zip,
-        (ContainerKind::Cfb, ContainerKind::Cfb) => ContainerKind::Cfb,
-        (ContainerKind::Zip, ContainerKind::Cfb) | (ContainerKind::Cfb, ContainerKind::Zip) => {
-            bail!("cannot compare a zip container with a cfb container");
-        }
-    };
     let arena_a = DecodeArena::new();
     let arena_b = DecodeArena::new();
-    let left = load_members(a, &arena_a, limits)?;
-    let right = load_members(b, &arena_b, limits)?;
-    Ok(partition(kind, &left, &right, gap, max_runs))
-}
-
-/// Formats the comparison as the JSON command-report envelope.
-///
-/// # Errors
-///
-/// Returns an error when the report does not serialize.
-pub(super) fn render_json(comparison: &Comparison) -> Result<String> {
-    let payload = cadmpeg_core::json!({
-        "subcommand": "cmp-container",
-        "container_kind": comparison.container_kind,
-        "identical": comparison.identical,
-        "unchanged_count": comparison.unchanged_count,
-        "gap": comparison.gap,
-        "added": comparison.added.iter().map(added_json).collect::<Vec<_>>(),
-        "removed": comparison.removed.iter().map(removed_json).collect::<Vec<_>>(),
-        "changed": comparison.changed.iter().map(changed_json).collect::<Vec<_>>(),
-    });
-    let mut rendered = crate::commands::reporting::command_report_json("inspect", &payload)?;
-    rendered.push('\n');
-    Ok(rendered)
-}
-
-/// Formats the comparison as a text summary.
-///
-/// Unchanged members are counted and not listed.
-pub(super) fn render(comparison: &Comparison, a: &Path, b: &Path) -> String {
-    let verdict = if comparison.identical {
-        "identical"
-    } else {
-        "differ"
-    };
-    let mut lines = vec![
-        format!("container: {}", comparison.container_kind),
-        format!("a: {}", a.display()),
-        format!("b: {}", b.display()),
-        format!(
-            "unchanged: {}  changed: {}  added: {}  removed: {}",
-            comparison.unchanged_count,
-            comparison.changed.len(),
-            comparison.added.len(),
-            comparison.removed.len(),
-        ),
-        format!("verdict: {verdict}"),
-    ];
-    if !comparison.added.is_empty() {
-        lines.push("added:".to_owned());
-        for member in &comparison.added {
-            lines.push(side_line(member));
-        }
-    }
-    if !comparison.removed.is_empty() {
-        lines.push("removed:".to_owned());
-        for member in &comparison.removed {
-            lines.push(side_line(member));
-        }
-    }
-    if !comparison.changed.is_empty() {
-        lines.push(format!("changed (gap {}):", comparison.gap));
-        for member in &comparison.changed {
-            lines.extend(changed_lines(member));
-        }
-    }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
+    let left = load_members(a, kind, &arena_a, limits)?;
+    let right = load_members(b, kind, &arena_b, limits)?;
+    Ok(partition(kind, a, b, &left, &right, options))
 }
 
 fn side_line(member: &Side) -> String {
     match (member.size, member.sha256.as_deref()) {
         (Some(size), Some(sha256)) => format!(
             "  {}  {}  size {size}  sha256 {sha256}",
-            shell_quote(&member.name),
+            shell_quote(&member.path),
             member.kind.label(),
         ),
-        _ => format!("  {}  {}", shell_quote(&member.name), member.kind.label()),
+        _ => format!("  {}  {}", shell_quote(&member.path), member.kind.label()),
     }
 }
 
@@ -209,100 +345,80 @@ fn format_size(size: Option<u64>) -> String {
     size.map_or_else(|| "-".to_owned(), |value| value.to_string())
 }
 
-fn changed_lines(member: &Changed) -> Vec<String> {
+fn push_changed(out: &mut String, member: &Changed) {
     let kind = if member.kind_a == member.kind_b {
         member.kind_a.label().to_owned()
     } else {
         format!("{} -> {}", member.kind_a.label(), member.kind_b.label())
     };
-    let first = match member.first_diff {
+    let first = match member.summary.first() {
         Some(offset) => format!("0x{offset:08x}"),
         None => "none".to_owned(),
     };
-    let mut lines = vec![format!(
-        "  {}  {kind}  size {} -> {}  differ {}  first {first}",
-        shell_quote(&member.name),
+    out.push_str(&format!(
+        "  {}  {kind}  size {} -> {}  differ {}  first {first}\n",
+        shell_quote(&member.path),
         format_size(member.size_a),
         format_size(member.size_b),
-        member.differing_bytes,
-    )];
-    for run in &member.runs {
-        lines.push(run_line(run));
-    }
-    if member.runs_truncated {
-        lines.push(format!(
-            "    … {} more runs (raise --max-runs)",
-            member.total_runs - member.runs.len()
-        ));
-    }
+        member.summary.differing(),
+    ));
+    push_runs(out, "    ", &member.summary);
     if let Some(sha256_a) = &member.sha256_a {
-        lines.push(format!("    sha256 a {sha256_a}"));
+        out.push_str(&format!("    sha256 a {sha256_a}\n"));
     }
     if let Some(sha256_b) = &member.sha256_b {
-        lines.push(format!("    sha256 b {sha256_b}"));
+        out.push_str(&format!("    sha256 b {sha256_b}\n"));
     }
-    lines
-}
-
-fn run_line(run: &Run) -> String {
-    match run.start.checked_add(run.len) {
-        Some(end) => format!("    [0x{:08x}..0x{end:08x})", run.start),
-        None => format!("    [0x{:08x} + {})", run.start, run.len),
+    if let Some(context) = &member.context {
+        out.push_str(context);
     }
 }
 
-fn added_json(member: &Side) -> serde_json::Value {
+fn side_json(member: &Side) -> serde_json::Value {
     cadmpeg_core::json!({
-        "name": member.name,
+        "path": member.path,
         "kind": member.kind.label(),
-        "size_b": member.size,
-        "sha256_b": member.sha256,
-    })
-}
-
-fn removed_json(member: &Side) -> serde_json::Value {
-    cadmpeg_core::json!({
-        "name": member.name,
-        "kind": member.kind.label(),
-        "size_a": member.size,
-        "sha256_a": member.sha256,
+        "uncompressed_size": member.size,
+        "sha256": member.sha256,
     })
 }
 
 fn changed_json(member: &Changed) -> serde_json::Value {
-    let runs = member
-        .runs
-        .iter()
-        .map(|run| cadmpeg_core::json!({"start": run.start, "len": run.len}))
-        .collect::<Vec<_>>();
     cadmpeg_core::json!({
-        "name": member.name,
+        "path": member.path,
         "kind_a": member.kind_a.label(),
         "kind_b": member.kind_b.label(),
-        "size_a": member.size_a,
-        "size_b": member.size_b,
+        "uncompressed_size_a": member.size_a,
+        "uncompressed_size_b": member.size_b,
         "sha256_a": member.sha256_a,
         "sha256_b": member.sha256_b,
-        "differing_bytes": member.differing_bytes,
-        "first_diff": member.first_diff,
-        "runs": runs,
-        "runs_truncated": member.runs_truncated,
-        "total_runs": member.total_runs,
+        "differing_bytes": member.summary.differing(),
+        "first_difference": member.summary.first(),
+        "runs": runs_json(&member.summary),
+        "total_runs": member.summary.run_count,
+        "runs_truncated": member.summary.runs().len() < member.summary.run_count,
     })
 }
 
 fn load_members<'a>(
-    bytes: &'a [u8],
+    input: Input<'a>,
+    kind: ContainerKind,
     arena: &'a DecodeArena,
     limits: ResourceLimits,
 ) -> Result<BTreeMap<String, Member<'a>>> {
     let policy = DecodePolicy { limits };
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, arena, &policy)?;
-    let loaded = match container::detect(bytes) {
+    let (ctx, root) = DecodeContext::from_root_bytes(input.bytes, arena, &policy)?;
+    let loaded = match kind {
         ContainerKind::Cfb => cfb_members(&ctx, root),
         ContainerKind::Zip => zip_members(&ctx, root),
     };
-    prefer_resource_limit(loaded, ctx.finish_session())
+    prefer_resource_limit(loaded, ctx.finish_session()).with_context(|| {
+        format!(
+            "reading {} as a {} container; `--bytes` compares the raw bytes",
+            input.path.display(),
+            kind.label()
+        )
+    })
 }
 
 fn cfb_members<'a>(
@@ -377,19 +493,14 @@ fn insert_member<'a>(
     }
 }
 
-/// Keeps a resource-limit error as the outermost `anyhow` error.
-///
-/// `finish_session` reports a charge that member opening returned and a charge
-/// that opening swallowed. Either one must stay a `CodecError::ResourceLimit`
-/// so the inspect refusal report can downcast it.
+/// Prefers a resource-limit charge that `finish_session` reports over a
+/// member error, so the inspect refusal report names the limit.
 fn prefer_resource_limit<T>(loaded: Result<T>, finished: Result<(), CodecError>) -> Result<T> {
-    if loaded.as_ref().err().is_some_and(is_resource_limit) {
-        return loaded;
+    match (loaded, finished) {
+        (Err(error), _) if is_resource_limit(&error) => Err(error),
+        (_, Err(error @ CodecError::ResourceLimit(_))) => Err(error.into()),
+        (loaded, _) => loaded,
     }
-    if let Err(error @ CodecError::ResourceLimit(_)) = finished {
-        return Err(error.into());
-    }
-    loaded
 }
 
 fn is_resource_limit(error: &anyhow::Error) -> bool {
@@ -400,104 +511,91 @@ fn is_resource_limit(error: &anyhow::Error) -> bool {
 }
 
 fn lift(error: CodecError, context: &str) -> anyhow::Error {
-    match error {
-        error @ CodecError::ResourceLimit(_) => anyhow::Error::from(error),
-        error => anyhow::Error::from(error).context(context.to_owned()),
-    }
+    anyhow::Error::from(error).context(context.to_owned())
 }
 
 fn lift_member(error: CodecError, kind: &str, name: &str) -> anyhow::Error {
-    match error {
-        error @ CodecError::ResourceLimit(_) => anyhow::Error::from(error),
-        error => {
-            anyhow::Error::from(error).context(format!("opening {kind} {}", shell_quote(name)))
-        }
-    }
+    anyhow::Error::from(error).context(format!("opening {kind} {}", shell_quote(name)))
 }
 
 fn partition(
     kind: ContainerKind,
+    a: Input<'_>,
+    b: Input<'_>,
     left: &BTreeMap<String, Member<'_>>,
     right: &BTreeMap<String, Member<'_>>,
-    gap: u64,
-    max_runs: CountLimit,
+    options: RunOptions,
 ) -> Comparison {
     let mut unchanged_count = 0usize;
     let mut removed = Vec::new();
     let mut changed = Vec::new();
-    for (name, member) in left {
-        match right.get(name) {
-            None => removed.push(side(name, member)),
+    for (path, member) in left {
+        match right.get(path) {
+            None => removed.push(side(path, member)),
             Some(other) => {
-                let summary = match (member.bytes, other.bytes) {
-                    (Some(left_bytes), Some(right_bytes)) => {
-                        diff::compare(left_bytes, right_bytes, gap, max_runs)
-                    }
-                    _ => diff::compare(&[], &[], gap, max_runs),
-                };
+                let (left_bytes, right_bytes) = (
+                    member.bytes.unwrap_or_default(),
+                    other.bytes.unwrap_or_default(),
+                );
+                let summary = diff::compare(left_bytes, right_bytes, options.gap, options.max_runs);
                 if summary.identical() && member.kind == other.kind {
                     unchanged_count += 1;
                 } else {
-                    changed.push(changed_member(name, member, other, &summary));
+                    let context =
+                        summary
+                            .first()
+                            .filter(|_| options.context > 0)
+                            .and_then(|first| {
+                                let mut text = String::new();
+                                push_context(
+                                    &mut text,
+                                    left_bytes,
+                                    right_bytes,
+                                    first,
+                                    options.context,
+                                )
+                                .ok()
+                                .map(|()| text)
+                            });
+                    changed.push(Changed {
+                        path: path.clone(),
+                        kind_a: member.kind,
+                        kind_b: other.kind,
+                        size_a: member.bytes.map(|bytes| u64_from_index(bytes.len())),
+                        size_b: other.bytes.map(|bytes| u64_from_index(bytes.len())),
+                        sha256_a: member.bytes.map(sha256_hex),
+                        sha256_b: other.bytes.map(sha256_hex),
+                        summary,
+                        context,
+                    });
                 }
             }
         }
     }
-    let mut added = Vec::new();
-    for (name, member) in right {
-        if !left.contains_key(name) {
-            added.push(side(name, member));
-        }
-    }
+    let added = right
+        .iter()
+        .filter(|(path, _)| !left.contains_key(*path))
+        .map(|(path, member)| side(path, member))
+        .collect::<Vec<_>>();
     Comparison {
         container_kind: kind.label(),
+        a: a.path.display().to_string(),
+        b: b.path.display().to_string(),
         identical: removed.is_empty() && added.is_empty() && changed.is_empty(),
         unchanged_count,
-        gap,
+        gap: options.gap,
         added,
         removed,
         changed,
     }
 }
 
-fn side(name: &str, member: &Member<'_>) -> Side {
+fn side(path: &str, member: &Member<'_>) -> Side {
     Side {
-        name: name.to_owned(),
+        path: path.to_owned(),
         kind: member.kind,
         size: member.bytes.map(|bytes| u64_from_index(bytes.len())),
         sha256: member.bytes.map(sha256_hex),
-    }
-}
-
-fn changed_member(
-    name: &str,
-    left: &Member<'_>,
-    right: &Member<'_>,
-    summary: &DiffSummary,
-) -> Changed {
-    let runs = summary
-        .runs()
-        .iter()
-        .map(|run| Run {
-            start: run.start(),
-            len: run.len().get(),
-        })
-        .collect::<Vec<_>>();
-    let total_runs = summary.run_count;
-    let runs_truncated = runs.len() < total_runs;
-    Changed {
-        name: name.to_owned(),
-        kind_a: left.kind,
-        kind_b: right.kind,
-        size_a: left.bytes.map(|bytes| u64_from_index(bytes.len())),
-        size_b: right.bytes.map(|bytes| u64_from_index(bytes.len())),
-        sha256_a: left.bytes.map(sha256_hex),
-        sha256_b: right.bytes.map(sha256_hex),
-        differing_bytes: summary.differing(),
-        first_diff: summary.first(),
-        runs,
-        runs_truncated,
-        total_runs,
     }
 }
 
@@ -515,14 +613,40 @@ mod tests {
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, DateTime, ZipWriter};
 
-    use super::{compare, render, render_json, Comparison};
+    use super::{compare, shared_container, Comparison, Input, RunOptions};
 
     fn limits() -> ResourceLimits {
         ResourceLimits::desktop()
     }
 
+    fn compare_members(
+        a: &[u8],
+        b: &[u8],
+        gap: u64,
+        max_runs: Option<NonZeroUsize>,
+    ) -> anyhow::Result<Comparison> {
+        let kind = shared_container(a, b).expect("one container kind");
+        compare(
+            Input {
+                path: Path::new("a.zip"),
+                bytes: a,
+            },
+            Input {
+                path: Path::new("b.zip"),
+                bytes: b,
+            },
+            kind,
+            limits(),
+            RunOptions {
+                gap,
+                max_runs,
+                context: 0,
+            },
+        )
+    }
+
     fn compare_ok(a: &[u8], b: &[u8], gap: u64, max_runs: Option<NonZeroUsize>) -> Comparison {
-        compare(a, b, limits(), gap, max_runs).expect("containers compare")
+        compare_members(a, b, gap, max_runs).expect("containers compare")
     }
 
     fn time(year: u16) -> DateTime {
@@ -595,7 +719,7 @@ mod tests {
         assert!(comparison.added.is_empty());
         assert!(comparison.removed.is_empty());
         assert!(comparison.changed.is_empty());
-        let text = render(&comparison, Path::new("a.zip"), Path::new("b.zip"));
+        let text = comparison.render();
         assert!(text.contains("container: zip"));
         assert!(text.contains("unchanged: 3  changed: 0  added: 0  removed: 0"));
         assert!(text.contains("verdict: identical"));
@@ -627,50 +751,56 @@ mod tests {
         assert!(!comparison.is_identical());
         assert_eq!(comparison.unchanged_count, 1);
         assert_eq!(comparison.added.len(), 1);
-        assert_eq!(comparison.added[0].name, "next.txt");
+        assert_eq!(comparison.added[0].path, "next.txt");
         assert_eq!(comparison.added[0].size, Some(4));
         assert_eq!(
             comparison.added[0].sha256.as_deref(),
             Some(sha256_hex(b"next").as_str())
         );
         assert_eq!(comparison.removed.len(), 1);
-        assert_eq!(comparison.removed[0].name, "gone.txt");
+        assert_eq!(comparison.removed[0].path, "gone.txt");
         assert_eq!(
             comparison.removed[0].sha256.as_deref(),
             Some(sha256_hex(b"gone").as_str())
         );
         assert_eq!(comparison.changed.len(), 1);
         let changed = &comparison.changed[0];
-        assert_eq!(changed.name, "change.txt");
-        assert_eq!(changed.differing_bytes, 2);
-        assert_eq!(changed.first_diff, Some(1));
-        assert_eq!(changed.total_runs, 1);
-        assert!(!changed.runs_truncated);
-        assert_eq!(changed.runs.len(), 1);
-        assert_eq!((changed.runs[0].start, changed.runs[0].len), (1, 3));
-        let text = render(&comparison, Path::new("a.zip"), Path::new("b.zip"));
+        assert_eq!(changed.path, "change.txt");
+        assert_eq!(changed.summary.differing(), 2);
+        assert_eq!(changed.summary.first(), Some(1));
+        assert_eq!(changed.summary.run_count, 1);
+        assert!(changed.summary.runs().len() == changed.summary.run_count);
+        assert_eq!(changed.summary.runs().len(), 1);
+        assert_eq!(
+            (
+                changed.summary.runs()[0].start(),
+                changed.summary.runs()[0].len().get()
+            ),
+            (1, 3)
+        );
+        let text = comparison.render();
         assert!(text.contains("verdict: differ"));
         assert!(text.contains("  'next.txt'  entry  size 4  sha256"));
         assert!(text.contains("  'gone.txt'  entry  size 4  sha256"));
         assert!(text.contains("changed (gap 1):"));
         assert!(text.contains("first 0x00000001"));
-        assert!(text.contains("    [0x00000001..0x00000004)"));
+        assert!(text.contains("    0x00000001..0x00000004  3 bytes"));
     }
 
     #[test]
-    fn length_only_member_change_has_no_first_diff() {
+    fn length_only_member_change_has_no_first_difference() {
         let left = zip_of(&[stored("body.txt", b"hello", 2001)]);
         let right = zip_of(&[stored("body.txt", b"hello!!", 2001)]);
         let comparison = compare_ok(&left, &right, 0, None);
         assert!(!comparison.is_identical());
         let changed = &comparison.changed[0];
         assert_eq!((changed.size_a, changed.size_b), (Some(5), Some(7)));
-        assert_eq!(changed.differing_bytes, 0);
-        assert_eq!(changed.first_diff, None);
-        assert!(changed.runs.is_empty());
-        assert_eq!(changed.total_runs, 0);
-        assert!(!changed.runs_truncated);
-        let text = render(&comparison, Path::new("a.zip"), Path::new("b.zip"));
+        assert_eq!(changed.summary.differing(), 0);
+        assert_eq!(changed.summary.first(), None);
+        assert!(changed.summary.runs().is_empty());
+        assert_eq!(changed.summary.run_count, 0);
+        assert!(changed.summary.runs().len() == changed.summary.run_count);
+        let text = comparison.render();
         assert!(text.contains("size 5 -> 7  differ 0  first none"));
     }
 
@@ -680,18 +810,24 @@ mod tests {
         let right = zip_of(&[stored("body.bin", b"XbXdXfg", 2001)]);
         let comparison = compare_ok(&left, &right, 0, NonZeroUsize::new(1));
         let changed = &comparison.changed[0];
-        assert_eq!(changed.differing_bytes, 3);
-        assert_eq!(changed.first_diff, Some(0));
-        assert_eq!(changed.total_runs, 3);
-        assert!(changed.runs_truncated);
-        assert_eq!(changed.runs.len(), 1);
-        assert_eq!((changed.runs[0].start, changed.runs[0].len), (0, 1));
-        let text = render(&comparison, Path::new("a.zip"), Path::new("b.zip"));
+        assert_eq!(changed.summary.differing(), 3);
+        assert_eq!(changed.summary.first(), Some(0));
+        assert_eq!(changed.summary.run_count, 3);
+        assert!(changed.summary.runs().len() < changed.summary.run_count);
+        assert_eq!(changed.summary.runs().len(), 1);
+        assert_eq!(
+            (
+                changed.summary.runs()[0].start(),
+                changed.summary.runs()[0].len().get()
+            ),
+            (0, 1)
+        );
+        let text = comparison.render();
         assert!(text.contains("    … 2 more runs (raise --max-runs)"));
         let value: serde_json::Value =
-            serde_json::from_str(&render_json(&comparison).expect("json")).expect("parse");
+            serde_json::from_str(&comparison.render_json().expect("json")).expect("parse");
         assert_eq!(value["command"], "inspect");
-        assert_eq!(value["subcommand"], "cmp-container");
+        assert_eq!(value["subcommand"], "cmp");
         assert_eq!(value["status"], "ok");
         assert!(value["refusal"].is_null());
         assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
@@ -705,7 +841,7 @@ mod tests {
         assert_eq!(value["changed"][0]["runs_truncated"], true);
         assert_eq!(value["changed"][0]["total_runs"], 3);
         assert_eq!(value["changed"][0]["runs"][0]["start"], 0);
-        assert_eq!(value["changed"][0]["first_diff"], 0);
+        assert_eq!(value["changed"][0]["first_difference"], 0);
         assert_eq!(value["changed"][0]["kind_a"], "entry");
         assert_eq!(value["changed"][0]["kind_b"], "entry");
     }
@@ -717,7 +853,7 @@ mod tests {
             RawEntry::stored("a.txt", b"two"),
         ]);
         let single = zip_of(&[stored("a.txt", b"one", 2001)]);
-        let error = compare(&duplicated, &single, limits(), 0, None).expect_err("duplicate names");
+        let error = compare_members(&duplicated, &single, 0, None).expect_err("duplicate names");
         let message = format!("{error:#}");
         assert!(message.contains("duplicate"), "{message}");
     }
@@ -739,12 +875,18 @@ mod tests {
         assert!(comparison.removed.is_empty());
         assert_eq!(comparison.changed.len(), 1);
         let member = &comparison.changed[0];
-        assert_eq!(member.name, "Payload");
+        assert_eq!(member.path, "Payload");
         assert_eq!(member.kind_a.label(), "stream");
         assert_eq!((member.size_a, member.size_b), (Some(4096), Some(4096)));
-        assert_eq!(member.differing_bytes, 1);
-        assert_eq!(member.first_diff, Some(0));
-        assert_eq!((member.runs[0].start, member.runs[0].len), (0, 1));
+        assert_eq!(member.summary.differing(), 1);
+        assert_eq!(member.summary.first(), Some(0));
+        assert_eq!(
+            (
+                member.summary.runs()[0].start(),
+                member.summary.runs()[0].len().get()
+            ),
+            (0, 1)
+        );
         assert_ne!(member.sha256_a, member.sha256_b);
         let payload = [0x5a; 4096];
         assert_eq!(
@@ -762,16 +904,16 @@ mod tests {
         assert!(comparison.removed.is_empty());
         assert!(comparison.changed.is_empty());
         assert_eq!(comparison.added.len(), 1);
-        assert_eq!(comparison.added[0].name, "Notes");
+        assert_eq!(comparison.added[0].path, "Notes");
         assert_eq!(comparison.added[0].kind.label(), "storage");
         assert_eq!(comparison.added[0].size, None);
         assert_eq!(comparison.added[0].sha256, None);
-        let text = render(&comparison, Path::new("a.cfb"), Path::new("b.cfb"));
+        let text = comparison.render();
         assert!(text.contains("  'Notes'  storage\n"), "{text}");
         let json: serde_json::Value =
-            serde_json::from_str(&render_json(&comparison).expect("json")).expect("parse");
-        assert!(json["added"][0]["size_b"].is_null());
-        assert!(json["added"][0]["sha256_b"].is_null());
+            serde_json::from_str(&comparison.render_json().expect("json")).expect("parse");
+        assert!(json["added"][0]["uncompressed_size"].is_null());
+        assert!(json["added"][0]["sha256"].is_null());
     }
 
     #[test]
@@ -785,7 +927,7 @@ mod tests {
         assert!(comparison.removed.is_empty());
         assert_eq!(comparison.changed.len(), 1);
         let changed = &comparison.changed[0];
-        assert_eq!(changed.name, "Notes");
+        assert_eq!(changed.path, "Notes");
         assert_eq!(
             (changed.kind_a.label(), changed.kind_b.label()),
             ("storage", "stream")
@@ -793,9 +935,9 @@ mod tests {
         assert_eq!((changed.size_a, changed.size_b), (None, Some(0)));
         assert_eq!(changed.sha256_a, None);
         assert_eq!(changed.sha256_b.as_deref(), Some(sha256_hex(&[]).as_str()));
-        assert_eq!(changed.differing_bytes, 0);
-        assert_eq!(changed.first_diff, None);
-        let text = render(&comparison, Path::new("a.cfb"), Path::new("b.cfb"));
+        assert_eq!(changed.summary.differing(), 0);
+        assert_eq!(changed.summary.first(), None);
+        let text = comparison.render();
         assert!(
             text.contains("  'Notes'  storage -> stream  size - -> 0  differ 0  first none"),
             "{text}"
@@ -803,27 +945,22 @@ mod tests {
     }
 
     #[test]
-    fn truncated_zip_prefix_is_rejected_not_identical() {
-        let error = compare(b"PK\x03\x04", &zip_of(&[]), limits(), 8, None)
+    fn truncated_zip_prefix_is_rejected_and_names_the_file() {
+        let error = compare_members(b"PK\x03\x04", &zip_of(&[]), 8, None)
             .expect_err("truncated ZIP must not compare as valid empty archive");
         let message = format!("{error:#}");
         assert!(message.contains("ZIP central directory"), "{message}");
+        assert!(
+            message.contains("reading a.zip as a zip container"),
+            "{message}"
+        );
     }
 
     #[test]
-    fn zip_and_cfb_cannot_be_compared() {
-        let error = compare(&zip_of(&[]), &compound_fixture(), limits(), 8, None)
-            .expect_err("different container kinds");
-        let message = format!("{error:#}");
-        assert!(
-            message.contains("cannot compare a zip container with a cfb container"),
-            "{message}"
-        );
-        let reversed = compare(&compound_fixture(), &zip_of(&[]), limits(), 8, None)
-            .expect_err("different container kinds");
-        assert!(
-            format!("{reversed:#}").contains("cannot compare a zip container with a cfb container")
-        );
+    fn zip_and_cfb_share_no_container_kind() {
+        assert!(shared_container(&zip_of(&[]), &compound_fixture()).is_none());
+        assert!(shared_container(&compound_fixture(), &zip_of(&[])).is_none());
+        assert!(shared_container(b"plain text", b"plain text").is_none());
     }
 
     /// Adds an empty `Notes` storage as the left sibling of `Payload`.

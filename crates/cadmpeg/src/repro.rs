@@ -11,13 +11,14 @@ use anyhow::{bail, Context, Result};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::check::{Finding, ValidationReport};
 use cadmpeg_registry::{
-    repro::{check, cut, shrink, Bundle, CutOptions},
+    repro::{check, cut, shrink, Bundle, CutOptions, Signature},
     InputCatalog,
 };
 use clap::Args;
+use std::cell::Cell;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // resource-cap: MAX_REPRO_INPUT_BYTES = N
 const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
@@ -28,7 +29,8 @@ pub(crate) struct ReproArgs {
     /// Command report written by check.
     #[arg(long)]
     from: PathBuf,
-    /// Zero-based finding index.
+    /// Zero-based finding index: the `index` column of
+    /// `cadmpeg query findings REPORT`.
     #[arg(long)]
     finding: usize,
     /// Bundle destination.
@@ -103,7 +105,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     )?;
     let mut bundle = cut(&document.ir, &finding, &CutOptions::default())?;
     let summary = if args.shrink {
-        Some(shrink_bundle(&mut bundle, args.shrink_budget)?)
+        Some(shrink_bundle(&mut bundle, &finding, args.shrink_budget)?)
     } else {
         None
     };
@@ -115,12 +117,17 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     output.write_all(&bytes)?;
     if let Some(reason) = &bundle.incomplete_reason {
         eprintln!("bundle written; incomplete: {reason}");
-        if args.require_reproduction {
-            bail!("bundle requires more context to reproduce its selected finding");
-        }
     }
     if let Some(summary) = &summary {
         write_shrink_summary(summary, args.json)?;
+    }
+    if args.require_reproduction {
+        if bundle.incomplete_reason.is_some() {
+            bail!("bundle requires more context to reproduce its selected finding");
+        }
+        if summary.is_some_and(|summary| !summary.reproduced) {
+            bail!("the shrunk fragment does not reproduce the selected finding");
+        }
     }
     Ok(())
 }
@@ -136,12 +143,21 @@ impl ReportBody for ShrinkReport<'_> {}
 struct ShrinkSummary {
     original_bytes: u64,
     shrunk_bytes: u64,
-    bytes_removed: i64,
     original_records: u64,
     shrunk_records: u64,
-    records_removed: i64,
+    /// A finding of the shrunk fragment has the selected finding's rule and
+    /// signature.
     reproduced: bool,
+    /// The entity of the selected finding.
+    finding_entity: Option<String>,
+    /// The entity of the reproducing finding in the shrunk fragment.
+    reproduced_entity: Option<String>,
+    /// Findings of the shrunk fragment whose signature the unshrunk fragment
+    /// does not report.
+    new_findings: Vec<String>,
     budget_seconds: f64,
+    /// Reduction stopped because the time budget ended.
+    budget_exhausted: bool,
 }
 
 fn bundle_bytes(bundle: &Bundle) -> Result<Vec<u8>> {
@@ -158,49 +174,54 @@ fn record_count(bundle: &Bundle) -> Result<u64> {
     })
 }
 
-fn removed(original: u64, shrunk: u64) -> Result<i64> {
-    let original = i64::try_from(original).context("fragment size exceeds i64")?;
-    let shrunk = i64::try_from(shrunk).context("fragment size exceeds i64")?;
-    original
-        .checked_sub(shrunk)
-        .context("fragment size difference overflows")
-}
-
-fn byte_len(bytes: &[u8]) -> Result<u64> {
-    u64::try_from(bytes.len()).context("fragment byte count exceeds u64")
-}
-
-fn shrink_bundle(bundle: &mut Bundle, budget_seconds: f64) -> Result<ShrinkSummary> {
+fn shrink_bundle(
+    bundle: &mut Bundle,
+    finding: &Finding,
+    budget_seconds: f64,
+) -> Result<ShrinkSummary> {
     let original_records = record_count(bundle)?;
-    let original_bytes = byte_len(&bundle_bytes(bundle)?)?;
+    let original_bytes = u64::try_from(bundle_bytes(bundle)?.len())?;
     let budget = Duration::try_from_secs_f64(budget_seconds)
         .context("shrink budget is outside the time range")?;
     let signature = bundle.signature.clone();
-    let shrunk = shrink(bundle, &signature, budget, &|| false);
-    let reproduced = check(&shrunk)
+    let before: Vec<Signature> = check(bundle)
         .iter()
-        .any(|finding| signature.reproduces(finding));
-    let shrunk_records = record_count(&shrunk)?;
-    let shrunk_bytes = byte_len(&bundle_bytes(&shrunk)?)?;
+        .map(|finding| Signature::new(finding, signature.codec.clone(), signature.stage))
+        .collect();
+    let start = Instant::now();
+    let exhausted = Cell::new(false);
+    let ended = || {
+        let ended = start.elapsed() >= budget;
+        exhausted.set(exhausted.get() || ended);
+        ended
+    };
+    let shrunk = shrink(bundle, &signature, Duration::MAX, &ended);
+    let after = check(&shrunk);
+    let reproducing = after
+        .iter()
+        .find(|candidate| candidate.rule == finding.rule && signature.reproduces(candidate));
+    let new_findings = after
+        .iter()
+        .filter(|candidate| {
+            let candidate = Signature::new(candidate, signature.codec.clone(), signature.stage);
+            !before.iter().any(|known| known.hash == candidate.hash)
+        })
+        .map(|candidate| format!("{}: {}", candidate.rule, candidate.message))
+        .collect();
     let summary = ShrinkSummary {
         original_bytes,
-        shrunk_bytes,
-        bytes_removed: removed(original_bytes, shrunk_bytes)?,
+        shrunk_bytes: u64::try_from(bundle_bytes(&shrunk)?.len())?,
         original_records,
-        shrunk_records,
-        records_removed: removed(original_records, shrunk_records)?,
-        reproduced,
+        shrunk_records: record_count(&shrunk)?,
+        reproduced: reproducing.is_some(),
+        finding_entity: finding.entity.clone(),
+        reproduced_entity: reproducing.and_then(|found| found.entity.clone()),
+        new_findings,
         budget_seconds,
+        budget_exhausted: exhausted.get(),
     };
     *bundle = shrunk;
     Ok(summary)
-}
-
-fn format_seconds(seconds: f64) -> String {
-    match cadmpeg_core::convert::truncate_f64_to_u64(seconds) {
-        Some(whole) if seconds.fract() == 0.0 => whole.to_string(),
-        _ => seconds.to_string(),
-    }
 }
 
 fn write_shrink_summary(summary: &ShrinkSummary, json: bool) -> Result<()> {
@@ -208,21 +229,35 @@ fn write_shrink_summary(summary: &ShrinkSummary, json: bool) -> Result<()> {
     if json {
         let text = command_report_json("repro", &ShrinkReport { shrink: summary })?;
         writeln!(stdout, "{text}")?;
-    } else {
-        writeln!(stdout, "original_bytes: {}", summary.original_bytes)?;
-        writeln!(stdout, "shrunk_bytes: {}", summary.shrunk_bytes)?;
-        writeln!(stdout, "bytes_removed: {}", summary.bytes_removed)?;
-        writeln!(stdout, "original_records: {}", summary.original_records)?;
-        writeln!(stdout, "shrunk_records: {}", summary.shrunk_records)?;
-        writeln!(stdout, "records_removed: {}", summary.records_removed)?;
-        let reproduced = if summary.reproduced { "yes" } else { "no" };
-        writeln!(stdout, "reproduced: {reproduced}")?;
-        writeln!(
-            stdout,
-            "budget_seconds: {}",
-            format_seconds(summary.budget_seconds)
-        )?;
+        return Ok(());
     }
+    let yes_no = |value: bool| if value { "yes" } else { "no" };
+    let entity = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+    writeln!(stdout, "original_bytes: {}", summary.original_bytes)?;
+    writeln!(stdout, "shrunk_bytes: {}", summary.shrunk_bytes)?;
+    writeln!(stdout, "original_records: {}", summary.original_records)?;
+    writeln!(stdout, "shrunk_records: {}", summary.shrunk_records)?;
+    writeln!(stdout, "reproduced: {}", yes_no(summary.reproduced))?;
+    writeln!(
+        stdout,
+        "finding_entity: {}",
+        entity(&summary.finding_entity)
+    )?;
+    writeln!(
+        stdout,
+        "reproduced_entity: {}",
+        entity(&summary.reproduced_entity)
+    )?;
+    writeln!(stdout, "new_findings: {}", summary.new_findings.len())?;
+    for finding in &summary.new_findings {
+        writeln!(stdout, "  {}", crate::query::cell(finding))?;
+    }
+    writeln!(stdout, "budget_seconds: {}", summary.budget_seconds)?;
+    writeln!(
+        stdout,
+        "budget_exhausted: {}",
+        yes_no(summary.budget_exhausted)
+    )?;
     Ok(())
 }
 

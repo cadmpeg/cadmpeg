@@ -184,20 +184,14 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         summary_field(&text, "shrunk_bytes").parse::<u64>().unwrap(),
         u64::try_from(shrunk_bytes.len()).unwrap()
     );
-    assert_eq!(
-        summary_field(&text, "records_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(original_records).unwrap() - i64::try_from(shrunk_records).unwrap()
-    );
-    assert_eq!(
-        summary_field(&text, "bytes_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(plain_bytes.len()).unwrap() - i64::try_from(shrunk_bytes.len()).unwrap()
-    );
     assert_eq!(summary_field(&text, "reproduced"), "yes");
+    assert_eq!(
+        summary_field(&text, "reproduced_entity"),
+        summary_field(&text, "finding_entity")
+    );
+    assert_eq!(summary_field(&text, "new_findings"), "0");
     assert_eq!(summary_field(&text, "budget_seconds"), "10");
+    assert_eq!(summary_field(&text, "budget_exhausted"), "no");
     assert!(reproduces(&shrunk_bytes));
 }
 
@@ -236,8 +230,8 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     let bytes = fs::read(&output).unwrap();
     assert_eq!(summary["reproduced"], true);
     assert_eq!(summary["budget_seconds"].as_f64(), Some(1e-9));
-    assert_eq!(summary["records_removed"].as_i64(), Some(0));
-    assert_eq!(summary["bytes_removed"].as_i64(), Some(0));
+    assert_eq!(summary["budget_exhausted"], true);
+    assert_eq!(summary["new_findings"], cadmpeg_core::json!([]));
     assert_eq!(
         summary["shrunk_bytes"].as_u64(),
         Some(u64::try_from(bytes.len()).unwrap())
@@ -308,4 +302,54 @@ fn repro_shrink_help_states_the_signature_limit() {
     assert!(help.contains("not guaranteed to be minimal"));
     assert!(help.contains("does not make the fragment anonymous"));
     assert!(help.contains("10"));
+}
+
+/// A SolidWorks design keeps source role codes as `codec:code` generation
+/// roles; the redacted fragment of each declared-measure finding must still
+/// read as CADIR.
+#[cfg(feature = "sldprt")]
+#[test]
+fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
+    let dir = tempdir().unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT");
+    let report = dir.path().join("report.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["check", source.to_str().unwrap(), "--report"])
+        .arg(&report)
+        .assert()
+        .success();
+    let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let findings: Vec<usize> = value["check_report"]["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| {
+            finding["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("measure/declared."))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(findings.len(), 2);
+    for index in findings {
+        let bundle = dir.path().join(format!("bundle{index}.json"));
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(["repro", "--from", report.to_str().unwrap(), "--finding"])
+            .arg(index.to_string())
+            .arg("-o")
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "finding {index}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bundle: Bundle = json::from_slice(&fs::read(&bundle).unwrap()).unwrap();
+        assert!(bundle.document.fragment);
+    }
 }

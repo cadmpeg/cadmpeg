@@ -183,7 +183,7 @@ fn parse_predicate_value(value: &str) -> Result<PredicateValue, String> {
         "false" => return Ok(PredicateValue::Bool(false)),
         _ => {}
     }
-    if let Some(number) = finite_number(value) {
+    if let Ok(number) = serde_json::from_str::<serde_json::Number>(value) {
         return Ok(PredicateValue::Number(number));
     }
     Ok(PredicateValue::String(value.to_owned()))
@@ -206,23 +206,18 @@ fn quoted_string(value: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn finite_number(value: &str) -> Option<serde_json::Number> {
-    let number: serde_json::Number = serde_json::from_str(value).ok()?;
-    match number.as_f64() {
-        Some(float) if float.is_finite() => Some(number),
-        Some(_) => None,
-        None if number.as_i64().is_some() || number.as_u64().is_some() => Some(number),
-        None => None,
-    }
-}
-
 impl WhereClause {
+    /// Any value at the path equals the expected value. An absent field
+    /// matches nothing, including `null`.
     fn matches(&self, record: &serde_json::Value) -> bool {
-        let Some(found) = navigate(record, self.path.as_str()) else {
-            // Absent is not JSON null, and it matches no predicate.
-            return false;
-        };
-        self.expected.matches(found)
+        reach(record, self.path.as_str())
+            .values()
+            .iter()
+            .any(|found| self.expected.matches(found))
+    }
+
+    pub(super) fn path(&self) -> &str {
+        self.path.as_str()
     }
 }
 
@@ -245,6 +240,7 @@ pub(super) fn record_matches(record: &serde_json::Value, clauses: &[WhereClause]
     clauses.iter().all(|clause| clause.matches(record))
 }
 
+/// The integer a number states, also when it is written as a float (`1.0`, `1e2`).
 pub(super) fn exact_integer(number: &serde_json::Number) -> Option<i128> {
     if let Some(value) = number.as_i64() {
         return Some(i128::from(value));
@@ -252,98 +248,9 @@ pub(super) fn exact_integer(number: &serde_json::Number) -> Option<i128> {
     if let Some(value) = number.as_u64() {
         return Some(i128::from(value));
     }
-    // serde_json stores `1.0` and `1e2` as floats. The printed decimal is the integer.
-    integer_from_decimal(&number.to_string())
-}
-
-fn integer_from_decimal(text: &str) -> Option<i128> {
-    let (negative, body) = match text.strip_prefix('-') {
-        Some(body) => (true, body),
-        None => (false, text),
-    };
-    let (coeff, exponent) = split_exponent(body)?;
-    let (digits, frac_len) = significand_digits(coeff)?;
-    let scale = exponent.checked_sub(frac_len)?;
-    signed_i128(negative, &shift_digits(&digits, scale)?)
-}
-
-fn split_exponent(text: &str) -> Option<(&str, i32)> {
-    match text.find(['e', 'E']) {
-        Some(index) => {
-            let exponent = &text[index + 1..];
-            if exponent.is_empty() {
-                return None;
-            }
-            Some((&text[..index], exponent.parse().ok()?))
-        }
-        None => Some((text, 0)),
-    }
-}
-
-fn significand_digits(coeff: &str) -> Option<(String, i32)> {
-    if coeff.is_empty() || coeff.starts_with('.') || coeff.ends_with('.') {
-        return None;
-    }
-    let mut digits = String::new();
-    let mut frac_len = 0_i32;
-    let mut seen_dot = false;
-    for byte in coeff.bytes() {
-        match byte {
-            b'0'..=b'9' => {
-                digits.push(char::from(byte));
-                if seen_dot {
-                    frac_len = frac_len.checked_add(1)?;
-                }
-            }
-            b'.' if !seen_dot => seen_dot = true,
-            _ => return None,
-        }
-    }
-    if digits.is_empty() {
-        return None;
-    }
-    Some((digits, frac_len))
-}
-
-fn shift_digits(digits: &str, scale: i32) -> Option<String> {
-    if digits.bytes().all(|byte| byte == b'0') {
-        return Some(String::new());
-    }
-    if scale >= 0 {
-        let extra = usize::try_from(scale).ok()?;
-        if digits.len().checked_add(extra)? > 39 {
-            return None;
-        }
-        let mut shifted = String::with_capacity(digits.len() + extra);
-        shifted.push_str(digits);
-        for _ in 0..extra {
-            shifted.push('0');
-        }
-        return Some(shifted);
-    }
-    let drop = usize::try_from(scale.checked_neg()?).ok()?;
-    if drop > digits.len() {
-        return None;
-    }
-    let (head, tail) = digits.split_at(digits.len() - drop);
-    tail.bytes()
-        .all(|byte| byte == b'0')
-        .then(|| head.to_owned())
-}
-
-fn signed_i128(negative: bool, digits: &str) -> Option<i128> {
-    let digits = digits.trim_start_matches('0');
-    if digits.is_empty() {
-        return Some(0);
-    }
-    let magnitude: u128 = digits.parse().ok()?;
-    if !negative {
-        return i128::try_from(magnitude).ok();
-    }
-    if magnitude == 1_u128 << 127 {
-        return Some(i128::MIN);
-    }
-    i128::try_from(magnitude).ok()?.checked_neg()
+    let float = number.as_f64()?;
+    // 2^127: every integral f64 below it converts to i128 exactly.
+    (float.fract() == 0.0 && float.abs() < 1.701_411_834_604_692_3e38).then(|| float as i128)
 }
 
 fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {
@@ -361,8 +268,91 @@ struct Capture<'a, 'de> {
     addressable: Vec<String>,
     found: bool,
     where_clauses: &'a [WhereClause],
+    paths: PathCheck<'a>,
     kept: Kept<'a, 'de>,
 }
+
+/// Whether each field path reaches a value in at least one record of an arena.
+pub(super) struct PathCheck<'p> {
+    paths: Vec<&'p str>,
+    seen: Vec<bool>,
+    parent_keys: Vec<std::collections::BTreeSet<String>>,
+    records: u64,
+}
+
+impl<'p> PathCheck<'p> {
+    pub(super) fn new(paths: impl IntoIterator<Item = &'p str>) -> Self {
+        let paths: Vec<&str> = paths.into_iter().collect();
+        Self {
+            seen: vec![false; paths.len()],
+            parent_keys: vec![std::collections::BTreeSet::new(); paths.len()],
+            paths,
+            records: 0,
+        }
+    }
+
+    pub(super) fn observe(&mut self, record: &serde_json::Value) {
+        self.records += 1;
+        for ((path, seen), keys) in self
+            .paths
+            .iter()
+            .zip(&mut self.seen)
+            .zip(&mut self.parent_keys)
+        {
+            if *seen {
+                continue;
+            }
+            if reach(record, path).values().is_empty() {
+                let parents = match path.rsplit_once('.') {
+                    Some((parent, _)) => reach(record, parent).values().to_vec(),
+                    None => vec![record],
+                };
+                for map in parents.iter().filter_map(|node| node.as_object()) {
+                    keys.extend(map.keys().cloned());
+                }
+            } else {
+                *seen = true;
+            }
+        }
+    }
+
+    /// Refuses a path that reaches no value in any record. An empty arena
+    /// refuses nothing.
+    pub(super) fn finish(&self, arena: &str) -> Result<()> {
+        if self.records == 0 {
+            return Ok(());
+        }
+        let mut parts = Vec::new();
+        for ((path, seen), keys) in self.paths.iter().zip(&self.seen).zip(&self.parent_keys) {
+            if *seen {
+                continue;
+            }
+            let observed = if keys.is_empty() {
+                "; its parent path reaches no object".to_owned()
+            } else {
+                format!(
+                    "; observed fields: {}",
+                    keys.iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            parts.push(format!(
+                "field path {path:?} reaches no value in any of the {} records of {arena}{observed}",
+                self.records
+            ));
+        }
+        if parts.is_empty() {
+            return Ok(());
+        }
+        parts.push(LIST_FIELDS_HINT.to_owned());
+        bail!("{}", parts.join("\n"))
+    }
+}
+
+const LIST_FIELDS_HINT: &str = "list fields with `cadmpeg query schema file FILE ARENA` \
+     (native records) or `cadmpeg query schema types <home>.<arena>` (IR types)";
 
 enum Kept<'a, 'de> {
     Head {
@@ -406,6 +396,9 @@ pub(super) fn run(
 fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
     let output = args.output.mode();
     let (values, errors) = select(args, bytes)?;
+    if !errors.is_empty() && (output == Output::Json || values.is_empty()) {
+        bail!("{}", errors.join("\n"));
+    }
     match (emit_values("item", output, &values), errors.is_empty()) {
         (Ok(()), true) => Ok(()),
         (Ok(()), false) => bail!("{}", errors.join("\n")),
@@ -424,7 +417,12 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<(Vec<serde_json::Value>, Vec<
         found: false,
         addressable: Vec::new(),
         where_clauses: &args.where_clauses,
-        kept: match args.records.selection() {
+        paths: PathCheck::new(args.where_clauses.iter().map(WhereClause::path)),
+        kept: match args.records.selection(if args.where_clauses.is_empty() {
+            1
+        } else {
+            usize::MAX
+        }) {
             RecordSelection::Head(limit) => Kept::Head {
                 limit,
                 records: Vec::new(),
@@ -447,6 +445,7 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<(Vec<serde_json::Value>, Vec<
     if !capture.found {
         bail!("{}", unknown_arena_message(&target, &capture.addressable));
     }
+    capture.paths.finish(&target.dotted())?;
 
     match capture.kept {
         Kept::Head { records, .. } => Ok((parse_kept(&records)?, Vec::new())),
@@ -521,41 +520,34 @@ fn where_rejected_message(arena: &str, id: &str) -> String {
     format!("record {id} in {arena} does not match --where")
 }
 
-fn raw_matches_where(raw: &RawValue, clauses: &[WhereClause]) -> Result<bool, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(raw.get())?;
-    Ok(record_matches(&value, clauses))
-}
-
 /// Pretty-print records, TSV `--fields`, or the `--json` envelope.
 pub(super) fn emit_values(
     view: &str,
     output: Output<'_>,
     values: &[serde_json::Value],
 ) -> Result<()> {
-    if output == Output::Json {
-        print_json(view, values)?;
-        return Ok(());
+    match output {
+        Output::Json => print_json(view, values)?,
+        Output::Tsv(paths) => {
+            let empty_paths = project_fields(values, paths)?;
+            if !empty_paths.is_empty() {
+                bail!("{}", empty_fields_message(values, &empty_paths));
+            }
+        }
+        Output::Pretty => {
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                println!(
+                    "{}",
+                    json::to_string_pretty(value).context("serializing a record")?
+                );
+            }
+        }
     }
-    // Empty arena / no matches: empty stdout (no TSV header), exit 0 unless a
-    // caller layers ID or --fields teaching errors on top.
     if values.is_empty() {
-        return Ok(());
-    }
-    if let Output::Tsv(paths) = output {
-        let empty_paths = project_fields(values, paths)?;
-        if !empty_paths.is_empty() {
-            bail!("{}", empty_fields_message(values, &empty_paths));
-        }
-        return Ok(());
-    }
-    for (i, value) in values.iter().enumerate() {
-        if i > 0 {
-            println!();
-        }
-        println!(
-            "{}",
-            json::to_string_pretty(value).context("serializing a record")?
-        );
+        eprintln!("(no matching records)");
     }
     Ok(())
 }
@@ -587,11 +579,7 @@ fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) ->
             "field path {path:?} was empty in every projected row{key_note}"
         ));
     }
-    parts.push(
-        "list fields with `cadmpeg query schema file FILE ARENA` (native records) or \
-         `cadmpeg query schema types <home>.<arena>` (IR types)"
-            .to_owned(),
-    );
+    parts.push(LIST_FIELDS_HINT.to_owned());
     parts.join("\n")
 }
 
@@ -601,12 +589,12 @@ fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<Str
         None => "",
     };
     for value in values {
-        let node = if parent.is_empty() {
-            Some(value)
+        let parents = if parent.is_empty() {
+            vec![value]
         } else {
-            navigate(value, parent)
+            reach(value, parent).values().to_vec()
         };
-        if let Some(serde_json::Value::Object(map)) = node {
+        if let Some(map) = parents.iter().find_map(|node| node.as_object()) {
             return Some(map.keys().cloned().collect());
         }
     }
@@ -633,13 +621,10 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
             if i > 0 {
                 out.write_all(b"\t")?;
             }
-            let cell = match navigate(value, path) {
-                None | Some(serde_json::Value::Null) => {
-                    empty_counts[i] += 1;
-                    String::new()
-                }
-                Some(v) => field_cell(v),
-            };
+            let cell = path_cell(value, path).unwrap_or_else(|| {
+                empty_counts[i] += 1;
+                String::new()
+            });
             out.write_all(cell.as_bytes())?;
         }
         out.write_all(b"\n")?;
@@ -659,26 +644,83 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
     Ok(empty_paths)
 }
 
-pub(super) fn navigate<'a>(
-    value: &'a serde_json::Value,
-    path: &str,
-) -> Option<&'a serde_json::Value> {
-    let mut cur = value;
-    for part in path.split('.') {
-        cur = cur.as_object()?.get(part)?;
-    }
-    Some(cur)
+/// The values at a dotted path.
+///
+/// An array on the way fans out over its elements, so `members.kind` reaches
+/// the `kind` of every object in `members`. `query schema file` prints paths in
+/// this spelling.
+pub(super) enum Reached<'a> {
+    /// The path crosses no array: the value, or `None` when a key is absent.
+    One(Option<&'a serde_json::Value>),
+    /// The path crosses an array: every value it reaches, in record order.
+    Many(Vec<&'a serde_json::Value>),
 }
 
+impl<'a> Reached<'a> {
+    pub(super) fn values(&self) -> &[&'a serde_json::Value] {
+        match self {
+            Self::One(value) => value.as_slice(),
+            Self::Many(values) => values,
+        }
+    }
+}
+
+pub(super) fn reach<'a>(value: &'a serde_json::Value, path: &str) -> Reached<'a> {
+    let mut nodes = vec![value];
+    let mut crossed = false;
+    for key in path.split('.') {
+        let mut next = Vec::new();
+        for node in nodes {
+            step(node, key, &mut next, &mut crossed);
+        }
+        nodes = next;
+    }
+    if crossed {
+        Reached::Many(nodes)
+    } else {
+        Reached::One(nodes.first().copied())
+    }
+}
+
+fn step<'a>(
+    node: &'a serde_json::Value,
+    key: &str,
+    out: &mut Vec<&'a serde_json::Value>,
+    crossed: &mut bool,
+) {
+    match node {
+        serde_json::Value::Object(map) => out.extend(map.get(key)),
+        serde_json::Value::Array(items) => {
+            *crossed = true;
+            for item in items {
+                step(item, key, out, crossed);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The TSV cell of a value: scalars bare, strings through [`super::cell`],
+/// arrays and objects as compact JSON, null empty.
 pub(super) fn field_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => String::new(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => s.replace('\t', "\\t").replace('\n', "\\n"),
+        serde_json::Value::String(s) => super::cell(s),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            json::to_string(value).unwrap_or_default()
+            super::cell(&json::to_string(value).unwrap_or_default())
         }
+    }
+}
+
+/// The TSV cell at `path`, or `None` when the path reaches no value or only null.
+fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
+    match reach(value, path) {
+        Reached::One(None | Some(serde_json::Value::Null)) => None,
+        Reached::One(Some(found)) => Some(field_cell(found)),
+        Reached::Many(found) if found.is_empty() => None,
+        Reached::Many(found) => Some(super::cell(&json::to_string(&found).unwrap_or_default())),
     }
 }
 
@@ -781,16 +823,27 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
             return Ok(());
         }
         self.capture.found = true;
-        let where_clauses = self.capture.where_clauses;
-        match &mut self.capture.kept {
+        let Capture {
+            where_clauses,
+            paths,
+            kept,
+            ..
+        } = &mut *self.capture;
+        let where_clauses = *where_clauses;
+        match kept {
             Kept::Head { limit, records } => {
                 while records.len() < *limit {
                     let Some(raw) = seq.next_element::<&RawValue>()? else {
                         return Ok(());
                     };
-                    if where_clauses.is_empty()
-                        || raw_matches_where(raw, where_clauses).map_err(A::Error::custom)?
-                    {
+                    if where_clauses.is_empty() {
+                        records.push(raw);
+                        continue;
+                    }
+                    let value: serde_json::Value =
+                        serde_json::from_str(raw.get()).map_err(A::Error::custom)?;
+                    paths.observe(&value);
+                    if record_matches(&value, where_clauses) {
                         records.push(raw);
                     }
                 }
@@ -804,6 +857,11 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
             } => {
                 while let Some(raw) = seq.next_element::<&RawValue>()? {
                     *entry_count += 1;
+                    if !where_clauses.is_empty() {
+                        let value: serde_json::Value =
+                            serde_json::from_str(raw.get()).map_err(A::Error::custom)?;
+                        paths.observe(&value);
+                    }
                     if let Some(id) = string_id(raw) {
                         if requests.iter().any(|req| id.ends_with(req)) {
                             matched.push((id.clone(), raw));
@@ -1077,9 +1135,9 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(ids_of(&values), ["r8", "r9"]);
 
-        let first = item_args(&["--where", "kind=cylinder"]);
-        let (values, _) = super::select(&first, &bytes).expect("select");
-        assert_eq!(ids_of(&values), ["r8"]);
+        let every = item_args(&["--where", "kind=cylinder"]);
+        let (values, _) = super::select(&every, &bytes).expect("select");
+        assert_eq!(ids_of(&values), ["r8", "r9"]);
     }
 
     #[test]

@@ -457,9 +457,9 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcheck\trule\tentity\tmessage\n\
-             error\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
-             warning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
+            "index\tseverity\tcheck\trule\tentity\tmessage\n\
+             0\terror\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
+             1\twarning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
         );
 
     cadmpeg()
@@ -868,7 +868,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcheck\trule\tentity\tmessage\n")
+        .stdout("index\tseverity\tcheck\trule\tentity\tmessage\n")
         .stderr(predicate::str::contains("this command did not check"));
     cadmpeg()
         .args(["query", "losses"])
@@ -1192,7 +1192,7 @@ fn item_rejects_report_and_sidecar() {
         .stderr(
             predicate::str::contains("command report")
                 .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("dump SOURCE")),
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
@@ -1207,7 +1207,8 @@ fn item_rejects_report_and_sidecar() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("fidelity.json").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("fidelity.json")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
@@ -1611,7 +1612,8 @@ fn schema_document_unknown_arena_lists_counts() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("command report").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("command report")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
