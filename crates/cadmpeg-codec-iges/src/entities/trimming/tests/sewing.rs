@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Synthetic Type 144 trimmed-surface relaxation and solid sewing tests.
+
+use std::io::Cursor;
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::validate::validate_neutral_for_decode;
+use cadmpeg_measure::value::Quantity;
+use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
+
+use crate::loss::IgesLossCode;
+use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::IgesCodec;
+
+fn entity(
+    entity_type: i64,
+    form: i64,
+    label: &str,
+    status: &'static str,
+    parameters: String,
+) -> OwnedTestEntity {
+    OwnedTestEntity {
+        entity_type,
+        form,
+        label: label.into(),
+        status,
+        parameters,
+    }
+}
+
+fn dir_seq(index: usize) -> usize {
+    index * 2 + 1
+}
+
+#[derive(Clone, Copy)]
+struct BoxFaceConfig {
+    child_status: &'static str,
+    pcurve_status: &'static str,
+    use_126_curves: bool,
+    pcurve_only: bool,
+}
+
+/// Appends one planar Type 128 face whose 4 corners are `[p00, p10, p11, p01]`,
+/// trimmed by Type 144 -> Type 142 -> Type 102 (4 Type 110 lines) in 3D and 2D `[0,1]^2`.
+fn push_planar_128_trimmed_face(
+    entities: &mut Vec<OwnedTestEntity>,
+    corners: [[f64; 3]; 4], // p00, p10, p11, p01
+    cfg: BoxFaceConfig,
+) {
+    let [p00, p10, p11, p01] = corners;
+    let BoxFaceConfig {
+        child_status,
+        pcurve_status,
+        use_126_curves,
+        pcurve_only,
+    } = cfg;
+
+    let surf_seq = dir_seq(entities.len());
+    // Type 128 bilinear surface: K1=1, K2=1, M1=1, M2=1, PROP1=0, PROP2=0, PROP3=0, PROP4=0, PROP5=0
+    // Knots u=[0,0,1,1], v=[0,0,1,1], weights=[1,1,1,1], poles (v runs outer, u runs inner: p00, p10, p01, p11)
+    entities.push(entity(
+        128,
+        0,
+        "SURF",
+        "00010000",
+        format!(
+            "128,1,1,1,1,0,0,0,0,0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0,1.0,\
+             {},{},{},{},{},{},{},{},{},{},{},{},0.0,1.0,0.0,1.0;",
+            p00[0],
+            p00[1],
+            p00[2],
+            p10[0],
+            p10[1],
+            p10[2],
+            p01[0],
+            p01[1],
+            p01[2],
+            p11[0],
+            p11[1],
+            p11[2],
+        ),
+    ));
+
+    let push_curve = |entities: &mut Vec<OwnedTestEntity>,
+                      a: [f64; 3],
+                      b: [f64; 3],
+                      status: &'static str,
+                      as_126: bool|
+     -> usize {
+        let seq = dir_seq(entities.len());
+        if as_126 {
+            entities.push(entity(
+                126,
+                0,
+                "C126",
+                status,
+                format!(
+                    "126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,{},{},{},{},{},{},0.0,1.0,0.0,0.0,1.0;",
+                    a[0], a[1], a[2], b[0], b[1], b[2]
+                ),
+            ));
+        } else {
+            entities.push(entity(
+                110,
+                0,
+                "L110",
+                status,
+                format!("110,{},{},{},{},{},{};", a[0], a[1], a[2], b[0], b[1], b[2]),
+            ));
+        }
+        seq
+    };
+
+    // 2D parameter-space boundary [0,0]->[1,0]->[1,1]->[0,1]->[0,0]
+    let u_pts = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    let mut p_children = Vec::with_capacity(4);
+    for i in 0..4 {
+        let child_flag = if pcurve_only {
+            "00010500"
+        } else {
+            pcurve_status
+        };
+        p_children.push(push_curve(
+            entities,
+            u_pts[i],
+            u_pts[(i + 1) % 4],
+            child_flag,
+            use_126_curves,
+        ));
+    }
+    let p_comp_seq = dir_seq(entities.len());
+    entities.push(entity(
+        102,
+        0,
+        "PCMP",
+        pcurve_status,
+        format!(
+            "102,4,{},{},{},{};",
+            p_children[0], p_children[1], p_children[2], p_children[3]
+        ),
+    ));
+
+    let m_comp_seq = if pcurve_only {
+        0
+    } else {
+        let mut m_children = Vec::with_capacity(4);
+        for i in 0..4 {
+            m_children.push(push_curve(
+                entities,
+                corners[i],
+                corners[(i + 1) % 4],
+                child_status,
+                use_126_curves,
+            ));
+        }
+        let seq = dir_seq(entities.len());
+        entities.push(entity(
+            102,
+            0,
+            "MCMP",
+            "00010000",
+            format!(
+                "102,4,{},{},{},{};",
+                m_children[0], m_children[1], m_children[2], m_children[3]
+            ),
+        ));
+        seq
+    };
+
+    let c_on_s_seq = dir_seq(entities.len());
+    let pref = i32::from(pcurve_only);
+    entities.push(entity(
+        142,
+        0,
+        "CONS",
+        "00010000",
+        format!("142,0,{surf_seq},{p_comp_seq},{m_comp_seq},{pref};"),
+    ));
+
+    entities.push(entity(
+        144,
+        0,
+        "FACE",
+        "00000000",
+        format!("144,{surf_seq},1,0,{c_on_s_seq};"),
+    ));
+}
+
+#[derive(Clone, Copy)]
+struct BoxTestSpec {
+    origin: [f64; 3],
+    size: [f64; 3],
+    child_status: &'static str,
+    pcurve_status: &'static str,
+    use_126_curves: bool,
+    pcurve_only_face_zero: bool,
+    omit_top_face: bool,
+}
+
+fn push_box_144(entities: &mut Vec<OwnedTestEntity>, spec: BoxTestSpec) {
+    let [x0, y0, z0] = spec.origin;
+    let [dx, dy, dz] = spec.size;
+    let child_status = spec.child_status;
+    let pcurve_status = spec.pcurve_status;
+    let use_126_curves = spec.use_126_curves;
+    let pcurve_only_face_zero = spec.pcurve_only_face_zero;
+    let omit_top_face = spec.omit_top_face;
+    let x1 = x0 + dx;
+    let y1 = y0 + dy;
+    let z1 = z0 + dz;
+
+    // Deliberately vary surface normals (some inward, some outward) to exercise BFS shell orientation.
+    let face_corners: Vec<[[f64; 3]; 4]> = vec![
+        // bottom (z = z0)
+        [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
+        // top (z = z1) - omit when testing open 5-face sheet
+        [[x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [x1, y0, z1]],
+        // front (y = y0)
+        [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+        // back (y = y1)
+        [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+        // left (x = x0)
+        [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]],
+        // right (x = x1)
+        [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
+    ];
+
+    for (idx, corners) in face_corners.into_iter().enumerate() {
+        if omit_top_face && idx == 1 {
+            continue;
+        }
+        push_planar_128_trimmed_face(
+            entities,
+            corners,
+            BoxFaceConfig {
+                child_status,
+                pcurve_status,
+                use_126_curves,
+                pcurve_only: pcurve_only_face_zero && idx == 0,
+            },
+        );
+    }
+}
+
+fn validate_and_measure_volumes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<f64> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("decode context");
+
+    let validation = validate_neutral_for_decode(&ctx, result.ir()).expect("validate neutral IR");
+    assert!(
+        validation.is_ok(),
+        "neutral validation findings: {:#?}",
+        validation.findings
+    );
+
+    let report = Measurer::new(
+        MeasureInput {
+            ir: result.ir(),
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        MeasureOptions::default(),
+    )
+    .measure(&ctx, &Selection::default())
+    .expect("measure bodies");
+    ctx.finish_session().expect("measure session");
+
+    report
+        .bodies()
+        .iter()
+        .map(|row| {
+            let measured = row
+                .volume()
+                .as_ref()
+                .and_then(Quantity::measured)
+                .expect("measured volume");
+            measured.value().value.get()
+        })
+        .collect()
+}
+
+#[test]
+fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
+    let mut entities = Vec::new();
+    // Common-producer relaxed flags: non-physically-dependent 102 children ("00000000")
+    // and pcurves missing entity-use flag 05 ("00000000").
+    push_box_144(
+        &mut entities,
+        BoxTestSpec {
+            origin: [0.0, 0.0, 0.0],
+            size: [10.0, 10.0, 10.0],
+            child_status: "00000000",
+            pcurve_status: "00000000",
+            use_126_curves: false,
+            pcurve_only_face_zero: false,
+            omit_top_face: false,
+        },
+    );
+    push_box_144(
+        &mut entities,
+        BoxTestSpec {
+            origin: [20.0, 0.0, 0.0],
+            size: [10.0, 10.0, 10.0],
+            child_status: "00000000",
+            pcurve_status: "00000000",
+            use_126_curves: false,
+            pcurve_only_face_zero: false,
+            omit_top_face: false,
+        },
+    );
+
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode two relaxed Type 144 boxes");
+
+    assert_eq!(result.ir().geometry.faces.len(), 12);
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(
+        result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .all(|body| body.kind == BodyKind::Solid),
+        "expected 2 BodyKind::Solid bodies, got {:?}",
+        result.ir().geometry.bodies
+    );
+
+    // Every relaxed flag produces a warning-level DirectoryMetadataNoncanonical loss (no errors).
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.severity == Severity::Error),
+        "unexpected error losses: {:#?}",
+        result.report().losses
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, IgesLossCode::DirectoryMetadataNoncanonical)
+            && loss.message.contains("not marked physically dependent")
+    }));
+    assert!(result.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, IgesLossCode::DirectoryMetadataNoncanonical)
+            && loss.message.contains("entity-use flag 05")
+    }));
+
+    let volumes = validate_and_measure_volumes(&result);
+    assert_eq!(volumes.len(), 2);
+    for volume in volumes {
+        assert!(
+            (volume - 1000.0).abs() <= 1.0e-3,
+            "expected positive box volume 1000.0, got {volume}"
+        );
+    }
+}
+
+#[test]
+fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_solid() {
+    let mut entities = Vec::new();
+    // Cube [0..2]^3 using Type 102 + Type 126 NURBS boundary curves, with face 0 having CPTR = 0.
+    push_box_144(
+        &mut entities,
+        BoxTestSpec {
+            origin: [0.0, 0.0, 0.0],
+            size: [2.0, 2.0, 2.0],
+            child_status: "00010000",
+            pcurve_status: "00010500",
+            use_126_curves: true,
+            pcurve_only_face_zero: true,
+            omit_top_face: false,
+        },
+    );
+
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode single 144 box with 102+126");
+
+    assert_eq!(result.ir().geometry.faces.len(), 6);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Solid);
+
+    let volumes = validate_and_measure_volumes(&result);
+    assert_eq!(volumes.len(), 1);
+    assert!(
+        (volumes[0] - 8.0).abs() <= 1.0e-4,
+        "expected cube volume 8.0, got {}",
+        volumes[0]
+    );
+}
+
+#[test]
+fn open_trimmed_surfaces_remain_sheet_bodies() {
+    // Case A: single trimmed face remains 1 open sheet body.
+    let mut single_face = Vec::new();
+    push_planar_128_trimmed_face(
+        &mut single_face,
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        BoxFaceConfig {
+            child_status: "00010000",
+            pcurve_status: "00010500",
+            use_126_curves: false,
+            pcurve_only: false,
+        },
+    );
+    let single_result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&single_face)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode single open trimmed face");
+    assert_eq!(single_result.ir().geometry.faces.len(), 1);
+    assert_eq!(single_result.ir().geometry.bodies.len(), 1);
+    assert_eq!(single_result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
+
+    // Case B: 5-face open box sews into 1 open Sheet body (NOT Solid).
+    let mut open_box = Vec::new();
+    push_box_144(
+        &mut open_box,
+        BoxTestSpec {
+            origin: [0.0, 0.0, 0.0],
+            size: [4.0, 4.0, 4.0],
+            child_status: "00010000",
+            pcurve_status: "00010500",
+            use_126_curves: false,
+            pcurve_only_face_zero: false,
+            omit_top_face: true,
+        },
+    );
+    let open_result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&open_box)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode open 5-face box");
+    assert_eq!(open_result.ir().geometry.faces.len(), 5);
+    assert_eq!(open_result.ir().geometry.bodies.len(), 1);
+    assert_eq!(open_result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("decode context");
+    let validation =
+        validate_neutral_for_decode(&ctx, open_result.ir()).expect("validate open sheet");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(matches!(
+        open_result.ir().geometry.surfaces[0].geometry.solved(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+}
+
+#[test]
+fn trimmed_surface_with_missing_support_carrier_is_refused() {
+    let entities = vec![
+        entity(
+            110,
+            0,
+            "LINE",
+            "00010000",
+            "110,0.0,0.0,0.0,1.0,0.0,0.0;".into(),
+        ),
+        entity(142, 0, "CONS", "00010000", "142,0,99,1,1,2;".into()),
+        entity(144, 0, "FACE", "00000000", "144,99,1,0,3;".into()),
+    ];
+
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode malformed missing carrier");
+
+    assert!(result.ir().geometry.faces.is_empty());
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
+                && loss
+                    .message
+                    .contains("trimmed-surface support carrier is missing")
+        }),
+        "losses={:#?}",
+        result.report().losses
+    );
+}
