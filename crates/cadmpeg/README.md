@@ -131,20 +131,20 @@ cadmpeg inspect bracket.f3d --json
 
 `inspect` probes container and format signatures and refuses equal-confidence format candidates by name.
 
-`inspect features FILE` reads a native format's feature table under bounded scan ceilings (source bytes, expansion, retention, time, feature count, and nesting depth). It prints the detected format, scanned count, and one row per admitted feature (`ordinal`, `kind`, `suppressed`, `operands`, where `unknown` means unresolved operands):
+`inspect features FILE` reads the feature table of a Fusion (`.f3d`) file under bounded scan ceilings (source bytes, expansion, retention, time, feature count, and nesting depth). It prints the detected format, the scanned count, and one row per admitted feature (`ordinal`, `kind`):
 
 ```sh
-cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT
+cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d
 cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json
 ```
 
-If the scan hits a budget ceiling or partial record, `inspect features` exits `0` with the admitted rows and stop reason. Formats without a feature scanner and unrecognized files exit `2` (naming the detected format when detection succeeded).
+If the scan hits a budget ceiling or a partial record, `inspect features` exits `0` with the admitted rows and the stop reason. Fusion is the only format with a bounded feature scan. Another format exits `2`, names the detected format, and names `cadmpeg query features FILE`, which reads the decoded design. An unrecognized file, and a scan that stops before it selects a reader (such as a truncated Fusion file), exit `2`.
 
 Common input admission flags:
 
 - `--input-format` (`--from`): forces the reader and skips detection.
 - `--limits desktop|service` (default `desktop`): selects the input-admission and work-budget profile.
-- `--max-input-bytes N`: overrides the profile's physical input cap and proportionally lowers the native feature scan's source-byte ceiling.
+- `--max-input-bytes N`: overrides the profile's physical input cap. The read ceiling of `inspect features` is that cap plus the expansion ceiling, because the scan reads nested documents again from expanded bytes.
 
 ### Dump to CADIR JSON
 
@@ -205,7 +205,8 @@ cadmpeg inspect struct part.prt --offset 0x100 --count 4 \
 cadmpeg inspect container part.f3d
 cadmpeg inspect extract part.f3d 'Design/Streams.dat' -o streams.dat
 cadmpeg inspect cmp probe-a.prt probe-b.prt
-cadmpeg inspect cmp-container corpus/f3d/compute_identical.f3d corpus/f3d/compute_optimized.f3d
+cadmpeg inspect cmp corpus/f3d/compute_identical.f3d corpus/f3d/compute_optimized.f3d
+cadmpeg inspect cmp corpus/f3d/compute_identical.f3d corpus/f3d/compute_optimized.f3d --bytes
 ```
 
 Key options and aliases:
@@ -232,12 +233,13 @@ Any field except `padN` accepts `:name`; unnamed fields default to `f<index>`. `
 
 - `inspect container` lists ZIP (`header/data/packed/unpacked/method/crc32/name`) and CFB (`id/kind/size/alloc/path`) members, single-quoting names so brackets in `.f3d` paths remain shell-safe. Other container formats are summarized by `cadmpeg inspect FILE`.
 - `inspect extract FILE MEMBER` writes one decompressed, CRC-checked ZIP entry or CFB stream to `-o FILE` or stdout using exact member-name matching.
-- `inspect cmp A B` performs positional byte comparison, reporting the first differing offset, total differing bytes, and differing spans (`--gap` merges nearby spans). Exits `1` on any byte or length difference.
-- `inspect cmp-container A B` compares decompressed members of two ZIP files or two CFB files:
-  - Matches ZIP entries, CFB streams, and non-root CFB storages by exact name (storages have no bytes; root storage is excluded). Stored and deflated copies with identical decompressed bytes match, ignoring entry order, ZIP timestamps, header offsets, and CFB sector layout.
-  - `--gap N` joins differing spans separated by at most `N` equal bytes (default `8`); `--max-runs N` prints at most `N` spans per changed member (`0` prints all spans).
-  - Text output reports unchanged, changed, added, and removed counts and lists only differing members; `--json` prints the versioned `inspect` report (readable via `cadmpeg query summary -`).
-  - Exits `0` when member names, kinds, and bytes match; `1` when any member is added, removed, or changed; `2` on operational errors (including comparing a ZIP file with a CFB file).
+- `inspect cmp A B` compares the members of two ZIP files or two CFB files when both inputs are the same container kind, and the raw bytes otherwise. `--bytes` forces the byte comparison.
+  - Byte mode reports the first differing offset, the total differing bytes, and the differing spans.
+  - Member mode matches ZIP entries, CFB streams, and non-root CFB storages by exact name (storages have no bytes; the root storage is excluded). Stored and deflated copies with identical decompressed bytes match, ignoring entry order, ZIP timestamps, header offsets, and CFB sector layout. Text output reports unchanged, changed, added, and removed counts and lists only differing members.
+  - `--gap N` joins differing spans separated by at most `N` equal bytes (default `8`). `--max-runs N` prints at most `N` spans (default `32`, `0` prints all), per changed member in member mode. `--context N` dumps `N` bytes around the first difference (default `32`), per changed member in member mode.
+  - Both modes print one `verdict:` line, `identical` or `differ`. `--json` prints the versioned `inspect` report with `mode` (`bytes` or `members`), readable with `cadmpeg query summary -`.
+  - A container that cannot be read is named in the error, with the hint that `--bytes` compares the raw bytes.
+  - Exits `0` when the inputs match, `1` when a byte, a length, or a member differs or a member is added or removed, and `2` on an operational error.
 
 ## Compare models
 
@@ -339,7 +341,7 @@ Passing `--reject-stale` alone exits `1` when any current state is not `current`
 Built-in decoders detect formats by content, covering `.f3d`/`.f3z`, `.FCStd`, `.ipt`/`.iam`, `.sldprt`/`.sldasm`, `.3dm`, `.CATPart`, IGES, STEP, bare ASM/ACIS (`.sat`/`.smt`/`.smb`/`.sab`), Parasolid (`.x_b`/`.x_t`), NX `.prt`, Creo `.prt`, Creo View `.pvz`, SolidWorks eDrawings `.eprt`/`.easm`, Alibre `.AD_PRT`/`.AD_ASM`, Solid Edge `.par`/`.psm`/`.asm`, IronCAD `.ics`, Onshape bundles, OpenUSD (`.usda`/`.usdc`/`.usdz`), SolidCraft (`.solidcraft`/`.sc`), and CADIR JSON.
 
 - Pass `--input-format` (`--from`) to bypass format detection.
-- Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect cmp-container`, `inspect extract`) require positional arguments.
+- Single-file commands accept `--input FILE` as an alias for the positional input; two-file commands (`diff`, `inspect cmp`, `inspect extract`) require positional arguments.
 
 Output formats:
 
@@ -437,7 +439,7 @@ cadmpeg query fidelity part.cadir.fidelity.json --stream S -o s.bin
 
 | View | Accepted inputs | Output | Notes |
 | --- | --- | --- | --- |
-| `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp-container --json`, and `measure --json`. |
+| `summary` | Report, CADIR, sidecar, native CAD | TSV | Also accepts `formats --json`, `dialects --json`, `inspect cmp --json`, and `measure --json`. |
 | `counts` (`arenas`) | Report, CADIR, native CAD | TSV | Lists arena sizes across `geometry`, `model`, `design`, `process`, and `native.<codec>`, or `entity_counts` on a check report. |
 | `item` (`record`) | CADIR, native CAD | JSON (or TSV with `--fields`) | Looks up records by exact ID or unique suffix across `<home>.<arena>` or `native.<codec>.<arena>` (bare arena names resolve to their home). |
 | `group` | CADIR, native CAD | TSV | Counts records in one arena by the scalar at `--by PATH`. |
@@ -483,9 +485,9 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 
 | Exit code | Meaning | Commands and conditions |
 | --- | --- | --- |
-| `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`/`cmp-container`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, `inspect cmp`, and `inspect cmp-container`. |
-| `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` / `inspect cmp-container` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`). |
-| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, or `inspect features` on an unsupported/unrecognized format. |
+| `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, and `inspect cmp`. |
+| `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`). |
+| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, or `inspect features` on a format other than Fusion, an unrecognized file, or a scan that stops before it selects a reader. |
 
 Run `cadmpeg help <command>` for full command options.
 
