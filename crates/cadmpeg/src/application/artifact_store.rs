@@ -303,11 +303,19 @@ fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
-        Ok(std::fs::canonicalize(parent)?.join(
-            output
-                .file_name()
-                .ok_or_else(|| anyhow!("output path has no filename"))?,
-        ))
+        Ok(std::fs::canonicalize(parent)
+            .with_context(|| {
+                format!(
+                    "the directory {} of {} cannot be opened",
+                    parent.display(),
+                    output.display()
+                )
+            })?
+            .join(
+                output
+                    .file_name()
+                    .ok_or_else(|| anyhow!("output path has no filename"))?,
+            ))
     }
 }
 
@@ -322,11 +330,10 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = parent_dir(destination);
-    output
-        .name
-        .as_ref()
-        .map_or_else(|| destination.to_owned(), |name| parent.join(name.as_str()))
+    output.name.as_ref().map_or_else(
+        || destination.to_owned(),
+        |name| destination.with_file_name(name.as_str()),
+    )
 }
 
 /// Refuse the outputs of a plan before any of them is written: an output at
