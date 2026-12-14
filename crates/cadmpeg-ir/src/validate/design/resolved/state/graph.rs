@@ -168,9 +168,9 @@ impl<'a> RefGraph<'a> {
                 }
             }));
         }
-        let len = records.len() + others.len();
         index_u32(targets.len())?;
-        let mut referrer_ends = vec![0_u32; len];
+        let mut referrer_ends = vec![0_u32; records.len()];
+        referrer_ends.extend(others.iter().map(|_| 0));
         for &target in &targets {
             referrer_ends[index_from_u32(target)] += 1;
         }
