@@ -3644,7 +3644,7 @@ Offsets are relative to the primary indexed header. The Loft scope body starts a
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | after its indexed header |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | has ten zero bytes after its indexed header |
-| 21 | 4 | `one_run_4` | `bytes[4]` | little | spec | four bytes of value `1` |
+| 21 | 4 | `one_run_4` | `bytes[4]` | little | spec | four flag bytes of value `0` or `1` |
 | 25 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at primary-header offset 25 |
 | 29 | 1 | `zero_flag` | `u8` | little | spec | Byte 29 is zero |
 | 30 | 4 | `all_ones` | `bytes[4]` | little | spec | offsets 30 through 33 are `ff ff ff ff` |

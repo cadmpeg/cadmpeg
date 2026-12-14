@@ -12,7 +12,7 @@ use tempfile::tempdir;
 fn assert_resource_report(value: &Value, command: &str) {
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
     assert_eq!(value["command"], command);
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert!(value["generator"].is_string());
     assert_eq!(value["refusal"]["stage"], "decode");
     assert_eq!(value["refusal"]["code"], "resource_limit");
@@ -85,7 +85,7 @@ fn report_files_retain_resource_refusals_without_writing_artifacts() {
         let mut process = Command::cargo_bin("cadmpeg").unwrap();
         process.args([command, input.to_str().unwrap()]);
         if command == "diff" {
-            process.arg(&input).args(["--input-format-a", "cadir"]);
+            process.arg(&input).args(["--from-a", "cadir"]);
         } else {
             let format = if command == "inspect" {
                 native_format.unwrap()
@@ -171,14 +171,14 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
                     process.args([
                         valid.to_str().unwrap(),
                         malformed.to_str().unwrap(),
-                        "--input-format-b",
+                        "--from-b",
                         "iges",
                     ]);
                 } else {
                     process.args([
                         malformed.to_str().unwrap(),
                         valid.to_str().unwrap(),
-                        "--input-format-a",
+                        "--from-a",
                         "iges",
                     ]);
                 }
@@ -198,7 +198,7 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
             assert_eq!(output.status.code(), Some(2));
             let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
             assert_eq!(value["command"], command);
-            assert_eq!(value["status"], "refused");
+            assert_eq!(value["status"], "failed");
             assert_eq!(value["refusal"]["stage"], "decode");
             assert_eq!(value["refusal"]["code"], "decode_failed");
             assert!(value["refusal"]["message"]
@@ -237,13 +237,15 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "binary_stdout_rejected");
     assert_eq!(value["refusal"]["stage"], "plan");
 }
 
+/// `check` admits its report file before the decode, so a report directory
+/// that cannot be opened stops the run before the input limit applies.
 #[test]
-fn report_io_failure_preserves_resource_exit_status_and_json_evidence() {
+fn an_unopenable_report_directory_is_refused_before_the_decode() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("input.cadir.json");
     let report = directory
@@ -267,12 +269,11 @@ fn report_io_failure_preserves_resource_exit_status_and_json_evidence() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_resource_report(&value, "check");
+    assert!(output.stdout.is_empty());
     assert!(!report.exists());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("could not write check refusal report")
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing-directory"), "{stderr}");
+    assert!(!stderr.contains("resource limit"), "{stderr}");
 }
 
 #[test]
@@ -292,9 +293,9 @@ fn diff_refusal_report_cannot_replace_either_input() {
                     "diff",
                     left.to_str().unwrap(),
                     right.to_str().unwrap(),
-                    "--input-format-a",
+                    "--from-a",
                     "cadir",
-                    "--input-format-b",
+                    "--from-b",
                     "cadir",
                     "--max-input-bytes",
                     &limit,
@@ -392,7 +393,7 @@ fn inspect_container_json_retains_resource_evidence() {
     let value: Value = json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "container");
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(
         value["refusal"]["resource"],

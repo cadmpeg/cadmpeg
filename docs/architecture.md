@@ -75,7 +75,7 @@ Codecs with a geometry-depth fast path skip design work below `Design`:
 
 ## CLI stream and exit contract
 
-`dump` and `convert` write artifacts to stdout (unless `-o` is set) and diagnostics to stderr. Outputs are written atomically via a temporary file in the destination directory, refusing to overwrite existing files or the input file unless `--force` is passed.
+`dump`, `convert`, and `edit` write artifacts to stdout (unless `-o` is set) and diagnostics to stderr. Outputs are written atomically via a temporary file in the destination directory, refusing to overwrite existing files or the input file unless `--force` is passed.
 
 ### Exit status codes
 
@@ -92,7 +92,8 @@ Codecs with a geometry-depth fast path skip design work below `Design`:
 | Field | Description |
 | --- | --- |
 | `ir_version`, `command`, `generator` | Wire version (`"11"`), invoking subcommand name, and binary identifier. |
-| `status` | `"ok"` or `"refused"`. |
+| `status` | `"ok"`, `"refused"`, or `"failed"`, which exit `0`, `1`, and `2`. |
+| `error` | The message of an operational failure of `dump`, `convert`, or `edit` that has no typed refusal. |
 | `refusal` | `null` on success, or `{ stage, code, message, dialects?, target?, resource?, depth? }`. |
 | `input_path` | Optional canonical input path recorded on `check --report`. |
 | Command payload | Command-specific sections such as `summary`, `decode_report`, `check_report`, `export`, or `measure`. |
@@ -104,7 +105,7 @@ Resource refusals report `code: "resource_limit"` with `resource: { dimension, r
   "ir_version": "11",
   "command": "convert",
   "generator": "cadmpeg",
-  "status": "refused",
+  "status": "failed",
   "refusal": {
     "stage": "decode",
     "code": "resource_limit",

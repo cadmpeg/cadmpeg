@@ -40,8 +40,8 @@
                   "value": {
                     "size": [
                       {
-                        "kind": "literal",
-                        "value": 20.0
+                        "kind": "parameter",
+                        "value": "solidcraft:design:parameter#w"
                       },
                       {
                         "kind": "literal",
@@ -324,9 +324,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "d33de37584821c95bacf1e155c5bf57fdb8d8f166264e743ab746dbdfc6d78db"
+      "solidcraft_document_local_sha256": "8dd4d7cdeb1d16d0bc06d6dd35158b1b8061cf82a2391ecc87cae06c56ed9540"
     },
-    "content_digest": "e351fab244ae58b0f0d9a1b38b24805615ddc73c1493a57c6cf85fe10edff8db",
+    "content_digest": "42c1eaaf1efff6c3bdca043a1857301472175e29ee625ae9f566314e3e3fd237",
     "decode_digest": "691078d130d5dc6a0dc26d317326fa817a536805dc4f1eb9c3f245f6797243a1",
     "file_digests": {},
     "retained_records": {
