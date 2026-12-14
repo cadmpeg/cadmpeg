@@ -191,10 +191,13 @@ pub(crate) fn bind_extrude_profile_selections(
             // A round forks a window of extrusions and ends at the first fork
             // that the serial order does not admit. That extrusion binds
             // serially, and the rest fork again. A round that admits its whole
-            // window doubles the next window. After a round that admits or
+            // window doubles the next window. A round that stops early limits
+            // the next window to one more than it admitted, so that fewer
+            // forks run past the next stop. After a round that admits or
             // starts no fork, twice as many extrusions bind serially.
             let mut serial = 1;
             let mut ahead: usize = 2;
+            let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
@@ -207,6 +210,7 @@ pub(crate) fn bind_extrude_profile_selections(
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
                         .checked_mul(workers)
+                        .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
                         .map_or(extrusions.len(), |end| end.min(extrusions.len()));
                     let results =
@@ -248,7 +252,11 @@ pub(crate) fn bind_extrude_profile_selections(
                 }
                 if done > start && done == end {
                     ahead = (ahead * 2).min(extrusions.len());
+                    limit = limit.and_then(|limit| limit.checked_mul(2));
                     continue;
+                }
+                if end > start {
+                    limit = Some((done - start + 1).max(2));
                 }
                 ahead = 2;
                 serial = if done == start {

@@ -2,7 +2,7 @@
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
-use super::{walk_entity_versions_hashed, HistoricalRecordArchive};
+use super::HistoricalRecordArchive;
 use crate::clock::Instant;
 use crate::history_records::CachedRecordArchive;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
@@ -14,6 +14,7 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 /// Fast non-cryptographic hasher for internal bounded slot-index tables.
@@ -194,13 +195,12 @@ pub(super) fn bind_with_views(
     let mut current = IndexedTopology::default();
     let mut newer_versions = FastMap::default();
     let mut transitions = Vec::new();
-    let mut complete = true;
     let mut failure = None;
-    let walked =
-        walk_entity_versions_hashed(views, active_count, archived_ids, |ordinal, versions| {
-            if !complete {
-                return;
-            }
+    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+        views,
+        active_count,
+        archived_ids,
+        |ordinal, versions| {
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
                 views[newer_index]
@@ -235,13 +235,11 @@ pub(super) fn bind_with_views(
                 ) {
                     Ok(Some(rows)) => rows,
                     Ok(None) => {
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                     Err(error) => {
                         failure = Some(error);
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                 };
                 let Some(mut transition) = transition_for_changes(
@@ -253,28 +251,24 @@ pub(super) fn bind_with_views(
                     &newer_versions,
                     &changed,
                 ) else {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 };
                 transition.geometry_unchanged =
                     transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
                 transitions.push((index, transition));
             } else {
                 if binder.update(&changed, versions).is_none() {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
                 match binder.full(ctx, bytes, &mut stats) {
                     Ok(Some(topology)) => current = topology.into(),
                     Ok(None) => {
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                     Err(error) => {
                         failure = Some(error);
-                        complete = false;
-                        return;
+                        return ControlFlow::Break(());
                     }
                 }
             }
@@ -286,12 +280,14 @@ pub(super) fn bind_with_views(
                 }
             }
             newer_index = Some(ordinal);
-        });
+            ControlFlow::Continue(())
+        },
+    );
     drop(binder);
     if let Some(error) = failure {
         return Err(error);
     }
-    if !walked || !complete {
+    if walked != ControlFlow::Continue(true) {
         return Ok(stats);
     }
     if let Some(ordinal) = newer_index {
@@ -424,6 +420,7 @@ type Parts = FastSet<Part>;
 /// the input of a decode that keys the part, but do not make the part a
 /// neighbour of the head or of its sibling loops. An unchanged `chain` keeps
 /// every loop reachable, so a step can rebuild the parts it touches alone.
+#[derive(PartialEq)]
 struct FaceUnit {
     parts: BTreeMap<i64, FastSlots>,
     context: Slots,
@@ -513,6 +510,19 @@ impl Units {
         self.faces.insert(face, unit);
     }
 
+    /// Gives each of the `rebuilt` faces its unit of `next`, or none where
+    /// `next` has none. A face whose unit is unchanged keeps its index
+    /// entries.
+    fn replace(&mut self, rebuilt: &FastSlots, mut next: FastMap<i64, FaceUnit>) {
+        for face in rebuilt {
+            match next.remove(face) {
+                Some(unit) if self.faces.get(face) == Some(&unit) => {}
+                Some(unit) => self.insert(*face, unit),
+                None => self.remove(*face),
+            }
+        }
+    }
+
     fn own(&self, (face, anchor): &Part) -> Option<&FastSlots> {
         self.faces.get(face)?.parts.get(anchor)
     }
@@ -545,7 +555,14 @@ impl Units {
     }
 
     fn neighbours(&self, parts: &Parts) -> Parts {
-        self.touching(&self.slots(parts))
+        parts
+            .iter()
+            .filter_map(|part| self.own(part))
+            .flatten()
+            .filter_map(|slot| self.reverse.get(slot))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     /// Another face's walk that reaches a split face's loop competes for it,
@@ -570,7 +587,65 @@ struct Live<'a> {
     kinds: FastMap<&'a str, FastSet<i64>>,
     attributes: FastMap<i64, FastSet<i64>>,
     incoming: FastMap<i64, FastSet<i64>>,
+    /// The owners in `incoming` that a partial decode of the target can
+    /// depend on, per target. See [`Binder::global_dependency`].
+    readers: FastMap<i64, Readers>,
     subtype_references: FastMap<i64, Vec<Option<usize>>>,
+}
+
+/// The owners of one slot that read it in a way that a partial decode of
+/// the slot can miss.
+#[derive(Default)]
+struct Readers {
+    /// Edges whose field 3, 5 or 8 refers to the slot.
+    edges: Vec<i64>,
+    /// Vertices with a reference to the slot.
+    vertices: Vec<i64>,
+    /// Records whose field 0 refers to the slot.
+    first_field: Vec<i64>,
+}
+
+/// Which list of [`Readers`] holds an owner.
+#[derive(Clone, Copy)]
+enum Reader {
+    Edge,
+    Vertex,
+    FirstField,
+}
+
+impl Readers {
+    fn list(&mut self, reader: Reader) -> &mut Vec<i64> {
+        match reader {
+            Reader::Edge => &mut self.edges,
+            Reader::Vertex => &mut self.vertices,
+            Reader::FirstField => &mut self.first_field,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.edges.is_empty() && self.vertices.is_empty() && self.first_field.is_empty()
+    }
+}
+
+/// The slots that `record` reads as an owner of [`Readers`].
+fn reader_links(record: &Record) -> impl Iterator<Item = (Reader, i64)> + '_ {
+    let edge = matches!(record.head(), "edge" | "tedge");
+    let vertex = matches!(record.head(), "vertex" | "tvertex");
+    let edges = [3, 5, 8]
+        .into_iter()
+        .filter(move |_| edge)
+        .filter_map(|field| record.ref_at(field))
+        .map(|target| (Reader::Edge, target));
+    let vertices = record
+        .tokens
+        .iter()
+        .filter(move |_| vertex)
+        .filter_map(|token| match token {
+            Token::Ref(target) if *target >= 0 => Some((Reader::Vertex, *target)),
+            _ => None,
+        });
+    let first_field = record.ref_at(0).map(|target| (Reader::FirstField, target));
+    edges.chain(vertices).chain(first_field)
 }
 
 impl<'a> Live<'a> {
@@ -580,6 +655,7 @@ impl<'a> Live<'a> {
             kinds: FastMap::default(),
             attributes: FastMap::default(),
             incoming: FastMap::default(),
+            readers: FastMap::default(),
             subtype_references: FastMap::default(),
         }
     }
@@ -603,6 +679,14 @@ impl<'a> Live<'a> {
                     }
                 }
             }
+            for (reader, target) in reader_links(record) {
+                if let Some(readers) = self.readers.get_mut(&target) {
+                    readers.list(reader).retain(|&owner| owner != slot);
+                    if readers.is_empty() {
+                        self.readers.remove(&target);
+                    }
+                }
+            }
             self.subtype_references.remove(&slot);
         }
     }
@@ -621,6 +705,13 @@ impl<'a> Live<'a> {
                     self.incoming.entry(*reference).or_default().insert(slot);
                 }
             }
+        }
+        for (reader, target) in reader_links(record) {
+            self.readers
+                .entry(target)
+                .or_default()
+                .list(reader)
+                .push(slot);
         }
         if !references.is_empty() {
             self.subtype_references.insert(slot, references);
@@ -688,6 +779,28 @@ fn face_unit(live: &Live<'_>, face: i64) -> FaceUnit {
     close_carriers(table, &mut unit, carriers);
     close_attributes(live, &mut unit);
     FaceUnit::whole(face, unit, reached_edges)
+}
+
+/// The units of the `faces` that are live face records, built on worker
+/// threads when there are many.
+fn face_units(live: &Live<'_>, faces: &FastSlots) -> FastMap<i64, FaceUnit> {
+    let faces: Vec<i64> = faces
+        .iter()
+        .copied()
+        .filter(|face| {
+            live.table
+                .get(face)
+                .is_some_and(|record| record.head() == "face")
+        })
+        .collect();
+    let build = |at: usize| (faces[at], face_unit(live, faces[at]));
+    let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+        faces.len(),
+        build,
+        || Some(()),
+        |(), at| build(at),
+    );
+    built.serial.into_iter().chain(built.parallel).collect()
 }
 
 /// The loop chain of a face when every link is a distinct loop owned by the
@@ -1153,6 +1266,12 @@ enum Planned<'a> {
     Unplanned,
 }
 
+/// A step's plan costs more than the work left.
+struct OverBudget;
+
+/// The plan of one step, or that its plan costs more than the work left.
+type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
+
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
@@ -1175,15 +1294,15 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     let mut plans: Vec<ParallelStepPlan<'_>> = Vec::with_capacity(states.len());
     let mut initial_versions: FastMap<i64, i64> = FastMap::default();
     let mut newer_index: Option<usize> = None;
-    let mut complete = true;
     let work_left = work.remaining();
-    let mut total_work = Some(0_usize);
+    let mut total_work = 0_usize;
+    let mut over_budget = false;
 
-    let walked =
-        walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
-            if !complete {
-                return;
-            }
+    let walked = cadmpeg_asm::history::try_walk_entity_versions_hashed::<FastBuildHasher>(
+        states,
+        active_count,
+        archived_ids,
+        |ordinal, versions| {
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
                 states[newer_index]
@@ -1206,56 +1325,238 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
             } else {
                 versions.keys().copied().collect()
             };
-            if let Some(index) = newer_index {
+            // What the plans so far leave of the work.
+            let left = work_left - total_work;
+            let cost = if let Some(index) = newer_index {
                 stats.steps += 1;
                 let diff: Vec<(i64, Option<i64>)> = changed
                     .iter()
                     .map(|&slot| (slot, versions.get(&slot).copied()))
                     .collect();
-                let Some(plan) = binder.plan_incremental(ordinal, index, changed, versions, diff)
-                else {
-                    complete = false;
-                    return;
-                };
-                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
-                plans.push(plan);
+                match binder.plan_incremental(ordinal, index, changed, versions, diff, left) {
+                    Some(Ok(plan)) => {
+                        let cost = plan.work_cost();
+                        plans.push(plan);
+                        Some(cost)
+                    }
+                    Some(Err(OverBudget)) => None,
+                    None => return ControlFlow::Break(()),
+                }
             } else {
                 if binder.update(&changed, versions).is_none() {
-                    complete = false;
-                    return;
+                    return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
-                let mut ordered: Vec<i64> = binder.live.table.keys().copied().collect();
-                ordered.sort_unstable();
-                let records: Vec<&Record> = ordered
-                    .iter()
-                    .filter_map(|slot| binder.live.table.get(slot).copied())
-                    .collect();
-                initial_versions.clone_from(versions);
-                let plan = ParallelStepPlan::Initial { ordinal, records };
-                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
-                plans.push(plan);
-            }
-            if total_work.is_none_or(|total| total > work_left) {
-                complete = false;
+                let cost = work_units(binder.live.table.len());
+                (cost <= left).then(|| {
+                    initial_versions.clone_from(versions);
+                    plans.push(ParallelStepPlan::Initial {
+                        ordinal,
+                        records: binder.ordered_records(),
+                    });
+                    cost
+                })
+            };
+            match cost.filter(|&cost| cost <= left) {
+                Some(cost) => total_work += cost,
+                None => {
+                    over_budget = true;
+                    return ControlFlow::Break(());
+                }
             }
             newer_index = Some(ordinal);
-        });
+            ControlFlow::Continue(())
+        },
+    );
     drop(binder);
 
-    match total_work {
-        Some(total_work) if total_work <= work_left => {
-            if !walked || !complete || plans.is_empty() {
-                return Planned::Unplanned;
+    if over_budget {
+        return Planned::OverBudget;
+    }
+    if walked != ControlFlow::Continue(true) || plans.is_empty() {
+        return Planned::Unplanned;
+    }
+    Planned::Fits {
+        plans,
+        initial_versions,
+        stats,
+        total_work,
+    }
+}
+
+/// The fork of one step's decode.
+type StepFork = cadmpeg_core::decode::Forked<Option<ParallelStepOutput>>;
+
+/// Decoded steps folded, in plan order, into the topology of the newest
+/// state, and the transitions between states that they make.
+struct Fold<'s> {
+    states: &'s [AsmDeltaState],
+    current: IndexedTopology,
+    /// Per slot, the revision each step gives it, by step.
+    edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
+    jobs: Vec<TransitionJob>,
+    transitions: Vec<(usize, AsmHistoricalTransition)>,
+    last_ordinal: Option<usize>,
+    stats: Statistics,
+}
+
+impl Fold<'_> {
+    /// Folds the outputs of `steps`, the forks of `plans`, and queues the
+    /// transitions they make. Returns the forks, which hold the charges.
+    fn steps(
+        &mut self,
+        plans: Vec<ParallelStepPlan<'_>>,
+        mut steps: Vec<StepFork>,
+    ) -> Option<Vec<StepFork>> {
+        let states = self.states;
+        for (plan, step) in plans.into_iter().zip(&mut steps) {
+            self.stats.decoded_records += plan.decoded_record_count();
+            let output = step.value.take()?;
+            if let ParallelStepPlan::ReplaceFull { diff, .. }
+            | ParallelStepPlan::Incremental { diff, .. } = &plan
+            {
+                let step = self.jobs.len();
+                for &(slot, revision) in diff {
+                    self.edits.entry(slot).or_default().push((step, revision));
+                }
             }
-            Planned::Fits {
-                plans,
-                initial_versions,
-                stats,
-                total_work,
+            match (plan, output) {
+                (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
+                    self.current = (*topology).into();
+                    self.last_ordinal = Some(ordinal);
+                }
+                (
+                    ParallelStepPlan::ReplaceFull {
+                        ordinal,
+                        newer_ordinal,
+                        changed,
+                        reason,
+                        ..
+                    },
+                    ParallelStepOutput::Full(topology),
+                ) => {
+                    let topology = *topology;
+                    *self.stats.fallbacks.entry(reason).or_default() += 1;
+                    let prior =
+                        std::mem::replace(&mut self.current, topology.clone().into()).materialize();
+                    self.jobs.push(TransitionJob {
+                        newer_ordinal,
+                        older_state_id: states[ordinal].state_id,
+                        topology,
+                        newer_state_id: states[newer_ordinal].state_id,
+                        prior,
+                        changed,
+                    });
+                    self.last_ordinal = Some(ordinal);
+                }
+                (
+                    ParallelStepPlan::Incremental {
+                        ordinal,
+                        newer_ordinal,
+                        changed,
+                        restamped,
+                        container,
+                        ordered_keys,
+                        ordered_container_keys,
+                        ..
+                    },
+                    ParallelStepOutput::Incremental {
+                        part,
+                        container_part,
+                    },
+                ) => {
+                    if matches!(container, ParallelContainerPlan::Complex { .. }) {
+                        *self
+                            .stats
+                            .fallbacks
+                            .entry("container-complex-decode")
+                            .or_default() += 1;
+                    }
+                    let ordered_shown = if restamped.is_empty() {
+                        None
+                    } else {
+                        let mut shown: FastSlots = ordered_keys.iter().copied().collect();
+                        shown.extend(&restamped);
+                        Some(sorted_slots(&shown))
+                    };
+                    let ordered_shown_containers = if restamped.is_empty() {
+                        None
+                    } else {
+                        let mut shown_containers: FastSlots =
+                            ordered_container_keys.iter().copied().collect();
+                        shown_containers.extend(&restamped);
+                        Some(sorted_slots(&shown_containers))
+                    };
+                    let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
+                    let shown_containers_slice = ordered_shown_containers
+                        .as_deref()
+                        .unwrap_or(&ordered_container_keys);
+                    let current = &mut self.current;
+                    let mut prior = current.project(shown_slice, false);
+                    let containers = current.project(shown_containers_slice, true);
+                    append_containers(&mut prior, containers);
+                    current.replace(*part, &ordered_keys, false);
+                    if let Some(cpart) = container_part {
+                        current.replace(*cpart, &ordered_container_keys, true);
+                    }
+                    let mut older = current.project(shown_slice, false);
+                    append_containers(&mut older, current.project(shown_containers_slice, true));
+                    self.jobs.push(TransitionJob {
+                        newer_ordinal,
+                        older_state_id: states[ordinal].state_id,
+                        topology: older,
+                        newer_state_id: states[newer_ordinal].state_id,
+                        prior,
+                        changed,
+                    });
+                    self.last_ordinal = Some(ordinal);
+                }
+                _ => return None,
             }
         }
-        _ => Planned::OverBudget,
+        Some(steps)
+    }
+
+    /// Computes the queued transitions on up to `workers` threads.
+    fn transitions(
+        &mut self,
+        workers: usize,
+        initial_versions: &FastMap<i64, i64>,
+        archive: &HistoricalRecordArchive,
+    ) -> Option<()> {
+        let jobs = &self.jobs;
+        let edits = &self.edits;
+        let compute = |index: usize| {
+            let job: &TransitionJob = &jobs[index];
+            let versions = |step| StepVersions {
+                initial: initial_versions,
+                edits,
+                step,
+            };
+            let older = versions(index + 1);
+            let newer = versions(index);
+            let mut transition = transition_for_changes(
+                job.older_state_id,
+                &job.topology,
+                &older,
+                job.newer_state_id,
+                &job.prior,
+                &newer,
+                &job.changed,
+            )?;
+            transition.geometry_unchanged =
+                transition_geometry::unchanged(&transition, &older, &newer, archive);
+            Some((job.newer_ordinal, transition))
+        };
+        let computed = cadmpeg_core::parallelism::Schedule {
+            workers,
+            ..Default::default()
+        }
+        .ordered(jobs.len(), compute, || Some(()), |(), index| compute(index));
+        for item in computed.serial.into_iter().chain(computed.parallel) {
+            self.transitions.push(item?);
+        }
+        Some(())
     }
 }
 
@@ -1278,7 +1579,7 @@ fn try_bind_parallel(
     let Planned::Fits {
         plans,
         initial_versions,
-        mut stats,
+        stats,
         total_work,
     } = planned
     else {
@@ -1292,9 +1593,8 @@ fn try_bind_parallel(
         return None;
     }
     let workers = workers.min(plans.len());
-    // Nested state decoders draw on the same pool as the history runs.
-    // Keep the charges pending until all the transitions can be installed.
-    let mut steps = ctx.fork_each(workers, &plans, |local, plan| {
+    let decode_step = |local: &cadmpeg_core::decode::DecodeContext<'_>,
+                       plan: &ParallelStepPlan<'_>| {
         let decode = |records: &[&Record]| {
             decode_record_refs(local, records, bytes, header, source_subtypes)
                 .ok()
@@ -1329,154 +1629,42 @@ fn try_bind_parallel(
             }
         };
         Some(Some(output))
-    });
+    };
+
+    // Nested state decoders draw on the same pool as the history runs.
+    // Keep the charges pending until all the transitions can be installed.
+    let steps = ctx.fork_each_with(
+        cadmpeg_core::decode::ForkOptions {
+            workers,
+            max_inflight_weight: None,
+        },
+        &plans,
+        |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+        decode_step,
+    );
     if steps.len() != plans.len() {
         return None;
     }
+    let mut fold = Fold {
+        states,
+        current: IndexedTopology::default(),
+        edits: FastMap::default(),
+        jobs: Vec::with_capacity(plans.len()),
+        transitions: Vec::with_capacity(plans.len()),
+        last_ordinal: None,
+        stats,
+    };
+    let traces = fold.steps(plans, steps)?;
+    fold.transitions(workers, &initial_versions, archive)?;
+    let Fold {
+        current,
+        edits,
+        mut transitions,
+        last_ordinal,
+        mut stats,
+        ..
+    } = fold;
 
-    let mut current = IndexedTopology::default();
-    let mut edits = FastMap::<i64, Vec<(usize, Option<i64>)>>::default();
-    let mut transitions = Vec::with_capacity(plans.len());
-    let mut jobs = Vec::with_capacity(plans.len());
-    let mut last_ordinal = None;
-
-    for (plan, step) in plans.into_iter().zip(&mut steps) {
-        stats.decoded_records += plan.decoded_record_count();
-        let output = step.value.take()?;
-        if let ParallelStepPlan::ReplaceFull { diff, .. }
-        | ParallelStepPlan::Incremental { diff, .. } = &plan
-        {
-            for &(slot, revision) in diff {
-                edits.entry(slot).or_default().push((jobs.len(), revision));
-            }
-        }
-        match (plan, output) {
-            (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
-                current = (*topology).into();
-                last_ordinal = Some(ordinal);
-            }
-            (
-                ParallelStepPlan::ReplaceFull {
-                    ordinal,
-                    newer_ordinal,
-                    changed,
-                    reason,
-                    ..
-                },
-                ParallelStepOutput::Full(topology),
-            ) => {
-                let topology = *topology;
-                *stats.fallbacks.entry(reason).or_default() += 1;
-                let prior = std::mem::replace(&mut current, topology.clone().into()).materialize();
-                jobs.push(TransitionJob {
-                    newer_ordinal,
-                    older_state_id: states[ordinal].state_id,
-                    topology,
-                    newer_state_id: states[newer_ordinal].state_id,
-                    prior,
-                    changed,
-                });
-                last_ordinal = Some(ordinal);
-            }
-            (
-                ParallelStepPlan::Incremental {
-                    ordinal,
-                    newer_ordinal,
-                    changed,
-                    restamped,
-                    container,
-                    ordered_keys,
-                    ordered_container_keys,
-                    ..
-                },
-                ParallelStepOutput::Incremental {
-                    part,
-                    container_part,
-                },
-            ) => {
-                if matches!(container, ParallelContainerPlan::Complex { .. }) {
-                    *stats
-                        .fallbacks
-                        .entry("container-complex-decode")
-                        .or_default() += 1;
-                }
-                let ordered_shown = if restamped.is_empty() {
-                    None
-                } else {
-                    let mut shown: FastSlots = ordered_keys.iter().copied().collect();
-                    shown.extend(&restamped);
-                    Some(sorted_slots(&shown))
-                };
-                let ordered_shown_containers = if restamped.is_empty() {
-                    None
-                } else {
-                    let mut shown_containers: FastSlots =
-                        ordered_container_keys.iter().copied().collect();
-                    shown_containers.extend(&restamped);
-                    Some(sorted_slots(&shown_containers))
-                };
-                let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
-                let shown_containers_slice = ordered_shown_containers
-                    .as_deref()
-                    .unwrap_or(&ordered_container_keys);
-                let mut prior = current.project(shown_slice, false);
-                let containers = current.project(shown_containers_slice, true);
-                append_containers(&mut prior, containers);
-                current.replace(*part, &ordered_keys, false);
-                if let Some(cpart) = container_part {
-                    current.replace(*cpart, &ordered_container_keys, true);
-                }
-                let mut older = current.project(shown_slice, false);
-                append_containers(&mut older, current.project(shown_containers_slice, true));
-                jobs.push(TransitionJob {
-                    newer_ordinal,
-                    older_state_id: states[ordinal].state_id,
-                    topology: older,
-                    newer_state_id: states[newer_ordinal].state_id,
-                    prior,
-                    changed,
-                });
-                last_ordinal = Some(ordinal);
-            }
-            _ => return None,
-        }
-    }
-
-    if !jobs.is_empty() {
-        let compute = |index: usize| {
-            let job = &jobs[index];
-            let versions = |step| StepVersions {
-                initial: &initial_versions,
-                edits: &edits,
-                step,
-            };
-            let older = versions(index + 1);
-            let newer = versions(index);
-            let mut transition = transition_for_changes(
-                job.older_state_id,
-                &job.topology,
-                &older,
-                job.newer_state_id,
-                &job.prior,
-                &newer,
-                &job.changed,
-            )?;
-            transition.geometry_unchanged =
-                transition_geometry::unchanged(&transition, &older, &newer, archive);
-            Some((job.newer_ordinal, transition))
-        };
-        let computed = cadmpeg_core::parallelism::Schedule {
-            workers,
-            ..Default::default()
-        }
-        .ordered(jobs.len(), compute, || Some(()), |(), index| compute(index));
-        for item in computed.serial.into_iter().chain(computed.parallel) {
-            let pair = item?;
-            transitions.push(pair);
-        }
-    }
-
-    drop(jobs);
     let mut newer_versions = initial_versions;
     for (slot, changes) in edits {
         match changes.last()?.1 {
@@ -1505,10 +1693,10 @@ fn try_bind_parallel(
     // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
-    if !steps.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
+    if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
         return None;
     }
-    for step in &steps {
+    for step in &traces {
         if !ctx.commit_fork(step) {
             return None;
         }
@@ -1830,6 +2018,14 @@ impl<'a> Binder<'a> {
     }
 
     fn replace_container(&mut self, body: i64, unit: FastSlots) {
+        let is_body = self
+            .live
+            .table
+            .get(&body)
+            .is_some_and(|record| record.head() == "body");
+        if is_body && self.containers.get(&body) == Some(&unit) {
+            return;
+        }
         if let Some(old) = self.containers.remove(&body) {
             for slot in old {
                 if let Some(bodies) = self.container_reverse.get_mut(&slot) {
@@ -1841,12 +2037,7 @@ impl<'a> Binder<'a> {
                 self.refresh_orphan(slot);
             }
         }
-        if self
-            .live
-            .table
-            .get(&body)
-            .is_some_and(|record| record.head() == "body")
-        {
+        if is_body {
             for &slot in &unit {
                 self.container_reverse.entry(slot).or_default().insert(body);
                 self.refresh_orphan(slot);
@@ -2127,7 +2318,8 @@ impl<'a> Binder<'a> {
         all: Slots,
         versions: &FastMap<i64, i64>,
         diff: Vec<(i64, Option<i64>)>,
-    ) -> Option<ParallelStepPlan<'a>> {
+        left: usize,
+    ) -> Option<PlanStep<'a>> {
         let (revisions, restamped): (Slots, Slots) = all
             .iter()
             .partition(|&&slot| !self.same_content(slot, versions));
@@ -2188,17 +2380,7 @@ impl<'a> Binder<'a> {
                 .copied(),
         );
         all_targets.extend(targets);
-        let mut next_units = FastMap::default();
-        for &face in &rebuilt {
-            if self
-                .live
-                .table
-                .get(&face)
-                .is_some_and(|record| record.head() == "face")
-            {
-                next_units.insert(face, face_unit(&self.live, face));
-            }
-        }
+        let next_units = face_units(&self.live, &rebuilt);
         let mut dirty = Parts::default();
         for &face in &rebuilt {
             let old = self.units.faces.get(&face);
@@ -2283,12 +2465,7 @@ impl<'a> Binder<'a> {
         let pre_fallback =
             orphan_containers || saved_container_touched || wire_changed || !old_covered;
         if pre_fallback {
-            for &face in &rebuilt {
-                self.units.remove(face);
-            }
-            for (face, unit) in next_units {
-                self.units.insert(face, unit);
-            }
+            self.units.replace(&rebuilt, next_units);
             let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
                 self.live
                     .table
@@ -2307,20 +2484,7 @@ impl<'a> Binder<'a> {
             } else {
                 "uncovered-change"
             };
-            let mut ordered: Vec<i64> = self.live.table.keys().copied().collect();
-            ordered.sort_unstable();
-            let records: Vec<&'a Record> = ordered
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .collect();
-            return Some(ParallelStepPlan::ReplaceFull {
-                ordinal,
-                newer_ordinal,
-                changed: all,
-                reason,
-                records,
-                diff,
-            });
+            return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
         let mut first = dirty.clone();
         first.extend(self.units.neighbours(&dirty));
@@ -2328,12 +2492,7 @@ impl<'a> Binder<'a> {
         let mut second = self.units.touching(&old_first);
         second.extend(&first);
         let mut tangled = self.units.tangled(&second);
-        for &face in &rebuilt {
-            self.units.remove(face);
-        }
-        for (face, unit) in next_units {
-            self.units.insert(face, unit);
-        }
+        self.units.replace(&rebuilt, next_units);
         first.extend(self.units.neighbours(&dirty));
         let new_first = self.units.slots(&first);
         let mut keys = old_first;
@@ -2385,26 +2544,8 @@ impl<'a> Binder<'a> {
             None
         };
         if let Some(reason) = reason {
-            let mut ordered: Vec<i64> = self.live.table.keys().copied().collect();
-            ordered.sort_unstable();
-            let records: Vec<&'a Record> = ordered
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .collect();
-            return Some(ParallelStepPlan::ReplaceFull {
-                ordinal,
-                newer_ordinal,
-                changed: all,
-                reason,
-                records,
-                diff,
-            });
+            return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
-        let ordered_input = sorted_slots(&input);
-        let input_records: Vec<&'a Record> = ordered_input
-            .iter()
-            .filter_map(|slot| self.live.table.get(slot).copied())
-            .collect();
         let fast_containers = self.wires.is_empty()
             && container_input.iter().all(|slot| {
                 self.live.table.get(slot).is_none_or(|record| {
@@ -2429,6 +2570,28 @@ impl<'a> Binder<'a> {
                             .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
                 })
             });
+        let live = |slots: &FastSlots| {
+            slots
+                .iter()
+                .filter(|slot| self.live.table.contains_key(slot))
+                .count()
+        };
+        let container_cost = if container_keys.is_empty() || fast_containers {
+            0
+        } else {
+            work_units(live(&container_input))
+        };
+        if work_units(live(&input))
+            .checked_add(container_cost)
+            .is_none_or(|cost| cost > left)
+        {
+            return Some(Err(OverBudget));
+        }
+        let ordered_input = sorted_slots(&input);
+        let input_records: Vec<&'a Record> = ordered_input
+            .iter()
+            .filter_map(|slot| self.live.table.get(slot).copied())
+            .collect();
         let container = if container_keys.is_empty() {
             ParallelContainerPlan::None
         } else if fast_containers {
@@ -2468,7 +2631,7 @@ impl<'a> Binder<'a> {
         };
         let ordered_keys = sorted_slots(&keys);
         let ordered_container_keys = sorted_slots(&container_keys);
-        Some(ParallelStepPlan::Incremental {
+        Some(Ok(ParallelStepPlan::Incremental {
             ordinal,
             newer_ordinal,
             changed: all,
@@ -2478,7 +2641,43 @@ impl<'a> Binder<'a> {
             ordered_keys,
             ordered_container_keys,
             diff,
+        }))
+    }
+
+    /// The plan that decodes every live record again, unless it costs more
+    /// than `left`.
+    fn replace_full_plan(
+        &self,
+        ordinal: usize,
+        newer_ordinal: usize,
+        changed: Slots,
+        reason: &'static str,
+        diff: Vec<(i64, Option<i64>)>,
+        left: usize,
+    ) -> PlanStep<'a> {
+        if work_units(self.live.table.len()) > left {
+            return Err(OverBudget);
+        }
+        Ok(ParallelStepPlan::ReplaceFull {
+            ordinal,
+            newer_ordinal,
+            changed,
+            reason,
+            records: self.ordered_records(),
+            diff,
         })
+    }
+
+    /// Every live record, in slot order.
+    fn ordered_records(&self) -> Vec<&'a Record> {
+        let mut ordered: Vec<(i64, &'a Record)> = self
+            .live
+            .table
+            .iter()
+            .map(|(&slot, &record)| (slot, record))
+            .collect();
+        ordered.sort_unstable_by_key(|&(slot, _)| slot);
+        ordered.into_iter().map(|(_, record)| record).collect()
     }
 
     /// Replace keyed rows and return the two sides of this transition.
@@ -2559,17 +2758,7 @@ impl<'a> Binder<'a> {
                 .copied(),
         );
         all_targets.extend(targets);
-        let mut next_units = FastMap::default();
-        for &face in &rebuilt {
-            if self
-                .live
-                .table
-                .get(&face)
-                .is_some_and(|record| record.head() == "face")
-            {
-                next_units.insert(face, face_unit(&self.live, face));
-            }
-        }
+        let next_units = face_units(&self.live, &rebuilt);
         let mut dirty = Parts::default();
         for &face in &rebuilt {
             let old = self.units.faces.get(&face);
@@ -2645,12 +2834,7 @@ impl<'a> Binder<'a> {
         let mut second = self.units.touching(&old_first);
         second.extend(&first);
         let mut tangled = self.units.tangled(&second);
-        for &face in &rebuilt {
-            self.units.remove(face);
-        }
-        for (face, unit) in next_units {
-            self.units.insert(face, unit);
-        }
+        self.units.replace(&rebuilt, next_units);
         first.extend(self.units.neighbours(&dirty));
         // A B-side neighbour may have A-side neighbours absent from the first
         // expansion. Its unchanged unit is already present in both indexes.
@@ -2870,6 +3054,49 @@ impl<'a> Binder<'a> {
     /// Whether a record of `input` is a container, or depends on a record
     /// outside `input` that a partial decode of `input` would not see.
     fn global_dependency(&self, input: &FastSlots) -> bool {
+        let global = input.iter().any(|&slot| {
+            let Some(record) = self.live.table.get(&slot) else {
+                return false;
+            };
+            if matches!(
+                record.head(),
+                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+            ) {
+                return true;
+            }
+            // Shared attributes must retain the global record-order winner.
+            if record.name.ends_with("-attrib") {
+                return self
+                    .live
+                    .incoming
+                    .get(&slot)
+                    .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)));
+            }
+            let Some(readers) = self.live.readers.get(&slot) else {
+                return false;
+            };
+            // classify_edge_curve_senses also sees saved and wire-only edges.
+            readers
+                .edges
+                .iter()
+                .any(|edge| !self.units.edge_users.contains_key(edge))
+                || readers
+                    .vertices
+                    .iter()
+                    .any(|vertex| !self.units.reverse.contains_key(vertex))
+                || readers
+                    .first_field
+                    .iter()
+                    .any(|owner| !input.contains(owner))
+        });
+        #[cfg(test)]
+        assert_eq!(global, self.scanned_global_dependency(input));
+        global
+    }
+
+    /// [`Self::global_dependency`] from every owner of every slot.
+    #[cfg(test)]
+    fn scanned_global_dependency(&self, input: &FastSlots) -> bool {
         input.iter().any(|&slot| {
             let Some(record) = self.live.table.get(&slot) else {
                 return false;
@@ -2933,6 +3160,7 @@ impl<'a> Binder<'a> {
 }
 
 /// Whether field 3, 5 or 8 of an edge record refers to `slot`.
+#[cfg(test)]
 fn edge_refers_to(edge: &Record, slot: i64) -> bool {
     edge.chunks().take(9).enumerate().any(|(field, token)| {
         matches!(field, 3 | 5 | 8)

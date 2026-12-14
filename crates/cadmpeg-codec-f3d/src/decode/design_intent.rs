@@ -591,7 +591,8 @@ fn decode_histories(
             workers,
             max_inflight_weight: Some(WINDOW),
         }
-        .with_heavy_weight(8 << 20),
+        .with_heavy_weight(8 << 20)
+        .with_concurrent_heavy(),
         &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
