@@ -228,7 +228,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
 }
 
 /// The sketch of [`over_face`], with the one entity `rim`.
-fn add_sketch(document: &mut Document) -> SketchId {
+pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::ids::neutral_sketch_id(placement);
     document.sketches.records = vec![Sketch {

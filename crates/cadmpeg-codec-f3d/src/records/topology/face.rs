@@ -7,6 +7,7 @@ use super::body_recipe::DesignOperandGroup;
 use super::construction::DesignConstructionPersistentIdentity;
 use super::edge_recipe::DesignTopologyRecipeSide;
 use super::historical_context::DesignHistoricalFaceSupportContext;
+use super::sketch_profile::DesignSketchProfileOperand;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::identity::Located;
 use crate::records::identity::NonEmptyByteSpan;
@@ -747,6 +748,9 @@ pub(crate) struct DesignFaceSourceGroup {
     pub(crate) paired_class_tag: DesignClassTag,
     /// Ordered persistent source-shape identities.
     pub(crate) source_members: Vec<Located<DesignFaceSourceMember>>,
+    /// Sketch-profile operand of each source pair, in source-member order, or
+    /// no entries when no operand parses.
+    pub(crate) source_profiles: Vec<Option<DesignSketchProfileOperand>>,
 }
 
 #[cfg(test)]
@@ -768,6 +772,7 @@ impl Clone for DesignFaceSourceGroup {
             paired_record_index: self.paired_record_index,
             paired_class_tag: self.paired_class_tag.clone(),
             source_members: self.source_members.clone(),
+            source_profiles: self.source_profiles.clone(),
         }
     }
 }
@@ -789,6 +794,8 @@ impl Serialize for DesignFaceSourceGroup {
             source_reference_offsets: SliceColumn<'a, Located<DesignFaceSourceMember>, u64>,
             source_members:
                 SliceColumn<'a, Located<DesignFaceSourceMember>, &'a DesignFaceSourceMember>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            source_profiles: &'a [Option<DesignSketchProfileOperand>],
         }
         WireRef {
             id: &self.id,
@@ -805,6 +812,7 @@ impl Serialize for DesignFaceSourceGroup {
                 member.offset
             }),
             source_members: SliceColumn::new(&self.source_members, |member| &member.value),
+            source_profiles: &self.source_profiles,
         }
         .serialize(serializer)
     }
@@ -837,6 +845,9 @@ struct DesignFaceSourceGroupWire {
     source_reference_offsets: Vec<u64>,
     /// Ordered persistent source-shape identities.
     source_members: Vec<DesignFaceSourceMember>,
+    /// Sketch-profile operand of each source pair, in source-member order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_profiles: Vec<Option<DesignSketchProfileOperand>>,
 }
 
 impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
@@ -846,6 +857,11 @@ impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
             return Err(
                 "source_members and source_reference_offsets must have equal lengths".into(),
             );
+        }
+        if !wire.source_profiles.is_empty()
+            && wire.source_profiles.len() != wire.source_members.len()
+        {
+            return Err("source_profiles must be empty or match source_members in length".into());
         }
         let carrier_span = NonEmptyByteSpan::new(wire.carrier_byte_offset, wire.paired_byte_offset)
             .ok_or("paired_byte_offset must follow carrier_byte_offset")?;
@@ -860,6 +876,7 @@ impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
                 .zip(wire.source_reference_offsets)
                 .map(|(value, offset)| Located { value, offset })
                 .collect(),
+            source_profiles: wire.source_profiles,
             id: wire.id,
             scope_record_index: wire.scope_record_index,
             carrier_reference_ordinal: wire.carrier_reference_ordinal,
@@ -882,6 +899,7 @@ impl From<DesignFaceSourceGroup> for DesignFaceSourceGroupWire {
         Self {
             source_members,
             source_reference_offsets,
+            source_profiles: group.source_profiles,
             id: group.id,
             scope_record_index: group.scope_record_index,
             carrier_reference_ordinal: group.carrier_reference_ordinal,
