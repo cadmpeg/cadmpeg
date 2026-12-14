@@ -11,7 +11,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{Resolved, Rows, Snapshot};
+use super::{Owners, Resolved, Restate, Rows, Snapshot};
 use crate::FcstdCodec;
 
 const ARENAS: [&str; 15] = [
@@ -573,4 +573,73 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
             .iter()
             .any(|point| point.id == vertex.point));
     }
+}
+
+/// The points `ids` at `x`, sorted by id.
+fn points(ids: impl Iterator<Item = usize>, x: f64) -> Vec<cadmpeg_ir::topology::Point> {
+    let mut points = topology(&cadmpeg_core::json!({
+        "points": ids
+            .map(|n| cadmpeg_core::json!({"id": format!("fcstd:model:point#{n:05}"), "position": {"x": x, "y": 0.0, "z": 0.0}}))
+            .collect::<Vec<_>>(),
+    }))
+    .points;
+    points.sort_by(|a, b| a.id.cmp(&b.id));
+    points
+}
+
+type Restated = (
+    Vec<cadmpeg_ir::topology::Point>,
+    Vec<cadmpeg_ir::topology::Point>,
+    Vec<RecordRef>,
+);
+
+fn restate(
+    workers: usize,
+    rows: Vec<cadmpeg_ir::topology::Point>,
+    base: &[cadmpeg_ir::topology::Point],
+    in_state: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Restated, cadmpeg_core::CodecError> {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let owners = [
+        Owners::of(&Topology::default(), &str::to_owned),
+        Owners::of(&Topology::default(), &str::to_owned),
+    ];
+    let mut restate = Restate {
+        ctx: &ctx,
+        workers,
+        identities: cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|id: &str| {
+            Ok(in_state(id))
+        }),
+        in_state,
+        owners: &owners,
+        removed: Vec::new(),
+    };
+    let (state, stated) = restate.arena(rows, base)?;
+    let removed = restate.finish()?;
+    Ok((state, stated, removed))
+}
+
+#[test]
+fn parallel_restate_matches_serial_restate_and_its_refusals() {
+    let mut rows = points(0..2500, 1.0);
+    rows.extend(points(2500..5000, 2.0));
+    let base = points((0..5000).step_by(2).chain(6000..6100), 1.0);
+    let renamed = |id: &str| match id.strip_prefix("fcstd:model:point#") {
+        Some(n) if n.ends_with('7') => format!("fcstd:model:point#{n}-renamed"),
+        _ => id.to_owned(),
+    };
+    let serial = restate(1, rows.clone(), &base, &renamed).unwrap();
+    assert_eq!(restate(4, rows.clone(), &base, &renamed).unwrap(), serial);
+    assert!(!serial.1.is_empty() && serial.1.len() < serial.0.len());
+    assert!(!serial.2.is_empty());
+
+    let colliding = |id: &str| match id {
+        "fcstd:model:point#04000" => "fcstd:model:point#00010".to_owned(),
+        _ => id.to_owned(),
+    };
+    let serial = restate(1, rows.clone(), &base, &colliding).unwrap_err();
+    let parallel = restate(4, rows, &base, &colliding).unwrap_err();
+    assert_eq!(format!("{parallel:?}"), format!("{serial:?}"));
+    assert!(format!("{serial:?}").contains("collides"));
 }
