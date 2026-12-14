@@ -476,6 +476,14 @@ scale as a linear ramp from unity to the stored end scale, and charges
 prefix identifies the source sketch. A `UNION` query stores its ordered
 operands in `subqueries`; nested unions preserve operand order.
 
+### Sweep path sketch frames
+
+A sweep resolves its profile and path independently. Each selected path edge
+retains its source sketch identity. Path connectivity uses endpoints in model
+coordinates from each source sketch frame. Connected edges form one open or
+closed chain. Repeated edges, construction curves, branches, and disconnected
+chains keep the operation native. Each source sketch precedes the sweep.
+
 Thin extrusions select curves through `wallShape` in the `MODEL` domain.
 Explicit `midplane`, `flipWall` and `oppositeDirection` fields establish wall
 placement. `midplane` selects a symmetric `thickness`. Otherwise,
@@ -524,6 +532,24 @@ can select `FLAT`, `DEGREE118` or `DEGREE135` instead. Boolean `depthToTip`
 selects the tip rather than the shoulder as the depth reference. A stored
 thread `pitch` that cannot be read as a finite positive millimetre pitch
 charges `record.malformed`; the thread stays without a pitch.
+
+### Versioned hole rows
+
+A hole uses `SIMPLE`, `C_BORE`, or `C_SINK` style and a `BLIND`, `THROUGH`, or
+`THROUGH_ALL` end style. V2 rows use the `V2` suffix on style, end style,
+diameter, counterbore, countersink, depth, and drill-tip controls. An explicit
+V2 row takes precedence over the corresponding legacy row. Depth-to-tip
+selects the drill tip as the depth reference; otherwise the drill shoulder is
+used.
+
+A resolved tapped table stores its standard, size, and pitch. The dimension rows
+store tap drill diameter, major diameter, and tapped depth. The
+`isTappedThrough` control selects a full thread in a through hole. The
+`standardTappedOrClearance` or `isoHoleTableEx` parameter carries the resolved
+table entry.
+
+A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row leaves the
+operation unresolved with `hole.version-unsupported`.
 
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
@@ -886,8 +912,10 @@ non-planar faces outside sketches and construction geometry.
 
 A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
 `parameters` containing `sheetProfileEntities`. Surface and thin sections use
-`wireProfilesArray` and `wireProfileEntities`. Array order is section order.
-`bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
+`wireProfilesArray` and `wireProfileEntities`. Array order defines section
+order, and each section resolves its own sketch and plane. Two or more sections
+form a loft design operation; unsupported section controls record a loss
+naming the control. `bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
 `NEW`, `ADD`, `REMOVE` or `INTERSECT`; `surfaceOperationType` selects `NEW` or
 `ADD`. `makePeriodic` closes the loft. `trimEnds` ends it at its end sections.
 
@@ -1140,35 +1168,3 @@ no stored parameter names the bends or the fixed face.
 
 `sheetMetalRefold` folds back the bends that `toRefold` selects. The decoder
 refuses an empty selection.
-
-### Versioned hole rows
-
-A hole uses SIMPLE, C_BORE or C_SINK and a BLIND, THROUGH or THROUGH_ALL
-end. V2 rows use the V2 suffix on style, end style, diameter, counterbore,
-countersink, depth and drill-tip controls. An explicit V2 row takes precedence
-over the corresponding legacy row. Depth-to-tip selects the drill tip as the
-depth reference. The other depth reference is the drill shoulder.
-
-A resolved tapped table stores its standard, size and pitch. The dimension rows
-store tap drill diameter, major diameter and tapped depth. The isTappedThrough
-control selects a full thread in a through hole. The standardTappedOrClearance
-or isoHoleTableEx parameter carries the resolved table entry.
-
-A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
-operation as unresolved with hole.version-unsupported.
-
-### Sweep path sketch frames
-
-A sweep resolves its profile and path independently. Each selected path edge
-keeps its source sketch identity. Path connectivity uses endpoints in model
-coordinates from each source sketch frame. Connected edges form one open or
-closed chain. Repeated edges, construction curves, branches and disconnected
-chains retain the native operation. Each source sketch precedes the sweep.
-
-### Loft section order
-
-A solid loft stores sections in `sheetProfilesArray.items`, with queries in
-`sheetProfileEntities`. A surface loft uses `wireProfilesArray.items` and
-`wireProfileEntities`. Array order is section order. Each section resolves its
-own sketch and plane. Two or more sections form a loft design operation.
-Unsupported section controls retain a loss that names the control.

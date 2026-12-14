@@ -770,7 +770,17 @@ fn check_entity<S: Space>(
                         ));
                     }
                 }
-                EntityForm::BlockInstance(_) | EntityForm::Native(_) => {}
+                EntityForm::BlockInstance(block) => {
+                    if let Some(placement) = block.placement {
+                        if placement.orientation().is_none() {
+                            refuse(crate::rule!(
+                                "design.blockinstance-placement-linear-part-singular",
+                                "a BlockInstance's placement linear part is singular"
+                            ));
+                        }
+                    }
+                }
+                EntityForm::Native(_) => {}
             }
         }
     }

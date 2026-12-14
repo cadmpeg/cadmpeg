@@ -40,12 +40,16 @@ pub(super) fn patch(
         Some(Bounds::Sketch(groups)) => {
             let picks = groups
                 .iter()
-                .map(
-                    |group| match source.read.profile(scope, group, None)?.picks {
+                .map(|group| {
+                    match source
+                        .read
+                        .profile::<cadmpeg_ir::design::selection::Ordered>(scope, group, None)?
+                        .picks
+                    {
                         Picks::Named(members) => Some(members.into_vec()),
                         _ => None,
-                    },
-                )
+                    }
+                })
                 .collect::<Option<Vec<_>>>()
                 .unwrap_or_default()
                 .concat();
