@@ -25,14 +25,14 @@ use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
-    FilletSize, Hole, HolePositions, HoleShape, StationAt, Stations, ValueStation,
+    FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve, Spatial,
-    SpatialCurve, SpatialSketch,
+    BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
+    PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
@@ -54,7 +54,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Fraction, NonNegativeLength, NonNegativeReal, PositiveLength,
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
@@ -276,6 +276,7 @@ impl Projection<'_> {
             Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
         };
         Ok(Sketch {
+            loops: Vec::new(),
             id: id.clone(),
             owner: owner.clone(),
             name: None,
@@ -368,6 +369,24 @@ impl Projection<'_> {
         let mut constraints = Vec::new();
         for constraint in &sketch.constraints {
             let (record, relation) = match *constraint {
+                Constraint::Distance {
+                    record,
+                    a,
+                    b,
+                    value,
+                } => (
+                    record,
+                    SketchRelation::Distance {
+                        a: Operand::Entity(mint("sketch-entity", a)?),
+                        b: Operand::Entity(mint("sketch-entity", b)?),
+                        along: Some(DistanceAxis::Aligned),
+                        doubled: None,
+                        value: Dimension::Literal(
+                            Length::new(value)
+                                .ok_or_else(|| invalid("a sketch distance is not finite"))?,
+                        ),
+                    },
+                ),
                 Constraint::Coincident { record, a, b } => (
                     record,
                     SketchRelation::Coincident {
@@ -638,6 +657,7 @@ impl Projection<'_> {
             Operation::Hole {
                 sketch,
                 diameter,
+                head,
                 end,
             } => {
                 let Operation::Sketch(hole_sketch) = &self.history.features[*sketch].operation
@@ -675,7 +695,10 @@ impl Projection<'_> {
                     direction: None,
                     shape: HoleShape::Bore(Bore {
                         diameter: Some(self.dimension(*diameter)),
-                        head: None,
+                        head: head.map(|(diameter, depth)| HoleHead::Counterbore {
+                            diameter: Some(self.dimension(diameter)),
+                            depth: Some(self.dimension(depth)),
+                        }),
                         taper: None,
                         bottom: None,
                         near_chamfer: None,
@@ -996,7 +1019,7 @@ impl Projection<'_> {
             .position(|feature| uses(&feature.operation, at))
             .map(|feature| ParameterOwner::Feature(self.features[feature].clone()));
         let diameter = self.history.features.iter().any(|feature| {
-            matches!(feature.operation, Operation::Hole { diameter, .. } if diameter == at)
+            matches!(feature.operation, Operation::Hole { diameter, head, .. } if diameter == at || head.is_some_and(|(diameter, _)| diameter == at))
         });
         let mut source_settings = NativeOptions::new();
         if let Some(guid) = parameter.guid.as_deref().and_then(NonBlankString::new) {
@@ -1058,8 +1081,15 @@ fn uses(operation: &Operation, parameter: usize) -> bool {
             ..
         } => *first == parameter || *second == Some(parameter) || *angle == Some(parameter),
         Operation::Hole {
-            diameter, end: e, ..
-        } => *diameter == parameter || end(e),
+            diameter,
+            head,
+            end: e,
+            ..
+        } => {
+            *diameter == parameter
+                || head.is_some_and(|(diameter, depth)| diameter == parameter || depth == parameter)
+                || end(e)
+        }
         _ => false,
     }
 }

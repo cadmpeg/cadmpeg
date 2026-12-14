@@ -201,6 +201,7 @@ impl<'a> DesignIndex<'a> {
             } => Some(feature.as_str()),
             PickTarget::Sketch(_)
             | PickTarget::SketchRegion { .. }
+            | PickTarget::SketchLoopRegion { .. }
             | PickTarget::SketchFrame { .. }
             | PickTarget::SketchEntity(_)
             | PickTarget::SpatialSketchEntity(_)
@@ -218,6 +219,7 @@ impl<'a> DesignIndex<'a> {
         match target {
             PickTarget::Sketch(sketch)
             | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. }
             | PickTarget::SketchFrame { sketch, .. }
             | PickTarget::Native {
                 within: Some(NativeOwner::Sketch(sketch)),

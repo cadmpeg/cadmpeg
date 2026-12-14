@@ -125,6 +125,9 @@ impl NodePositions {
 pub(crate) struct ExactProfiles {
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
     planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
+    face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
+    plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
+    known_tags: HashMap<String, HashMap<u16, String>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -143,9 +146,39 @@ impl ExactProfiles {
         self.planes.insert(lane.to_owned(), planes);
     }
 
+    /// Keep walked `moFaceRef_c` face references, `moCompRefPlane_c` mappings,
+    /// and tag-to-class declarations for `lane`.
+    pub(crate) fn insert_face_details(
+        &mut self,
+        lane: &str,
+        face_refs: Vec<crate::carchive::reader::WalkedFaceReference>,
+        plane_face_refs: HashMap<usize, Vec<usize>>,
+        known_tags: HashMap<u16, String>,
+    ) {
+        self.face_refs.insert(lane.to_owned(), face_refs);
+        self.plane_face_refs
+            .insert(lane.to_owned(), plane_face_refs);
+        self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
     /// The `sgSketch` plane pointers the walk of the lane `lane` read.
     pub(crate) fn planes(&self, lane: &str) -> &[crate::carchive::reader::SketchPlanePointer] {
         self.planes.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn face_refs(&self, lane: &str) -> &[crate::carchive::reader::WalkedFaceReference] {
+        self.face_refs.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn plane_face_refs(&self, lane: &str, plane_start: usize) -> Option<&[usize]> {
+        self.plane_face_refs
+            .get(lane)
+            .and_then(|by_plane| by_plane.get(&plane_start))
+            .map(Vec::as_slice)
+    }
+
+    pub(crate) fn known_tags(&self, lane: &str) -> Option<&HashMap<u16, String>> {
+        self.known_tags.get(lane)
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {

@@ -188,45 +188,53 @@ pub(crate) fn bind_extrude_profile_selections(
                 ctx,
             } = resolution;
             let mut done = 0;
-            // A round ends at the first fork that the serial order does not admit.
-            // That extrusion binds serially, and the rest fork again. After a
-            // round that admits or starts no fork, twice as many extrusions bind
-            // serially.
+            // A round forks a window of extrusions and ends at the first fork
+            // that the serial order does not admit. That extrusion binds
+            // serially, and the rest fork again. A round that admits its whole
+            // window doubles the next window. After a round that admits or
+            // starts no fork, twice as many extrusions bind serially.
             let mut serial = 1;
+            let mut ahead: usize = 2;
             while done < extrusions.len() {
                 let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
                 if workers < 2 {
                     break;
                 }
+                let mut end = done;
                 // A flag that an earlier step left open belongs to the next
                 // serial bind, so no extrusion forks while one is set.
                 if let Some(forks) = profile_work.forks(workers) {
-                    let results = ctx.fork_each(workers, &extrusions[done..], |ctx, extrusion| {
-                        let local = forks.local();
-                        let mut extrusion = extrusion.clone();
-                        let mut notes = Vec::new();
-                        let inputs = ExtrudeBindInputs {
-                            groups,
-                            members,
-                            sketches,
-                            curve_resolution,
-                            resolution: ExtrudeProfileResolution {
-                                entities,
-                                spatial_sketches,
-                                spatial_entities,
-                                histories,
-                                scope_histories,
-                                linear_tolerance,
-                                angular_tolerance,
-                                profile_work: &local,
-                                ctx,
-                            },
-                        };
-                        bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes)
-                            .ok()?;
-                        Some((extrusion, notes, local.completed(&forks)?))
-                    });
+                    end = ahead
+                        .checked_mul(workers)
+                        .and_then(|window| done.checked_add(window))
+                        .map_or(extrusions.len(), |end| end.min(extrusions.len()));
+                    let results =
+                        ctx.fork_each(workers, &extrusions[done..end], |ctx, extrusion| {
+                            let local = forks.local();
+                            let mut extrusion = extrusion.clone();
+                            let mut notes = Vec::new();
+                            let inputs = ExtrudeBindInputs {
+                                groups,
+                                members,
+                                sketches,
+                                curve_resolution,
+                                resolution: ExtrudeProfileResolution {
+                                    entities,
+                                    spatial_sketches,
+                                    spatial_entities,
+                                    histories,
+                                    scope_histories,
+                                    linear_tolerance,
+                                    angular_tolerance,
+                                    profile_work: &local,
+                                    ctx,
+                                },
+                            };
+                            bind_one_extrude_profile_selection(&mut extrusion, &inputs, &mut notes)
+                                .ok()?;
+                            Some((extrusion, notes, local.completed(&forks)?))
+                        });
                     for result in results {
                         if !ctx.commit_fork(&result) {
                             break;
@@ -238,6 +246,11 @@ pub(crate) fn bind_extrude_profile_selections(
                         losses.extend(notes);
                     }
                 }
+                if done > start && done == end {
+                    ahead = (ahead * 2).min(extrusions.len());
+                    continue;
+                }
+                ahead = 2;
                 serial = if done == start {
                     (serial * 2).min(extrusions.len())
                 } else {

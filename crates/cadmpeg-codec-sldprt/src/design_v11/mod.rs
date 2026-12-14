@@ -85,6 +85,8 @@ pub(crate) struct Witnessed<'a> {
     pub(crate) patterns: &'a WalkedPatterns,
     /// The route that gave each planar sketch its plane.
     pub(crate) planes: &'a PlaneBindings,
+    /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
+    pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }
 
 /// What a part's design is projected from.
@@ -346,7 +348,15 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
+                read::selections::Hops::read(
+                    lane,
+                    histories,
+                    witnessed.exact_profiles,
+                    scan,
+                    persistent,
+                    active,
+                    &mut Vec::new(),
+                ),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -382,7 +392,15 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active, losses),
+        read::selections::Hops::read(
+            lanes,
+            histories,
+            witnessed.exact_profiles,
+            scan,
+            persistent,
+            active,
+            losses,
+        ),
         objects,
         ir.tolerances.angular.get(),
     );

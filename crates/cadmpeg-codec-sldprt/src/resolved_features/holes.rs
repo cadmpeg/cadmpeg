@@ -1609,7 +1609,11 @@ enum Inheritance {
 /// The one `moCompRefPlane_c` object that every `sgSketch` plane pointer
 /// read inside the profile `[start, end)` names (§2.3). A pointer that names
 /// no object the walk read to its end gives none.
-fn pointed_plane(pointers: &[SketchPlanePointer], start: usize, end: usize) -> Option<PlaneObject> {
+pub(crate) fn pointed_plane(
+    pointers: &[SketchPlanePointer],
+    start: usize,
+    end: usize,
+) -> Option<PlaneObject> {
     let mut unique = None;
     for pointer in pointers
         .iter()

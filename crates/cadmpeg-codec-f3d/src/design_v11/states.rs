@@ -65,7 +65,7 @@ use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::ResolvedState;
+use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -856,7 +856,7 @@ struct Consumed {
 /// The one owner of the current bodies of each history in `held`, if any.
 fn history_owners(
     held: &[BTreeSet<BodyId>],
-    current: &ResolvedState,
+    current: &ResolvedStateView<'_>,
 ) -> Vec<Option<ProductDefinitionId>> {
     held.iter()
         .map(|bodies| {
@@ -883,7 +883,7 @@ impl Consumed {
         pairs: &BTreeMap<u64, HistoryPairOwner>,
         defined: &BTreeSet<&ProductDefinitionId>,
         history: Option<&ProductDefinitionId>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) {
         for key in self.placed.keys() {
             let pair = pairs.get(key);
@@ -1360,7 +1360,7 @@ struct Chain<'c, 'e> {
     /// The one owner of the current bodies of each history, if any.
     owners: &'c [Option<ProductDefinitionId>],
     consumed: &'c [Consumed],
-    current: &'c ResolvedState,
+    current: &'c ResolvedStateView<'c>,
 }
 
 impl Chain<'_, '_> {
@@ -1447,7 +1447,7 @@ impl<'r> Reader<'r, '_> {
             );
         }
         let current = ir
-            .resolved_current_state(&scope.definition, &scope.at)
+            .resolved_current_state_view(&scope.definition, &scope.at)
             .map_err(|error| {
                 CodecError::malformed(format_args!(
                     "F3D scope {} has no current state: {error}",
@@ -1627,7 +1627,7 @@ impl<'r> Reader<'r, '_> {
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Vec<Consumed> {
         let mut out = histories
             .iter()
@@ -1721,7 +1721,7 @@ impl<'r> Reader<'r, '_> {
         heads: &[Option<i64>],
         consumed: &[Consumed],
         wants: &[Vec<Option<Want>>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
         struct Attempt {
@@ -2289,7 +2289,7 @@ impl<'r> Reader<'r, '_> {
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {

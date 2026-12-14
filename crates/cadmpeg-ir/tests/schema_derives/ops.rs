@@ -379,7 +379,7 @@ mod sketch_datum {
         AngleOperands, AngleSector, BlockInstance, Contact, DefiningRole, Derivation,
         DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
         Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-        SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+        SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
         SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
         SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial,
         SpatialCurve, SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox,
@@ -430,6 +430,7 @@ mod sketch_datum {
         generates::<SketchPlane>(&mut generator);
         generates::<SpatialSketch>(&mut generator);
         generates::<SketchSolve>(&mut generator);
+        generates::<SketchLoop>(&mut generator);
         generates::<SolveState>(&mut generator);
         generates::<Planar>(&mut generator);
         generates::<Spatial>(&mut generator);

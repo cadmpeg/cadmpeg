@@ -436,10 +436,9 @@ fn whole_circle_boundary(
 
 fn ring(sketch: &Sketch, index: usize) -> Option<Vec<BoundaryUse>> {
     let ring = sketch.profiles.get(index)?;
-    let uses = ring.iter().map(|usage| BoundaryUse {
-        entity: usage.entity.clone(),
-        fragment: None,
-    });
+    let uses = ring
+        .iter()
+        .map(|usage| BoundaryUse::whole(usage.entity.clone()));
     Some(uses.collect())
 }
 

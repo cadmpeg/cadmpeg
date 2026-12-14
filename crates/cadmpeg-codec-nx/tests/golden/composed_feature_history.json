@@ -566,6 +566,7 @@
         "sketches": [
           {
             "id": "nx:feature-history:sketch#0000000000-0000000000",
+            "loops": [],
             "native_options": {},
             "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
             "owner": "nx:feature-history:feature#0000000000-0000000000",
@@ -596,6 +597,7 @@
           },
           {
             "id": "nx:feature-history:sketch#0000000000-0000000001",
+            "loops": [],
             "native_options": {},
             "native_ref": "nx:feature-history:operation-label#0000000000-0000000001",
             "owner": "nx:feature-history:feature#0000000000-0000000001",

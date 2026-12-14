@@ -437,6 +437,7 @@ impl Walk<'_, '_> {
             "solidcraft sketch",
         )?;
         self.ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
             id: sketch_id.clone(),
             owner: make::feature_id(key),
             // The owning feature has the name.
