@@ -84,6 +84,7 @@ pub struct F3zDecodedMember {
 /// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
+    pub(super) skipped_history: bool,
     /// The native ids of the ASM history states that hold a body.
     pub(super) body_states: std::collections::BTreeSet<String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -575,6 +576,9 @@ impl<'a> F3zSession<'a> {
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
                 let walk = RootWalk {
+                    skipped_history: local.depth() == DecodeDepth::Design
+                        && !local.wants(cadmpeg_core::decode::Product::StoredStates)
+                        && crate::decode::source_has_history_records(scan),
                     body_states: std::mem::take(&mut decoded.records.body_states),
                     scope_histories: std::mem::take(&mut decoded.scope_histories),
                     history_owners: std::mem::take(&mut decoded.history_owners),

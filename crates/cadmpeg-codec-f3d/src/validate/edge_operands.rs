@@ -2,7 +2,9 @@
 //! Validation of edge operands, face boundaries, and edge treatment groups.
 
 use super::operand_groups::recipe_reference_frames_match;
-use super::{design_stream, push_constant_finding, reload_native_arena, Ctx};
+use super::{
+    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
+};
 use crate::{design, history, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -56,7 +58,7 @@ pub(super) fn validate_edge_operands<'a>(
             Some(design_reference) => {
                 design::decode::operands::operand_candidates::edge_operand_candidate_faces(
                     design_reference,
-                    &native.persistent_subentity_tags,
+                    &ctx.recipe_tags,
                     Some(&operand.id),
                 )
             }
@@ -68,11 +70,7 @@ pub(super) fn validate_edge_operands<'a>(
         );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                design::decode::dimension_frames::bind_recipe_reference_candidates(
-                    reference,
-                    &native.persistent_subentity_tags,
-                    Some(&operand.id),
-                );
+                ctx.recipe_tags.bind(reference, &operand.id);
             }
         }
         let expected_surface_patch_recipe_structure = scope
@@ -292,11 +290,7 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     >(ctx.decode, ctx.ir, "design_edge_treatment_vertex_operands")?;
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
-            design::decode::dimension_frames::bind_recipe_reference_candidates(
-                reference,
-                &native.persistent_subentity_tags,
-                Some(&operand.id),
-            );
+            ctx.recipe_tags.bind(reference, &operand.id);
         }
     }
     history::vertex_recipes::bind_edge_treatment_vertex_history(
@@ -407,7 +401,7 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                 recipe_backed || identity_backed
             });
         if !complete {
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design edge-treatment group has incomplete selection operands",

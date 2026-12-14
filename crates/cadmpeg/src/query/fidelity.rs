@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::source_fidelity::arena_class_name;
+use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
 use super::{print_json, read_input, sniff_kind, ArtifactKind};
@@ -81,7 +82,8 @@ pub(in crate::query) enum Sink<'a> {
 }
 
 /// Runs `query fidelity` against one artifact.
-pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
+pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) -> Result<()> {
+    super::load::refuse_native(inputs, file, "fidelity", "a .fidelity.json decode sidecar")?;
     let bytes = read_input(file)?;
     match sniff_kind(&bytes, file)? {
         ArtifactKind::Sidecar => {}
@@ -246,9 +248,8 @@ fn extract(
         );
     }
     matched.sort_by_key(|(_, record, _)| record.offset());
-    let mut assembled: Vec<u8> = Vec::new();
     let mut expected_offset: Option<u64> = None;
-    for (_, record, data) in &matched {
+    for (_, record, _) in &matched {
         if let Some(expected) = expected_offset {
             if record.offset() != expected {
                 let extents: Vec<String> = matched
@@ -266,22 +267,27 @@ fn extract(
             }
         }
         expected_offset = Some(record.end_offset());
-        assembled.extend_from_slice(data);
     }
 
+    let write_stream = |writer: &mut dyn Write| -> Result<()> {
+        for (_, _, data) in &matched {
+            writer.write_all(data)?;
+        }
+        Ok(())
+    };
     match sink {
         Sink::File(destination) => {
-            destination.write(input, &assembled)?;
+            destination.write_with(input, write_stream)?;
             eprintln!(
                 "wrote {} bytes from {} record(s) of stream {stream:?} to {}",
-                assembled.len(),
+                matched.iter().map(|(_, _, data)| data.len()).sum::<usize>(),
                 matched.len(),
                 destination.path.display()
             );
             Ok(())
         }
-        Sink::Stdout => std::io::stdout()
-            .write_all(&assembled)
-            .context("writing extracted bytes to stdout"),
+        Sink::Stdout => {
+            write_stream(&mut std::io::stdout().lock()).context("writing extracted bytes to stdout")
+        }
     }
 }

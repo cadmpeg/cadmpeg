@@ -35,6 +35,47 @@ pub(crate) struct Column<'a, 'ir> {
     canal: Option<CanalColumn>,
 }
 
+/// Contract short isolines without allocating a vector per quadrature node.
+struct Controls {
+    inline: [[f64; 4]; 4],
+    len: usize,
+    heap: Vec<[f64; 4]>,
+}
+
+impl Controls {
+    fn new(count: usize) -> Self {
+        Self {
+            inline: [[0.0; 4]; 4],
+            len: 0,
+            heap: if count > 4 {
+                Vec::with_capacity(count)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn push(&mut self, value: [f64; 4]) {
+        if self.heap.capacity() == 0 {
+            self.inline[self.len] = value;
+            self.len += 1;
+        } else {
+            self.heap.push(value);
+        }
+    }
+}
+
+impl std::ops::Deref for Controls {
+    type Target = [[f64; 4]];
+    fn deref(&self) -> &Self::Target {
+        if self.heap.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.heap
+        }
+    }
+}
+
 /// A NURBS isoline in homogeneous form, with its `u`-partial.
 struct Isoline<'a> {
     knots: &'a [f64],
@@ -42,9 +83,9 @@ struct Isoline<'a> {
     domain: [f64; 2],
     /// The poles contracted with the fixed parameter's basis values, along
     /// the isoline.
-    controls: Vec<[f64; 4]>,
+    controls: Controls,
     /// The poles contracted with the fixed parameter's basis derivatives.
-    across: Vec<[f64; 4]>,
+    across: Controls,
     /// Whether the isoline runs along `u`.
     along_u: bool,
     kind: ControlKind,
@@ -67,7 +108,7 @@ impl ControlKind {
     fn new(rational: bool, degree: usize, controls: &[[f64; 4]]) -> Self {
         if rational {
             Self::Rational
-        } else if degree <= 3
+        } else if degree <= 5
             && controls.iter().all(|control| {
                 control[..3]
                     .iter()
@@ -155,6 +196,24 @@ impl<'a, 'ir> Column<'a, 'ir> {
         }
     }
 
+    /// Degree and span boundaries of a polynomial on its unwrapped domain.
+    pub(crate) fn polynomial(&self, [from, to]: [f64; 2]) -> Option<(usize, &[f64])> {
+        let iso = self.isoline.as_ref()?;
+        let [lo, hi] = iso.domain;
+        if iso.kind != ControlKind::PolynomialBounded
+            || iso.offset_distance.is_some()
+            || !(lo..=hi).contains(&from)
+            || !(lo..=hi).contains(&to)
+        {
+            return None;
+        }
+        let knots = iso.knots.get(iso.degree..=iso.controls.len())?;
+        if *knots.first()? > from.min(to) || *knots.last()? < from.max(to) {
+            return None;
+        }
+        Some((iso.degree, knots))
+    }
+
     /// The isoline as affine spans, when it is a degree-one NURBS isoline
     /// whose weight lane does not vary along it.
     pub(crate) fn affine(&self, eval: &Eval<'_, '_>) -> Measure<Option<AffineColumn<'_, '_>>> {
@@ -234,8 +293,8 @@ impl<'a> Isoline<'a> {
             .and_then(|n| n.checked_mul(if offset_distance.is_some() { 3 } else { 1 }))
             .ok_or_else(|| eval.work.exhaustion())?;
         eval.charge(work)?;
-        let mut controls = Vec::with_capacity(v_count);
-        let mut across = Vec::with_capacity(v_count);
+        let mut controls = Controls::new(v_count);
+        let mut across = Controls::new(v_count);
         let mut twice_across = offset_distance.map(|_| Vec::with_capacity(v_count));
         let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         if let Some(twice_across) = &mut twice_across {
@@ -370,8 +429,8 @@ impl<'a> Isoline<'a> {
             .and_then(|n| n.checked_mul(v_degree + 1))
             .ok_or_else(|| eval.work.exhaustion())?;
         eval.charge(work)?;
-        let mut controls = Vec::with_capacity(u_count);
-        let mut across = Vec::with_capacity(u_count);
+        let mut controls = Controls::new(u_count);
+        let mut across = Controls::new(u_count);
         let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         if rational {
             for i in 0..u_count {
@@ -1006,44 +1065,48 @@ pub(crate) fn nurbs_surface_partials_fast(
     let mut du_lanes = [0.0; 4];
     let mut dv_lanes = [0.0; 4];
     let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
-    for a in 0..=u_degree {
-        let row = u_span + a - u_degree;
-        let mut row_val = [0.0; 4];
-        let mut row_dv = [0.0; 4];
-        for b in 0..=v_degree {
-            let col = v_span + b - v_degree;
-            let Some(pole) = surface.pole(row, col) else {
-                return Ok(None);
-            };
-            let pole = pole.get();
-            let vb = v_vals[b];
-            let vs = v_slopes[b];
-            if rational {
-                let weight = surface.weight(row, col).map_or(1.0, NonZeroReal::get);
-                if !weight.is_normal() {
-                    return Ok(None);
+    let active_rows = u_span - u_degree..=u_span;
+    let active_columns = v_span - v_degree..=v_span;
+    match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            for (a, row) in rows[active_rows].iter().enumerate() {
+                let mut row_val = [0.0; 3];
+                let mut row_dv = [0.0; 3];
+                for (b, pole) in row[active_columns.clone()].iter().enumerate() {
+                    let p = pole.get();
+                    for (lane, value) in [p.x, p.y, p.z].into_iter().enumerate() {
+                        row_val[lane] += v_vals[b] * value;
+                        row_dv[lane] += v_slopes[b] * value;
+                    }
                 }
-                let h = [pole.x * weight, pole.y * weight, pole.z * weight, weight];
-                for lane in 0..4 {
-                    row_val[lane] += vb * h[lane];
-                    row_dv[lane] += vs * h[lane];
+                for lane in 0..3 {
+                    point[lane] += u_vals[a] * row_val[lane];
+                    du_lanes[lane] += u_slopes[a] * row_val[lane];
+                    dv_lanes[lane] += u_vals[a] * row_dv[lane];
                 }
-            } else {
-                row_val[0] += vb * pole.x;
-                row_val[1] += vb * pole.y;
-                row_val[2] += vb * pole.z;
-                row_dv[0] += vs * pole.x;
-                row_dv[1] += vs * pole.y;
-                row_dv[2] += vs * pole.z;
             }
         }
-        let ua = u_vals[a];
-        let us = u_slopes[a];
-        let lane_end = if rational { 4 } else { 3 };
-        for lane in 0..lane_end {
-            point[lane] += ua * row_val[lane];
-            du_lanes[lane] += us * row_val[lane];
-            dv_lanes[lane] += ua * row_dv[lane];
+        NurbsPoleGrid::Rational { rows } => {
+            for (a, row) in rows[active_rows].iter().enumerate() {
+                let mut row_val = [0.0; 4];
+                let mut row_dv = [0.0; 4];
+                for (b, pole) in row[active_columns.clone()].iter().enumerate() {
+                    let p = pole.point.get();
+                    let w = pole.weight.get();
+                    if !w.is_normal() {
+                        return Ok(None);
+                    }
+                    for (lane, value) in [p.x * w, p.y * w, p.z * w, w].into_iter().enumerate() {
+                        row_val[lane] += v_vals[b] * value;
+                        row_dv[lane] += v_slopes[b] * value;
+                    }
+                }
+                for lane in 0..4 {
+                    point[lane] += u_vals[a] * row_val[lane];
+                    du_lanes[lane] += u_slopes[a] * row_val[lane];
+                    dv_lanes[lane] += u_vals[a] * row_dv[lane];
+                }
+            }
         }
     }
     let (at, du, dv) = if rational {
@@ -1508,14 +1571,18 @@ mod tests {
     fn affine_errors_cover_trimmed_spans_and_signed_flux_in_both_directions() {
         use super::{AffineColumn, ControlKind, Isoline, Point3, Portable};
         // S(t, u) = (t, u, t u/8 + 3) at u = 0, with a repeated knot.
+        let mut controls = super::Controls::new(4);
+        let mut across = super::Controls::new(4);
+        for t in [0.0, 0.5, 0.5, 1.0] {
+            controls.push([t, 0.0, 3.0, 1.0]);
+            across.push([0.0, 1.0, t / 8.0, 0.0]);
+        }
         let mut iso = Isoline {
             knots: &[0.0, 0.0, 0.5, 0.5, 1.0, 1.0],
             degree: 1,
             domain: [0.25, 1.0],
-            controls: [0.0, 0.5, 0.5, 1.0].map(|t| [t, 0.0, 3.0, 1.0]).to_vec(),
-            across: [0.0, 0.5, 0.5, 1.0]
-                .map(|t| [0.0, 1.0, t / 8.0, 0.0])
-                .to_vec(),
+            controls,
+            across,
             along_u: true,
             kind: ControlKind::PolynomialBounded,
             twice_across: None,
@@ -1548,7 +1615,7 @@ mod tests {
                 .orientation(0.0, 1.0, Point3::new(0.0, 0.0, 0.0))
                 .is_none());
         }
-        iso.across[3][3] = 1.0;
+        iso.across.inline[3][3] = 1.0;
         assert!(AffineColumn { isoline: &iso }.area(0.25, 1.0).is_none());
     }
 

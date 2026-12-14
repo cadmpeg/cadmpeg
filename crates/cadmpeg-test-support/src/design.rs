@@ -180,6 +180,7 @@ pub fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: Vec<Pla
     let sketch = sketch_id(key);
     push_feature(ir, key, FeatureOperation::Sketch(sketch.clone()));
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: sketch.clone(),
         owner: feature_id(key),
         name: None,

@@ -24,7 +24,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Loop, Shell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
@@ -712,7 +712,7 @@ fn nested_attributes_inherit_their_topology_owner() {
     };
     let parent = current_attribute(7, 3);
     let child = legacy_attribute(8, 7);
-    let records = HashMap::from([(7, &parent), (8, &child)]);
+    let records = super::FastMap::from_iter([(7, &parent), (8, &child)]);
     let expected =
         AttributeTarget::Edge(EdgeId::mint("test:model:edge#0").expect("identity grammar"));
     let targets = HashMap::from([(3, expected.clone())]);
@@ -728,7 +728,7 @@ fn nested_attributes_inherit_their_topology_owner() {
 
     let cycle_left = current_attribute(9, 10);
     let cycle_right = legacy_attribute(10, 9);
-    let cycle = HashMap::from([(9, &cycle_left), (10, &cycle_right)]);
+    let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
     assert_eq!(inherited_attribute_target(9, &cycle, &targets), None);
 }
 
@@ -810,7 +810,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             let index = i64::try_from(attribute.index).expect("index fits");
             (index, attribute)
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
 
     let (carrier, decoded) = attribute_chain_color_carrier(&entity, by_index.len(), |index| {
         by_index.get(&index).copied()
@@ -831,7 +831,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
         (64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0)
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -922,7 +922,7 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
         Some("legacy face")
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -984,7 +984,7 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         }],
         ..AsmBrep::default()
     };
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
@@ -996,7 +996,7 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
     assert_eq!(
         emit_attributes(&mut brep, &records, &by_index, &reach, FORMAT)
             .expect("finite attribute values"),
-        HashSet::from([1, 2])
+        FastSet::from_iter([1, 2])
     );
     assert!(brep
         .attributes
@@ -1059,7 +1059,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             ],
         ),
     ];
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
@@ -1091,7 +1091,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
     )
     .expect("finite attribute values");
 
-    assert_eq!(emitted, HashSet::from([3]));
+    assert_eq!(emitted, FastSet::from_iter([3]));
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
@@ -1149,7 +1149,7 @@ fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let kept = [4, 5].into_iter().collect::<FastSet<_>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
 
@@ -1184,7 +1184,7 @@ fn subshell_wires_project_onto_the_nearest_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
     assert_eq!(
         shell_wire_roots(&records[1], &by_index, &subshells),
@@ -1262,7 +1262,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
         edges: FastSet::from_iter([1]),
@@ -1276,8 +1276,8 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
         &by_index,
         &reach,
         CurveSenseRefs {
-            reversed_curve_refs: &HashSet::new(),
-            forward_curve_refs: &HashSet::new(),
+            reversed_curve_refs: &FastSet::default(),
+            forward_curve_refs: &FastSet::default(),
         },
         FORMAT,
     )
@@ -1327,7 +1327,7 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
         let by_index = records
             .iter()
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-            .collect::<HashMap<_, _>>();
+            .collect::<super::FastMap<_, _>>();
         let reach = Reachable {
             edges: FastSet::from_iter([1]),
             vertices: FastSet::from_iter([2, 3]),
@@ -1340,8 +1340,8 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
             &by_index,
             &reach,
             CurveSenseRefs {
-                reversed_curve_refs: &HashSet::new(),
-                forward_curve_refs: &HashSet::new(),
+                reversed_curve_refs: &FastSet::default(),
+                forward_curve_refs: &FastSet::default(),
             },
             FORMAT,
         )

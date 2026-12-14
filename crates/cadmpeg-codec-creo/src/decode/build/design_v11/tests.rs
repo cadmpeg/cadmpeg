@@ -671,3 +671,31 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
         ]
     );
 }
+
+#[test]
+fn flange_angle_assumption_counts_only_flanges_with_a_read_angle() {
+    use crate::decode::operation::Operation;
+    let angle = cadmpeg_ir::scalar::Angle::new(1.0).expect("angle");
+    let codes = |operations: &[Operation]| {
+        super::flange_loss_notes(operations)
+            .into_iter()
+            .map(|note| (note.code.to_string(), note.message))
+            .collect::<Vec<_>>()
+    };
+
+    let unread = codes(&[Operation::Flange { angle: None }]);
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].0, "creo/feature.flange-operands-unresolved");
+    assert!(unread[0].1.starts_with("1 flange"));
+
+    let mixed = codes(&[
+        Operation::Flange { angle: None },
+        Operation::Flange { angle: Some(angle) },
+    ]);
+    assert_eq!(mixed.len(), 2);
+    assert!(mixed[0].1.starts_with("2 flange"));
+    assert_eq!(mixed[1].0, "creo/feature.flange-angle-assumed");
+    assert!(mixed[1].1.starts_with("1 flange"));
+
+    assert!(codes(&[]).is_empty());
+}

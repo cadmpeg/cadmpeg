@@ -277,11 +277,12 @@ fn step_export_losses_remain_on_the_plan_without_rejection() {
     );
 }
 
-/// A Rhino write omits product structure it cannot represent. The wrapper
-/// charges that omission as an export loss, so the shared gate refuses it.
+/// A Rhino write omits model arenas it cannot represent, such as physical
+/// materials. The wrapper charges that omission as an export loss, so the
+/// shared gate refuses it.
 #[cfg(feature = "rhino")]
 #[test]
-fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
+fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
@@ -290,30 +291,15 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         None,
     ));
     ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            id: "cadir:model:product#group"
-                .try_into()
+        .physical_materials
+        .push(cadmpeg_ir::physics::PhysicalMaterial {
+            id: cadmpeg_ir::ids::PhysicalMaterialId::mint("cadir:model:physical-material#steel")
                 .expect("valid identity"),
-            kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Group),
-            source_name: Some("Group".into()),
-            label: None,
-            description: None,
-            part_number: None,
-            title: None,
-            bom_properties: std::collections::BTreeMap::new(),
-            generated_from: None,
-            bodies: Vec::new(),
-            native_ref: None,
-            storage: cadmpeg_ir::products::Storage::Embedded,
-            occurrences: Vec::new(),
-            instance_bodies: Vec::new(),
-            representations: None,
-            default_representation: None,
-            units: None,
-            general_tolerance: None,
-            unstated: None,
-            active: None,
+            name: Some("Steel".into()),
+            density: None,
+            static_friction: None,
+            dynamic_friction: None,
+            restitution: None,
         });
     let conversion = prepared(
         ir,
@@ -322,7 +308,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         EXPORT_LOSSY,
     );
     let Err(error) = conversion.plan() else {
-        panic!("the omitted product definition must refuse");
+        panic!("the omitted physical material must refuse");
     };
     let refusal = error
         .refusal()
@@ -335,7 +321,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         export_report
             .losses
             .iter()
-            .any(|loss| loss.message.contains("model arena `product_definitions`")),
+            .any(|loss| loss.message.contains("model arena `physical_materials`")),
         "{:?}",
         export_report.losses
     );
@@ -350,6 +336,8 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
 
@@ -733,6 +721,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
+            write_codes: &[],
         },
     )
     .expect("prepare must retain validation errors for the export plan gate")
@@ -1168,4 +1157,127 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     );
 
     assert_eq!(keys, [kept]);
+}
+
+#[test]
+fn dry_run_prepare_of_cadir_creates_no_spool_file() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.cadir.json");
+    std::fs::write(
+        &input,
+        CadIr::empty()
+            .to_canonical_json()
+            .expect("empty CADIR serializes"),
+    )
+    .expect("write the CADIR input");
+    let output = directory.path().join("out.cadir.json");
+    let selection = TargetSelection::resolve(Some("cadir"), Some(&output)).expect("select CADIR");
+    let prepared = super::prepare(
+        &cadmpeg_registry::InputCatalog::with_builtins(),
+        &super::SourceRequest {
+            path: &input,
+            forced: None,
+            options: cadmpeg_ir::codec::DecodeOptions::default(),
+            work: cadmpeg_measure::WorkProfile::Desktop,
+            geometry: cadmpeg_registry::GeometryFindings::Declared,
+        },
+        super::export_target(selection),
+        &super::ConversionPolicy {
+            strictness: StrictnessFlags::default(),
+            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            destination: DestinationPolicy::DryRun {
+                target_path: Some(output.clone()),
+            },
+            write_codes: &[],
+        },
+    )
+    .expect("prepare a dry-run");
+    let mut names = std::fs::read_dir(directory.path())
+        .expect("read the temporary directory")
+        .map(|entry| entry.expect("directory entry").file_name())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, vec![std::ffi::OsString::from("input.cadir.json")]);
+    assert!(matches!(
+        prepared.destination,
+        ResolvedDestination::DryRun { ref target_path } if target_path.as_deref() == Some(output.as_path())
+    ));
+}
+
+/// A writer that stores one definition per file.
+struct PerFile;
+
+impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
+    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = cadmpeg_ir::codec::write::target::DialectFree;
+    const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &cadmpeg_core::decode::DecodeContext<'_>,
+        _: cadmpeg_ir::codec::write::EncodeInput<'_>,
+        (): (),
+    ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
+        Err(cadmpeg_core::CodecError::malformed(
+            "the test encoder does not plan",
+        ))
+    }
+}
+
+/// A root definition that places a part stored in a file of its own.
+fn two_file_assembly() -> CadIr {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    let id =
+        |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
+    let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
+    root.occurrences.push(occurrence.clone());
+    let part = ProductDefinition::new(
+        id("part"),
+        Storage::File {
+            document: ExternalDocument::path("part.source"),
+            source: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "identity": {"kind": "unclassified", "format": "step"},
+                "attributes": {},
+            }))
+            .unwrap(),
+        },
+    );
+    ir.model.product_definitions = vec![root, part];
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occurrence, id("part"), None));
+    ir
+}
+
+#[test]
+fn a_dry_run_without_an_output_path_asks_for_a_file_name() {
+    let mut conversion = prepared(
+        two_file_assembly(),
+        Format::Cadir,
+        Box::new(PerFile),
+        StrictnessFlags::default(),
+    );
+    conversion.destination = ResolvedDestination::DryRun { target_path: None };
+    let error = conversion.output_names().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cadir encode writes 2 files; pass -o FILE to name the planned outputs"
+    );
+
+    conversion.destination = ResolvedDestination::Stdout;
+    let error = conversion.output_names().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cadir encode writes 2 files, and standard output takes one; name an output file"
+    );
 }

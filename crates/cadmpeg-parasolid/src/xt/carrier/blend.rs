@@ -5750,6 +5750,8 @@ struct RailCandidate<'a> {
     points: &'a [Point3],
 }
 
+mod rail_inputs;
+
 /// [`state_blend_supports_in_rail_order`], with the rail orders read as
 /// [`ReplaySolves::rail_starts`] states.
 ///
@@ -5763,16 +5765,26 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     solves: Option<&ReplaySolves>,
 ) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
+        type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
         let vertices = super::pcurves::vertex_point_positions(ir);
-        let mut loop_faces = std::collections::BTreeMap::new();
+        let mut loop_faces = Lookup::default();
         for loop_ in &ir.geometry.loops {
             loop_faces.insert(&loop_.id, &loop_.face);
         }
-        let mut edge_ends = std::collections::BTreeMap::new();
+        let mut edge_ends = Lookup::default();
         for edge in &ir.geometry.edges {
             edge_ends.insert(&edge.id, [edge.start(), edge.end()]);
         }
-        let mut face_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        // The fallback order on a nested support samples vertices in
+        // coedge order, while the outer solve groups them by face.
+        let mut settled = rail_inputs::Samples::default();
+        let faces: Lookup<_, _> = ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| (&face.id, &face.surface))
+            .collect();
+        let mut face_points = Lookup::<_, Vec<Point3>>::default();
         for coedge in &ir.geometry.coedges {
             let (Some(face), Some(ends)) = (
                 loop_faces.get(&coedge.owner_loop),
@@ -5780,13 +5792,22 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             ) else {
                 continue;
             };
-            face_points.entry(*face).or_default().extend(
-                ends.iter()
-                    .flatten()
-                    .filter_map(|vertex| vertices.get(*vertex).copied()),
-            );
+            let points = face_points.entry(*face).or_default();
+            for point in ends
+                .iter()
+                .flatten()
+                .filter_map(|vertex| vertices.get(*vertex).copied())
+            {
+                points.push(point);
+                if let Some(surface) = faces.get(*face) {
+                    let ordered = settled.entry(*surface).or_default();
+                    if !ordered.contains(&point) {
+                        ordered.push(point);
+                    }
+                }
+            }
         }
-        let mut surface_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        let mut surface_points = Lookup::<_, Vec<Point3>>::default();
         for face in &ir.geometry.faces {
             if let Some(points) = face_points.get(&face.id) {
                 let known = surface_points.entry(&face.surface).or_default();
@@ -5846,14 +5867,21 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             cadmpeg_core::parallelism(),
             &candidates,
             |ctx, candidate| {
-                blend_rail_start_at_points(
-                    &index,
-                    candidate.surface,
-                    candidate.spine,
-                    candidate.points,
-                    0,
-                    ctx,
-                )
+                let run = || {
+                    blend_rail_start_at_points(
+                        &index,
+                        candidate.surface,
+                        candidate.spine,
+                        candidate.points,
+                        0,
+                        ctx,
+                    )
+                };
+                let Some(shared) = solves else { return run() };
+                let key = shared
+                    .version()
+                    .and_then(|state| candidate.key(&index, state, &settled));
+                shared.rail_order(ctx, key, run)
             },
         )?;
         candidates
