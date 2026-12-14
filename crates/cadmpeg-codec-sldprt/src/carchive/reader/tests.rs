@@ -179,3 +179,65 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
     assert!(reader.face_refs.is_empty());
     assert!(reader.plane_face_refs.is_empty());
 }
+
+#[test]
+fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let plane = || -> Arc<str> { PLANE_CLASS.into() };
+    let earlier = PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(4),
+    };
+    let in_place = PlaneObject {
+        start: 300,
+        end: 420,
+        feature: Some(5),
+    };
+    reader.positions.insert(7, 20);
+    reader.plane_objects.insert(20, earlier);
+    reader.plane_objects.insert(300, in_place);
+    reader.open.push(("moMirrorPattern_c".into(), 100));
+    reader.note_pattern_seeds(&Ptr::Obj {
+        class: "suObList".into(),
+        value: V::List(Vec::new()),
+    });
+    let snapshot = reader.snapshot();
+    for (site, pointer, expected) in [
+        (
+            300,
+            Ptr::Obj {
+                class: plane(),
+                value: V::None,
+            },
+            Some(in_place),
+        ),
+        (
+            500,
+            Ptr::Ref {
+                index: 7,
+                class: Some(plane()),
+            },
+            Some(earlier),
+        ),
+        (
+            510,
+            Ptr::Ref {
+                index: 7,
+                class: Some("moCompFace_c".into()),
+            },
+            None,
+        ),
+        (520, Ptr::Null, None),
+    ] {
+        reader.pattern_seeds[0].mirror_plane = None;
+        reader.note_pattern_mirror_plane(site, &pointer);
+        assert_eq!(
+            reader.pattern_seeds[0].mirror_plane, expected,
+            "{pointer:?}"
+        );
+    }
+    reader.restore(snapshot);
+    assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
+}

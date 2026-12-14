@@ -51,3 +51,53 @@ fn an_extrusion_states_its_profile_and_its_travel_beside_an_unplaced_parameter()
         assert_eq!(extrusion.travel.reversed, Some(false));
     });
 }
+
+/// An incomplete authored timeline order in one Design stream keeps extrusions
+/// resolved in an intact sibling stream.
+#[test]
+fn extrusions_keep_intact_streams_when_another_stream_lacks_timeline_order() {
+    let mut intact = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#1",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_prologue: Some(prologue(
+                DesignExtrudeExtent::OneSidedDistance,
+                DesignExtrudeStart::ProfilePlane,
+            )),
+            ..DesignExtrudeScope::default()
+        })),
+        1,
+    );
+    intact.feature_ordinal = std::num::NonZeroU32::new(1).expect("non-zero");
+    let mut broken_first = DesignParameterScope::empty(
+        "f3d:Other/BulkStream.dat:scope#1",
+        DesignScopePayload::Extrude(None),
+        1,
+    );
+    broken_first.feature_ordinal = std::num::NonZeroU32::new(1).expect("non-zero");
+    let mut broken_gap = DesignParameterScope::empty(
+        "f3d:Other/BulkStream.dat:scope#2",
+        DesignScopePayload::Extrude(None),
+        2,
+    );
+    broken_gap.feature_ordinal = std::num::NonZeroU32::new(3).expect("non-zero");
+    let scopes = [intact, broken_first, broken_gap];
+    let groups = [profile_group(1, 100)];
+    let parameters = [parameter(31, "AlongDistance", "mm", 0.5)];
+    let owners = [owner(1, 30)];
+    let sources = Sources {
+        timelines: &[],
+        groups: &groups,
+        faces: &[],
+        placements: &[],
+        owners: &owners,
+        parameters: &parameters,
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        let extrusions = read(ctx, &scopes, &sources).unwrap();
+        assert_eq!(extrusions.len(), 1);
+        assert_eq!(
+            extrusions[0].profile,
+            ProfileRef::Planar(PlanarProfileRef::Native(groups[0].id.clone()))
+        );
+    });
+}

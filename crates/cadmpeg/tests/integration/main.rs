@@ -8,6 +8,7 @@ mod codec_conformance;
 mod convert;
 mod corpus_manifest;
 mod diff;
+mod discovery;
 mod dry_run;
 mod edit;
 #[cfg(all(feature = "f3d", feature = "fcstd"))]
@@ -16,6 +17,7 @@ mod f3d_freecad;
 mod f3d_solidcraft;
 mod inspect;
 mod inspect_bytes;
+mod inspect_features;
 mod low_confidence_inspect;
 mod measure;
 mod query;
@@ -31,6 +33,7 @@ mod refusals;
 #[cfg(feature = "rhino")]
 mod registry;
 mod reports;
+mod repro;
 mod resource_refusals;
 #[cfg(all(feature = "f3d", feature = "sldprt"))]
 mod sldprt_design_synthesis;

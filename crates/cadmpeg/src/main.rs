@@ -334,8 +334,15 @@ enum Command {
         decode: DecodePolicyArgs,
     },
     /// List the formats this build reads and writes.
-    #[command(display_order = 8)]
-    Formats,
+    #[command(
+        display_order = 8,
+        after_help = "Examples:\n  cadmpeg formats\n  cadmpeg formats --json"
+    )]
+    Formats {
+        /// Write the versioned JSON report.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the dialects of each format, and what this build does with them.
     ///
     /// The identity registry crossed with the capability registry: which
@@ -343,15 +350,21 @@ enum Command {
     /// this build's encoders.
     #[command(
         display_order = 9,
-        after_help = "Examples:\n  cadmpeg dialects\n  cadmpeg dialects rhino"
+        after_help = "Examples:\n  cadmpeg dialects\n  cadmpeg dialects rhino\n  cadmpeg dialects --json\n  cadmpeg dialects step --json"
     )]
     Dialects {
         /// Show only this format's rows.
         format: Option<String>,
+        /// Write the versioned JSON report.
+        #[arg(long)]
+        json: bool,
     },
     /// Show what is inside a CAD file.
     ///
     /// Prints the format, container layout, and stored streams.
+    /// `inspect features` lists native features under the scan budget.
+    /// `query features` reads the decoded design, configuration state, and
+    /// dependencies.
     ///
     /// Byte tools (hex, find, extract, ...) dump raw bytes. They work on any file.
     ///
@@ -360,8 +373,10 @@ enum Command {
         display_order = 2,
         args_conflicts_with_subcommands = true,
         subcommand_negates_reqs = true,
-        subcommand_help_heading = "Byte tools",
-        after_help = "Examples:\n  cadmpeg inspect part.sldprt"
+        subcommand_help_heading = "Tools",
+        after_help = "Examples:\n  cadmpeg inspect part.sldprt\n  \
+                      cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+                      cadmpeg query features corpus/alibre/box.stp"
     )]
     Inspect(inspect::InspectArgs),
     /// Write a CAD file as CADIR JSON.
@@ -403,6 +418,16 @@ enum Command {
         view: query::QueryView,
     },
     /// Cut a private-text-stripped fragment for a report finding.
+    ///
+    /// `--shrink` reduces that fragment while its check still reproduces the
+    /// finding signature. It stops when the time budget ends. The result is
+    /// not guaranteed to be minimal. Shrinking does not make the fragment
+    /// anonymous.
+    #[command(after_help = "Examples:\n  \
+            cadmpeg check model.cadir.json --report report.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink\n  \
+            cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --shrink-budget 30")]
     Repro(repro::ReproArgs),
     /// Check a CAD file for errors.
     ///
@@ -440,10 +465,11 @@ enum Command {
     /// with its method and error terms, or unavailable with a reason.
     /// `--evaluation` measures a stored evaluation. `--config` measures a
     /// configuration. Both load at design depth, as does `--reject-stale`.
+    /// `--mesh` adds one tessellation row per face.
     #[command(
         mut_arg("output", |arg| arg.long("report").visible_alias("output").help("Write a JSON report to this file")),
         display_order = 5,
-        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n\n\
+        after_help = "Examples:\n  cadmpeg measure part.step\n  cadmpeg measure part.step --faces --kind cylinder --tsv\n  cadmpeg measure part.step --face face#46 --json\n  cadmpeg measure part.step --evaluation step1\n  cadmpeg measure part.step --config Wide --reject-stale\n  cadmpeg measure part.step --mesh --chord 0.01 --angle 0.25\n\n\
                       measure is not a verdict: exit status 0 means the measurement completed,\n\
                       and an unavailable quantity is data. Exit status 1 is a semantic refusal\n\
                       of the input (`strict_measure_rejected`, `stale_state_rejected`).\n\
@@ -467,6 +493,17 @@ enum Command {
         /// kg·mm².
         #[arg(long, value_name = "VALUE", value_parser = parse_density)]
         density: Option<cadmpeg_measure::Density>,
+        /// Tessellate every body in scope and report each face's mesh.
+        #[arg(long)]
+        mesh: bool,
+        /// Chord-deviation tolerance of --mesh, in model length units.
+        /// Finite and greater than 0. The default is 0.01.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        chord: Option<f64>,
+        /// Angular tolerance of --mesh, in radians.
+        /// Finite and greater than 0. The default is 0.25.
+        #[arg(long, requires = "mesh", value_name = "FLOAT", value_parser = parse_mesh_tolerance)]
+        angle: Option<f64>,
         #[command(flatten)]
         report: OptionalFileDestination,
         /// Refuse when the document's scope holds no model class
@@ -488,6 +525,7 @@ enum Command {
         after_help = "Examples:\n  cadmpeg diff a.sldprt b.step\n  cadmpeg diff before.f3d after.f3d\n  cadmpeg diff part.step part_rt.step --geometry\n\n\
                       Exit status 1 means the models differ. With --geometry it means the\n\
                       measured geometry does not agree, or the comparison cannot decide.\n\
+                      A refused or exhausted face is named with its reason.\n\
                       `inspect cmp` compares raw bytes, not decoded models."
     )]
     Diff {
@@ -526,6 +564,18 @@ enum Command {
         #[command(flatten)]
         decode: DecodeArgs,
     },
+}
+
+/// Parse a `--mesh` chord or angle: finite and greater than 0.
+fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
+    let value: f64 = text
+        .parse()
+        .map_err(|_| format!("{text} is not a number"))?;
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        Err(format!("{text} is not finite and greater than 0"))
+    }
 }
 
 /// Parse a material density in kilograms per cubic metre.
@@ -746,6 +796,9 @@ fn main() -> ExitCode {
             json,
             tsv,
             density,
+            mesh,
+            chord,
+            angle,
             report,
             reject_empty,
             input_args,
@@ -761,6 +814,9 @@ fn main() -> ExitCode {
                 &inputs,
                 &measure::MeasureCommand {
                     density,
+                    mesh,
+                    chord,
+                    angle,
                     path: file.path(),
                     selection: &selection,
                     output: if json {
@@ -779,12 +835,11 @@ fn main() -> ExitCode {
                 },
             )
         }
-        Command::Formats => print_formats(&inputs)
+        Command::Formats { json } => print_formats(&inputs, json)
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
-        Command::Dialects { format } => print_dialects(format.as_deref())
+        Command::Dialects { format, json } => print_dialects(&inputs, format.as_deref(), json)
             .map(|()| ExitCode::SUCCESS)
-            .map_err(anyhow::Error::new)
             .map_err(application::refusal::ApplicationError::from),
     };
     result.unwrap_or_else(|err| {
