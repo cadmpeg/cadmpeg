@@ -420,9 +420,20 @@ pub(super) fn check_resolved_states(
         };
         let width = copies.min(workers).min(roots.len()).max(1);
         let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
+        // Each batch checks its states' rules on threads in proportion to
+        // the new topology below its roots.
+        let weighted = batches
+            .iter()
+            .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
+            .collect::<Vec<_>>();
+        let total = weighted
+            .iter()
+            .map(|&(_, weight)| weight)
+            .sum::<usize>()
+            .max(1);
         #[cfg(test)]
         let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-        let forks = ctx.fork_each(width, &batches, |ctx, &batch| {
+        let forks = ctx.fork_each(width, &weighted, |ctx, &(batch, weight)| {
             let run = || {
                 let index = DesignRecords::new(ir);
                 let closure = Closure {
@@ -433,47 +444,56 @@ pub(super) fn check_resolved_states(
                     }),
                 };
                 let rules = StateRules::new(ctx, ids.native_view());
-                let mut results = Vec::new();
-                forest
-                    .walk_roots(
-                        ctx,
-                        state.clone(),
-                        batch,
-                        &children,
-                        batch.last() == roots.last(),
-                        |at, record, state| {
-                            let (Stored::Evaluation(evaluation), Some(delta)) =
-                                (record, record.delta())
-                            else {
-                                return Ok(());
-                            };
-                            let mut found = Vec::new();
-                            let applied = apply_evaluation(
-                                &index,
-                                &closure,
-                                state,
-                                evaluation,
-                                delta,
-                                &unproduced,
-                                &mut found,
-                            )?;
-                            rules.run(1, std::slice::from_mut(&mut found), |checks| {
+                let rule_workers = (workers * weight).div_ceil(total).clamp(1, workers);
+                let mut ruled = vec![Vec::new(); evaluations.len()];
+                let mut walked = Vec::new();
+                rules
+                    .run(rule_workers, &mut ruled, |checks| {
+                        forest.walk_roots(
+                            ctx,
+                            state.clone(),
+                            batch,
+                            &children,
+                            batch.last() == roots.last(),
+                            |at, record, state| {
+                                let (Stored::Evaluation(evaluation), Some(delta)) =
+                                    (record, record.delta())
+                                else {
+                                    return Ok(());
+                                };
+                                let mut found = Vec::new();
+                                let applied = apply_evaluation(
+                                    &index,
+                                    &closure,
+                                    state,
+                                    evaluation,
+                                    delta,
+                                    &unproduced,
+                                    &mut found,
+                                )?;
                                 checks.check(
-                                    0,
+                                    at,
                                     state,
                                     &applied,
                                     evaluation.id.as_str(),
                                     evaluation.status == EvaluationStatus::Current,
-                                )
-                            })?;
-                            check_stored_bodies(&index, evaluation, state, &mut found);
-                            if !found.is_empty() {
-                                results.push((at, found));
-                            }
-                            Ok(())
-                        },
-                    )
+                                )?;
+                                let mut stored = Vec::new();
+                                check_stored_bodies(&index, evaluation, state, &mut stored);
+                                walked.push((at, found, stored));
+                                Ok(())
+                            },
+                        )
+                    })
                     .ok()?;
+                let mut results = Vec::new();
+                for (at, mut found, stored) in walked {
+                    found.append(&mut ruled[at]);
+                    found.extend(stored);
+                    if !found.is_empty() {
+                        results.push((at, found));
+                    }
+                }
                 Some(results)
             };
             #[cfg(test)]
@@ -552,6 +572,20 @@ pub(super) fn check_resolved_states(
     }
     findings.extend(by_record.into_iter().flatten());
     Ok(())
+}
+
+/// The vertices and edges that the deltas of `roots` and of every
+/// evaluation above them state, and one for each such evaluation.
+fn below_roots(evaluations: &[Evaluation], children: &[Vec<usize>], roots: &[usize]) -> usize {
+    let mut stack = roots.to_vec();
+    let mut weight = 0;
+    while let Some(at) = stack.pop() {
+        weight += 1 + evaluations[at].content.as_ref().map_or(0, |content| {
+            content.delta.records.vertices.len() + content.delta.records.edges.len()
+        });
+        stack.extend(&children[at]);
+    }
+    weight
 }
 
 fn apply_evaluation<'a>(
