@@ -197,9 +197,8 @@ fn consensus(
             name => name
                 .and_then(|name| usize::try_from(name.offset).ok())
                 .and_then(|start| {
-                    let bound = next_name(lane, start, |id| {
-                        id.is_none_or(|id| !held.contains(&id))
-                    });
+                    let bound =
+                        next_name(lane, start, |id| id.is_none_or(|id| !held.contains(&id)));
                     read_operands(&lane.native_payload, start, bound, |first| {
                         next_name(lane, first, |_| true)
                     })
