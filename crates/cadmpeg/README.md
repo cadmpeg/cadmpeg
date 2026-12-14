@@ -169,7 +169,7 @@ cadmpeg check bracket.f3d --json
 
 ## Reproduce a finding
 
-`check --report` records `input_path`, allowing `repro` to extract a self-contained fragment bundle for a single finding:
+`check --report` records `input_path`, allowing `repro` to extract a self-contained fragment bundle for a single finding. `--finding` takes the `index` column of `cadmpeg query findings REPORT`:
 
 ```sh
 cadmpeg check model.cadir.json --report report.json
@@ -186,7 +186,9 @@ cadmpeg repro --from report.json --finding 0 -o bundle.json --shrink --json
 ```
 
 - `--shrink-budget SECS` (requires `--shrink`): sets a finite positive time limit in seconds (default `10`). The shrunk fragment is not guaranteed to be minimal and is not anonymized.
-- Standard output reports original and shrunk byte and record sizes, reduction percentage, reproduction status, and budget; `--json` writes that summary as JSON.
+- Standard output reports `original_bytes`, `shrunk_bytes`, `original_records`, `shrunk_records`, `reproduced`, `finding_entity`, `reproduced_entity`, `new_findings` (with one line per finding), `budget_seconds`, and `budget_exhausted`. `--json` writes that summary under `shrink`.
+- `reproduced` is `yes` when the shrunk fragment reports a finding with the rule and signature of the selected finding. `reproduced_entity` names the entity of that finding, which can differ from `finding_entity`. `new_findings` lists the findings of the shrunk fragment whose signature the unshrunk fragment does not report. `budget_exhausted` is `yes` when reduction stopped because the time budget ended.
+- `--require-reproduction` exits with an error after it writes the bundle and the summary when the bundle needs more context, or when the shrunk fragment does not reproduce the finding.
 - The bundle is always written to `-o`, and any existing output file is left untouched.
 
 ## Raw byte tools
