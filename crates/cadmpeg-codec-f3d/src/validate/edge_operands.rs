@@ -2,7 +2,9 @@
 //! Validation of edge operands, face boundaries, and edge treatment groups.
 
 use super::operand_groups::recipe_reference_frames_match;
-use super::{design_stream, push_constant_finding, reload_native_arena, Ctx};
+use super::{
+    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
+};
 use crate::{design, history, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -399,7 +401,7 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                 recipe_backed || identity_backed
             });
         if !complete {
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design edge-treatment group has incomplete selection operands",

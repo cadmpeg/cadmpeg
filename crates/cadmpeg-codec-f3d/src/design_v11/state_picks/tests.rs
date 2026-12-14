@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -783,9 +783,15 @@ mod tail_bodies {
         nodes: Vec<(u32, u32)>,
         pairs: Vec<DesignBodyBinding>,
         held: Vec<&'static str>,
+        /// An item with no stored state lies between the creating scope and
+        /// the Remove Body.
+        gap: bool,
     }
 
     struct Outcome {
+        at: Anchor,
+        /// The rules of the errors that the validator finds in the picks.
+        pick_errors: Vec<String>,
         resolved: Vec<Option<Vec<EntityRef>>>,
         losses: Vec<crate::loss::F3dLossCode>,
         marks: Vec<Mark>,
@@ -801,6 +807,7 @@ mod tail_bodies {
                 nodes: vec![(31, 7)],
                 pairs: Vec::new(),
                 held: vec!["f3d:brep:entity#5", "f3d:brep:entity#6"],
+                gap: false,
             }
         }
 
@@ -849,21 +856,24 @@ mod tail_bodies {
                 body.id = BodyId::mint(*id).unwrap();
                 held.bodies.push(body);
             }
-            let (mut ir, scope_def) = base_ir(
-                vec![
-                    feature(
-                        creator_id.as_str(),
-                        Some(&creator.id),
-                        FeatureOperation::unresolved(OperationFamily::Extrude),
-                    ),
-                    feature(
-                        crate::ids::neutral_feature_id(&consumer).as_str(),
-                        Some(&consumer.id),
-                        operation,
-                    ),
-                ],
-                Some((&creator_id, held)),
-            );
+            let mut features = vec![feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            )];
+            if self.gap {
+                features.push(feature(
+                    "f3d:model:feature#unstated",
+                    None,
+                    FeatureOperation::unresolved(OperationFamily::Extrude),
+                ));
+            }
+            features.push(feature(
+                crate::ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                operation,
+            ));
+            let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
             let mut records = document.records;
             records.histories.push(self.history);
             let mut scope_histories = HashMap::new();
@@ -889,11 +899,13 @@ mod tail_bodies {
             )
             .unwrap();
             let FeatureOperation::DeleteBodies(delete) =
-                &ir.design.features[1].definition.operation
+                &ir.design.features.last().unwrap().definition.operation
             else {
                 panic!("expected DeleteBodies")
             };
             Outcome {
+                at: delete.bodies.at.clone(),
+                pick_errors: unstored::pick_errors(&ir),
                 resolved: picks(&delete.bodies)
                     .iter()
                     .map(|pick| pick.resolved.clone())
@@ -956,6 +968,24 @@ mod tail_bodies {
             assert_eq!(outcome.resolved, [None]);
             assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
         }
+    }
+
+    #[test]
+    fn a_node_whose_entering_state_is_not_stored_pins_the_state_after_its_creator() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, None, true)];
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(
+            outcome.at,
+            Anchor::Pinned(Position::After(Member::Feature(
+                crate::ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR))
+            )))
+        );
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
     }
 
     #[test]
@@ -1031,6 +1061,8 @@ mod tail_bodies {
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
     }
 }
+
+mod unstored;
 
 fn reverse_normal_body_pick(
     entering_slot: Option<i64>,
