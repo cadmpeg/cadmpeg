@@ -1314,8 +1314,7 @@ fn prepare(
 #[test]
 fn a_read_only_output_extension_names_the_written_extension() {
     let error = TargetSelection::resolve(None, Some(Path::new("part.x_t")))
-        .err()
-        .expect("x_t is not a written extension");
+        .expect_err("x_t is not a written extension");
     let message = error.to_string();
     assert!(message.contains("reads .x_t as xt"), "{message}");
     assert!(message.contains("only as .x_b"), "{message}");

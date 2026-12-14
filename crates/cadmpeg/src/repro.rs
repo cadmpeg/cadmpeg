@@ -23,6 +23,17 @@ use std::time::{Duration, Instant};
 // resource-cap: MAX_REPRO_INPUT_BYTES = N
 const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
+/// The file `repro` writes the bundle to.
+#[derive(Debug, Args)]
+struct BundleDestination {
+    /// Bundle destination.
+    #[arg(short, long, value_name = "FILE")]
+    output: PathBuf,
+    /// Replace an existing bundle file.
+    #[arg(long)]
+    force: bool,
+}
+
 /// Select a finding from a persisted command report.
 #[derive(Debug, Args)]
 pub(crate) struct ReproArgs {
@@ -33,12 +44,8 @@ pub(crate) struct ReproArgs {
     /// `cadmpeg query findings REPORT`.
     #[arg(long, value_name = "INDEX")]
     finding: usize,
-    /// Bundle destination.
-    #[arg(short, long, value_name = "FILE")]
-    output: PathBuf,
-    /// Replace an existing bundle file.
-    #[arg(long)]
-    force: bool,
+    #[command(flatten)]
+    bundle: BundleDestination,
     /// Return an error after writing a bundle that needs more context.
     #[arg(long)]
     require_reproduction: bool,
@@ -81,7 +88,7 @@ fn parse_shrink_budget(text: &str) -> Result<f64, String> {
 }
 
 pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
-    let destination = FileDestination::new(args.output.clone(), args.force);
+    let destination = FileDestination::new(args.bundle.output.clone(), args.bundle.force);
     destination.check(&args.report)?;
     let text =
         crate::application::artifact_store::read_bounded_text(&args.report, MAX_REPRO_INPUT_BYTES)
@@ -116,7 +123,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
         let text = command_report_json(
             "repro",
             &ReproReport {
-                bundle: args.output.display().to_string(),
+                bundle: args.bundle.output.display().to_string(),
                 incomplete_reason: bundle.incomplete_reason.as_deref(),
                 shrink: summary.as_ref(),
             },

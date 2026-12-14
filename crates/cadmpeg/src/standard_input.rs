@@ -42,7 +42,7 @@ pub(crate) fn spool(path: &mut PathBuf) -> Result<Option<tempfile::TempDir>> {
     }
     file.sync_all()
         .with_context(|| format!("writing {}", spooled.display()))?;
-    *path = SPOOLED.get_or_init(|| spooled).clone();
+    path.clone_from(SPOOLED.get_or_init(|| spooled));
     Ok(Some(directory))
 }
 
