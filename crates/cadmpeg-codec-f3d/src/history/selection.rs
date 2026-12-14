@@ -2120,7 +2120,6 @@ impl StateFaces {
         let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
         Self(crate::scoped::ordered(histories.len(), |ordinal| {
             let (history, identities) = histories[ordinal];
-            let mut faces = FaceLookup::default();
             let mut queries = FastMap::<usize, FastSet<(AsmHistoricalEntityKind, i64)>>::default();
             for &local_id in &local_ids {
                 if let Some((kind, entity_ref, _, indexes)) = identity_states(identities, local_id)
@@ -2130,16 +2129,97 @@ impl StateFaces {
                     }
                 }
             }
-            let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
-            history.visit_topologies(&wanted, |index, topology| {
-                if let Some(topology) = topology {
-                    identity_faces(topology, &queries[&index], |kind, entity, face| {
-                        faces.insert((index, kind, entity), face);
-                    });
-                }
-            });
-            faces
+            Self::collect_history_faces(history, &queries)
         }))
+    }
+
+    fn collect_history_faces(
+        history: &AsmHistory,
+        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
+    ) -> FaceLookup {
+        const CHUNK_SPACING: usize = 32;
+        if queries.len() >= 16 && cadmpeg_core::parallelism() > 1 {
+            if let Some(order) = history.states_oldest_first() {
+                let mut rank_of = FastMap::default();
+                for (rank, &index) in order.iter().enumerate() {
+                    rank_of.insert(index, rank);
+                }
+                let mut ranked = queries
+                    .keys()
+                    .copied()
+                    .map(|index| (rank_of.get(&index).copied(), index))
+                    .collect::<Vec<_>>();
+                ranked.sort_unstable_by_key(|&(rank, index)| (rank.is_none(), rank, index));
+
+                let mut chunks: Vec<Vec<usize>> = Vec::new();
+                let mut max_rank = 0usize;
+                let mut current_bucket: Option<usize> = None;
+                for (rank, index) in ranked {
+                    let bucket = match rank {
+                        Some(r) => {
+                            max_rank = max_rank.max(r);
+                            r / CHUNK_SPACING
+                        }
+                        None => usize::MAX,
+                    };
+                    if current_bucket != Some(bucket) {
+                        chunks.push(Vec::new());
+                        current_bucket = Some(bucket);
+                    }
+                    if let Some(chunk) = chunks.last_mut() {
+                        chunk.push(index);
+                    }
+                }
+                if chunks.len() > 1 {
+                    if history.states().len() > super::KEEP_MATERIALIZED_MAX_STATES {
+                        let ckpt_rank = (max_rank / CHUNK_SPACING) * CHUNK_SPACING;
+                        if let Some(&idx) = order.get(ckpt_rank) {
+                            // discarded-value: pre-warm materialized checkpoints into StateCache before chunked reads.
+                            let _ = history.topology(&history.states()[idx]);
+                        }
+                    }
+                    let per_chunk = crate::scoped::ordered(chunks.len(), |c| {
+                        let mut faces = FaceLookup::default();
+                        for &index in &chunks[c] {
+                            if let Some(state) = history.states().get(index) {
+                                if let Some(topology) = history.topology(state) {
+                                    identity_faces(
+                                        &topology,
+                                        &queries[&index],
+                                        |kind, entity, face| {
+                                            faces.insert((index, kind, entity), face);
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        faces
+                    });
+                    let mut merged = FaceLookup::default();
+                    for chunk_faces in per_chunk {
+                        merged.extend(chunk_faces);
+                    }
+                    return merged;
+                }
+            }
+        }
+        Self::collect_history_faces_serial(history, queries)
+    }
+
+    fn collect_history_faces_serial(
+        history: &AsmHistory,
+        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
+    ) -> FaceLookup {
+        let mut faces = FaceLookup::default();
+        let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
+        history.visit_topologies(&wanted, |index, topology| {
+            if let Some(topology) = topology {
+                identity_faces(topology, &queries[&index], |kind, entity, face| {
+                    faces.insert((index, kind, entity), face);
+                });
+            }
+        });
+        faces
     }
 
     fn face(
