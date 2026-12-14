@@ -3,7 +3,7 @@ use super::{
     decode_slots, Binder, HistoricalRecordArchive, Slots, Statistics, MAX_HISTORY_BINDING_WORK,
 };
 use cadmpeg_asm::sab::{Record, Token};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use std::collections::BTreeMap;
 
 fn record(slot: i64, name: &str, tokens: Vec<Token>) -> Record {
@@ -897,13 +897,14 @@ fn face_attribute_change_keeps_container_membership_and_reads_current_records() 
             changed,
             &versions,
             vec![(10, Some(110)), (40, Some(40))],
+            MAX_HISTORY_BINDING_WORK,
         )
         .unwrap();
-    let super::ParallelStepPlan::Incremental {
+    let Ok(super::ParallelStepPlan::Incremental {
         container: super::ParallelContainerPlan::Fast { records, .. },
         ordered_container_keys,
         ..
-    } = plan
+    }) = plan
     else {
         panic!("expected a face edit with container rows")
     };
@@ -919,6 +920,52 @@ fn face_attribute_change_keeps_container_membership_and_reads_current_records() 
             .ref_at(0),
         Some(40)
     );
+}
+
+#[test]
+fn step_plans_stop_at_the_work_left() {
+    let a = fixture();
+    let mut b = a.clone();
+    set_ref(&mut b, 10, 0, 40);
+    b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
+    let changed = Slots::from([10, 40]);
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    archive.insert(110, b[&10].clone());
+    archive.insert(40, b[&40].clone());
+    let older: super::FastMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
+    let mut newer = older.clone();
+    newer.extend([(10, 110), (40, 40)]);
+    let diff = vec![(10, Some(110)), (40, Some(40))];
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let binder = || {
+        let mut binder = Binder::new(&archive, None, &work);
+        binder.update(&a.keys().copied().collect(), &older).unwrap();
+        binder.rebuild_units();
+        binder
+    };
+    let plan = |left| {
+        binder()
+            .plan_incremental(1, 0, changed.clone(), &newer, diff.clone(), left)
+            .unwrap()
+    };
+    let Ok(incremental @ super::ParallelStepPlan::Incremental { .. }) =
+        plan(MAX_HISTORY_BINDING_WORK)
+    else {
+        panic!("expected an incremental plan")
+    };
+    let cost = incremental.work_cost();
+    assert!(cost > 0);
+    assert!(plan(cost).is_ok());
+    assert!(plan(cost - 1).is_err());
+
+    let full = binder();
+    let cost = work_units(full.live.table.len());
+    let replace = |left| full.replace_full_plan(1, 0, changed.clone(), "test", diff.clone(), left);
+    assert!(matches!(
+        replace(cost),
+        Ok(super::ParallelStepPlan::ReplaceFull { records, .. }) if records.len() == full.live.table.len()
+    ));
+    assert!(replace(cost - 1).is_err());
 }
 
 #[test]
