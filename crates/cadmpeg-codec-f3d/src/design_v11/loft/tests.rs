@@ -201,3 +201,539 @@ fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
         );
     }
 }
+
+#[test]
+fn square_to_terminal_point_resolves_in_both_section_orders() {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::design::construction::{Construction, FrameValue};
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::{
+        FeatureId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+    };
+    use cadmpeg_ir::design::ops::sketch::{
+        EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchPlane, SketchSolve, Spatial,
+        SpatialCurve,
+    };
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    use crate::records::feature::swept_selection::{
+        DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
+    };
+    use crate::records::feature::work_geometry::{
+        DesignWorkPointConstruction, DesignWorkPointRule, DesignWorkPointRuleForm,
+    };
+    use crate::records::sketch_geometry::{
+        SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft,
+        SketchPointRecordForm,
+    };
+    use crate::records::topology::entity_selection::{
+        DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
+    };
+
+    let owner = FeatureId::mint("f3d:model:feature#sketch").unwrap();
+    let sketch_id = SketchId::mint("f3d:model:sketch#1").unwrap();
+    let corner_ids: Vec<SketchEntityId> = (1..=4)
+        .map(|i| SketchEntityId::mint(format!("f3d:model:sketch-entity#{i}")).unwrap())
+        .collect();
+    let tip_2d_id = SketchEntityId::mint("f3d:model:sketch-entity#5").unwrap();
+    let tip_2d_native = format!(
+        "{}:sketch-point#201",
+        crate::design_v11::body::tests::STREAM
+    );
+    let square_entities: Vec<SketchEntity<Planar>> = [
+        (0.0, 0.0, 10.0, 0.0),
+        (10.0, 0.0, 10.0, 10.0),
+        (10.0, 10.0, 0.0, 10.0),
+        (0.0, 10.0, 0.0, 0.0),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(idx, (u0, v0, u1, v1))| SketchEntity {
+        id: corner_ids[idx].clone(),
+        sketch: sketch_id.clone(),
+        definition: EntityDefinition::Free(PlanarCurve::Line {
+            start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
+            end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
+        }),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: None,
+    })
+    .collect();
+    let tip_2d_entity = SketchEntity {
+        id: tip_2d_id,
+        sketch: sketch_id.clone(),
+        definition: EntityDefinition::Free(PlanarCurve::Point(
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
+        )),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: cadmpeg_ir::native::native_record_id(tip_2d_native.clone()),
+    };
+    let square_uses: Vec<BoundaryUse> = corner_ids.into_iter().map(BoundaryUse::whole).collect();
+    let region = SketchRegion {
+        outer: square_uses,
+        holes: Vec::new(),
+    };
+
+    let plane_frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(1.0, 2.0, 10.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let mut all_planar_entities = square_entities;
+    all_planar_entities.push(tip_2d_entity);
+
+    let sketch_record = cadmpeg_ir::design::ops::sketch::Sketch {
+        id: sketch_id.clone(),
+        owner: owner.clone(),
+        name: None,
+        plane: SketchPlane::Placed(Box::new(Construction {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: Some(plane_frame),
+            resolved_in: BTreeMap::default(),
+        })),
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        loops: Vec::new(),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: None,
+    };
+
+    let spatial_sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap();
+    let spatial_point_id =
+        SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#1").unwrap();
+    let spatial_point_native = format!(
+        "{}:sketch-point#202",
+        crate::design_v11::body::tests::STREAM
+    );
+    let spatial_point_pos = FinitePoint3::new(Point3::new(3.0, 4.0, 15.0)).unwrap();
+    let spatial_point_entity = SketchEntity::<Spatial> {
+        id: spatial_point_id,
+        sketch: spatial_sketch_id.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(spatial_point_pos)),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: cadmpeg_ir::native::native_record_id(spatial_point_native.clone()),
+    };
+
+    let work_point_pos = FinitePoint3::new(Point3::new(7.0, 8.0, 20.0)).unwrap();
+    let mut work_point_scope =
+        crate::design_v11::body::tests::scope_at(DesignFeatureKind::WorkPoint, 50);
+    if let DesignScopePayloadMut::WorkPoint(slot) = work_point_scope.payload_mut() {
+        *slot = Some(DesignWorkPointConstruction {
+            point_record_index: 51,
+            point_record_byte_offset: 0,
+            position: [
+                FiniteReal::new(0.7).unwrap(),
+                FiniteReal::new(0.8).unwrap(),
+                FiniteReal::new(2.0).unwrap(),
+            ],
+            position_offset: 0,
+            rule: DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Native {
+                reference_type: 0,
+                inputs: Vec::new(),
+            })
+            .unwrap(),
+            reference_type_offset: 0,
+        });
+    }
+
+    let make_point_operand = |record: u32, primary: u64, secondary: Option<u64>| {
+        DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+            id: format!(
+                "{}:entity-selection#{record}",
+                crate::design_v11::body::tests::STREAM
+            ),
+            scope_record_index: crate::design_v11::body::tests::SCOPE,
+            group_record_index: 110,
+            group_member_ordinal: 0,
+            record_index: record,
+            byte_offset: 0,
+            class_tag: "372".to_owned().try_into().unwrap(),
+            asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            asset_id_offset: 10,
+            context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id_offset: 50,
+            serialization_form: SelectionSerializationForm::Zero,
+            identity_record_index: record + 3,
+            identity_record_offset: 100,
+            primary_identity: primary,
+            primary_identity_offset: 121,
+            secondary: secondary.map(|id| crate::records::identity::DesignSecondaryIdentity {
+                identity: crate::records::identity::Located {
+                    value: id,
+                    offset: 129,
+                },
+                curve_identity: None,
+            }),
+            historical_edge_candidates: Vec::new(),
+            historical_face_candidates: Vec::new(),
+            resolved_edge_slot: None,
+            next_record_index: record + 4,
+            next_byte_offset: if secondary.is_some() { 137 } else { 129 },
+        })
+        .unwrap()
+    };
+
+    let sketch_point_record = SketchPoint::try_from(SketchPointDraft {
+        id: tip_2d_native,
+        record_index: 201,
+        owner_reference: Some(172),
+        geometry_group: None,
+        class_tag: "300".to_owned().try_into().unwrap(),
+        byte_offset: 100,
+        coordinate_offset: 120,
+        companion: SketchPointCompanion {
+            incident_curves: Vec::new(),
+        },
+        record_form: SketchPointRecordForm::version11(
+            5,
+            SketchPointClosure::Selector0State0,
+            None,
+            0.0,
+        ),
+        paired_reference: 0,
+        coordinates: Point2::new(5.0, 5.0),
+    })
+    .unwrap();
+
+    // Order 1: [square, sketch-point], Order 2: [sketch-point, square]
+    for (order, expect_start) in [(&[99, 109][..], false), (&[109, 99][..], true)] {
+        let mut loft_scope = scope(DesignFeatureKind::Loft);
+        if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
+            *slot = Some(DesignLoftConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 0,
+                reference_target: None,
+                section_records: order.to_vec(),
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+            });
+        }
+        loft_scope.group_profiles.push(DesignGroupProfile {
+            group_record_index: 100,
+            selected: DesignSelectedProfile::Regions(DesignSelectedRegions {
+                sketch: sketch_id.clone(),
+                regions: vec![region.clone()],
+            }),
+        });
+        let mut doc = Document::new([loft_scope, work_point_scope.clone()])
+            .groups([group(0, 100, &[101], PROFILE), group(1, 110, &[111], POINT)])
+            .entities([make_point_operand(111, 172, Some(5))]);
+        doc.records.sketch_points.push(sketch_point_record.clone());
+        doc.ir.design.sketches = vec![sketch_record.clone()];
+        doc.ir.design.sketch_entities = all_planar_entities.clone();
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
+            id: spatial_sketch_id.clone(),
+            owner: owner.clone(),
+            name: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
+        doc.sketches.records.push(sketch_record.clone());
+        doc.sketches.entities = all_planar_entities.clone();
+        doc.sketches.spatial = doc.ir.design.spatial_sketches.clone();
+        doc.sketches.spatial_entities = doc.ir.design.spatial_sketch_entities.clone();
+
+        let stated = doc.stated();
+        let loft = loft(&stated);
+        assert_eq!(loft.sections.len(), 1);
+        let SectionForm::Profile(profile) = &loft.sections[0].form else {
+            panic!("expected profile section");
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            panic!("expected named profile picks");
+        };
+        assert_eq!(
+            picks.as_slice()[0].target,
+            PickTarget::SketchRegion {
+                sketch: sketch_id.clone(),
+                region: region.clone(),
+            }
+        );
+        let expected_point = FinitePoint3::new(Point3::new(6.0, 7.0, 10.0)).unwrap();
+        if expect_start {
+            assert_eq!(
+                loft.start.as_ref().and_then(|s| s.point.resolved),
+                Some(expected_point)
+            );
+            assert!(loft.end.is_none());
+        } else {
+            assert!(loft.start.is_none());
+            assert_eq!(
+                loft.end.as_ref().and_then(|s| s.point.resolved),
+                Some(expected_point)
+            );
+        }
+    }
+
+    // Spatial sketch point & WorkPoint also resolve to world 3D coordinates.
+    for (operand, expected) in [
+        (make_point_operand(111, 173, Some(1)), spatial_point_pos),
+        (make_point_operand(111, 49, None), work_point_pos),
+    ] {
+        let mut loft_scope = scope(DesignFeatureKind::Loft);
+        if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
+            *slot = Some(DesignLoftConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 0,
+                reference_target: None,
+                section_records: vec![99, 109],
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+            });
+        }
+        loft_scope.group_profiles.push(DesignGroupProfile {
+            group_record_index: 100,
+            selected: DesignSelectedProfile::Regions(DesignSelectedRegions {
+                sketch: sketch_id.clone(),
+                regions: vec![region.clone()],
+            }),
+        });
+        let mut doc = Document::new([loft_scope, work_point_scope.clone()])
+            .groups([group(0, 100, &[101], PROFILE), group(1, 110, &[111], POINT)])
+            .entities([operand]);
+        doc.records.sketch_points.push(
+            SketchPoint::try_from(SketchPointDraft {
+                id: spatial_point_native.clone(),
+                record_index: 202,
+                owner_reference: Some(173),
+                geometry_group: None,
+                class_tag: "300".to_owned().try_into().unwrap(),
+                byte_offset: 120,
+                coordinate_offset: 140,
+                companion: SketchPointCompanion {
+                    incident_curves: Vec::new(),
+                },
+                record_form: SketchPointRecordForm::version11(
+                    1,
+                    SketchPointClosure::Selector0State0,
+                    None,
+                    0.0,
+                ),
+                paired_reference: 0,
+                coordinates: Point2::new(3.0, 4.0),
+            })
+            .unwrap(),
+        );
+        doc.ir.design.sketches = vec![sketch_record.clone()];
+        doc.ir.design.sketch_entities = all_planar_entities.clone();
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
+            id: spatial_sketch_id.clone(),
+            owner: owner.clone(),
+            name: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
+        doc.sketches.records.push(sketch_record.clone());
+        doc.sketches.entities = all_planar_entities.clone();
+        doc.sketches.spatial = doc.ir.design.spatial_sketches.clone();
+        doc.sketches.spatial_entities = doc.ir.design.spatial_sketch_entities.clone();
+
+        let stated = doc.stated();
+        let loft = loft(&stated);
+        assert_eq!(
+            loft.end.as_ref().and_then(|s| s.point.resolved),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{
+        EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchPlane, SketchSolve,
+    };
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
+    use cadmpeg_ir::math::Point2;
+
+    use crate::records::feature::swept_selection::{
+        DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
+    };
+
+    let owner = FeatureId::mint("f3d:model:feature#sketch").unwrap();
+    let sketch_id = SketchId::mint("f3d:model:sketch#two-regions").unwrap();
+    let entity = |i: u32, p0: (f64, f64), p1: (f64, f64)| {
+        let id = SketchEntityId::mint(format!("f3d:model:sketch-entity#{i}")).unwrap();
+        let rec = SketchEntity::<Planar> {
+            id: id.clone(),
+            sketch: sketch_id.clone(),
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
+                end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        };
+        (id, rec)
+    };
+    let (e1, r1) = entity(1, (0.0, 0.0), (10.0, 0.0));
+    let (e2, r2) = entity(2, (10.0, 0.0), (10.0, 10.0));
+    let (e3, r3) = entity(3, (10.0, 10.0), (0.0, 10.0));
+    let (e4, r4) = entity(4, (0.0, 10.0), (0.0, 0.0));
+    let (e5, r5) = entity(5, (20.0, 0.0), (25.0, 0.0));
+    let (e6, r6) = entity(6, (25.0, 0.0), (25.0, 5.0));
+    let (e7, r7) = entity(7, (25.0, 5.0), (20.0, 5.0));
+    let (e8, r8) = entity(8, (20.0, 5.0), (20.0, 0.0));
+
+    let make_region = |ids: [SketchEntityId; 4]| SketchRegion {
+        outer: ids.into_iter().map(BoundaryUse::whole).collect(),
+        holes: Vec::new(),
+    };
+    let region_a = make_region([e1, e2, e3, e4]);
+    let region_b = make_region([e5, e6, e7, e8]);
+
+    let sketch = cadmpeg_ir::design::ops::sketch::Sketch {
+        id: sketch_id.clone(),
+        owner,
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        loops: Vec::new(),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: None,
+    };
+
+    let build_and_decode = |group_recs: [u32; 2], member_recs: [u32; 2]| {
+        let mut loft_scope = scope(DesignFeatureKind::Loft);
+        if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
+            *slot = Some(DesignLoftConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 0,
+                reference_target: None,
+                section_records: vec![group_recs[0] - 1, group_recs[1] - 1],
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+            });
+        }
+        loft_scope.group_profiles.extend([
+            DesignGroupProfile {
+                group_record_index: group_recs[0],
+                selected: DesignSelectedProfile::Regions(DesignSelectedRegions {
+                    sketch: sketch_id.clone(),
+                    regions: vec![region_a.clone()],
+                }),
+            },
+            DesignGroupProfile {
+                group_record_index: group_recs[1],
+                selected: DesignSelectedProfile::Regions(DesignSelectedRegions {
+                    sketch: sketch_id.clone(),
+                    regions: vec![region_b.clone()],
+                }),
+            },
+        ]);
+        let mut doc = Document::new([loft_scope]).groups([
+            group(0, group_recs[0], &[member_recs[0]], PROFILE),
+            group(2, group_recs[1], &[member_recs[1]], PROFILE),
+        ]);
+        let entities = vec![
+            r1.clone(),
+            r2.clone(),
+            r3.clone(),
+            r4.clone(),
+            r5.clone(),
+            r6.clone(),
+            r7.clone(),
+            r8.clone(),
+        ];
+        doc.ir.design.sketches = vec![sketch.clone()];
+        doc.ir.design.sketch_entities = entities.clone();
+        doc.sketches.records.push(sketch.clone());
+        doc.sketches.entities = entities;
+        loft(&doc.stated()).clone()
+    };
+
+    let first = build_and_decode([100, 110], [101, 111]);
+    let renamed = build_and_decode([500, 600], [505, 606]);
+    for (idx, expected_region) in [&region_a, &region_b].into_iter().enumerate() {
+        let SectionForm::Profile(profile) = &first.sections[idx].form else {
+            panic!("expected profile section");
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            panic!("expected named picks");
+        };
+        assert_eq!(picks.as_slice().len(), 1);
+        assert_eq!(
+            picks.as_slice()[0].target,
+            PickTarget::SketchRegion {
+                sketch: sketch_id.clone(),
+                region: expected_region.clone(),
+            }
+        );
+    }
+
+    let strip_native = |mut op: Loft| {
+        for section in &mut op.sections {
+            let SectionForm::Profile(selection) = &mut section.form else {
+                continue;
+            };
+            if let Picks::Named(members) = &mut selection.picks {
+                let mut picks = members.as_slice().to_vec();
+                for pick in &mut picks {
+                    pick.native = None;
+                }
+                *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+            }
+        }
+        op
+    };
+    assert_eq!(strip_native(first), strip_native(renamed));
+}

@@ -255,6 +255,7 @@ impl<'a> Bundle<'a> {
             let captured = reference_manifest(name);
             if captured
                 || prefixes.iter().any(|prefix| schema_response(name, prefix))
+                || variable_studio_response(name)
                 || (name.starts_with("assemblies/")
                     && (name.ends_with("/definition.json") || name.ends_with("/features.json")))
             {
@@ -380,7 +381,13 @@ impl<'a> Bundle<'a> {
                 .iter()
                 .filter(|(prefix, _)| path.starts_with(prefix.as_str()))
                 .max_by_key(|(prefix, _)| prefix.len())
-                .map(|(_, folder)| *folder);
+                .map(|(_, folder)| *folder)
+                .or_else(|| {
+                    pins.keys()
+                        .filter(|folder| !folder.is_empty() && path.starts_with(folder.as_str()))
+                        .max_by_key(|folder| folder.len())
+                        .map(String::as_str)
+                });
             let expected = match owner {
                 Some("") | None => external_pin.flatten().unwrap_or(expected),
                 Some(folder) => match pins.get(folder) {
@@ -762,6 +769,49 @@ fn schema_response(name: &str, prefix: &str) -> bool {
                 && !ordinal.is_empty()
                 && ordinal.bytes().all(|b| b.is_ascii_digit())
         })
+}
+
+fn variable_studio_response(name: &str) -> bool {
+    let mut rest = name;
+    while let Some(after_ref) = rest.strip_prefix("references/") {
+        let mut parts = after_ref.splitn(4, '/');
+        let ok = (0..3).all(|_| {
+            parts
+                .next()
+                .is_some_and(|id| id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        if !ok {
+            return false;
+        }
+        let Some(tail) = parts.next() else {
+            return false;
+        };
+        if tail == "variables.json" {
+            return true;
+        }
+        rest = tail;
+    }
+    if let Some(after_ext) = rest.strip_prefix("external/") {
+        if let Some((idx, tail)) = after_ext.split_once('/') {
+            if !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()) {
+                if tail == "variables.json" {
+                    return true;
+                }
+                rest = tail;
+            }
+        }
+    }
+    let Some(tail) = rest.strip_prefix("variablestudios/") else {
+        return false;
+    };
+    let Some((elem, file)) = tail.split_once('/') else {
+        return false;
+    };
+    !elem.is_empty()
+        && elem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && file == "variables.json"
 }
 
 #[cfg(test)]

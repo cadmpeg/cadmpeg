@@ -47,6 +47,28 @@ impl From<LoadReports<'_>> for OwnedLoadReports {
     }
 }
 
+/// A change to a document after its decode, which a write must persist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DocumentEdit {
+    /// `edit --set` of these parameters.
+    Parameters(Vec<String>),
+    /// `edit --config` of this configuration.
+    Configuration(String),
+    /// The content of a CADIR input differs from the digest its decode
+    /// sidecar records.
+    Recorded,
+}
+
+impl DocumentEdit {
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Self::Parameters(names) => format!("the edit of {}", names.join(", ")),
+            Self::Configuration(name) => format!("the switch to configuration {name}"),
+            Self::Recorded => "the edit the input holds since its decode".to_owned(),
+        }
+    }
+}
+
 /// A neutral document and the source information available for later export.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoadedDocument {
@@ -62,6 +84,8 @@ pub(crate) struct LoadedDocument {
     pub(crate) read_report: Option<DecodeReport>,
     /// The rendering of `ir` that its decode left in the load's spool.
     pub(crate) rendering: Option<Rendering>,
+    /// The change a command made to `ir` after the load.
+    edit: Option<DocumentEdit>,
 }
 
 /// Source information attached to a loaded document.
@@ -105,6 +129,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering: None,
+            edit: None,
         }
     }
 
@@ -140,6 +165,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering,
+            edit: None,
         }
     }
 
@@ -160,6 +186,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering: None,
+            edit: None,
         }
     }
 
@@ -203,14 +230,55 @@ impl LoadedDocument {
         }
     }
 
+    /// Replaces the document with `edit` of it. The decode's rendering no
+    /// longer describes the document, and the encode input no longer states
+    /// it unedited.
+    pub(crate) fn replace_edited(&mut self, ir: CadIr, edit: DocumentEdit) {
+        self.ir = ir;
+        self.rendering = None;
+        self.edit = Some(edit);
+    }
+
+    /// How the document differs from the one its decode returned: the edit a
+    /// command made, or [`DocumentEdit::Recorded`] where its restored
+    /// fidelity records a content digest that the document no longer has
+    /// (§3.1, Rule B). A document with no recorded digest has no decode to
+    /// differ from.
+    pub(crate) fn edit_since_decode(
+        &self,
+        policy: &cadmpeg_core::decode::DecodePolicy,
+    ) -> Result<Option<DocumentEdit>, cadmpeg_core::CodecError> {
+        if let Some(edit) = &self.edit {
+            return Ok(Some(edit.clone()));
+        }
+        let LoadOrigin::Restored { fidelity, .. } = &self.origin else {
+            return Ok(None);
+        };
+        if fidelity.content_digest.is_none() {
+            return Ok(None);
+        }
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let ctx = cadmpeg_core::decode::DecodeContext::new(
+            &arena,
+            policy,
+            cadmpeg_core::decode::DecodeDepth::Design,
+        );
+        Ok(fidelity
+            .edited(&ctx, &self.ir)?
+            .then_some(DocumentEdit::Recorded))
+    }
+
     /// The encode input of this document with its source fidelity. A
-    /// document decoded in this process is the one its decode returned:
-    /// nothing in a command changes a loaded document.
+    /// document decoded in this process and not edited since is stated
+    /// unedited.
     pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
         let input = EncodeInput::new(&self.ir, self.fidelity());
         match self.origin {
-            LoadOrigin::Decoded { .. } => input.unedited(),
-            LoadOrigin::Neutral | LoadOrigin::Read { .. } | LoadOrigin::Restored { .. } => input,
+            LoadOrigin::Decoded { .. } if self.edit.is_none() => input.unedited(),
+            LoadOrigin::Decoded { .. }
+            | LoadOrigin::Neutral
+            | LoadOrigin::Read { .. }
+            | LoadOrigin::Restored { .. } => input,
         }
     }
 

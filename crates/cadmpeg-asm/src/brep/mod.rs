@@ -46,7 +46,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::Identity;
-use cadmpeg_ir::ids::{CurveId, FaceId, RegionId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, RegionId, SurfaceId};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
@@ -159,6 +159,15 @@ pub struct AsmBrep {
     /// codec gives each up as a part (CADIR §3.3).
     #[serde(skip)]
     pub withheld: Vec<given_up::WithheldRecord>,
+    /// Procedural `intcurve` / `spline` edges whose 3D curve could not be
+    /// recovered; the embedding codec names each affected edge in
+    /// `geometry.procedural-curve-undecoded`.
+    #[serde(skip)]
+    pub undecoded_procedural_curve_edges: Vec<UndecodedProceduralCurveEdge>,
+    /// Cacheless procedural `intcurve` edges whose 3D curve was recovered by
+    /// fitting a B-spline approximation rather than an exact analytic curve.
+    #[serde(skip)]
+    pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
     /// The pass and record that emitted each row, where a decode by unit
     /// records them ([`units`]).
     #[serde(skip)]
@@ -199,7 +208,9 @@ macro_rules! asm_arenas {
             unknowns,
             annotation_records,
             unbounded_faces,
-            withheld
+            withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges
         }
     };
 }
@@ -214,6 +225,30 @@ pub struct UnboundedFace {
     pub record_index: u32,
     /// The surface kind: `plane`, `cylinder`, or `cone`.
     pub surface_kind: &'static str,
+}
+
+/// An edge whose procedural 3D curve record had no decodable inline cache and
+/// could not be recovered from exact or surface-intersection geometry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndecodedProceduralCurveEdge {
+    /// The emitted edge left without an attributed curve carrier.
+    pub edge: EdgeId,
+    /// Source record index of the edge.
+    pub record_index: u32,
+    /// Native head name of the unrecovered curve record (for example `intcurve`).
+    pub kind: String,
+}
+
+/// A cacheless procedural curve edge whose 3D curve was recovered by fitting
+/// an approximate cubic B-spline to surface intersection samples.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApproximatedProceduralCurveEdge {
+    /// The emitted edge carrying the fitted B-spline curve.
+    pub edge: EdgeId,
+    /// Source record index of the edge.
+    pub record_index: u32,
+    /// Maximum model-space point/surface residual across verified samples (mm).
+    pub max_residual: f64,
 }
 
 /// The children of each body and shell record in their source chain order,
@@ -314,6 +349,8 @@ impl<'de> Deserialize<'de> for AsmBrep {
             unbounded_faces: Vec::new(),
             chain_order: ChainOrder::default(),
             withheld: Vec::new(),
+            undecoded_procedural_curve_edges: Vec::new(),
+            approximated_procedural_curve_edges: Vec::new(),
             order: None,
         })
     }
@@ -367,6 +404,8 @@ impl AsmBrep {
             annotation_records,
             unbounded_faces,
             withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
     }
@@ -439,6 +478,7 @@ pub struct Reachable {
     /// tolerance stored after the cache in millimetres.
     cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
     undecoded_carriers: FastSet<i64>,
+    approximated_procedural_curves: FastMap<i64, f64>,
 }
 
 /// Wire-edge and free-vertex reachability collected per shell during the

@@ -357,8 +357,13 @@ fn role(operation: &FeatureOperation) -> Role {
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
             Some(
-                "NewComponent" | "Paste" | "CopyPaste" | "CutPaste" | "BodyToComponent"
-                | "Position",
+                "NewComponent"
+                | "Paste"
+                | "CopyPaste"
+                | "CutPaste"
+                | "BodyToComponent"
+                | "Position"
+                | "GeometricRelationship",
             ) => Role::Assembly,
             _ => Role::Geometry,
         },

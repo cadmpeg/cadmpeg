@@ -610,7 +610,7 @@ pub(super) fn parse_sketch_profile_region_members(
             bytes,
             cursor.checked_add(region_member::ZERO_WORD_AFTER_SECONDARY)?,
         )?;
-        if kind != 3
+        if !crate::records::topology::sketch_profile::valid_member_kind(kind)
             || incidence_words[0] != 0
             || zero_after_secondary != 0
             || !matches!(incidence_words[3], 0 | 1)
@@ -619,6 +619,7 @@ pub(super) fn parse_sketch_profile_region_members(
             return None;
         }
         members.push(DesignSketchProfileRegionMember {
+            kind,
             kind_offset: u64::try_from(kind_offset).ok()?,
             curve_primary_id,
             curve_primary_id_offset: u64::try_from(

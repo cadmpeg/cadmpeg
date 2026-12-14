@@ -192,7 +192,7 @@ fn freeze_ir() -> CadIr {
 }
 
 #[test]
-fn replay_and_patch_report_no_lowering() {
+fn replay_and_patch_report_every_feature_editable() {
     let json =
         serde_json::to_vec_pretty(&crate::test_support::box_document("solidcraft/57")).unwrap();
     let decoded = EditableDecodeResult::from(
@@ -210,7 +210,7 @@ fn replay_and_patch_report_no_lowering() {
         replay.report().write_path(),
         WritePath::VerbatimReplay { .. }
     ));
-    assert!(replay.report().lowering().is_none());
+    assert_every_feature_editable(decoded.ir(), replay.report().lowering());
 
     let mut patched = decoded;
     for parameter in &mut patched.ir_mut().design.parameters {
@@ -232,7 +232,37 @@ fn replay_and_patch_report_no_lowering() {
         plan.report().write_path(),
         WritePath::Patched { .. }
     ));
-    assert!(plan.report().lowering().is_none());
+    assert_every_feature_editable(patched.ir(), plan.report().lowering());
+}
+
+fn assert_every_feature_editable(
+    ir: &CadIr,
+    lowering: Option<&cadmpeg_ir::report::export::LoweringReport>,
+) {
+    let lowering = lowering.expect("a retained write reports lowering");
+    assert!(lowering.freeze_boundaries.is_empty());
+    let sources: Vec<&FeatureId> = lowering
+        .features
+        .iter()
+        .map(|row| &row.source_feature)
+        .collect();
+    let features: Vec<&FeatureId> = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| &feature.id)
+        .collect();
+    assert_eq!(sources, features);
+    for (row, feature) in lowering.features.iter().zip(&ir.design.features) {
+        assert_eq!(row.outcome, LoweringOutcome::Editable);
+        assert_eq!(
+            row.target_features
+                .iter()
+                .map(NonBlankString::as_str)
+                .collect::<Vec<_>>(),
+            feature.name.as_deref().into_iter().collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]

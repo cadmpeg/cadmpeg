@@ -900,6 +900,16 @@ impl Patch {
                     qualify.check(ctx, face)?;
                 }
             }
+            for edge in &asm.undecoded_procedural_curve_edges {
+                if keeps(edge.edge.as_str()) {
+                    qualify.check(ctx, edge)?;
+                }
+            }
+            for edge in &asm.approximated_procedural_curve_edges {
+                if keeps(edge.edge.as_str()) {
+                    qualify.check(ctx, edge)?;
+                }
+            }
             Ok(())
         })?;
         within(ctx, &ASM_FIELD, || {

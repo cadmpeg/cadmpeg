@@ -27,8 +27,14 @@ mod tests;
 /// The fewest records an arena holds before its records render on workers.
 const PARALLEL_RECORDS: usize = 256;
 
-/// The records one worker renders into one chunk of text.
-const CHUNK_RECORDS: usize = 64;
+/// The most and the fewest records one worker renders into one chunk of
+/// text. An arena of few records splits into chunks of fewer records, so
+/// that a few large records do not render on one worker.
+const CHUNK_RECORDS: usize = 256;
+const MIN_CHUNK_RECORDS: usize = 4;
+
+/// The chunks per worker that an arena of few records splits into.
+const CHUNKS_PER_WORKER: usize = 8;
 
 /// The most bytes of rendered text that wait for the walk.
 const WAITING_BYTES: usize = 64 << 20;
@@ -67,11 +73,12 @@ where
     }
     let level = walk.level();
     let floats = walk.floats();
-    let chunk =
-        |at: usize| &records[at * CHUNK_RECORDS..records.len().min((at + 1) * CHUNK_RECORDS)];
+    let size =
+        (records.len() / (CHUNKS_PER_WORKER * workers)).clamp(MIN_CHUNK_RECORDS, CHUNK_RECORDS);
+    let chunk = |at: usize| &records[at * size..records.len().min((at + 1) * size)];
     let mut written = Ok(());
     stream(
-        records.len().div_ceil(CHUNK_RECORDS),
+        records.len().div_ceil(size),
         workers,
         Window {
             items: 4 * workers,

@@ -176,7 +176,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
                     "source_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "source_dialect_declared\t{\"archive_version\":\"80\"}",
+                    "source_dialect_declared\tarchive_version=80",
                 )),
         );
 
@@ -215,13 +215,13 @@ fn summary_exposes_document_and_decode_dialect_identity() {
         .success()
         .stdout(
             predicate::str::contains("decode_dialect_layers\t2")
-                .and(predicate::str::contains("decode_dialects\t{\"primary\":"))
+                .and(predicate::str::contains("decode_dialects\t").not())
                 .and(predicate::str::contains("decode_dialect\tf3d:archive-2"))
                 .and(predicate::str::contains(
                     "decode_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "decode_dialect_declared\t{\"manifest_version\":\"2\"}",
+                    "decode_dialect_declared\tmanifest_version=2",
                 )),
         );
 }
@@ -328,12 +328,10 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     for expected in [
-        "refusal_dialects\t{\"primary\":",
         "refusal_dialect\trhino:unknown",
-        "refusal_dialect_declared\t{\"archive_version\":\"100\"}",
-        "inspect_dialects\t{\"primary\":",
+        "refusal_dialect_declared\tarchive_version=100",
         "inspect_dialect\trhino:archive-80",
-        "inspect_dialect_declared\t{\"archive_version\":\"80\"}",
+        "inspect_dialect_declared\tarchive_version=80",
         "export_payload\tnative",
         "export_target\tstep:ap242-e3",
     ] {
@@ -343,6 +341,7 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         );
     }
     assert!(!stdout.contains("_extra_"), "{stdout}");
+    assert!(!stdout.contains("_dialects\t"), "{stdout}");
 
     let json = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])
@@ -409,10 +408,12 @@ fn summary_projects_structured_target_refusals() {
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("refusal_target\t{\"available\":[{"),
+        stdout.contains(
+            "refusal_target\tavailable=aliases=5.3,default=true,id=iges:5.3-fixed-ascii,\
+             format=iges,kind=unknown_explicit,requested=9.9\n"
+        ),
         "{stdout}"
     );
-    assert!(stdout.contains("\"kind\":\"unknown_explicit\""), "{stdout}");
 
     let output = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])
@@ -457,9 +458,9 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcheck\trule\tentity\tmessage\n\
-             error\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
-             warning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
+            "index\tseverity\tcheck\trule\tentity\tmessage\n\
+             0\terror\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
+             1\twarning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
         );
 
     cadmpeg()
@@ -697,7 +698,7 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     cadmpeg()
         .arg("check")
         .arg(&model)
-        .arg("-o")
+        .arg("--report")
         .arg(&report)
         .assert()
         .success()
@@ -742,7 +743,7 @@ fn query_projects_a_real_check_report_end_to_end() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
@@ -785,7 +786,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     fs::write(&model, ir.to_canonical_json().unwrap()).unwrap();
     let report = dir.path().join("cube.measure.json");
     cadmpeg()
-        .args(["measure", model.to_str().unwrap(), "-o"])
+        .args(["measure", model.to_str().unwrap(), "--report"])
         .arg(&report)
         .assert()
         .success();
@@ -849,7 +850,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let ir = unit_cube().expect("unit cube fixture is admitted");
     fs::write(&cube, ir.to_canonical_json().unwrap()).unwrap();
     cadmpeg()
-        .args(["measure", cube.to_str().unwrap(), "-o"])
+        .args(["measure", cube.to_str().unwrap(), "--report"])
         .arg(&measured_cube)
         .assert()
         .success();
@@ -868,7 +869,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcheck\trule\tentity\tmessage\n")
+        .stdout("index\tseverity\tcheck\trule\tentity\tmessage\n")
         .stderr(predicate::str::contains("this command did not check"));
     cadmpeg()
         .args(["query", "losses"])
@@ -1192,7 +1193,7 @@ fn item_rejects_report_and_sidecar() {
         .stderr(
             predicate::str::contains("command report")
                 .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("dump SOURCE")),
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
@@ -1207,7 +1208,8 @@ fn item_rejects_report_and_sidecar() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("fidelity.json").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("fidelity.json")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
@@ -1611,7 +1613,8 @@ fn schema_document_unknown_arena_lists_counts() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("command report").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("command report")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
@@ -1652,7 +1655,7 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()

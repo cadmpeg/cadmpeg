@@ -3,298 +3,234 @@
 //!
 //! Reads `export.lowering` from a command report.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::feature::OperationFamily;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::report::export::{
-    FeatureLowering, FeatureOperationKind, FreezeBoundary, LoweringOutcome, LoweringReport,
-};
 use cadmpeg_registry::InputCatalog;
-use serde::Serialize;
-use serde_json::Value;
+use clap::Args;
+use serde::{Deserialize, Serialize};
 
 use crate::application::refusal::ApplicationError;
 
-use super::{cell, print_json, read_input, sniff_kind, ArtifactKind, QueryArgs};
+use super::{cell, detect, print_json, read_input, Artifact, ExportIdentityProbe, ReportProbe};
 
 const ACCEPTS: &str = "a convert or edit command report";
+const PRODUCE: &str =
+    "cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -";
+
+/// Input selection and output format for `query lowering`.
+#[derive(Debug, Args)]
+pub(crate) struct LoweringArgs {
+    /// JSON file, or `-` for standard input.
+    file: PathBuf,
+    /// Print one row per freeze boundary instead of one row per source feature.
+    #[arg(long, conflicts_with = "json")]
+    freeze_boundaries: bool,
+    /// Write the JSON command report to standard output.
+    #[arg(long)]
+    json: bool,
+}
 
 /// Projects `export.lowering` from a command report.
-pub(super) fn run(inputs: &InputCatalog, args: &QueryArgs) -> Result<(), ApplicationError> {
-    super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS)
+pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
+    super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
     let bytes = read_input(&args.file).map_err(ApplicationError::from)?;
-    let loaded = load(&bytes, &args.file).map_err(ApplicationError::from)?;
-    project(&loaded, args.json).map_err(ApplicationError::from)
+    let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
+    project(&artifact, &args.file, args).map_err(ApplicationError::from)
 }
 
-struct Loaded {
-    command: Option<String>,
-    target: Option<String>,
-    dry_run: bool,
-    lowering: LoweringReport,
+cadmpeg_core::named_optional_field!(deserialize_source_feature, String, "source_feature");
+cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");
+cadmpeg_core::named_optional_field!(
+    deserialize_source_operation,
+    OperationProbe,
+    "source_operation"
+);
+cadmpeg_core::named_optional_field!(deserialize_outcome, String, "outcome");
+cadmpeg_core::named_optional_field!(deserialize_operation_value, String, "value");
+cadmpeg_core::named_optional_field!(deserialize_trigger_feature, String, "trigger_feature");
+
+/// Lenient `export.lowering`: absent lists are empty and unknown keys are ignored.
+#[derive(Default, Deserialize)]
+struct LoweringProbe {
+    #[serde(default)]
+    features: Vec<FeatureProbe>,
+    #[serde(default)]
+    freeze_boundaries: Vec<BoundaryProbe>,
 }
 
-#[derive(Default)]
-struct ReportEnvelope {
-    command: Option<String>,
-    target: Option<String>,
-    dry_run: Option<bool>,
-    export: Option<ExportField>,
+#[derive(Deserialize, Serialize)]
+struct FeatureProbe {
+    #[serde(default, deserialize_with = "deserialize_source_feature")]
+    source_feature: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_name"
+    )]
+    source_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_source_operation")]
+    source_operation: Option<OperationProbe>,
+    #[serde(default, deserialize_with = "deserialize_outcome")]
+    outcome: Option<String>,
+    #[serde(default)]
+    target_features: Vec<String>,
 }
 
-enum ExportField {
-    Object(ExportProbe),
-    Other,
+/// Wire operation kind: `{ kind, value }`, with a family name as the value
+/// of `typed` and `unresolved`.
+#[derive(Deserialize, Serialize)]
+struct OperationProbe {
+    kind: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_operation_value"
+    )]
+    value: Option<String>,
 }
 
-#[derive(Default)]
-struct ExportProbe {
-    identity: Option<IdentityProbe>,
-    lowering: Option<Value>,
-}
-
-#[derive(Default)]
-struct IdentityProbe {
-    kind: Option<String>,
-    target: Option<String>,
-}
-
-impl<'de> serde::Deserialize<'de> for ReportEnvelope {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct EnvelopeVisitor;
-
-        impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
-            type Value = ReportEnvelope;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a command report JSON object")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let mut envelope = ReportEnvelope::default();
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "command" => envelope.command = map.next_value()?,
-                        "target" => envelope.target = map.next_value()?,
-                        "dry_run" => envelope.dry_run = map.next_value()?,
-                        "export" => envelope.export = map.next_value()?,
-                        _ => {
-                            map.next_value::<serde::de::IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(envelope)
-            }
-        }
-
-        deserializer.deserialize_map(EnvelopeVisitor)
+impl OperationProbe {
+    /// The family name of a typed or unresolved operation, else the kind.
+    fn label(&self) -> &str {
+        self.value.as_deref().unwrap_or(&self.kind)
     }
 }
 
-impl<'de> serde::Deserialize<'de> for IdentityProbe {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct IdentityVisitor;
-
-        impl<'de> serde::de::Visitor<'de> for IdentityVisitor {
-            type Value = IdentityProbe;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("an export identity JSON object")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let mut probe = IdentityProbe::default();
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "kind" => probe.kind = map.next_value()?,
-                        "target" => probe.target = map.next_value()?,
-                        _ => {
-                            map.next_value::<serde::de::IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(probe)
-            }
-        }
-
-        deserializer.deserialize_map(IdentityVisitor)
-    }
+#[derive(Deserialize, Serialize)]
+struct BoundaryProbe {
+    #[serde(default, deserialize_with = "deserialize_trigger_feature")]
+    trigger_feature: Option<String>,
+    #[serde(default)]
+    boundary_targets: Vec<String>,
+    #[serde(default)]
+    frozen_features: Vec<String>,
+    #[serde(default)]
+    severed_parameters: Vec<String>,
+    #[serde(default)]
+    severed_features: Vec<String>,
+    #[serde(default)]
+    live_downstream_features: Vec<String>,
 }
 
-impl<'de> serde::Deserialize<'de> for ExportField {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct ExportVisitor;
-
-        impl<'de> serde::de::Visitor<'de> for ExportVisitor {
-            type Value = ExportField;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("an export JSON value")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let mut probe = ExportProbe::default();
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "identity" => probe.identity = map.next_value()?,
-                        "lowering" => probe.lowering = map.next_value()?,
-                        _ => {
-                            map.next_value::<serde::de::IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(ExportField::Object(probe))
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
-            where
-                A: serde::de::SeqAccess<'de>,
-            {
-                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-                Ok(ExportField::Other)
-            }
-
-            fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-
-            fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-
-            fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-
-            fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-
-            fn visit_str<E>(self, _: &str) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-
-            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
-                Ok(ExportField::Other)
-            }
-        }
-
-        deserializer.deserialize_any(ExportVisitor)
-    }
-}
-
-fn load(bytes: &[u8], path: &Path) -> Result<Loaded> {
-    match sniff_kind(bytes, path)? {
-        ArtifactKind::Cadir => bail!(
-            "a CADIR document has no lowering report; \
-             run: cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -"
+fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> {
+    let report = match artifact {
+        Artifact::Report(report) => report,
+        Artifact::Cadir(_) => bail!(
+            "a CADIR document has no lowering report; run: {}",
+            PRODUCE.replace("FILE", "SOURCE")
         ),
-        ArtifactKind::Sidecar => bail!(
-            "a decode sidecar has no lowering report; \
-             run: cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -"
+        Artifact::Sidecar(_) => bail!(
+            "a decode sidecar has no lowering report; run: {}",
+            PRODUCE.replace("FILE", "SOURCE")
         ),
-        ArtifactKind::Report => {}
-    }
-    let report: ReportEnvelope = json::from_slice(bytes)
-        .with_context(|| format!("parsing the command report {}", path.display()))?;
-    let export = match report.export {
-        Some(ExportField::Object(export)) => export,
-        Some(ExportField::Other) | None => {
-            bail!("{}: the report has no export section", path.display())
+    };
+    let refusal = refusal_text(report);
+    let Some(export) = &report.export else {
+        match &refusal {
+            Some(refusal) => bail!(
+                "{}: the {} report is refused ({refusal}) and has no export section",
+                path.display(),
+                report.command
+            ),
+            None => bail!(
+                "{}: the {} report has no export section",
+                path.display(),
+                report.command
+            ),
         }
     };
-    let target = target_label(export.identity.as_ref(), report.target.as_deref());
-    let lowering = match export.lowering {
-        None | Some(Value::Null) => bail!("{}", missing_lowering(path, target.as_deref())),
-        Some(value) => json::from_value::<LoweringReport>(value)
+    let target = match &export.identity {
+        Some(ExportIdentityProbe::Native { target }) => Some(target.as_str()),
+        Some(ExportIdentityProbe::Cadir {}) => Some("cadir"),
+        None => None,
+    };
+    let reported = export.lowering.as_ref().filter(|value| !value.is_null());
+    let lowering = match reported {
+        Some(value) => json::from_value::<LoweringProbe>(value.clone())
             .with_context(|| format!("parsing export.lowering in {}", path.display()))?,
+        None => LoweringProbe::default(),
     };
-    Ok(Loaded {
-        command: report.command,
-        target,
-        dry_run: report.dry_run.unwrap_or(false),
-        lowering,
-    })
-}
 
-fn target_label(identity: Option<&IdentityProbe>, fallback: Option<&str>) -> Option<String> {
-    if let Some(identity) = identity {
-        if let Some(target) = identity.target.as_deref() {
-            return Some(target.to_owned());
-        }
-        if identity.kind.as_deref() == Some("cadir") {
-            return Some("cadir".to_owned());
-        }
-    }
-    fallback.map(str::to_owned)
-}
-
-fn missing_lowering(path: &Path, target: Option<&str>) -> String {
-    match target {
-        Some(target) => format!(
-            "{}: target writer \"{target}\" does not report lowering",
-            path.display()
-        ),
-        None => format!("{}: the writer does not report lowering", path.display()),
-    }
-}
-
-fn project(loaded: &Loaded, json_output: bool) -> Result<()> {
-    let counts = counts(&loaded.lowering);
-    if json_output {
+    if args.json {
         print_json(
             "lowering",
             Payload {
-                command: loaded.command.as_deref(),
-                target: loaded.target.as_deref(),
-                dry_run: loaded.dry_run,
-                counts,
-                features: &loaded.lowering.features,
-                freeze_boundaries: &loaded.lowering.freeze_boundaries,
+                command: &report.command,
+                report_status: &report.status,
+                report_refusal: report
+                    .refusal
+                    .as_ref()
+                    .and_then(|refusal| refusal.code.as_deref()),
+                target,
+                dry_run: report.dry_run.unwrap_or(false),
+                reported: reported.is_some(),
+                counts: counts(&lowering),
+                features: &lowering.features,
+                freeze_boundaries: &lowering.freeze_boundaries,
             },
         )?;
+    } else if args.freeze_boundaries {
+        print_boundaries(&lowering.freeze_boundaries);
     } else {
-        print_table(&loaded.lowering)?;
+        print_features(&lowering.features);
     }
-    if loaded.lowering.features.is_empty() && loaded.lowering.freeze_boundaries.is_empty() {
+
+    if let Some(refusal) = refusal {
+        eprintln!("(the {} report is refused: {refusal})", report.command);
+    }
+    if reported.is_none() {
+        let writer = target.map_or_else(
+            || "the writer".to_owned(),
+            |target| format!("target writer \"{target}\""),
+        );
+        eprintln!("({writer} reports no feature lowering)");
+    } else if args.freeze_boundaries {
+        if lowering.freeze_boundaries.is_empty() {
+            eprintln!("(no freeze boundaries)");
+        }
+    } else if lowering.features.is_empty() {
         eprintln!("(no feature lowering rows)");
+    } else if !args.json && !lowering.freeze_boundaries.is_empty() {
+        eprintln!(
+            "({} freeze boundaries; --freeze-boundaries lists them)",
+            lowering.freeze_boundaries.len()
+        );
     }
     Ok(())
 }
 
+/// `code: message` of a refused report.
+fn refusal_text(report: &ReportProbe) -> Option<String> {
+    if report.status != "refused" {
+        return None;
+    }
+    let refusal = report.refusal.as_ref();
+    let code = refusal
+        .and_then(|refusal| refusal.code.as_deref())
+        .unwrap_or("refused");
+    Some(
+        match refusal.and_then(|refusal| refusal.message.as_deref()) {
+            Some(message) => format!("{code}: {message}"),
+            None => code.to_owned(),
+        },
+    )
+}
+
 #[derive(Serialize)]
 struct Payload<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<&'a str>,
+    command: &'a str,
+    report_status: &'a str,
+    report_refusal: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<&'a str>,
     dry_run: bool,
+    reported: bool,
     counts: Counts,
-    features: &'a [FeatureLowering],
-    freeze_boundaries: &'a [FreezeBoundary],
+    features: &'a [FeatureProbe],
+    freeze_boundaries: &'a [BoundaryProbe],
 }
 
 #[derive(Serialize)]
@@ -306,101 +242,63 @@ struct Counts {
     freeze_boundaries: usize,
 }
 
-fn counts(lowering: &LoweringReport) -> Counts {
-    let mut editable = 0;
-    let mut frozen = 0;
-    let mut omitted = 0;
-    for feature in &lowering.features {
-        match feature.outcome {
-            LoweringOutcome::Editable => editable += 1,
-            LoweringOutcome::Frozen => frozen += 1,
-            LoweringOutcome::Omitted => omitted += 1,
-        }
-    }
+fn counts(lowering: &LoweringProbe) -> Counts {
+    let outcome = |name: &str| {
+        lowering
+            .features
+            .iter()
+            .filter(|feature| feature.outcome.as_deref() == Some(name))
+            .count()
+    };
     Counts {
         total: lowering.features.len(),
-        editable,
-        frozen,
-        omitted,
+        editable: outcome("editable"),
+        frozen: outcome("frozen"),
+        omitted: outcome("omitted"),
         freeze_boundaries: lowering.freeze_boundaries.len(),
     }
 }
 
-fn print_table(lowering: &LoweringReport) -> Result<()> {
+fn print_features(features: &[FeatureProbe]) {
     println!("source_feature\tsource_name\tsource_operation\toutcome\ttarget_features");
-    for feature in &lowering.features {
-        let name = feature
-            .source_name
-            .as_ref()
-            .map_or("", NonBlankString::as_str);
+    for feature in features {
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            cell(feature.source_feature.as_str()),
-            cell(name),
-            cell(&operation_wire(feature.source_operation)?),
-            outcome_wire(feature.outcome),
-            join(feature.target_features.iter().map(NonBlankString::as_str)),
+            opt(feature.source_feature.as_deref()),
+            opt(feature.source_name.as_deref()),
+            opt(feature.source_operation.as_ref().map(OperationProbe::label)),
+            opt(feature.outcome.as_deref()),
+            join(&feature.target_features),
         );
     }
-    if !lowering.freeze_boundaries.is_empty() {
-        println!();
+}
+
+fn print_boundaries(boundaries: &[BoundaryProbe]) {
+    println!(
+        "trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_features\tlive_downstream_features"
+    );
+    for boundary in boundaries {
         println!(
-            "trigger_feature\tboundary_targets\tfrozen_features\tsevered_parameters\tsevered_features\tlive_downstream_features"
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            opt(boundary.trigger_feature.as_deref()),
+            join(&boundary.boundary_targets),
+            join(&boundary.frozen_features),
+            join(&boundary.severed_parameters),
+            join(&boundary.severed_features),
+            join(&boundary.live_downstream_features),
         );
-        for boundary in &lowering.freeze_boundaries {
-            println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                cell(boundary.trigger_feature.as_str()),
-                join(boundary.boundary_targets.iter().map(NonBlankString::as_str)),
-                join_features(&boundary.frozen_features),
-                join_parameters(&boundary.severed_parameters),
-                join_features(&boundary.severed_features),
-                join_features(&boundary.live_downstream_features),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn operation_wire(kind: FeatureOperationKind) -> Result<String> {
-    let family = match kind {
-        FeatureOperationKind::Typed(family) | FeatureOperationKind::Unresolved(family) => family,
-        FeatureOperationKind::Native => return Ok("native".to_owned()),
-        FeatureOperationKind::Stored => return Ok("stored".to_owned()),
-    };
-    family_wire(family)
-}
-
-fn family_wire(family: OperationFamily) -> Result<String> {
-    match json::to_value(family).context("reading an operation family wire name")? {
-        Value::String(text) => Ok(text),
-        _ => bail!("an operation family has a string wire name"),
     }
 }
 
-fn outcome_wire(outcome: LoweringOutcome) -> &'static str {
-    match outcome {
-        LoweringOutcome::Editable => "editable",
-        LoweringOutcome::Frozen => "frozen",
-        LoweringOutcome::Omitted => "omitted",
-    }
+fn opt(text: Option<&str>) -> String {
+    text.map(cell).unwrap_or_default()
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
-    let mut text = String::new();
-    for (index, item) in items.into_iter().enumerate() {
-        if index != 0 {
-            text.push(',');
-        }
-        text.push_str(&cell(item));
-    }
-    text
-}
-
-fn join_features(items: &[FeatureId]) -> String {
-    join(items.iter().map(FeatureId::as_str))
-}
-
-fn join_parameters(items: &[ParameterId]) -> String {
-    join(items.iter().map(ParameterId::as_str))
+/// A comma-separated list cell.
+fn join(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| cell(item))
+        .collect::<Vec<_>>()
+        .join(",")
 }
