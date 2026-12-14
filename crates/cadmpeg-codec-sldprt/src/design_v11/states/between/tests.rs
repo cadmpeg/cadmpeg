@@ -207,6 +207,16 @@ fn replayed_on(
     limit: u64,
     workers: usize,
 ) -> (Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    try_replayed_on(stream, features, wanted, limit, workers).unwrap()
+}
+
+fn try_replayed_on(
+    stream: &[u8],
+    features: &[Feature],
+    wanted: &mut Joined,
+    limit: u64,
+    workers: usize,
+) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
     with_context(limit, |ctx| {
         let by_record = HashMap::new();
         let names = Names::new(
@@ -271,10 +281,8 @@ fn replayed_on(
             between: &mut between,
             losses: &mut losses,
         };
-        reader
-            .replay(&end, &line, &primary, wanted, read, &mut output)
-            .unwrap();
-        (between, read_marks.into_inner().unwrap(), losses)
+        reader.replay(&end, &line, &primary, wanted, read, &mut output)?;
+        Ok((between, read_marks.into_inner().unwrap(), losses))
     })
 }
 
@@ -707,5 +715,133 @@ fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
         assert_eq!(parallel_between.records, serial_between.records);
         assert_eq!(parallel_losses, serial_losses);
         assert_eq!(parallel.unread, serial.unread);
+    }
+}
+
+#[test]
+fn between_strided_replay_matches_serial_and_refusal_parity() {
+    const COUNT: usize = 16;
+    let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
+    let features: Vec<Feature> = names_vec
+        .iter()
+        .map(|name| Feature {
+            unstated: None,
+            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+            name: Some(name.clone()),
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: cadmpeg_ir::native::native_record_id(format!(
+                "sldprt:history:feature#{name}"
+            )),
+        })
+        .collect();
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::default(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: names_vec
+            .iter()
+            .enumerate()
+            .map(|(index, name)| crate::records::Feature {
+                id: format!("sldprt:history:feature#{name}"),
+                parent: "history".into(),
+                xml_tag: "Extrusion".into(),
+                tree_parent: None,
+                source_id: FeatureSource::from_value(1000 + u32::try_from(index).unwrap()),
+                ordinal: u32::try_from(index).unwrap(),
+                name: name.clone(),
+                kind: "Extrusion".into(),
+                input_class: None,
+                suppressed: false,
+                parameters: BTreeMap::default(),
+                dimension_properties: BTreeMap::default(),
+                properties: BTreeMap::default(),
+                text: None,
+                content: Vec::new(),
+            })
+            .collect(),
+    };
+    let marks: Vec<Mark> = (0..=COUNT)
+        .map(|i| {
+            let xmt = 100 + u32::try_from(i).unwrap();
+            let preceding = if i == COUNT { 1 } else { xmt + 1 };
+            let identifier = 100 - u32::try_from(i).unwrap();
+            Mark {
+                xmt,
+                preceding,
+                identifier,
+            }
+        })
+        .collect();
+    let mut stream_builder = DeltasStream::new(marks[0]);
+    for (step, mark) in marks.iter().enumerate().skip(1) {
+        let new_val = u8::try_from(step).unwrap();
+        stream_builder = stream_builder
+            .delta(&[], &[], &[TestNode::point(10, 11, new_val)])
+            .marks(&[*mark]);
+    }
+    let stream = stream_builder.terminator().finish();
+    let name_records: Vec<(u64, u32)> = (0..=COUNT)
+        .map(|i| {
+            (
+                u64::try_from((i + 1) * 10).unwrap(),
+                1000 + u32::try_from(i).unwrap(),
+            )
+        })
+        .collect();
+    let mark_records: Vec<MarkRecord> = (0..=COUNT)
+        .map(|i| MarkRecord {
+            at: (i + 1) * 10 + 5,
+            mark: marks[COUNT - i].identifier,
+            valid: true,
+        })
+        .collect();
+    let chain = MarkChain {
+        current: marks[0].identifier,
+        main: marks.iter().map(|m| m.identifier).collect(),
+    };
+    for limit in [64_u64, 7_u64] {
+        let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
+            .join_objects(&chain, &mark_records, name_records.clone());
+        let serial_res = try_replayed_on(&stream, &features, &mut serial_joined, limit, 1);
+        let mut parallel_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
+            .join_objects(&chain, &mark_records, name_records.clone());
+        let parallel_res = try_replayed_on(&stream, &features, &mut parallel_joined, limit, 8);
+        match (serial_res, parallel_res) {
+            (
+                Ok((serial_between, _, serial_losses)),
+                Ok((parallel_between, _, parallel_losses)),
+            ) => {
+                assert_eq!(limit, 64);
+                assert_eq!(parallel_between.evaluations, serial_between.evaluations);
+                assert_eq!(parallel_between.records, serial_between.records);
+                assert_eq!(parallel_losses, serial_losses);
+            }
+            (
+                Err(CodecError::ResourceLimit(serial_err)),
+                Err(CodecError::ResourceLimit(parallel_err)),
+            ) => {
+                assert_eq!(limit, 7);
+                assert_eq!(parallel_err, serial_err);
+            }
+            (serial_res, parallel_res) => {
+                panic!(
+                    "mismatch at limit={limit}: serial_err={:?}, parallel_err={:?}",
+                    serial_res.err(),
+                    parallel_res.err()
+                );
+            }
+        }
+        assert_eq!(parallel_joined.unread, serial_joined.unread);
     }
 }

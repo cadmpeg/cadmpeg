@@ -342,12 +342,7 @@ fn decode_scan(
         report.omit(product);
     }
     if ctx.wants(Product::ModelingHistory) {
-        if ctx.wants_native("sldprt") {
-            drop(native);
-            append_design_losses(ctx, &ir, &read, &mut report)?;
-        } else {
-            design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
-        }
+        design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
     }
     let decoded = decode_result(
         ctx,
@@ -470,6 +465,7 @@ fn has_incoherent_refs<T: Eq + Hash>(references: &[T], known: &HashSet<&T>) -> b
     false
 }
 
+#[cfg(test)]
 pub(crate) fn append_design_losses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
