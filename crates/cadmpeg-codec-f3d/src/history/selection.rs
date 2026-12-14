@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
+use super::binding::{FastMap, FastSet};
 use super::body_closures::{same_axis_line, stable_ref};
 use super::edge_operand_history::{design_axis, historical_edge_axis};
 use super::history_states::{
@@ -560,9 +561,31 @@ struct HistoricalRevisionMembership {
 
 /// Ambiguity-aware ASM identity data restricted to the Design identities a
 /// binding pass requests.
+#[derive(Default)]
 pub(super) struct HistoricalIdentityIndex {
+    state_positions: FastMap<i64, usize>,
     identities: HashMap<i64, HistoricalIdentityMembership>,
     revisions: HashMap<i64, HistoricalRevisionMembership>,
+}
+
+fn revision_entities(history: &AsmHistory) -> impl Iterator<Item = (i64, i64)> + '_ {
+    use cadmpeg_asm::history::EntityChange;
+    let compact = history
+        .changes
+        .iter()
+        .flat_map(|state| &state.changes)
+        .copied();
+    let explicit = history
+        .states()
+        .iter()
+        .flat_map(|state| &state.bulletin_boards)
+        .flat_map(|board| &board.changes)
+        .map(|change| super::entity_change(change.kind));
+    compact.chain(explicit).filter_map(|change| match change {
+        EntityChange::Insert { .. } => None,
+        EntityChange::Delete { old } => Some((old, old)),
+        EntityChange::Update { old, new } => Some((old, new)),
+    })
 }
 
 impl HistoricalIdentityIndex {
@@ -571,31 +594,21 @@ impl HistoricalIdentityIndex {
         local_ids: impl IntoIterator<Item = u64>,
     ) -> Self {
         let histories = histories.into_iter().collect::<Vec<_>>();
-        let mut record_refs = HashSet::new();
-        for record_ref in local_ids
+        let refs = local_ids
             .into_iter()
-            .filter_map(|local_id| i64::try_from(local_id).ok())
-        {
-            record_refs.insert(record_ref);
-        }
-        let mut identities = HashMap::<i64, HistoricalIdentityMembership>::new();
-        let mut revisions = HashMap::<i64, HistoricalRevisionMembership>::new();
+            .filter_map(|id| i64::try_from(id).ok())
+            .collect();
+        let queries = Self::query(&histories, &refs);
+        Self::from_queries(&histories, &refs, &queries)
+    }
+
+    fn query(
+        histories: &[&AsmHistory],
+        record_refs: &HashSet<i64>,
+    ) -> Vec<crate::history_records::chain::AsmIdentityMemberships> {
         if record_refs.is_empty() {
-            return Self {
-                identities,
-                revisions,
-            };
+            return Vec::new();
         }
-        if histories
-            .iter()
-            .any(|history| history.binding_budget_exceeded)
-        {
-            return Self {
-                identities,
-                revisions,
-            };
-        }
-        let ambiguous_states = ambiguous_history_state_ids(&histories);
         let mut queried_entities = record_refs.clone();
         for state in histories.iter().flat_map(|history| history.states()) {
             if let Some(transition) = &state.transition {
@@ -607,24 +620,34 @@ impl HistoricalIdentityIndex {
                         .map(|version| version.entity_ref),
                 );
             }
+        }
+        for history in histories {
             queried_entities.extend(
-                state
-                    .bulletin_boards
-                    .iter()
-                    .flat_map(|board| &board.changes)
-                    .filter(|change| {
-                        change
-                            .old_ref()
-                            .is_some_and(|old| record_refs.contains(&old))
-                    })
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
+                revision_entities(history)
+                    .filter_map(|(old, entity)| record_refs.contains(&old).then_some(entity)),
             );
         }
-        let memberships: Vec<_> = histories
-            .iter()
-            .map(|history| history.identity_memberships(&record_refs, &queried_entities))
-            .collect();
-        for (history, query) in histories.iter().zip(&memberships) {
+        crate::scoped::ordered(histories.len(), |i| {
+            histories[i].identity_memberships(record_refs, &queried_entities)
+        })
+    }
+
+    fn from_queries(
+        histories: &[&AsmHistory],
+        record_refs: &HashSet<i64>,
+        memberships: &[crate::history_records::chain::AsmIdentityMemberships],
+    ) -> Self {
+        if record_refs.is_empty()
+            || histories
+                .iter()
+                .any(|history| history.binding_budget_exceeded)
+        {
+            return Self::default();
+        }
+        let ambiguous_states = ambiguous_history_state_ids(histories);
+        let mut identities = HashMap::<i64, HistoricalIdentityMembership>::new();
+        let mut revisions = HashMap::<i64, HistoricalRevisionMembership>::new();
+        for (history, query) in histories.iter().zip(memberships) {
             for (index, version) in &query.revisions {
                 let state = &history.states()[*index];
                 if ambiguous_states.contains(&state.state_id) {
@@ -646,7 +669,7 @@ impl HistoricalIdentityIndex {
         // bulletin-board chain after their geometry caches are compacted.
         for (history, _) in histories
             .iter()
-            .zip(&memberships)
+            .zip(memberships)
             .filter(|(history, query)| {
                 let states = history.states();
                 !states.is_empty()
@@ -657,17 +680,10 @@ impl HistoricalIdentityIndex {
                     }
             })
         {
-            for change in history
-                .states()
-                .iter()
-                .flat_map(|state| &state.bulletin_boards)
-                .flat_map(|board| &board.changes)
-            {
-                let Some(record_ref) = change.old_ref().filter(|old| record_refs.contains(old))
-                else {
+            for (record_ref, entity_ref) in revision_entities(history) {
+                if !record_refs.contains(&record_ref) {
                     continue;
-                };
-                let entity_ref = change.new_ref().unwrap_or(record_ref);
+                }
                 let revision = revisions.entry(record_ref).or_default();
                 revision.entity_refs.insert(entity_ref);
                 if !versioned_revisions.contains(&record_ref) {
@@ -683,7 +699,7 @@ impl HistoricalIdentityIndex {
         ) {
             entity_refs.insert(entity_ref);
         }
-        for (history, query) in histories.iter().zip(&memberships) {
+        for (history, query) in histories.iter().zip(memberships) {
             for &(index, entity_ref, kind) in &query.entities {
                 let state = &history.states()[index];
                 if ambiguous_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref)
@@ -710,7 +726,16 @@ impl HistoricalIdentityIndex {
             revision.states.sort_unstable_by(Ord::cmp);
             revision.states.dedup();
         }
+        let mut state_positions = FastMap::default();
+        if let [history] = histories {
+            for (index, state) in history.states().iter().enumerate() {
+                if !ambiguous_states.contains(&state.state_id) {
+                    state_positions.insert(state.state_id, index);
+                }
+            }
+        }
         Self {
+            state_positions,
             identities,
             revisions,
         }
@@ -937,44 +962,59 @@ pub(crate) fn bind_extrude_selection_history(
 /// Resolve both identities of each nested entity-selection operand, other than
 /// a compact sketch-point identity, against the owning feature's exact input
 /// topology.
-pub(crate) fn bind_entity_selection_history(
+pub(crate) fn bind_selection_history(
     operands: &mut [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
 ) {
-    if operands.is_empty() {
+    let mut primaries = scopes
+        .iter()
+        .filter_map(|scope| scope.hole_construction()?.face_selection.as_ref())
+        .map(|selection| selection.primary_identity)
+        .collect::<Vec<_>>();
+    let mut ids = Vec::new();
+    for (primary, secondary) in operands
+        .iter()
+        .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
+    {
+        primaries.push(primary);
+        ids.extend(secondary);
+    }
+    if primaries.is_empty() {
         return;
     }
-    let identities = HistoricalIdentityIndex::build(
-        histories,
-        operands
-            .iter()
-            .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
-            .flat_map(|(primary, secondary)| std::iter::once(primary).chain(secondary)),
-    );
-    let owned_identities_by_history;
-    let identities_by_history: Vec<(&AsmHistory, &HistoricalIdentityIndex)> = match histories {
-        [only] => vec![(only, &identities)],
-        _ => {
-            let primaries = operands
-                .iter()
-                .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
-                .map(|(primary, _)| primary)
-                .collect::<Vec<_>>();
-            owned_identities_by_history = per_history_identities(histories, &primaries);
-            owned_identities_by_history
-                .iter()
-                .map(|(history, index)| (*history, index))
-                .collect()
-        }
+    let refs = ids
+        .into_iter()
+        .chain(primaries.iter().copied())
+        .filter_map(|id| i64::try_from(id).ok())
+        .collect();
+    let histories_ref = histories.iter().collect::<Vec<_>>();
+    let queries = HistoricalIdentityIndex::query(&histories_ref, &refs);
+    let identities = HistoricalIdentityIndex::from_queries(&histories_ref, &refs, &queries);
+    let local = if histories.len() > 1 {
+        crate::scoped::ordered(histories.len(), |i| {
+            HistoricalIdentityIndex::from_queries(&histories_ref[i..=i], &refs, &queries[i..=i])
+        })
+    } else {
+        Vec::new()
     };
-    let faces = StateFaces::new(
-        &identities_by_history,
-        operands
-            .iter()
-            .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
-            .map(|(primary, _)| primary),
-    );
+    drop(queries);
+    let identities_by_history = histories
+        .iter()
+        .enumerate()
+        .map(|(i, history)| (history, local.get(i).unwrap_or(&identities)))
+        .collect::<Vec<_>>();
+    let faces = StateFaces::new(&identities_by_history, primaries);
+    let scope_index = super::binding_histories::scope_index(scopes);
+    let mut states = FastMap::default();
+    for history in histories {
+        for state in history.states() {
+            states
+                .entry(state.state_id)
+                .and_modify(|value| *value = None)
+                .or_insert(Some((history, state)));
+        }
+    }
     for operand in operands {
         operand.historical_edge_candidates.clear();
         operand.historical_face_candidates.clear();
@@ -988,29 +1028,15 @@ pub(crate) fn bind_entity_selection_history(
             |ordinal, _, index, identity| faces.face(ordinal, index, identity),
         );
         let stream = crate::ids::native_stream(&operand.id);
-        let mut matching_scopes = scopes.iter().filter(|scope| {
-            scope.record_index == operand.scope_record_index
-                && crate::ids::native_stream(&scope.id) == stream
-        });
-        let Some(scope) = matching_scopes.next() else {
+        let Some(&Some(scope)) = scope_index.get(&(stream, operand.scope_record_index)) else {
             continue;
         };
-        if matching_scopes.next().is_some() {
-            continue;
-        }
         let Some(previous_state_id) = scope.previous_history_state_id() else {
             continue;
         };
-        let mut matching_states = histories
-            .iter()
-            .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-            .filter(|(_, state)| state.state_id == previous_state_id);
-        let Some((history, state)) = matching_states.next() else {
+        let Some(&Some((history, state))) = states.get(&previous_state_id) else {
             continue;
         };
-        if matching_states.next().is_some() {
-            continue;
-        }
         let Some(topology) = history.topology(state) else {
             continue;
         };
@@ -1021,24 +1047,6 @@ pub(crate) fn bind_entity_selection_history(
         operand.resolved_edge_slot =
             unique_entity_selection_edge(&operand.historical_edge_candidates);
     }
-}
-
-/// Resolve direct persistent face selections carried by Hole constructions.
-pub(crate) fn bind_hole_selection_history(
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
-    histories: &[AsmHistory],
-) {
-    let primaries = scopes
-        .iter()
-        .filter_map(|scope| scope.hole_construction()?.face_selection.as_ref())
-        .map(|selection| selection.primary_identity)
-        .collect::<Vec<_>>();
-    let identities_by_history = per_history_identities(histories, &primaries);
-    let identities_by_history = identities_by_history
-        .iter()
-        .map(|(history, index)| (*history, index))
-        .collect::<Vec<_>>();
-    let faces = StateFaces::new(&identities_by_history, primaries);
     for scope in scopes {
         let Some(construction) = scope.hole_construction_mut() else {
             continue;
@@ -1153,23 +1161,10 @@ pub(super) fn historical_pattern_identity_axes(
 
 pub(super) fn snapshot_edge_identity_revision(identity: u64, history: &AsmHistory) -> Option<u64> {
     let mut matches = history
-        .states()
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter(|record| match &record.framing {
-            crate::history_records::AsmHistoryRecordFraming::Framed { index, .. } => {
-                *index == identity
-            }
-            crate::history_records::AsmHistoryRecordFraming::Opaque { .. } => identity == 0,
-        });
-    let record = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    (record.name() == "edge")
-        .then_some(record.revision_id?)
-        .filter(|revision| *revision > 0)
-        .and_then(|revision| u64::try_from(revision).ok())
+        .snapshot_records()
+        .filter(|(index, _)| *index == identity);
+    let (_, revision) = matches.next()?;
+    (revision > 0 && matches.next().is_none()).then_some(revision)
 }
 
 pub(super) fn historical_pattern_identity_axes_for_selection(
@@ -1985,18 +1980,13 @@ pub(super) fn per_history_identities<'a>(
     histories: &'a [AsmHistory],
     local_ids: &[u64],
 ) -> Vec<(&'a AsmHistory, HistoricalIdentityIndex)> {
-    histories
-        .iter()
-        .map(|history| {
-            (
-                history,
-                HistoricalIdentityIndex::build(
-                    std::slice::from_ref(history),
-                    local_ids.iter().copied(),
-                ),
-            )
-        })
-        .collect()
+    crate::scoped::ordered(histories.len(), |i| {
+        let history = &histories[i];
+        (
+            history,
+            HistoricalIdentityIndex::build([history], local_ids.iter().copied()),
+        )
+    })
 }
 
 pub(super) fn entity_selection_face_candidates(
@@ -2016,24 +2006,14 @@ pub(super) fn entity_selection_face_candidates(
 /// The kind, entity, and state ids that `local_id` names in `identities`, and
 /// the index of the one member state of `history` with each state id.
 fn identity_states(
-    history: &AsmHistory,
     identities: &HistoricalIdentityIndex,
     local_id: u64,
 ) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>, Vec<usize>)> {
     let (kind, entity_ref, state_ids) = identities.selection_identity_kind(local_id)?;
-    let mut indexes = Vec::with_capacity(state_ids.len());
-    for state_id in &state_ids {
-        let mut states = history
-            .states()
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.state_id == *state_id);
-        let (index, _) = states.next()?;
-        if states.next().is_some() {
-            return None;
-        }
-        indexes.push(index);
-    }
+    let indexes = state_ids
+        .iter()
+        .map(|id| identities.state_positions.get(id).copied())
+        .collect::<Option<Vec<_>>>()?;
     Some((kind, entity_ref, state_ids, indexes))
 }
 
@@ -2043,14 +2023,94 @@ fn unique_identity_face(
     (kind, entity_ref): (AsmHistoricalEntityKind, i64),
     topology: &AsmHistoricalTopology,
 ) -> Option<i64> {
+    if kind == AsmHistoricalEntityKind::Face {
+        return Some(entity_ref);
+    }
     let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
     let face = faces.next()?;
     faces.next().is_none().then_some(face)
 }
 
+fn identity_faces(
+    topology: &AsmHistoricalTopology,
+    queries: &FastSet<(AsmHistoricalEntityKind, i64)>,
+    mut emit: impl FnMut(AsmHistoricalEntityKind, i64, i64),
+) {
+    use AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
+    fn link(index: &mut FastMap<i64, Option<i64>>, key: i64, face: Option<i64>) {
+        index
+            .entry(key)
+            .and_modify(|previous| {
+                if *previous != face {
+                    *previous = None;
+                }
+            })
+            .or_insert(face);
+    }
+    let scans = queries
+        .iter()
+        .filter(|(kind, _)| matches!(kind, Loop | Coedge | Surface | Pcurve))
+        .count();
+    if scans < 8 {
+        for &key in queries {
+            if let Some(face) = unique_identity_face(key, topology) {
+                emit(key.0, key.1, face);
+            }
+        }
+        return;
+    }
+    let mut loops = FastMap::default();
+    let mut coedges = FastMap::default();
+    let mut pcurves = FastMap::default();
+    let mut surfaces = FastMap::default();
+    let needs = |kind| queries.iter().any(|&(k, _)| k == kind);
+    if needs(Surface) {
+        for row in &topology.face_surfaces {
+            link(&mut surfaces, row.carrier, Some(row.entity));
+        }
+    }
+    if needs(Loop) || needs(Coedge) || needs(Pcurve) {
+        for row in &topology.face_loops {
+            for &member in &row.member_refs {
+                link(&mut loops, member, Some(row.owner_ref));
+            }
+        }
+    }
+    if needs(Coedge) || needs(Pcurve) {
+        for row in &topology.loop_coedges {
+            if let Some(&face) = loops.get(&row.owner_ref) {
+                for &member in &row.member_refs {
+                    link(&mut coedges, member, face);
+                }
+            }
+        }
+    }
+    if needs(Pcurve) {
+        for row in &topology.coedge_pcurves {
+            if let (Some(key), Some(&face)) = (row.carrier, coedges.get(&row.entity)) {
+                link(&mut pcurves, key, face);
+            }
+        }
+    }
+    for &(kind, key) in queries {
+        let face = match kind {
+            Face => Some(key),
+            Surface => surfaces.get(&key).copied().flatten(),
+            Loop => loops.get(&key).copied().flatten(),
+            Coedge => coedges.get(&key).copied().flatten(),
+            Pcurve => pcurves.get(&key).copied().flatten(),
+            _ => None,
+        };
+        if let Some(face) = face {
+            emit(kind, key, face);
+        }
+    }
+}
+
 /// The faces that historical entities name in member states, read for a set
 /// of identities in one pass over the states of each history.
-struct StateFaces(HashMap<(usize, usize, AsmHistoricalEntityKind, i64), Option<i64>>);
+type FaceLookup = FastMap<(usize, AsmHistoricalEntityKind, i64), i64>;
+struct StateFaces(Vec<FaceLookup>);
 
 impl StateFaces {
     fn new(
@@ -2058,12 +2118,12 @@ impl StateFaces {
         local_ids: impl IntoIterator<Item = u64>,
     ) -> Self {
         let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
-        let mut faces = HashMap::new();
-        for (ordinal, (history, identities)) in histories.iter().enumerate() {
-            let mut queries = HashMap::<usize, HashSet<(AsmHistoricalEntityKind, i64)>>::new();
+        Self(crate::scoped::ordered(histories.len(), |ordinal| {
+            let (history, identities) = histories[ordinal];
+            let mut faces = FaceLookup::default();
+            let mut queries = FastMap::<usize, FastSet<(AsmHistoricalEntityKind, i64)>>::default();
             for &local_id in &local_ids {
-                if let Some((kind, entity_ref, _, indexes)) =
-                    identity_states(history, identities, local_id)
+                if let Some((kind, entity_ref, _, indexes)) = identity_states(identities, local_id)
                 {
                     for index in indexes {
                         queries.entry(index).or_default().insert((kind, entity_ref));
@@ -2072,14 +2132,14 @@ impl StateFaces {
             }
             let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
             history.visit_topologies(&wanted, |index, topology| {
-                for &(kind, entity_ref) in &queries[&index] {
-                    let face = topology
-                        .and_then(|topology| unique_identity_face((kind, entity_ref), topology));
-                    faces.insert((ordinal, index, kind, entity_ref), face);
+                if let Some(topology) = topology {
+                    identity_faces(topology, &queries[&index], |kind, entity, face| {
+                        faces.insert((index, kind, entity), face);
+                    });
                 }
             });
-        }
-        Self(faces)
+            faces
+        }))
     }
 
     fn face(
@@ -2089,9 +2149,9 @@ impl StateFaces {
         (kind, entity_ref): (AsmHistoricalEntityKind, i64),
     ) -> Option<i64> {
         self.0
-            .get(&(ordinal, index, kind, entity_ref))
+            .get(ordinal)?
+            .get(&(index, kind, entity_ref))
             .copied()
-            .flatten()
     }
 }
 
@@ -2107,8 +2167,7 @@ fn entity_selection_face_candidates_from_refs(
 
     let mut candidates = Vec::new();
     'histories: for (ordinal, (history, identities)) in histories.iter().enumerate() {
-        let Some((kind, entity_ref, state_ids, indexes)) =
-            identity_states(history, identities, local_id)
+        let Some((kind, entity_ref, state_ids, indexes)) = identity_states(identities, local_id)
         else {
             continue;
         };

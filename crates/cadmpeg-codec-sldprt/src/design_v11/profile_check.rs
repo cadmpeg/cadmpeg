@@ -383,10 +383,7 @@ pub(super) fn stored_regions(
     let uses = |index: usize| {
         loops[index]
             .iter()
-            .map(|entity| BoundaryUse {
-                entity: entity.clone(),
-                fragment: None,
-            })
+            .map(|entity| BoundaryUse::whole(entity.clone()))
             .collect()
     };
     let regions = regions.into_iter().map(|(outer, holes)| SketchRegion {

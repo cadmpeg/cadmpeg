@@ -119,21 +119,19 @@ fn dimension_locus_pair_resolves_two_typed_geometry_records() {
         })
         .unwrap();
     assert_eq!(
-        crate::design::decode::dimension_frames::following_dimension_companion_record_index(
-            &pair.id,
-            pair.paired_byte_offset(),
+        crate::design::decode::dimension_frames::DimensionOwners::new(
             std::slice::from_ref(&owner),
             std::slice::from_ref(&parameter),
-        ),
+        )
+        .following(&pair.id, pair.paired_byte_offset()),
         Some(302)
     );
     assert_eq!(
-        crate::design::decode::dimension_frames::following_dimension_companion_record_index(
-            &pair.id,
-            pair.paired_byte_offset(),
+        crate::design::decode::dimension_frames::DimensionOwners::new(
             &[owner.clone(), owner],
             std::slice::from_ref(&parameter),
-        ),
+        )
+        .following(&pair.id, pair.paired_byte_offset()),
         None
     );
 

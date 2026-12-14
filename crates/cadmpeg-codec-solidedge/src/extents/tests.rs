@@ -180,6 +180,7 @@ fn side_three_states_the_total_depth_symmetrically() {
         Span::Symmetric {
             amount: Some(Dimension::Literal(amount)),
             measure,
+            limit: None,
         } => {
             assert!((amount.get() - 10.0).abs() <= EPS_VALUE);
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
@@ -311,6 +312,7 @@ fn symmetric_revolve_states_the_total_angle() {
         Span::Symmetric {
             amount: Some(Dimension::Literal(amount)),
             measure,
+            limit: None,
         } => {
             assert!((amount.get() - FRAC_PI_2).abs() <= EPS_VALUE);
             assert_eq!(*measure, Some(SymmetricMeasure::Total));

@@ -2,21 +2,28 @@
 //! Lower a neutral plane construction to a `SolidCraft` `PlaneRef`.
 //!
 //! A plane with no inputs keeps the resolved frame as a custom plane. A
-//! single whole-plane coincident or offset input stays live. An unread offset
+//! single whole-plane coincident or offset input stays live. An offset from
+//! one planar face stays live. The face reference carries a lineage anchor
+//! anchored at the face point so the datum frame matches the emitted origin.
+//! The plane then follows the face. An unread offset
 //! parent is recovered when the resolved frame is that offset of one principal
-//! plane and the offset's number agrees. Anything else is refused: a
-//! parameterized plane is never frozen into that custom frame.
+//! plane and the offset's number agrees. Anything else is refused. A
+//! parameterized plane is never frozen into a custom frame.
+
+use std::collections::BTreeMap;
 
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputReference, PlaneValue, Relation, ScalarDimension,
-    Subject,
+    kinds, Construction, ConstructionInput, FrameValue, InputReference, PlaneValue, Relation,
+    ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::lower::{Lineage, PlaneFrame};
@@ -28,10 +35,17 @@ pub(super) struct LoweredPlane {
     pub frame: PlaneFrame,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PlaneOwnership<'a> {
+    pub non_root_component: bool,
+    pub body_components: &'a BTreeMap<String, u64>,
+}
+
 pub(super) fn construction_plane_ref(
     ir: &CadIr,
     plane: &Construction<kinds::Plane>,
     lineage: &Lineage,
+    ownership: PlaneOwnership<'_>,
 ) -> Result<LoweredPlane, CodecError> {
     if !plane.after.is_empty() {
         return Err(refuse("has unsupported steps after its inputs"));
@@ -49,7 +63,7 @@ pub(super) fn construction_plane_ref(
     let [input] = plane.inputs.as_slice() else {
         return Err(refuse("has unsupported inputs"));
     };
-    live_plane(ir, plane, input, lineage)
+    live_plane(ir, plane, input, lineage, ownership)
 }
 
 fn live_plane(
@@ -57,6 +71,7 @@ fn live_plane(
     plane: &Construction<kinds::Plane>,
     input: &ConstructionInput,
     lineage: &Lineage,
+    ownership: PlaneOwnership<'_>,
 ) -> Result<LoweredPlane, CodecError> {
     let Some(role) = &input.role else {
         return Err(refuse("input has no role"));
@@ -64,7 +79,7 @@ fn live_plane(
     if role.subject != Subject::Whole {
         return Err(refuse("input does not constrain the whole plane"));
     }
-    let base = base_plane(ir, plane, input, lineage)?;
+    let base = base_plane(ir, plane, input, lineage, ownership)?;
     let reversed = input.reversed == Some(true);
     let (mut json_plane, mut frame) = match &role.relation {
         Relation::Coincident => {
@@ -146,6 +161,7 @@ fn base_plane(
     plane: &Construction<kinds::Plane>,
     input: &ConstructionInput,
     lineage: &Lineage,
+    ownership: PlaneOwnership<'_>,
 ) -> Result<BasePlane, CodecError> {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return Err(refuse("does not reference a pick"));
@@ -165,6 +181,10 @@ fn base_plane(
     if pick.context.is_some() || pick.domain.is_some() {
         return Err(refuse("reference pick has unsupported fields"));
     }
+    let offset = matches!(
+        input.role.as_ref().map(|role| &role.relation),
+        Some(Relation::Offset)
+    );
     match &pick.target {
         PickTarget::Principal {
             entity,
@@ -189,8 +209,52 @@ fn base_plane(
                 frame,
             })
         }
+        PickTarget::Entity(_) if offset => face_offset_base(ir, lineage, pick, ownership),
         _ => Err(refuse("does not reference a principal or datum plane")),
     }
+}
+
+fn face_offset_base(
+    ir: &CadIr,
+    lineage: &Lineage,
+    pick: &cadmpeg_ir::design::selection::Picked,
+    ownership: PlaneOwnership<'_>,
+) -> Result<BasePlane, CodecError> {
+    if ownership.non_root_component {
+        return Err(refuse(
+            "face offset datum plane in a non-root component is unsupported",
+        ));
+    }
+    let face = super::references::resolve_face(ir, lineage, pick, None)?;
+    if ownership.body_components.contains_key(&face.body) {
+        return Err(refuse(
+            "face offset datum plane references a body in a non-root component",
+        ));
+    }
+    let normal =
+        UnitVector3::normalized(Vector3::new(face.normal[0], face.normal[1], face.normal[2]))
+            .ok_or_else(|| refuse("does not reference a principal or datum plane"))?;
+    let x_axis = normal.derived_reference();
+    let y_axis = UnitVector3::normalized(Vector3::from(normal).cross(Vector3::from(x_axis)))
+        .ok_or_else(|| refuse("does not reference a principal or datum plane"))?;
+    let origin = FinitePoint3::new(Point3::new(face.point[0], face.point[1], face.point[2]))
+        .ok_or_else(|| refuse("does not reference a principal or datum plane"))?;
+    let frame = FrameValue {
+        origin,
+        x_axis,
+        y_axis,
+        z_axis: normal,
+    };
+    let plane = super::references::face_plane_ref(&face, &frame)?;
+    let x_axis = Vector3::from(x_axis);
+    Ok(BasePlane {
+        plane,
+        frame: PlaneFrame {
+            origin: face.point,
+            x_axis: [x_axis.x, x_axis.y, x_axis.z],
+            normal: face.normal,
+        },
+    })
 }
 
 fn recover_principal_offset(

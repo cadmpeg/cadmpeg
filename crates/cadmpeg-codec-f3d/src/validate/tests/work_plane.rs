@@ -125,8 +125,10 @@ fn work_plane_validator_rejects_modern_controls_that_do_not_bind_the_retained_fr
 }
 
 #[test]
-fn work_plane_validator_admits_input_selections_only_on_an_angle_placement() {
-    use crate::design::decode::placement_construction::work_planes::{bind, ANGLE_REF_TYPE};
+fn work_plane_validator_admits_input_selections_only_on_an_angle_or_offset_placement() {
+    use crate::design::decode::placement_construction::work_planes::{
+        bind, ANGLE_REF_TYPE, OFFSET_REF_TYPE,
+    };
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, SELECTION_BASE};
@@ -139,6 +141,8 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_placement() {
     const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
     const FIRST: u32 = 410;
     const SECOND: u32 = 415;
+    /// A `refType` whose placement names no input selection.
+    const FOOT_ORIGIN_REF_TYPE: u32 = 5;
     let selection = |record_index: u32, primary_identity_offset: u64| {
         DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
             record_index,
@@ -187,7 +191,8 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_placement() {
     ];
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        for ref_type in [ANGLE_REF_TYPE, 2] {
+        for ref_type in [ANGLE_REF_TYPE, OFFSET_REF_TYPE, FOOT_ORIGIN_REF_TYPE] {
+            let admitted = ref_type != FOOT_ORIGIN_REF_TYPE;
             let mut placement = placements().remove(0);
             placement.fields.ref_type.value = ref_type;
             let mut scope = scope_referencing(&[
@@ -250,10 +255,10 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_placement() {
             assert!(!valid(&untyped, &with(Some(read.clone()))));
             assert_eq!(
                 valid(&typed, &with(Some(read.clone()))),
-                ref_type == ANGLE_REF_TYPE,
+                admitted,
                 "refType {ref_type}"
             );
-            if ref_type != ANGLE_REF_TYPE {
+            if !admitted {
                 continue;
             }
             assert!(!valid(&unregistered, &with(Some(read.clone()))));
@@ -270,7 +275,10 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_placement() {
                 vec![selection(FIRST, 131), selection(427, 530)],
                 vec![selection(FIRST, 131), selection(999, 1030)],
             ] {
-                assert!(!valid(&typed, &with(Some(refused.clone()))), "{refused:?}");
+                assert!(
+                    !valid(&typed, &with(Some(refused.clone()))),
+                    "refType {ref_type}: {refused:?}"
+                );
             }
         }
     });

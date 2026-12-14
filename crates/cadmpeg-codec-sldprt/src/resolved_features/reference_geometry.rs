@@ -2838,9 +2838,13 @@ fn constraint_reference_plane_frame(
             .or_else(|| {
                 minimal_reference_plane_frame(payload.get(body..body + minimal_plane::LEN)?)
             }),
+        // A valid matrix frame owns the fixed frame's bytes.
+        "moFacePtRefPlnData_c" => payload
+            .get(body..body + matrix_plane::LEN)
+            .and_then(matrix_reference_plane_frame)
+            .or_else(|| fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)),
         "moConstraintCoincLineParallelPlaneRefplaneData_c"
         | "moConstraintPerpPlnTanOneCylinderRefplaneData_c"
-        | "moFacePtRefPlnData_c"
         | "moFixedRefPlnData_c" => {
             let frame = payload.get(body..body + fixed_plane::LEN)?;
             if class_name == "moFixedRefPlnData_c" {

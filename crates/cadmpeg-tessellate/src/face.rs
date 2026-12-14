@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tessellation of one face.
 
-use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -10,9 +9,10 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, Face, FaceLoops, LoopBoundary, Sense};
 
-use crate::boundary::{trace, EdgeCache, Sampler, Traced, TracedLoop};
+use crate::boundary::{trace, EdgeCache, Sampler, TracedLoop};
 use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, Region, Ring};
-use crate::plane::{cross, distance, dot, length, midpoint, scaled, sub, unit, Uv};
+use crate::pcurve::DerivedPcurve;
+use crate::plane::{cross, dot, length, scaled, sub, unit, Uv};
 use crate::refine::{Limits, Mesh};
 use crate::surface::Carrier;
 use crate::triangulate::{triangulate, Rings};
@@ -27,11 +27,6 @@ const FACE_WORK: usize = 1 << 28;
 /// Share of a mesh's area in triangles that face away from the surface
 /// above which a face whose evaluation work ran out is refused.
 const FOLDED_SHARE: f64 = 1e-3;
-/// Deepest bisection of one derived pcurve segment.
-const PCURVE_DEPTH: u32 = 24;
-/// Largest sample count of one derived pcurve.
-// resource-cap: MAX_PCURVE_SAMPLES = N
-const MAX_PCURVE_SAMPLES: usize = 1 << 16;
 /// Ratio of a triangle's model area to the squared surface size below which
 /// it is dropped as degenerate.
 const DEGENERATE_AREA_RATIO: f64 = 1e-20;
@@ -92,6 +87,10 @@ pub struct CoedgeTrace {
     pub points: Vec<Point3>,
     /// The parameters come from the coedge's own pcurve.
     pub from_pcurve: bool,
+    /// The pcurve derived to [`crate::Options::pcurve_tolerance`], where the
+    /// options state one, the coedge has an edge curve and no pcurve of its
+    /// own, and the chords of [`Self::uv`] miss that tolerance.
+    pub derived: Option<DerivedPcurve>,
 }
 
 /// The triangles of one face.
@@ -229,57 +228,77 @@ pub(crate) fn tessellate_within(
         normals: Vec::new(),
         scales: Vec::new(),
         triangles: Vec::new(),
-        fixed: BTreeSet::new(),
         anisotropy: [1.0, 1.0],
     };
+    let mut planar = carrier.planar();
+    let mut fan = false;
+    let single = regions.len() == 1;
+    let mut fixed = Vec::new();
+    let mut facets = Vec::new();
     for region in regions {
         let mut rings_by_index = Vec::new();
         for nodes in std::iter::once(&region.outer).chain(&region.holes) {
             let start = mesh.uv.len();
-            for node in nodes {
-                let point = match node.point {
-                    Some(point) => point,
-                    None => carrier
-                        .point(node.uv)?
-                        .ok_or_else(|| Refusal::new("a domain corner has no surface point"))?,
-                };
-                mesh.uv.push(node.uv);
-                mesh.points.push(point);
-                mesh.normals.push(carrier.normal(node.uv)?);
-                mesh.scales.push(crate::refine::scales(&carrier, node.uv)?);
-            }
-            let ring: Vec<usize> = (start..mesh.uv.len()).collect();
             for (at, node) in nodes.iter().enumerate() {
-                if !node.open {
-                    let from = ring[at];
-                    let to = ring[(at + 1) % ring.len()];
-                    mesh.fixed.insert((from.min(to), from.max(to)));
+                let sample = carrier
+                    .vertex_sample(node.uv, node.point)?
+                    .ok_or_else(|| Refusal::new("a domain corner has no surface point"))?;
+                if planar
+                    && carrier
+                        .point(node.uv)?
+                        .is_none_or(|on| crate::plane::distance(on, sample.point) > options.chord)
+                {
+                    planar = false;
                 }
+                mesh.uv.push(node.uv);
+                mesh.points.push(sample.point);
+                mesh.normals.push(sample.normal);
+                mesh.scales.push(sample.scales);
+                fixed.push((!node.open).then_some(start + (at + 1) % nodes.len()));
             }
+            let ring: Vec<_> = (start..mesh.uv.len()).collect();
             rings_by_index.push(ring);
         }
         let outer = rings_by_index.remove(0);
+        if single
+            && rings_by_index.is_empty()
+            && carrier.apex.is_some()
+            && carrier.axially_symmetric()
+        {
+            if let Some(sectors) = cone_fan(&carrier, &mut mesh, options)? {
+                facets = sectors;
+                fixed.resize(mesh.uv.len(), None);
+                fan = true;
+                continue;
+            }
+        }
         let triangles = triangulate(Rings {
             points: &mesh.uv,
             outer,
             holes: rings_by_index,
         })?;
-        mesh.triangles.extend(triangles.into_iter().map(Some));
+        facets.extend(triangles);
     }
-    mesh.flip();
+    mesh.triangles = crate::refine::adjacency(facets, &fixed)?;
     let limits = Limits {
         chord: options.chord,
         angle: options.angle,
         max_vertices: options.max_vertices,
     };
-    let unrefined = mesh.clone();
-    let mut refinement_exhausted = mesh.refine(&carrier, &limits, true)?;
-    // Triangles stretched along a direction the surface turns out to bend
-    // in can fold the mesh over; the face then refines in the surface
-    // metric.
-    if mesh.stretched() && mesh.folded() {
-        mesh = unrefined;
-        refinement_exhausted = mesh.refine(&carrier, &limits, false)?;
+    let grid = if fan {
+        None
+    } else {
+        mesh.grid(&carrier, &limits)?
+    };
+    let unrefined = mesh.stretched().then(|| mesh.clone());
+    mesh.flip()?;
+    let mut refinement_exhausted =
+        !fan && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
+    if let Some(original) = unrefined.filter(|_| mesh.folded()) {
+        mesh = original;
+        mesh.anisotropy = [1.0, 1.0];
+        mesh.flip()?;
+        refinement_exhausted = mesh.refine(&carrier, &limits, grid.as_ref())?;
     }
     // Refinement reads a surface point that the spent budget withholds as
     // one with no error; a mesh it left folded misses its surface.
@@ -290,28 +309,38 @@ pub(crate) fn tessellate_within(
     }
     let mut coedges = Vec::new();
     let mut deviation = 0.0_f64;
-    for traced in &traced_loops {
-        for coedge in &traced.coedges {
+    for traced in traced_loops {
+        for coedge in traced.coedges {
             refinement_exhausted |= coedge.refinement_exhausted;
             let derived = match options.pcurve_tolerance {
                 Some(tolerance) if !coedge.from_pcurve && !coedge.degenerate => {
-                    derive(&sampler, &carrier, coedge, tolerance)?
+                    crate::pcurve::derive(&sampler, &carrier, &coedge, tolerance)?
                 }
-                _ => (coedge.uv.clone(), coedge.points.clone()),
+                _ => None,
             };
-            for (uv, point) in derived.0.iter().zip(&derived.1) {
-                if coedge.degenerate {
-                    continue;
-                }
-                if let Some((gap, _)) = carrier.deviation(*point, *uv)? {
-                    deviation = deviation.max(gap);
+            if !coedge.degenerate {
+                for (uv, point) in coedge.uv.iter().zip(&coedge.points) {
+                    if carrier
+                        .point(*uv)?
+                        .is_some_and(|on| crate::plane::distance(on, *point) <= deviation)
+                    {
+                        continue;
+                    }
+                    if let Some((gap, _)) = carrier.deviation(*point, *uv)? {
+                        deviation = deviation.max(gap);
+                    }
                 }
             }
+            let derived = derived.map(|(derived, off)| {
+                deviation = deviation.max(off);
+                derived
+            });
             coedges.push(CoedgeTrace {
                 coedge: coedge.coedge.id.clone(),
-                uv: derived.0,
-                points: derived.1,
+                uv: coedge.uv,
+                points: coedge.points,
                 from_pcurve: coedge.from_pcurve,
+                derived,
             });
         }
     }
@@ -323,6 +352,66 @@ pub(crate) fn tessellate_within(
         deviation,
         refinement_exhausted,
     ))
+}
+
+/// A circular cone bounded by a parallel and the apex is a fan of
+/// straight rulings. Its maximum chord error is on the parallel. Give the
+/// apex a normal for each sector, since there is no single normal there.
+fn cone_fan(
+    carrier: &Carrier<'_, '_>,
+    mesh: &mut Mesh,
+    options: Options,
+) -> Result<Option<Vec<[usize; 3]>>, Refusal> {
+    use cadmpeg_ir::compare::floats_agree;
+    let Some(apex) = carrier.apex else {
+        return Ok(None);
+    };
+    let n = mesh.uv.len();
+    if n < 5 || n > options.max_vertices / 2 {
+        return Ok(None);
+    }
+    let base = n - 2;
+    let level = mesh.uv[0][1];
+    if !mesh.uv[base..].iter().all(|uv| floats_agree(uv[1], apex))
+        || !mesh.uv[..base].iter().all(|uv| floats_agree(uv[1], level))
+        || !floats_agree((mesh.uv[base - 1][0] - mesh.uv[0][0]).abs(), TAU)
+        || !floats_agree(mesh.uv[base][0], mesh.uv[base - 1][0])
+        || !floats_agree(mesh.uv[base + 1][0], mesh.uv[0][0])
+    {
+        return Ok(None);
+    }
+    let mut sectors = Vec::with_capacity(base - 1);
+    for i in 0..base - 1 {
+        let j = i + 1;
+        let (a, b) = (mesh.uv[i], mesh.uv[j]);
+        let (Some(first), Some(second)) = (mesh.normals[i], mesh.normals[j]) else {
+            return Ok(None);
+        };
+        let Some(middle) = carrier.point(crate::plane::midpoint(a, b))? else {
+            return Ok(None);
+        };
+        if (b[0] - a[0]) * (apex - level) <= 0.0
+            || (b[0] - a[0]).abs() > std::f64::consts::PI
+            || crate::plane::angle(first, second) > options.angle
+            || crate::plane::distance(middle, crate::plane::mid3(mesh.points[i], mesh.points[j]))
+                > options.chord
+        {
+            return Ok(None);
+        }
+        sectors.push([i, j, base + i]);
+    }
+    let tip = mesh.points[base];
+    mesh.uv.truncate(base);
+    mesh.points.truncate(base);
+    mesh.normals.truncate(base);
+    mesh.scales.truncate(base);
+    for &[i, j, _] in &sectors {
+        mesh.uv.push([mesh.uv[i][0].midpoint(mesh.uv[j][0]), apex]);
+        mesh.points.push(tip);
+        mesh.scales.push([0.0, mesh.scales[i][1]]);
+        mesh.normals.push(None);
+    }
+    Ok(Some(sectors))
 }
 
 /// The traced loops of `face` and the regions they bound, with the face on
@@ -388,7 +477,13 @@ fn layout<'ir>(
     }
     let frame = Frame {
         periods: carrier.periods,
-        domain: carrier.domain,
+        // A spindle torus has two sheets meeting at pole circles. Its
+        // whole parameter rectangle crosses both poles, so it cannot be
+        // the outer boundary of a trimmed face on one sheet. A clockwise
+        // ring with no enclosing ring needs the opposite orientation.
+        domain: carrier
+            .domain
+            .filter(|_| carrier.pole_circles.is_empty() || traced_loops.is_empty()),
         poles,
         narrow: sampler.chord,
     };
@@ -404,102 +499,6 @@ fn layout<'ir>(
         }
     }
     Ok((traced_loops, regions(rings, &frame)?))
-}
-
-/// The derived pcurve of a coedge: its trace bisected until each segment
-/// mapped onto the surface lies within `tolerance` of the edge curve.
-fn derive(
-    sampler: &Sampler<'_, '_>,
-    carrier: &Carrier<'_, '_>,
-    traced: &Traced<'_>,
-    tolerance: f64,
-) -> Result<(Vec<Uv>, Vec<Point3>), Refusal> {
-    let Some(edge) = sampler
-        .index
-        .edges(traced.coedge.edge.as_str(), StandardIndex)
-    else {
-        return Ok((traced.uv.clone(), traced.points.clone()));
-    };
-    let Some(curve) = edge.curve() else {
-        return Ok((traced.uv.clone(), traced.points.clone()));
-    };
-    let derivation = Derivation {
-        sampler,
-        carrier,
-        curve,
-        tolerance,
-    };
-    let mut out = (vec![traced.uv[0]], vec![traced.points[0]]);
-    for at in 1..traced.uv.len() {
-        let a = (
-            traced.params[at - 1],
-            traced.uv[at - 1],
-            traced.points[at - 1],
-        );
-        let b = (traced.params[at], traced.uv[at], traced.points[at]);
-        derivation.bisect(a, b, 0, &mut out)?;
-        if out.0.len() > MAX_PCURVE_SAMPLES {
-            return Ok((traced.uv.clone(), traced.points.clone()));
-        }
-    }
-    Ok(out)
-}
-
-/// The fixed inputs of one derived pcurve.
-struct Derivation<'s, 'a, 'b, 'c, 'd> {
-    sampler: &'s Sampler<'a, 'b>,
-    carrier: &'s Carrier<'c, 'd>,
-    curve: &'s cadmpeg_ir::ids::CurveId,
-    tolerance: f64,
-}
-
-impl Derivation<'_, '_, '_, '_, '_> {
-    fn bisect(
-        &self,
-        a: (f64, Uv, Point3),
-        b: (f64, Uv, Point3),
-        depth: u32,
-        out: &mut (Vec<Uv>, Vec<Point3>),
-    ) -> Result<(), Refusal> {
-        let middle = f64::midpoint(a.0, b.0);
-        let seed = midpoint(a.1, b.1);
-        let Some(on_curve) = self.sampler.curve_point(self.curve, middle)? else {
-            keep(b, out);
-            return Ok(());
-        };
-        let Some(on_chord) = self.carrier.point(seed)? else {
-            keep(b, out);
-            return Ok(());
-        };
-        let gap = distance(on_curve, on_chord);
-        if gap <= self.tolerance || depth >= PCURVE_DEPTH {
-            keep(b, out);
-            return Ok(());
-        }
-        let projected = self.carrier.project(on_curve, seed)?.unwrap_or(seed);
-        let projected = [
-            self.carrier.nearest_branch(0, projected[0], seed[0]),
-            self.carrier.nearest_branch(1, projected[1], seed[1]),
-        ];
-        // A curve that lies off the surface by itself cannot be followed more
-        // closely than that distance.
-        let off = self
-            .carrier
-            .point(projected)?
-            .map_or(0.0, |on_surface| distance(on_curve, on_surface));
-        if gap <= self.tolerance + off {
-            keep(b, out);
-            return Ok(());
-        }
-        let mid = (middle, projected, on_curve);
-        self.bisect(a, mid, depth + 1, out)?;
-        self.bisect(mid, b, depth + 1, out)
-    }
-}
-
-fn keep(b: (f64, Uv, Point3), out: &mut (Vec<Uv>, Vec<Point3>)) {
-    out.0.push(b.1);
-    out.1.push(b.2);
 }
 
 /// Whether the corners of triangle `corners` lie on one line of constant
@@ -536,7 +535,7 @@ fn finish(
     let smallest = DEGENERATE_AREA_RATIO * carrier.size * carrier.size;
     let mut triangles = Vec::new();
     let mut accumulated: Vec<Vector3> = vec![Vector3::new(0.0, 0.0, 0.0); mesh.points.len()];
-    for [a, b, c] in mesh.triangles.into_iter().flatten() {
+    for [a, b, c] in mesh.triangles.into_iter().map(crate::refine::Tri::corners) {
         let (pa, pb, pc) = (mesh.points[a], mesh.points[b], mesh.points[c]);
         let normal = cross(sub(pb, pa), sub(pc, pa));
         if length(normal) <= smallest || on_iso_line(&mesh.uv, &mesh.scales, [a, b, c]) {
@@ -561,7 +560,7 @@ fn finish(
         .zip(&accumulated)
         .map(|(surface, sum)| {
             let fallback = unit(*sum).unwrap_or(Vector3::new(0.0, 0.0, 1.0));
-            match surface.and_then(unit) {
+            match *surface {
                 Some(normal) => {
                     let oriented = scaled(normal, orientation);
                     if dot(oriented, fallback) < 0.0 && length(*sum) > 0.0 {

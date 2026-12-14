@@ -102,6 +102,32 @@ cadmpeg_ir::loss_codes! {
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
     /// The Global line-weight scale is unavailable, so no entity has a width.
     LineWeightScaleUnavailable => "presentation.line-weight-scale-unavailable",
+    /// A General Note form relates its strings in a way no note presentation states.
+    NoteStringRelationNotStated => "annotation.note-string-relation-not-stated",
+    /// A General Note string in a symbol, drafting, or Kanji font states no text.
+    NoteTextNotStated => "annotation.note-text-not-stated",
+    /// A General Note string does not state the modification that its Type 310 font makes.
+    NoteFontNotStated => "annotation.note-font-not-stated",
+    /// A General Note string has a slant that no note presentation states.
+    NoteSlantNotStated => "annotation.note-slant-not-stated",
+    /// A General Note string is mirrored, which no note presentation states.
+    NoteMirrorNotStated => "annotation.note-mirror-not-stated",
+    /// A General Note string is vertical text, which no note presentation states.
+    NoteVerticalTextNotStated => "annotation.note-vertical-text-not-stated",
+    /// The transformation of a General Note reflects or gives no finite text plane, so its strings state no placement.
+    NotePlacementNotStated => "annotation.note-placement-not-stated",
+    /// A General Note height or start point is not positive or not finite in millimetres.
+    NoteValueUnusable => "annotation.note-value-unusable",
+    /// A General Note string in a font that does not give the character widths states no box width.
+    NoteWidthNotStated => "annotation.note-width-not-stated",
+    /// A General Note property that no note presentation states.
+    NotePropertyNotStated => "annotation.note-property-not-stated",
+    /// A General Note is part of an entity that is not decoded.
+    NoteOwnerNotStated => "annotation.note-owner-not-stated",
+    /// A General Note string is read as ASCII text in place of the characters of its font.
+    NoteTextAssumed => "annotation.note-text-assumed",
+    /// A General Note string is not stated: the entity budget cannot hold it.
+    NoteNotStated => "annotation.note-not-stated",
     /// An unusable Type 118 developability assertion did not change its rails.
     RuledDevelopabilityRecovered => "geometry.ruled-developability-recovered",
     /// A Type 118 developability flag was not transferred to neutral geometry.
@@ -249,6 +275,19 @@ impl IgesLossCode {
             | Self::DrawingValueUnusable
             | Self::BodyNameAmbiguous
             | Self::LineWeightScaleUnavailable
+            | Self::NoteStringRelationNotStated
+            | Self::NoteTextNotStated
+            | Self::NoteFontNotStated
+            | Self::NoteSlantNotStated
+            | Self::NoteMirrorNotStated
+            | Self::NoteVerticalTextNotStated
+            | Self::NotePlacementNotStated
+            | Self::NoteValueUnusable
+            | Self::NoteWidthNotStated
+            | Self::NotePropertyNotStated
+            | Self::NoteOwnerNotStated
+            | Self::NoteTextAssumed
+            | Self::NoteNotStated
             | Self::RuledDevelopabilityRecovered
             | Self::RuledDevelopabilityNotTransferred
             | Self::SplineHeaderNotTransferred
@@ -332,12 +371,25 @@ impl IgesLossCode {
             | Self::ViewClippingNotProjected => LossTaxonomy::ObjectRecordsUntransferred,
             Self::ViewScaleUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::DrawingValueUnusable => LossTaxonomy::MetadataNotTransferred,
+            Self::NoteNotStated => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::NoteTextAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::DrawingPropertyAmbiguous
             | Self::LevelFunctionNotProjected
             | Self::DrawingUnitsUnresolved
             | Self::DrawingSizeUnusable
             | Self::BodyNameAmbiguous
             | Self::FreeGeometryBlankStatusNotStated
+            | Self::NoteStringRelationNotStated
+            | Self::NoteTextNotStated
+            | Self::NoteFontNotStated
+            | Self::NoteSlantNotStated
+            | Self::NoteMirrorNotStated
+            | Self::NoteVerticalTextNotStated
+            | Self::NotePlacementNotStated
+            | Self::NoteValueUnusable
+            | Self::NoteWidthNotStated
+            | Self::NotePropertyNotStated
+            | Self::NoteOwnerNotStated
             | Self::RuledDevelopabilityNotTransferred
             | Self::SplineHeaderNotTransferred
             | Self::GlobalMetadataFieldUnusable => LossTaxonomy::MetadataNotTransferred,
@@ -472,6 +524,19 @@ mod tests {
                 "presentation.drawing-value-unusable",
                 "presentation.body-name-ambiguous",
                 "presentation.line-weight-scale-unavailable",
+                "annotation.note-string-relation-not-stated",
+                "annotation.note-text-not-stated",
+                "annotation.note-font-not-stated",
+                "annotation.note-slant-not-stated",
+                "annotation.note-mirror-not-stated",
+                "annotation.note-vertical-text-not-stated",
+                "annotation.note-placement-not-stated",
+                "annotation.note-value-unusable",
+                "annotation.note-width-not-stated",
+                "annotation.note-property-not-stated",
+                "annotation.note-owner-not-stated",
+                "annotation.note-text-assumed",
+                "annotation.note-not-stated",
                 "geometry.ruled-developability-recovered",
                 "geometry.ruled-developability-not-transferred",
                 "geometry.spline-header-not-transferred",

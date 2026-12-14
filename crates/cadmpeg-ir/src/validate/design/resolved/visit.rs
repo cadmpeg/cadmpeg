@@ -12,6 +12,7 @@ use super::state::{Applied, Closure, State};
 use super::walk::{Forest, Stored};
 use super::{locate, Resolver};
 use crate::document::Topology;
+use crate::index::FastBuildHasher;
 use crate::process::state::ProcessState;
 
 /// The resolved state of an evaluation or a process state, with what its
@@ -23,7 +24,7 @@ pub(crate) struct StateView<'s, 'a> {
     at: usize,
     state: &'s State<'a>,
     applied: &'s Applied<'a>,
-    holders: &'s HashMap<*const Topology, &'a str>,
+    holders: &'s HashMap<*const Topology, &'a str, FastBuildHasher>,
 }
 
 impl<'a> StateView<'_, 'a> {
@@ -40,6 +41,14 @@ impl<'a> StateView<'_, 'a> {
         self.holders
             .get(&std::ptr::from_ref(located.topology))
             .copied()
+    }
+
+    /// The pending ancestors whose widenings can reach a vertex before
+    /// its source replaces it. The walk visits a base before its children.
+    pub(crate) fn pending_bases(&self, pending: &[String]) -> Vec<usize> {
+        self.bases()
+            .map_while(|base| pending.iter().position(|holder| holder == base))
+            .collect()
     }
 
     /// Every record of the state, as a `Topology` of its own.
@@ -118,7 +127,7 @@ pub(in crate::validate) fn visit_states<'a>(
             .map(Stored::Evaluation)
             .chain(states.iter().map(Stored::Process))
     };
-    let holders: HashMap<*const Topology, &'a str> = records()
+    let holders: HashMap<*const Topology, &'a str, FastBuildHasher> = records()
         .filter_map(|record| Some((std::ptr::from_ref(&record.delta()?.records), record.id())))
         .collect();
     if holders.is_empty() {
@@ -131,28 +140,10 @@ pub(in crate::validate) fn visit_states<'a>(
         children: ir.geometry.child_lists(),
     };
     let closure = Closure { ctx, checks: None };
-    let mut firsts: HashSet<usize> = HashSet::new();
-    for (offset, ids) in [
-        (
-            0,
-            evaluations
-                .iter()
-                .map(|evaluation| evaluation.id.as_str())
-                .collect::<Vec<_>>(),
-        ),
-        (
-            evaluations.len(),
-            states.iter().map(|state| state.id.as_str()).collect(),
-        ),
-    ] {
-        let mut seen = HashSet::new();
-        firsts.extend(
-            ids.into_iter()
-                .enumerate()
-                .filter(|&(_, id)| seen.insert(id))
-                .map(|(at, _)| offset + at),
-        );
-    }
+    let mut seen = HashSet::with_hasher(FastBuildHasher::default());
+    let firsts: Vec<bool> = records()
+        .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
+        .collect();
     for (forest, process) in [
         (Forest::of_evaluations(evaluations), false),
         (Forest::of_process_states(evaluations, states, &scope), true),
@@ -170,7 +161,7 @@ pub(in crate::validate) fn visit_states<'a>(
                 };
                 let applied = state.apply(&closure, delta, None)?;
                 let holder = record.id();
-                if process != matches!(record, Stored::Process(_)) || !firsts.contains(&at) {
+                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
                     return Ok(());
                 }
                 visit(StateView {

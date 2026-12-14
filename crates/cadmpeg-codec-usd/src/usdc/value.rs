@@ -552,7 +552,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 Numbers::Integers(values) => {
                     values.chunks_mut(4).for_each(|chunk| chunk.rotate_right(1));
                 }
-                Numbers::Literals { .. } => {}
+                _ => {}
             }
         }
         Ok(Packed { numbers, width })
@@ -643,14 +643,11 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 .map(|values| packed(Numbers::Reals(values))),
             b't' => {
                 let table_size = view.req_u32_le()?;
-                let table = match self
+                let Numbers::Reals(table) = self
                     .raw_numbers(&mut view, u64::from(table_size), kind)?
                     .numbers
-                {
-                    Numbers::Reals(values) => values,
-                    Numbers::Integers(_) | Numbers::Literals { .. } => {
-                        return Err(malformed("a real table holds integers"))
-                    }
+                else {
+                    return Err(malformed("a real table holds integers"));
                 };
                 self.charge(count)?;
                 let indices = integers::read(self.ctx, &mut view, count, Width::Bits32)?;

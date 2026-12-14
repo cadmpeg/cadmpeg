@@ -3,8 +3,7 @@
 //! parameter plane and in model space.
 
 use crate::{fast_map, FastMap};
-use std::cell::{OnceCell, RefCell};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -101,7 +100,6 @@ pub(crate) struct Sample {
 }
 
 /// One piece of a loop, in traversal order from `t0` to `t1`.
-#[derive(Clone)]
 pub(crate) struct Piece<'ir> {
     pub(crate) coedge: Option<&'ir Coedge>,
     pub(crate) source: Source<'ir>,
@@ -124,10 +122,34 @@ pub(crate) struct Piece<'ir> {
     /// singular point and the lifted `u` it keeps from there to that end.
     held: [Option<(f64, f64)>; 2],
     /// Per axis, the parameters where the piece crosses a knot line.
-    knot_crossings: [OnceCell<Vec<f64>>; 2],
+    knot_crossings: [OnceLock<Vec<f64>>; 2],
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
-    sample_cache: RefCell<FastMap<u64, Sample>>,
+    sample_cache: Mutex<FastMap<u64, Sample>>,
+}
+
+/// Unshifted samples a piece keeps.
+// resource-cap: MAX_KEPT_SAMPLES = N
+const MAX_KEPT_SAMPLES: usize = 512;
+
+impl Clone for Piece<'_> {
+    fn clone(&self) -> Self {
+        Self {
+            coedge: self.coedge,
+            source: self.source.clone(),
+            t0: self.t0,
+            t1: self.t1,
+            shift: self.shift,
+            uv_source: self.uv_source,
+            off_surface: self.off_surface,
+            reference: self.reference.clone(),
+            periods: self.periods,
+            alpha: self.alpha,
+            held: self.held,
+            knot_crossings: self.knot_crossings.clone(),
+            sample_cache: Mutex::new(self.samples().clone()),
+        }
+    }
 }
 
 /// The knot values strictly between the coordinates `a` and `b`. On a
@@ -175,8 +197,8 @@ impl<'ir> Piece<'ir> {
             periods: [None, None],
             alpha: 0.0,
             held: [None, None],
-            knot_crossings: [OnceCell::new(), OnceCell::new()],
-            sample_cache: RefCell::new(fast_map()),
+            knot_crossings: [OnceLock::new(), OnceLock::new()],
+            sample_cache: Mutex::new(fast_map()),
         }
     }
 
@@ -202,8 +224,8 @@ impl<'ir> Piece<'ir> {
             periods: chart.periods(),
             alpha: use_.alpha,
             held: [None, None],
-            knot_crossings: [OnceCell::new(), OnceCell::new()],
-            sample_cache: RefCell::new(fast_map()),
+            knot_crossings: [OnceLock::new(), OnceLock::new()],
+            sample_cache: Mutex::new(fast_map()),
         }
     }
 
@@ -381,8 +403,8 @@ impl<'ir> Piece<'ir> {
             periods,
             alpha,
             held,
-            knot_crossings: [OnceCell::new(), OnceCell::new()],
-            sample_cache: RefCell::new(fast_map()),
+            knot_crossings: [OnceLock::new(), OnceLock::new()],
+            sample_cache: Mutex::new(fast_map()),
         })))
     }
 
@@ -551,79 +573,123 @@ impl<'ir> Piece<'ir> {
                 })
             }
             Source::Curve(curve) => {
-                if let Some(&cached) = self.sample_cache.borrow().get(&t.to_bits()) {
-                    return Ok(Sample {
-                        uv: [cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]],
-                        duv: cached.duv,
-                        uncertainty: cached.uncertainty,
-                        swept: cached.swept,
-                    });
-                }
-                let (point, tangent) = curve.point_and_tangent(eval, t)?;
-                let (lifted, singular, maybe_partials) =
-                    self.lifted_with_partials(eval, chart, t, point)?;
-                let (partials, foot_velocity) = match (chart, maybe_partials) {
-                    (_, Some(partials)) => (partials, None),
-                    (Chart::Canal(canal), None) if !singular => {
-                        canal.foot_partials(eval, lifted, point, tangent)?
+                let cached = self.samples().get(&t.to_bits()).copied();
+                let unshifted = match cached {
+                    Some(cached) => cached,
+                    None => {
+                        let computed = self.curve_sample(eval, chart, curve, t)?;
+                        self.keep_sample(t, computed);
+                        computed
                     }
-                    (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
                 };
-                let duv = match foot_velocity {
-                    Some(duv) => duv,
-                    None if singular => singular_velocity(partials.dv, tangent)?,
-                    None => parameter_velocity(partials.du, partials.dv, tangent)?,
-                };
-                let residual = point.vector_from(partials.point);
-                let remaining = if singular {
-                    singular_velocity(partials.dv, residual)
-                } else {
-                    parameter_velocity(partials.du, partials.dv, residual)
-                }
-                .unwrap_or([f64::INFINITY; 2]);
-                let chart_uncertainty = match chart {
-                    Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
-                    _ => [0.0; 2],
-                };
-                let uncertainty = [
-                    remaining[0].abs() + chart_uncertainty[0],
-                    remaining[1].abs() + chart_uncertainty[1],
-                ];
-                let swept = if remaining.iter().all(|step| step.is_finite()) {
-                    let [du, dv] = boxed(
-                        chart.domain(),
-                        self.periods,
-                        lifted,
-                        remaining,
-                        [partials.du, partials.dv],
-                        residual,
-                    );
-                    partials.du.cross(partials.dv).norm() * (du * duv[1] - dv * duv[0]).abs()
-                } else {
-                    f64::INFINITY
-                };
-                {
-                    let mut cache = self.sample_cache.borrow_mut();
-                    if cache.len() < 512 {
-                        cache.insert(
-                            t.to_bits(),
-                            Sample {
-                                uv: lifted,
-                                duv,
-                                uncertainty,
-                                swept,
-                            },
-                        );
-                    }
-                }
-                Ok(Sample {
-                    uv: [lifted[0] + self.shift[0], lifted[1] + self.shift[1]],
-                    duv,
-                    uncertainty,
-                    swept,
-                })
+                Ok(self.shifted(unshifted))
             }
         }
+    }
+
+    /// The samples the piece keeps.
+    fn samples(&self) -> std::sync::MutexGuard<'_, FastMap<u64, Sample>> {
+        self.sample_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep `sample`, the unshifted sample at `t`, while the piece keeps
+    /// fewer than [`MAX_KEPT_SAMPLES`].
+    pub(crate) fn keep_sample(&self, t: f64, sample: Sample) {
+        let mut samples = self.samples();
+        if samples.len() < MAX_KEPT_SAMPLES {
+            samples.insert(t.to_bits(), sample);
+        }
+    }
+
+    /// Whether [`Self::sample`] at `t` reads a sample the piece keeps.
+    pub(crate) fn keeps_sample(&self, t: f64) -> bool {
+        matches!(self.source, Source::Curve(_)) && self.samples().contains_key(&t.to_bits())
+    }
+
+    /// [`Self::sample`] at `t` without the samples the piece keeps: the
+    /// sample, and for a curve piece the unshifted sample that
+    /// [`Self::sample`] would keep.
+    pub(crate) fn sample_ahead(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        t: f64,
+    ) -> Measure<(Sample, Option<Sample>)> {
+        match &self.source {
+            Source::Curve(curve) => {
+                let unshifted = self.curve_sample(eval, chart, curve, t)?;
+                Ok((self.shifted(unshifted), Some(unshifted)))
+            }
+            _ => Ok((self.sample(eval, chart, t)?, None)),
+        }
+    }
+
+    fn shifted(&self, sample: Sample) -> Sample {
+        Sample {
+            uv: [sample.uv[0] + self.shift[0], sample.uv[1] + self.shift[1]],
+            ..sample
+        }
+    }
+
+    /// The unshifted sample of the inverted curve `curve` at `t`.
+    fn curve_sample(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        curve: &CurveChart<'_>,
+        t: f64,
+    ) -> Measure<Sample> {
+        let (point, tangent) = curve.point_and_tangent(eval, t)?;
+        let (lifted, singular, maybe_partials) =
+            self.lifted_with_partials(eval, chart, t, point)?;
+        let (partials, foot_velocity) = match (chart, maybe_partials) {
+            (_, Some(partials)) => (partials, None),
+            (Chart::Canal(canal), None) if !singular => {
+                canal.foot_partials(eval, lifted, point, tangent)?
+            }
+            (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
+        };
+        let duv = match foot_velocity {
+            Some(duv) => duv,
+            None if singular => singular_velocity(partials.dv, tangent)?,
+            None => parameter_velocity(partials.du, partials.dv, tangent)?,
+        };
+        let residual = point.vector_from(partials.point);
+        let remaining = if singular {
+            singular_velocity(partials.dv, residual)
+        } else {
+            parameter_velocity(partials.du, partials.dv, residual)
+        }
+        .unwrap_or([f64::INFINITY; 2]);
+        let chart_uncertainty = match chart {
+            Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
+            _ => [0.0; 2],
+        };
+        let uncertainty = [
+            remaining[0].abs() + chart_uncertainty[0],
+            remaining[1].abs() + chart_uncertainty[1],
+        ];
+        let swept = if remaining.iter().all(|step| step.is_finite()) {
+            let [du, dv] = boxed(
+                chart.domain(),
+                self.periods,
+                lifted,
+                remaining,
+                [partials.du, partials.dv],
+                residual,
+            );
+            partials.du.cross(partials.dv).norm() * (du * duv[1] - dv * duv[0]).abs()
+        } else {
+            f64::INFINITY
+        };
+        Ok(Sample {
+            uv: lifted,
+            duv,
+            uncertainty,
+            swept,
+        })
     }
 
     fn segment_uv(&self, from: [f64; 2], to: [f64; 2], t: f64) -> [f64; 2] {

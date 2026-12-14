@@ -49,9 +49,12 @@ use crate::{
 };
 use tokens::{binding_macro, position, spelled_uses, FileTokens, MacroTree, Position, TreeKind};
 
+mod holders;
+mod macro_paths;
 mod tokens;
 mod uses;
 
+pub(crate) use holders::check_newtype_holders;
 pub(crate) use uses::initializer_items;
 use uses::{span_text, transcribed_items};
 
@@ -208,12 +211,12 @@ pub(crate) struct Declarations {
     traits: OnceCell<TraitIndex>,
     foreign_sources: OnceCell<Vec<(String, String)>>,
     /// The `named_optional_field!` shims under `root` and the functions that
-    /// forward to them, per `(file, name)`.
-    null_refusing: OnceCell<BTreeMap<(String, String), String>>,
+    /// forward to them, per `(file, scope, name)`.
+    null_refusing: OnceCell<BTreeMap<crate::HelperSite, String>>,
     /// Cached token scans of foreign files, keyed by repository-relative path.
     foreign_scanned: RefCell<HashMap<String, std::rc::Rc<Option<FileTokens>>>>,
-    /// Per trait name, why an impl of it outside the wire crates is unread.
-    foreign: RefCell<BTreeMap<String, Option<String>>>,
+    /// Per trait declaration, why an impl of it outside the wire crates is unread.
+    foreign: RefCell<BTreeMap<Declaration, Option<String>>>,
     /// Memoized top-level parameter-fill results keyed by `(owner, position)`.
     parameter_cache: RefCell<ParameterFillCache>,
     /// Memoized associated-type `Ok(optional)` results keyed by `(trait, associated_name)`.
@@ -286,7 +289,7 @@ impl Declarations {
     }
 
     /// [`crate::null_refusing_helpers`] of the tree this index reads.
-    pub(crate) fn null_refusing_helpers(&self) -> &BTreeMap<(String, String), String> {
+    pub(crate) fn null_refusing_helpers(&self) -> &BTreeMap<crate::HelperSite, String> {
         self.null_refusing
             .get_or_init(|| crate::null_refusing_helpers(&self.root))
     }
@@ -316,8 +319,9 @@ impl TraitIndex {
                 }
                 let parsed_file = parse_source(&file, &relative);
                 let (text, parsed) = (&parsed_file.0, &parsed_file.1);
-                index.collect(&parsed.items, &relative, &module_scope(&relative));
-                let found = tokens::scan(text, &test_module_spans(&parsed.items))
+                let scope = module_scope(&relative);
+                index.collect(&parsed.items, &relative, &scope);
+                let found = tokens::scan(text, &scope, &test_module_spans(&parsed.items))
                     .expect("every source file in the wire crates parses, so it lexes");
                 // A `macro_rules!` body that spells only items, no fragment,
                 // is read where it is written.
@@ -933,7 +937,7 @@ impl Declarations {
         for &(file_index, tree_index) in &candidate_trees {
             let (relative, found) = &index.tokens[file_index];
             let tree = &found.trees[tree_index];
-            let Some(name) = tree.names(&names) else {
+            let Some(name) = self.tree_names_declaration(relative, tree, owner, &names) else {
                 continue;
             };
             let unread = match tree.kind {
@@ -1067,7 +1071,7 @@ impl Declarations {
                 (tree.kind == TreeKind::Call && !tree.in_function).then(|| {
                     (
                         relative.clone(),
-                        module_scope(relative),
+                        tree.scope.clone(),
                         &tree.stream,
                         Some(tree),
                     )
@@ -1104,6 +1108,9 @@ impl Declarations {
                     .resolve_across_crates(&relative, &scope, &path)
                     .map(|(path, scope, name)| Declaration { path, scope, name })
                 else {
+                    if self.has_non_module_prefix(&relative, &scope, &path) {
+                        continue;
+                    }
                     return Err(format!(
                         "the use of {} in {} resolves to no one declaration, so its argument for {label} is unread",
                         path_text(&path),
@@ -1380,13 +1387,13 @@ impl Declarations {
         if let Some(&optional) = self.associated_cache.borrow().get(&assoc_key) {
             return Ok(optional);
         }
-        if let Some(location) = self.foreign_impl(&trait_declaration.name) {
+        if let Some(location) = self.foreign_impl(trait_declaration) {
             return Err(format!(
                 "{location} is outside the wire crates, so its {name} is unread"
             ));
         }
         let names = index.renamed(&trait_declaration.name);
-        if let Some(reason) = index.unread_impls(&names) {
+        if let Some(reason) = index.unread_impls(self, trait_declaration, &names) {
             return Err(reason);
         }
         let mut optional = false;
@@ -1463,10 +1470,11 @@ impl Declarations {
     /// `use` there or in the wire crates renames it to. An impl of it, a
     /// macro token tree that names it, and a source that names it and does
     /// not parse each leave it unread.
-    fn foreign_impl(&self, name: &str) -> Option<String> {
-        if let Some(found) = self.foreign.borrow().get(name) {
+    fn foreign_impl(&self, trait_declaration: &Declaration) -> Option<String> {
+        if let Some(found) = self.foreign.borrow().get(trait_declaration) {
             return found.clone();
         }
+        let name = trait_declaration.name.as_str();
         let index = self.trait_index();
         let definitions = index.definitions();
         let mut names = index.renamed(name);
@@ -1487,7 +1495,7 @@ impl Declarations {
                         Some(cached) => cached,
                         None => {
                             let parsed = syn::parse_file(text).ok().and_then(|parsed| {
-                                tokens::scan(text, &test_module_spans(&parsed.items))
+                                tokens::scan(text, &[], &test_module_spans(&parsed.items))
                             });
                             let rc = std::rc::Rc::new(parsed);
                             self.foreign_scanned
@@ -1523,18 +1531,20 @@ impl Declarations {
         if found.is_none() {
             found = scanned.iter().find_map(|(relative, entry)| {
                 let tokens = entry.as_ref().as_ref()?;
-                if let Some((named, header)) = tokens
-                    .impl_headers
-                    .iter()
-                    .find_map(|header| Some((header.names(&names)?, header)))
-                {
+                if let Some((named, header)) = tokens.impl_headers.iter().find_map(|header| {
+                    Some((
+                        self.foreign_header_names_trait(header, trait_declaration, &names)?,
+                        header,
+                    ))
+                }) {
                     return Some(format!("an impl of {named} at {relative}:{}", header.at.0));
                 }
-                let tree = tokens
-                    .trees
-                    .iter()
-                    .find(|tree| tree.names(&names).is_some())?;
-                let named = tree.names(&names)?;
+                let (tree, named) = tokens.trees.iter().find_map(|tree| {
+                    Some((
+                        tree,
+                        self.foreign_tree_names_trait(tree, trait_declaration, &names)?,
+                    ))
+                })?;
                 let implementing = tree.kind == TreeKind::Call
                     && definitions
                         .iter()
@@ -1562,7 +1572,7 @@ impl Declarations {
         }
         self.foreign
             .borrow_mut()
-            .insert(name.to_owned(), found.clone());
+            .insert(trait_declaration.clone(), found.clone());
         found
     }
 }
@@ -1594,11 +1604,18 @@ impl TraitIndex {
     /// crate), and an attribute a derive or attribute macro reads. An impl
     /// header the item walk does not reach, such as one in a block, is unread
     /// too.
-    fn unread_impls(&self, names: &[String]) -> Option<String> {
+    fn unread_impls(
+        &self,
+        declarations: &Declarations,
+        trait_declaration: &Declaration,
+        names: &[String],
+    ) -> Option<String> {
         let definitions = self.definitions();
         for (relative, found) in &self.tokens {
             for tree in &found.trees {
-                let Some(named) = tree.names(names) else {
+                let Some(named) =
+                    declarations.tree_names_declaration(relative, tree, trait_declaration, names)
+                else {
                     continue;
                 };
                 let spells_impl =
@@ -1626,7 +1643,9 @@ impl TraitIndex {
                 return Some(format!("{why}, so an impl it expands is unread"));
             }
             for header in &found.impl_headers {
-                let Some(named) = header.names(names) else {
+                let Some(named) =
+                    declarations.header_names_trait(relative, header, trait_declaration, names)
+                else {
                     continue;
                 };
                 if !self.read_impls.contains(&(relative.clone(), header.at)) {

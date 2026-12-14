@@ -60,7 +60,7 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
 
 /// [`bspline_span`] without charges, counting in `steps` the steps of its
 /// search.
-fn bspline_span_counting(
+pub(super) fn bspline_span_counting(
     knots: &[f64],
     degree: usize,
     count: usize,

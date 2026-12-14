@@ -31,7 +31,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -2852,6 +2852,27 @@ pub(crate) fn project_spatial_dimension_constraints(
                             None
                         }
                     });
+                    let radial = parameter.as_ref().and_then(|parameter| {
+                        let expected = *parameter_lengths.get(parameter)?;
+                        let scope = native_stream(constraint.native_ref.as_deref()?)?;
+                        let mut measured = operands.iter().filter_map(|operand| {
+                            operand_field(operand)
+                                .is_some_and(|field| field == "locus")
+                                .then(|| spatial_by_record.get(&(scope, operand.object_index?)))
+                                .flatten()
+                                .copied()
+                        });
+                        let entity = measured.next()?;
+                        if measured.next().is_some() || entity.sketch != sketch {
+                            return None;
+                        }
+                        spatial_radial_dimension_definition(
+                            entity,
+                            native_kind.as_str(),
+                            expected,
+                            parameter,
+                        )
+                    });
                     let owner_scoped = (|| -> Option<SpatialSketchConstraintDefinition> {
                         if operands.len() != 1
                             || operands[0].native_kind != "dimension_companion"
@@ -2901,14 +2922,17 @@ pub(crate) fn project_spatial_dimension_constraints(
                                 )
                             })
                     })();
-                    symmetry.or(offset).or(distance).or(owner_scoped).unwrap_or(
-                        SpatialSketchConstraintDefinition::Native {
+                    symmetry
+                        .or(offset)
+                        .or(distance)
+                        .or(radial)
+                        .or(owner_scoped)
+                        .unwrap_or(SpatialSketchConstraintDefinition::Native {
                             native_kind,
                             native_state,
                             parameter,
                             operands,
-                        },
-                    )
+                        })
                 }
                 _ => return None,
             };
@@ -2936,6 +2960,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 | SpatialSketchConstraintDefinition::PointDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::PointLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::LineLength { parameter, .. }
+                | SpatialSketchConstraintDefinition::Radial { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedLineLength { parameter, .. }
                 | SpatialSketchConstraintDefinition::ParallelLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {
@@ -3538,6 +3563,40 @@ fn spatial_curve(geometry: &crate::design::sketches::SpatialSketchGeometry) -> b
             | SpatialSketchGeometry::Arc { .. }
             | SpatialSketchGeometry::Nurbs { .. }
     )
+}
+
+/// The radius or diameter dimension of a spatial circle or arc whose measure
+/// is `expected` millimetres.
+fn spatial_radial_dimension_definition(
+    entity: &crate::design::sketches::SpatialSketchEntity,
+    source_kind: &str,
+    expected: f64,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<SpatialSketchConstraintDefinition> {
+    let radius = match &entity.geometry {
+        SpatialSketchGeometry::Circle { radius, .. }
+        | SpatialSketchGeometry::Arc { radius, .. } => radius.get(),
+        _ => return None,
+    };
+    let (measure, measured) = if source_kind.starts_with("Radius Dimension")
+        || source_kind.starts_with("Radial Dimension")
+    {
+        (RadialMeasure::Radius, radius)
+    } else if source_kind.starts_with("Diameter Dimension") {
+        (RadialMeasure::Diameter, 2.0 * radius)
+    } else {
+        return None;
+    };
+    let scale = 1.0 + measured.max(expected.abs());
+    (measured.is_finite()
+        && expected.is_finite()
+        && (measured - expected.abs()).abs()
+            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale)
+        .then(|| SpatialSketchConstraintDefinition::Radial {
+            entity: entity.id().clone(),
+            measure,
+            parameter: parameter.clone(),
+        })
 }
 
 fn spatial_point_distance_matches(
@@ -4307,7 +4366,8 @@ pub(crate) fn bind_dimension_loci(
     input: DimensionLocusInputs<'_>,
     points: &mut [SketchPoint],
     curves: &mut [SketchCurveIdentity],
-) -> Result<(), CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let DimensionLocusInputs {
         placements,
         owners,
@@ -4336,6 +4396,7 @@ pub(crate) fn bind_dimension_loci(
         }
     }
     let mut bindings = HashMap::<&str, HashMap<u32, u32>>::new();
+    let mut conflicts = HashSet::<(&str, u32)>::new();
     for pair in pairs {
         let Some(scope) = native_stream(&pair.id) else {
             continue;
@@ -4349,8 +4410,20 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[0].geometry_index(), owner)?;
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[0].geometry_index(),
+            owner,
+        );
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for group in groups {
         let Some(scope) = native_stream(&group.id) else {
@@ -4359,10 +4432,11 @@ pub(crate) fn bind_dimension_loci(
         for locus in &group.loci {
             insert_dimension_binding(
                 &mut bindings,
+                &mut conflicts,
                 scope,
                 locus.geometry_record_index,
                 group.owner_reference,
-            )?;
+            );
         }
     }
     for frame in annotation_frames {
@@ -4374,7 +4448,13 @@ pub(crate) fn bind_dimension_loci(
             .iter()
             .filter_map(|operand| operand.geometry_record_index.map(std::num::NonZeroU32::get))
         {
-            insert_dimension_binding(&mut bindings, scope, record_index, frame.owner_reference)?;
+            insert_dimension_binding(
+                &mut bindings,
+                &mut conflicts,
+                scope,
+                record_index,
+                frame.owner_reference,
+            );
         }
     }
     for pair in null_pairs {
@@ -4390,12 +4470,22 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for point in points {
         let Some(scope) = native_stream(&point.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, point.record_index)) {
+            point.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&point.record_index))
@@ -4408,16 +4498,18 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch point {} has conflicting relation and dimension owners",
-                point.record_index
-            )));
+            point.owner_reference = None;
+            conflicts.insert((scope, point.record_index));
         }
     }
     for curve in curves {
         let Some(scope) = native_stream(&curve.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, curve.record_index)) {
+            curve.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&curve.record_index))
@@ -4430,36 +4522,37 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch curve {} has conflicting relation and dimension owners",
-                curve.record_index
-            )));
+            curve.owner_reference = None;
+            conflicts.insert((scope, curve.record_index));
         }
     }
-    Ok(())
+    let mut conflicts = conflicts.into_iter().collect::<Vec<_>>();
+    conflicts.sort_unstable();
+    for (scope, record_index) in conflicts {
+        losses.push(crate::loss::F3dLossCode::SketchOwnerConflict.note(format!(
+            "Sketch record {record_index} in {scope} retains its geometry with an unresolved owner because multiple sketches claim it"
+        )));
+    }
 }
 
 fn insert_dimension_binding<'a>(
     bindings: &mut HashMap<&'a str, HashMap<u32, u32>>,
+    conflicts: &mut HashSet<(&'a str, u32)>,
     scope: &'a str,
     record_index: u32,
     owner: u32,
-) -> Result<(), CodecError> {
-    if !bindings.contains_key(scope) {
-        bindings.insert(scope, HashMap::new());
+) {
+    if conflicts.contains(&(scope, record_index)) {
+        return;
     }
-    let records = bindings
-        .get_mut(scope)
-        .ok_or_else(|| CodecError::malformed("dimension binding scope missing after insertion"))?;
+    let records = bindings.entry(scope).or_default();
     if records
         .insert(record_index, owner)
         .is_some_and(|existing| existing != owner)
     {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "Fusion dimensional geometry record {record_index} belongs to multiple sketches"
-        )));
+        records.remove(&record_index);
+        conflicts.insert((scope, record_index));
     }
-    Ok(())
 }
 
 pub(super) fn exact_atomic_constraint(

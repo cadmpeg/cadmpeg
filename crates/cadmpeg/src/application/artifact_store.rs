@@ -45,8 +45,50 @@ impl FileDestination {
 
     /// Writes checked output bytes atomically.
     pub(crate) fn write(&self, input: &Path, bytes: &[u8]) -> Result<()> {
+        self.write_with(input, |writer| Ok(writer.write_all(bytes)?))
+    }
+
+    /// Writes checked output atomically: `write` renders it into a buffered
+    /// temporary file that replaces the output once `write` succeeds.
+    pub(crate) fn write_with(
+        &self,
+        input: &Path,
+        write: impl FnOnce(&mut dyn Write) -> Result<()>,
+    ) -> Result<()> {
         self.check(input)?;
-        write_bytes_atomic(&self.path, bytes)
+        write_atomic(&self.path, write)
+    }
+}
+
+/// Where a command writes its JSON report.
+///
+/// A path of `-` is standard output. Every other path is a file, and the
+/// file checks apply only to that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReportDestination {
+    /// Write the report to standard output.
+    Stdout,
+    /// Write the report to a file.
+    File(FileDestination),
+}
+
+impl ReportDestination {
+    /// `-` is standard output. Every other path is a file.
+    pub(crate) fn from_file(file: FileDestination) -> Self {
+        if file.path == Path::new("-") {
+            Self::Stdout
+        } else {
+            Self::File(file)
+        }
+    }
+
+    /// The file when this destination writes one.
+    #[must_use]
+    pub(crate) const fn file(&self) -> Option<&FileDestination> {
+        match self {
+            Self::Stdout => None,
+            Self::File(file) => Some(file),
+        }
     }
 }
 
@@ -95,13 +137,21 @@ impl clap::FromArgMatches for OptionalFileDestination {
     }
 }
 
+impl OptionalFileDestination {
+    /// `--report -` is standard output. Every other report path is a file.
+    #[must_use]
+    pub(crate) fn into_report(self) -> Option<ReportDestination> {
+        self.0.map(ReportDestination::from_file)
+    }
+}
+
 /// Primary and report files admitted under one overwrite policy.
 #[derive(Debug)]
 pub(crate) struct OutputDestinations {
     /// Optional primary file output.
     pub(crate) output: OptionalFileDestination,
-    /// Optional command report file.
-    pub(crate) report: Option<FileDestination>,
+    /// Optional command report destination.
+    pub(crate) report: Option<ReportDestination>,
 }
 
 impl clap::Args for OutputDestinations {
@@ -109,7 +159,7 @@ impl clap::Args for OutputDestinations {
         OptionalFileDestination::augment_args(command).arg(
             clap::Arg::new("report")
                 .long("report")
-                .help("Write a JSON report to this file")
+                .help("Write a JSON report to this file. Pass - for standard output when the command's primary output is not standard output")
                 .value_parser(clap::value_parser!(PathBuf)),
         )
     }
@@ -123,7 +173,7 @@ impl clap::FromArgMatches for OutputDestinations {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
         Ok(Self {
             output: OptionalFileDestination::from_arg_matches(matches)?,
-            report: file_from_matches(matches, "report"),
+            report: file_from_matches(matches, "report").map(ReportDestination::from_file),
         })
     }
 
@@ -304,13 +354,20 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
+}
+
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let parent = parent_dir(output);
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+    let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    temporary
-        .write_all(bytes)
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
         .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    temporary
+    buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
@@ -629,11 +686,12 @@ mod tests {
     use std::fs::File;
     #[cfg(feature = "nx")]
     use std::io::Cursor;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{
-        check_output_path, check_plan_outputs, load_matching_sidecar, read_bounded_text,
-        FileDestination, OptionalFileDestination, OutputDestinations, SidecarLoad,
+        check_distinct_output_paths, check_output_path, check_plan_outputs, load_matching_sidecar,
+        read_bounded_text, FileDestination, OptionalFileDestination, OutputDestinations,
+        ReportDestination, SidecarLoad,
     };
     #[cfg(feature = "nx")]
     use cadmpeg_core::decode::InspectOptions;
@@ -681,6 +739,31 @@ mod tests {
             path: dir.join("assembly.sldprt"),
             overwrite,
         }
+    }
+
+    #[test]
+    fn a_failed_streamed_write_keeps_the_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, _) = plan_paths(dir.path(), &[]);
+        let output = destination(dir.path(), true);
+        std::fs::write(&output.path, b"kept").unwrap();
+        let error = output
+            .write_with(&input, |writer| {
+                writer.write_all(b"partial")?;
+                Err(anyhow::anyhow!("renderer failed"))
+            })
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("renderer failed"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        output
+            .write_with(&input, |writer| Ok(writer.write_all(b"written")?))
+            .unwrap();
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"written");
     }
 
     #[test]
@@ -734,6 +817,64 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("command report"), "{error}");
+    }
+
+    #[test]
+    fn a_dash_path_is_one_file_path() {
+        let error = check_distinct_output_paths(
+            Path::new("-"),
+            "CAD output",
+            Path::new("-"),
+            "command report",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("resolve to the same path"),
+            "{error}"
+        );
+        check_distinct_output_paths(
+            Path::new("out.cadir.json"),
+            "CAD output",
+            Path::new("report.json"),
+            "command report",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_dash_is_standard_output_and_an_output_dash_is_a_file() {
+        use clap::Parser;
+        let crate::Command::Convert { destinations, .. } = crate::Cli::try_parse_from([
+            "cadmpeg",
+            "convert",
+            "input.step",
+            "-o",
+            "-",
+            "--report",
+            "-",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("expected convert");
+        };
+        assert_eq!(
+            destinations.destination,
+            crate::application::transcoder::DestinationPolicy::File(FileDestination {
+                path: PathBuf::from("-"),
+                overwrite: false,
+            })
+        );
+        assert_eq!(destinations.report, Some(ReportDestination::Stdout));
+
+        let crate::Command::Check { report, .. } =
+            crate::Cli::try_parse_from(["cadmpeg", "check", "input.step", "--report", "-"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected check");
+        };
+        assert_eq!(report.into_report(), Some(ReportDestination::Stdout));
     }
 
     #[test]
@@ -801,10 +942,10 @@ mod tests {
             );
             assert_eq!(
                 destinations.report,
-                Some(FileDestination {
+                Some(ReportDestination::File(FileDestination {
                     path: "report.json".into(),
                     overwrite: true
-                })
+                }))
             );
         }
     }
@@ -851,6 +992,41 @@ mod tests {
 
         let error = check_output_path(&source, &source, true).unwrap_err();
         assert!(error.to_string().contains("refusing to overwrite input"));
+    }
+
+    #[test]
+    fn sidecar_streams_a_large_retained_image_as_one_padded_string() {
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::UnknownId;
+        use cadmpeg_ir::RetainedSourceRecord;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("part.cadir.json");
+        let path = decode_sidecar_path(&cadir).unwrap();
+        let data: Vec<_> = (0..=255u8).cycle().take((3 << 20) + 1).collect();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&data));
+        let id = UnknownId::mint("test:source:image#0").unwrap();
+        fidelity
+            .insert_retained_record(id.clone(), RetainedSourceRecord::whole("", data))
+            .unwrap();
+        let digest = Sha256Digest::digest(b"document");
+        super::write_decode_sidecar(
+            &cadir,
+            &path,
+            &digest,
+            &cadmpeg_core::json!({}),
+            &fidelity,
+            Some(&cadmpeg_ir::Annotations::default()),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.ends_with("}\n"));
+        let (read, _) = DecodeSidecar::read(&text).unwrap();
+        assert_eq!(read.ir_sha256, digest);
+        assert_eq!(
+            read.fidelity.unwrap().retained_record(id.as_str()),
+            fidelity.retained_record(id.as_str())
+        );
     }
 
     #[test]

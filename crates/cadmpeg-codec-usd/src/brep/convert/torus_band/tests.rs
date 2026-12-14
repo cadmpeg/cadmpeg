@@ -238,7 +238,9 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     ];
     let brep = face(false, vec![upper, circle(PI, false)]);
     let surface = torus(MAJOR, MINOR);
-    let (_, joining) = exact_points(&brep, 0, &surface, &brep, TOLERANCE).unwrap();
+    let joining = exact_points(&brep, 0, &surface, &brep, TOLERANCE)
+        .unwrap()
+        .turns;
     assert_turns(&joining, &[(1, [TAU, 0.0])]);
     let (band, turns) = tube_band(&brep, 0, &surface, &brep, TOLERANCE, joining).unwrap();
     assert_band(band, PI, 1.5 * PI);
@@ -279,7 +281,8 @@ fn loops_with_the_face_on_one_side_do_not_decide_the_band() {
 fn two_loops_on_one_circle_bound_the_whole_tube() {
     let brep = face(false, vec![circle(PI, true), circle(PI, false)]);
     let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 3.0 * PI);
+    let [low, high] = band.expect("a band");
+    assert_eq!([low, high], [PI, 3.0 * PI]);
     assert_turns(&turns, &[(0, [0.0, TAU])]);
 }
 

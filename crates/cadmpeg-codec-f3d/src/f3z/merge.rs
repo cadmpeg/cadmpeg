@@ -35,6 +35,8 @@ pub(super) struct Stated {
 }
 
 /// Merges the root document's recursively reachable members in archive scope.
+/// Where the root, whose decode `report` holds, delivers design, so does every
+/// member.
 pub(super) fn merge_archive(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -60,6 +62,7 @@ pub(super) fn merge_archive(
         scan,
         archive: &session.archive,
         session,
+        design: report.transfer.depth() == cadmpeg_core::decode::DecodeDepth::Design,
         decoded,
         stack,
         members: std::collections::BTreeMap::new(),
@@ -196,6 +199,8 @@ struct MergeSession<'r, 'a> {
     scan: &'r ContainerScan<'a>,
     archive: &'r super::archive::ArchiveSession,
     session: &'r F3zSession<'a>,
+    /// Whether the archive delivers design.
+    design: bool,
     decoded: &'r mut std::collections::BTreeMap<String, F3zDecodedMember>,
     stack: Vec<String>,
     members: std::collections::BTreeMap<String, MemberDefinition>,
@@ -334,6 +339,14 @@ impl MergeSession<'_, '_> {
                 instance_scopes: &*self.instance_scopes,
             },
         )?;
+        crate::design::assembly::rigid_group_poses::state_member_poses(
+            self.ctx,
+            parent_ir,
+            &self.joints,
+            &self.operation_protected,
+            self.instance_scopes,
+            &mut parent_report.losses,
+        )?;
         crate::design::assembly::release_joint_placed(&mut parent_report.losses, left_identity);
         // A document that a member definition now stands for at every
         // placement was read.
@@ -432,6 +445,7 @@ impl MergeSession<'_, '_> {
                     self.ctx,
                     reference.relative_path.as_str(),
                     self.decoded,
+                    self.design,
                 ) {
                     Ok((component, component_poses, component_sources, component_joints, walk)) => {
                         self.histories.insert(
@@ -737,7 +751,10 @@ impl MergeSession<'_, '_> {
             ClassifiedMember::Unreadable(_) => return Ok(None),
         }
         let (component, component_joints) =
-            match self.session.take_member(self.ctx, path, self.decoded) {
+            match self
+                .session
+                .take_member(self.ctx, path, self.decoded, self.design)
+            {
                 Ok((component, component_poses, component_sources, component_joints, _)) => {
                     for (key, pair) in component_sources {
                         let key = rescope(&key, &occurrence).ok_or_else(|| {

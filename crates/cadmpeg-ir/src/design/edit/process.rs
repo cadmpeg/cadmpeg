@@ -186,14 +186,14 @@ impl CadIr {
         let is_container = |id: &str| history.members(id).is_some();
         let mut mentions = Vec::with_capacity(self.process.parameters.len());
         for parameter in &self.process.parameters {
-            mentions.push(record_reads(&parameter.definition, &is_container)?.mentions);
+            mentions.push(record_reads(&parameter.definition, &is_container)?);
         }
         let mut dirty: BTreeSet<String> = BTreeSet::new();
         loop {
             let before = dirty.len();
-            for (parameter, named) in self.process.parameters.iter().zip(&mentions) {
-                if named
-                    .iter()
+            for (parameter, read) in self.process.parameters.iter().zip(&mentions) {
+                if read
+                    .all_mentions()
                     .any(|id| design.contains(id) || dirty.contains(id))
                 {
                     dirty.insert(parameter.id.as_str().to_owned());
@@ -438,7 +438,7 @@ impl CadIr {
                 .filter_map(|record| reads.get(record))
                 .flatten()
                 .any(|read| {
-                    read.mentions.iter().any(|id| named.contains(id))
+                    read.all_mentions().any(|id| named.contains(id))
                         || context.reads_depend(
                             &read.states,
                             history,

@@ -32,6 +32,7 @@ use crate::history::history_states::header_scope_previous_history_state_id;
 use crate::history::history_states::unique_header_history_state_pair;
 use crate::history::history_states::unique_history_state;
 use crate::history::history_states::unique_history_state_pair;
+use crate::history::history_states::StateLookup;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
@@ -89,6 +90,7 @@ fn header_state_pairs_ignore_bound_transition_predecessors() {
     assert_eq!(current.state_id, 10);
     assert_eq!(previous.state_id, 6);
     assert!(unique_history_state_pair(&histories, 10, 6).is_none());
+    assert_eq!(StateLookup::new(&histories).pair(None, 10, 6), None);
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:native:scope#0",
@@ -151,6 +153,7 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
 
     let duplicate_pair = [history("first", 9), history("second", 9)];
     assert!(unique_history_state_pair(&duplicate_pair, 9, 2).is_none());
+    assert_eq!(StateLookup::new(&duplicate_pair).pair(None, 9, 2), None);
 
     let indirect = crate::test_support::history::history(
         "indirect".into(),
@@ -174,6 +177,10 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
     let (resolved, _, _) = unique_history_state_pair(&histories, 23, 11)
         .expect("direct transition takes precedence over a reachable pair");
     assert_eq!(resolved.id, "direct");
+    let lookup = StateLookup::new(&histories);
+    assert_eq!(lookup.pair(None, 23, 11), Some((1, 0, 1)));
+    assert_eq!(lookup.pair(Some(0), 23, 11), Some((0, 0, 2)));
+    assert_eq!(lookup.pair(Some(1), 11, 23), None);
 }
 
 #[test]
@@ -821,6 +828,15 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         )
     };
 
+    let mut compact = history(vec![
+        record(3, "edge", Some(17)),
+        record(4, "edge", Some(18)),
+        record(4, "face", Some(19)),
+    ]);
+    compact.retain_state_headers();
+    assert!(compact.holds_state_headers_only());
+    assert_eq!(snapshot_edge_identity_revision(3, &compact), Some(17));
+    assert_eq!(snapshot_edge_identity_revision(4, &compact), None);
     assert_eq!(
         snapshot_edge_identity_revision(3, &history(vec![record(3, "edge", Some(17))])),
         Some(17)
@@ -1247,27 +1263,23 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         ],
     );
     let result = &history.states()[0];
-    let states = history
-        .states()
-        .iter()
-        .map(|s| (s.state_id, Some(s)))
-        .collect();
     assert_eq!(
-        face_changes_across_state_chain(result, 1, &states),
+        face_changes_across_state_chain(&history, result, 1),
         Some(HashSet::from([10, 11]))
     );
-    let incomplete = HashMap::from([(1, Some(&history.states()[2])), (3, Some(result))]);
+    let mut incomplete = history.clone();
+    incomplete.states_mut().remove(1);
     assert_eq!(
-        face_changes_across_state_chain(result, 1, &incomplete),
+        face_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
         None
     );
     assert_eq!(
-        edge_changes_across_state_chain(result, 1, &states)
+        edge_changes_across_state_chain(&history, result, 1)
             .map(|changes| (changes.deleted, changes.updated)),
         Some((HashSet::from([21]), HashSet::from([20])))
     );
     assert_eq!(
-        edge_changes_across_state_chain(result, 1, &incomplete),
+        edge_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
         None
     );
     let mut cyclic_history = history.clone();
@@ -1276,14 +1288,15 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         .as_mut()
         .unwrap()
         .previous_state_id = Some(3);
-    let cyclic = cyclic_history
-        .states()
-        .iter()
-        .map(|s| (s.state_id, Some(s)))
-        .collect();
     let result = &cyclic_history.states()[0];
-    assert_eq!(face_changes_across_state_chain(result, 1, &cyclic), None);
-    assert_eq!(edge_changes_across_state_chain(result, 1, &cyclic), None);
+    assert_eq!(
+        face_changes_across_state_chain(&cyclic_history, result, 1),
+        None
+    );
+    assert_eq!(
+        edge_changes_across_state_chain(&cyclic_history, result, 1),
+        None
+    );
     assert_eq!(
         cyclic_history.check_transitions(),
         Err(crate::history_records::AsmTransitionError::PreviousState)

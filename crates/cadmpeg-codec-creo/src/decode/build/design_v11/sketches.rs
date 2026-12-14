@@ -364,6 +364,7 @@ fn project_sketch(
         }]
     };
     Sketch {
+        loops: Vec::new(),
         id: section.id.clone(),
         owner: owner.clone(),
         name: None,

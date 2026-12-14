@@ -734,7 +734,7 @@ Spec §13 · layout: byte offsets · size: 18 B
 | 5 | 1 | `form` | `u8` | little | spec | The fixed selector prefix after the content header contains |
 | 6 | 4 | `body_reference` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
-| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. |
+| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word. |
 
 ## `meta_segment_pair`
 
@@ -2402,6 +2402,21 @@ Parsed by:
 | 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
 | 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |
 
+## `pm_dc_coil_extent_body`
+
+Spec §13 · layout: byte offsets · size: 8 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/coil.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | `type_value:i16 = 3` · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | `value:u16` |
+| 4 | 4 | `terminal` | `u32` | little | spec | `terminal:u32 = 0` · value `0` |
+
 ## `shell_operands`
 
 Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
@@ -2411,3 +2426,18 @@ Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
 | 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
 | 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
 | 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |
+
+## `pm_dc_thicken_controls_major20`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Property slots refer to independently typed records.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `negative_direction_slot_2` | `bool8` | little | spec | Slot 2 selects the negative direction |
+| 1 | `symmetric_total_thickness_slot_3` | `bool8` | little | spec | Slot 3 selects symmetric thickness |
+| 2 | `automatic_blending_slot_16` | `bool8` | little | spec | Slot 16 selects automatic blending |
