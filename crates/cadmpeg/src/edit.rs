@@ -884,22 +884,19 @@ fn canonical_unit(quantity: Quantity) -> Option<String> {
     }
 }
 
-/// The name of a quantity, and a unit `--set` reads for it.
-fn quantity_terms(quantity: Quantity) -> (&'static str, Option<&'static str>) {
+/// A unit `--set` reads for a quantity.
+fn set_unit(quantity: Quantity) -> Option<&'static str> {
     match (
         quantity.length,
         quantity.mass,
         quantity.angle,
         quantity.time,
     ) {
-        (1, 0, 0, 0) => ("a length", Some("mm")),
-        (0, 0, 1, 0) => ("an angle", Some("deg")),
-        (0, 1, 0, 0) => ("a mass", Some("kg")),
-        (0, 0, 0, 1) => ("a time", Some("s")),
-        (0, 0, 0, 0) => ("a number with no unit", None),
-        (2, 0, 0, 0) => ("an area", None),
-        (3, 0, 0, 0) => ("a volume", None),
-        _ => ("a quantity", None),
+        (1, 0, 0, 0) => Some("mm"),
+        (0, 0, 1, 0) => Some("deg"),
+        (0, 1, 0, 0) => Some("kg"),
+        (0, 0, 0, 1) => Some("s"),
+        _ => None,
     }
 }
 
@@ -928,33 +925,28 @@ fn kind_advice(kind: Option<&ValueKind>, literal: &Literal) -> String {
         Literal::Number { value, .. } => value.get().to_string(),
         _ => "10".to_owned(),
     };
-    match kind {
-        Some(ValueKind::Quantity(quantity)) => {
-            match quantity_terms(*quantity) {
-                (name, Some(unit)) => {
-                    format!("is {name}; pass a number with a unit of that quantity, such as {number}{unit}")
-                }
-                (name, None) if canonical_unit(*quantity).is_none() => {
-                    format!("is {name}; pass a number with no unit, such as {number}")
-                }
-                (name, None) => format!(
-                    "is {name} in {}; --set reads no unit of that quantity",
-                    canonical_unit(*quantity).unwrap_or_default()
-                ),
+    let Some(kind) = kind else {
+        return "states no kind, so --set cannot type a value for it".to_owned();
+    };
+    let name = design_projection::kind_text(kind);
+    let advice = match kind {
+        ValueKind::Quantity(quantity) => match (set_unit(*quantity), canonical_unit(*quantity)) {
+            (Some(unit), _) => {
+                format!("pass a number with a unit of that quantity, such as {number}{unit}")
             }
-        }
-        Some(ValueKind::Integer) => {
-            "is an integer; pass a whole number with no unit, such as 3".to_owned()
-        }
-        Some(ValueKind::Boolean) => "is a Boolean; pass true or false".to_owned(),
-        Some(ValueKind::Text) => {
-            "is a text; pass a JSON string, such as \"\\\"text\\\"\"".to_owned()
-        }
-        Some(ValueKind::Native(kind)) => {
-            format!("has the native kind {kind}, which --set cannot write")
-        }
-        None => "states no kind, so --set cannot type a value for it".to_owned(),
-    }
+            (None, None) => format!("pass a number with no unit, such as {number}"),
+            (None, Some(unit)) => {
+                return format!(
+                    "has the kind {name} in {unit}; --set reads no unit of that quantity"
+                )
+            }
+        },
+        ValueKind::Integer => "pass a whole number with no unit, such as 3".to_owned(),
+        ValueKind::Boolean => "pass true or false".to_owned(),
+        ValueKind::Text => "pass a JSON string, such as \"\\\"text\\\"\"".to_owned(),
+        ValueKind::Native(_) => return format!("has the kind {name}, which --set cannot write"),
+    };
+    format!("has the kind {name}; {advice}")
 }
 
 fn driver_advice(document: &CadIr, drivers: &ParameterDrivers) -> String {
