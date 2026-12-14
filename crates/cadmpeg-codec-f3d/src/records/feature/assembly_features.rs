@@ -34,7 +34,20 @@ pub(crate) struct DesignComponentInsertScope {
 pub(crate) struct DesignComponentInsertPlacement {
     pub(crate) occurrence_identity: u64,
     pub(crate) matrix: Option<Located<SketchPlacementMatrix>>,
+    /// Carrier record that the scope's exact relation record names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement_carrier_record_index"
+    )]
+    pub(crate) carrier_record_index: Option<u32>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_placement_carrier_record_index,
+    u32,
+    "carrier_record_index"
+);
 
 impl DesignComponentInsertPlacement {
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {

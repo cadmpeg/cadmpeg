@@ -8,7 +8,6 @@ use super::assembly::{
     valid_class_363_operand_path_link, valid_component_insert_role,
     valid_component_pattern_occurrences,
 };
-use super::links::{thread_class_pair_holds, thread_designation_offset_holds};
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
@@ -1071,7 +1070,16 @@ pub(super) fn validate_parameter_scopes(
         };
         let component_insert_link = match scope.component_insert_construction() {
             None => scope.component_insert_placement().is_none_or(|placement| {
+                let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && placement.carrier_record_index.is_none_or(|carrier| {
+                        relation.is_some_and(|relation| {
+                            carrier != relation
+                                && records_by_index
+                                    .get(&(native_stream, relation))
+                                    .is_some_and(|header| header.byte_offset < scope.byte_offset())
+                        })
+                    })
                     && match (
                         scope.canonical_name_frame_length(),
                         placement.matrix.as_ref(),
@@ -1436,16 +1444,11 @@ pub(super) fn validate_parameter_scopes(
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
-                    && thread_class_pair_holds(
-                        construction.form,
-                        &scope.class_tag,
-                        &scope.paired_class_tag,
-                    )
                     && construction.face_group_record_indices == expected_groups
-                    && thread_designation_offset_holds(
-                        construction.form,
+                    && construction.form.designation_offset_holds(
                         construction.designation_offset,
                         scope.byte_offset(),
+                        construction.class.as_str(),
                     )
                     && match construction.form {
                         records::feature::thread::DesignThreadForm::Compact(Some(reference))

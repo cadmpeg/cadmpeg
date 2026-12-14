@@ -40,6 +40,7 @@ fn thread_scope_decodes_standard_size_and_face_group() {
     let expected = DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
         form: DesignThreadForm::Standard,
+        class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
         designation_offset: 38,
         designation: cadmpeg_core::text::NonBlankString::new("M30x3.5").unwrap(),
         nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -57,7 +58,7 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         extended: None,
     };
     assert_thread_construction(
-        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard, vec![988]),
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![988]),
         &expected,
     );
     let mut scope = DesignParameterScope::empty(
@@ -79,15 +80,19 @@ fn thread_scope_decodes_standard_size_and_face_group() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let decoded = exact_thread_construction(&bytes, &scope, &[]).unwrap();
-    assert_eq!(decoded.class(), Some("6g"));
+    let decoded = exact_thread_construction(&bytes, &scope, &[]).ok().unwrap();
+    assert_eq!(decoded.class.as_str(), "6g");
     assert_thread_construction(Some(decoded), &expected);
 
     let mut owner_marked = bytes;
     owner_marked.splice(20..20, [1, 0, 0, 0]);
-    let shifted_expected =
-        parse_thread_payload(&owner_marked, 42, &ThreadPrefix::Standard, vec![988])
-            .expect("owner-marked standard Thread payload");
+    let shifted_expected = parse_thread_payload(
+        &owner_marked,
+        42,
+        &ThreadPrefix::Standard("6g".into()),
+        vec![988],
+    )
+    .expect("owner-marked standard Thread payload");
     assert_eq!(shifted_expected.designation_offset, 42);
     scope
         .try_edit(|draft| {
@@ -97,23 +102,44 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         })
         .unwrap();
     assert_thread_construction(
-        exact_thread_construction(&owner_marked, &scope, &[]),
+        exact_thread_construction(&owner_marked, &scope, &[]).ok(),
         &shifted_expected,
     );
     let mut invalid_owner_marker = owner_marked.clone();
     invalid_owner_marker[20..24].copy_from_slice(&2u32.to_le_bytes());
     assert_eq!(
-        exact_thread_construction(&invalid_owner_marker, &scope, &[]),
+        exact_thread_construction(&invalid_owner_marker, &scope, &[]).ok(),
         None
     );
     assert_eq!(
-        parse_thread_payload(&owner_marked, 42, &ThreadPrefix::Compact, vec![988]),
+        parse_thread_payload(
+            &owner_marked,
+            42,
+            &ThreadPrefix::Compact("6H".into()),
+            vec![988]
+        ),
         None
     );
 }
 
+/// The counted face-group trailer: `zero_run` zero bytes, the byte `01`,
+/// the forty-byte zero block when `block` is set, the group count, and a
+/// marked reference to the first group.
+pub(super) fn counted_trailer(zero_run: usize, block: bool, groups: &[u32]) -> Vec<u8> {
+    let mut trailer = vec![0; zero_run];
+    trailer.push(1);
+    if block {
+        trailer.extend([0; 40]);
+    }
+    trailer.extend(u32::try_from(groups.len()).unwrap().to_le_bytes());
+    trailer.push(1);
+    trailer.extend(groups[0].to_le_bytes());
+    trailer.extend([0; 4]);
+    trailer
+}
+
 #[test]
-fn thread_scope_decodes_class_334_legacy_standard_tail() {
+fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
     let mut bytes = vec![0; 148];
     bytes[21..29].copy_from_slice(&60.0f64.to_le_bytes());
     bytes[29..34].copy_from_slice(&[1, 2, 0, 0, 0]);
@@ -130,11 +156,13 @@ fn thread_scope_decodes_class_334_legacy_standard_tail() {
     bytes[121] = 0;
     bytes[122..130].copy_from_slice(&0.1f64.to_le_bytes());
     bytes[130..138].copy_from_slice(&0.64255f64.to_le_bytes());
-    bytes[138..142].copy_from_slice(&[0, 0, 0, 1]);
+    bytes.truncate(138);
+    bytes.extend(counted_trailer(3, true, &[988]));
 
     let expected = DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
         form: DesignThreadForm::StandardLegacy,
+        class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
         designation_offset: 38,
         designation: cadmpeg_core::text::NonBlankString::new("M7x1").unwrap(),
         nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -152,7 +180,7 @@ fn thread_scope_decodes_class_334_legacy_standard_tail() {
         extended: None,
     };
     assert_thread_construction(
-        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard, vec![988]),
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![988]),
         &expected,
     );
 
@@ -176,13 +204,49 @@ fn thread_scope_decodes_class_334_legacy_standard_tail() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    assert_thread_construction(exact_thread_construction(&bytes, &scope, &[]), &expected);
+    assert_thread_construction(
+        exact_thread_construction(&bytes, &scope, &[]).ok(),
+        &expected,
+    );
 
     scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("335".to_owned()).unwrap();
+        crate::records::references::DesignClassTag::try_from("350".to_owned()).unwrap();
     scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("258".to_owned()).unwrap();
-    assert_eq!(exact_thread_construction(&bytes, &scope, &[]), None);
+        crate::records::references::DesignClassTag::try_from("259".to_owned()).unwrap();
+    assert_thread_construction(
+        exact_thread_construction(&bytes, &scope, &[]).ok(),
+        &expected,
+    );
+
+    // The trailer without the zero block states the same groups.
+    let mut unblocked = bytes[..138].to_vec();
+    unblocked.extend(counted_trailer(3, false, &[988]));
+    assert_thread_construction(
+        parse_thread_payload(
+            &unblocked,
+            38,
+            &ThreadPrefix::Standard("6g".into()),
+            vec![988],
+        ),
+        &expected,
+    );
+}
+
+#[test]
+fn the_legacy_trailer_refuses_a_count_or_group_that_disagrees_with_the_scope() {
+    let payload = |trailer: &[u8]| {
+        let bytes = flagged_thread_bytes([1, 1, 0, 0, 0], 0, trailer);
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![988])
+    };
+    assert!(payload(&counted_trailer(3, true, &[988])).is_some());
+    assert!(payload(&counted_trailer(3, false, &[988])).is_some());
+    assert_eq!(payload(&counted_trailer(3, true, &[989])), None);
+    assert_eq!(payload(&counted_trailer(3, true, &[988, 991])), None);
+    assert_eq!(payload(&counted_trailer(2, true, &[988])), None);
+    assert_eq!(payload(&[0, 0, 0, 1]), None);
+    let mut short_block = counted_trailer(3, true, &[988]);
+    short_block[20] = 7;
+    assert_eq!(payload(&short_block), None);
 }
 
 /// Standard-prefix Thread bytes with the compact construction marker.
@@ -217,6 +281,7 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
     let expected = |designation_offset: u64| DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
         form: DesignThreadForm::StandardCompact,
+        class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
         designation_offset,
         designation: cadmpeg_core::text::NonBlankString::new("M5x0.8").unwrap(),
         nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -235,8 +300,10 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
     };
     for zero_run in [2, 3] {
         let bytes = standard_compact_thread_bytes(zero_run, 612);
-        let decoded = parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard, vec![612]).unwrap();
-        assert_eq!(decoded.class(), Some("6g"));
+        let decoded =
+            parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![612])
+                .unwrap();
+        assert_eq!(decoded.class.as_str(), "6g");
         assert_thread_construction(Some(decoded), &expected(38));
     }
 
@@ -263,14 +330,16 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         })
         .unwrap();
     assert_thread_construction(
-        exact_thread_construction(&owner_marked, &scope, &[]),
+        exact_thread_construction(&owner_marked, &scope, &[]).ok(),
         &expected(42),
     );
 }
 
 #[test]
 fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
-    let admit = |bytes: &[u8]| parse_thread_payload(bytes, 38, &ThreadPrefix::Standard, vec![612]);
+    let admit = |bytes: &[u8]| {
+        parse_thread_payload(bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![612])
+    };
     assert!(admit(&standard_compact_thread_bytes(2, 612)).is_some());
     // The zero run is two or three bytes.
     assert_eq!(admit(&standard_compact_thread_bytes(1, 612)), None);
@@ -295,7 +364,7 @@ fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
     assert_eq!(admit(&base[..base.len() - 8]), None);
     // The compact prefix does not admit the marker with the standard trailer.
     assert_eq!(
-        parse_thread_payload(&base, 38, &ThreadPrefix::Compact, vec![612]),
+        parse_thread_payload(&base, 38, &ThreadPrefix::Compact("6H".into()), vec![612]),
         None
     );
 }
@@ -320,12 +389,28 @@ fn flagged_thread_bytes(marker: [u8; 5], modeled_flag: u8, trailer: &[u8]) -> Ve
 #[test]
 fn the_byte_at_marker_offset_21_states_the_modeled_flag_in_every_form() {
     let forms = [
-        (ThreadPrefix::Standard, [0, 1, 0, 0, 0], &[0, 1][..]),
-        (ThreadPrefix::Standard, [1, 1, 0, 0, 0], &[0, 0, 0, 1][..]),
-        (ThreadPrefix::Compact, [1, 2, 0, 0, 0], &[0, 0, 0, 1][..]),
-        (ThreadPrefix::Compact, [1, 1, 0, 0, 0], &[0, 0, 0, 1][..]),
         (
-            ThreadPrefix::Compact,
+            ThreadPrefix::Standard("6g".into()),
+            [0, 1, 0, 0, 0],
+            &[0, 1][..],
+        ),
+        (
+            ThreadPrefix::Standard("6g".into()),
+            [1, 1, 0, 0, 0],
+            &counted_trailer(3, false, &[988])[..],
+        ),
+        (
+            ThreadPrefix::Compact("6H".into()),
+            [1, 2, 0, 0, 0],
+            &[0, 0, 0, 1][..],
+        ),
+        (
+            ThreadPrefix::Compact("6H".into()),
+            [1, 1, 0, 0, 0],
+            &counted_trailer(3, true, &[988])[..],
+        ),
+        (
+            ThreadPrefix::Compact("6H".into()),
             [1, 2, 0, 0, 0],
             &[1, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
         ),
@@ -350,7 +435,8 @@ fn the_byte_at_marker_offset_21_states_the_modeled_flag_in_every_form() {
         let mut bytes = standard_compact_thread_bytes(2, 612);
         let flag_at = bytes.len() - (2 + 1 + 4 + 1 + 4 + 4) - 8 - 8 - 1;
         bytes[flag_at] = flag;
-        let construction = parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard, vec![612]);
+        let construction =
+            parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![612]);
         assert_eq!(
             construction.map(|construction| (construction.form, construction.modeled)),
             modeled.map(|modeled| (DesignThreadForm::StandardCompact, modeled)),
@@ -382,8 +468,9 @@ fn standard_thread_flag_reading(
     }
     assert_eq!(scope.history_state_id(), history_state_id);
     let bytes = flagged_thread_bytes([0, 1, 0, 0, 0], flag, &[0, 1]);
-    let construction = parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard, vec![988])
-        .expect("standard Thread construction");
+    let construction =
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![988])
+            .expect("standard Thread construction");
     assert!(construction.extended.is_none());
     let codes = thread_modeled_flag_loss(&scope, &construction)
         .into_iter()
@@ -419,6 +506,7 @@ fn assert_thread_construction(
 ) {
     let actual = actual.expect("typed Thread construction");
     assert_eq!(actual.form, expected.form);
+    assert_eq!(actual.class, expected.class);
     assert_eq!(actual.designation_offset, expected.designation_offset);
     assert_eq!(actual.designation, expected.designation);
     assert_eq!(actual.nominal_size.text(), expected.nominal_size.text());
@@ -469,6 +557,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
     let expected = DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
         form: DesignThreadForm::Compact(None),
+        class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
         designation_offset: 38,
         designation: cadmpeg_core::text::NonBlankString::new("M3.5x0.6").unwrap(),
         nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -486,7 +575,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         extended: None,
     };
     assert_thread_construction(
-        parse_thread_payload(&bytes, 38, &ThreadPrefix::Compact, vec![988]),
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Compact("6H".into()), vec![988]),
         &expected,
     );
     let mut referenced = bytes.clone();
@@ -499,7 +588,12 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         offset: u64_from_index(after_profile + 39),
     }));
     assert_thread_construction(
-        parse_thread_payload(&referenced, 38, &ThreadPrefix::Compact, vec![988]),
+        parse_thread_payload(
+            &referenced,
+            38,
+            &ThreadPrefix::Compact("6H".into()),
+            vec![988],
+        ),
         &referenced_expected,
     );
     // Without the extended prefix, the owner trailer admits only the
@@ -513,7 +607,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
             owned.extend_from_slice(&[0; 6]);
         }
         owned.push(flag);
-        parse_thread_payload(&owned, 38, &ThreadPrefix::Compact, vec![988])
+        parse_thread_payload(&owned, 38, &ThreadPrefix::Compact("6H".into()), vec![988])
     };
     assert!(matches!(
         owners_trailer(1).map(|construction| construction.form),
@@ -543,7 +637,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
     let mut plural_expected = expected.clone();
     plural_expected.face_group_record_indices.push(992);
     assert_thread_construction(
-        exact_thread_construction(&bytes, &scope, &[]),
+        exact_thread_construction(&bytes, &scope, &[]).ok(),
         &plural_expected,
     );
 
@@ -558,13 +652,13 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         })
         .unwrap();
     assert_thread_construction(
-        exact_thread_construction(&owner_marked, &scope, &[]),
+        exact_thread_construction(&owner_marked, &scope, &[]).ok(),
         &plural_expected,
     );
     let mut invalid_owner_separator = owner_marked.clone();
     invalid_owner_separator[24] = 1;
     assert_eq!(
-        exact_thread_construction(&invalid_owner_separator, &scope, &[]),
+        exact_thread_construction(&invalid_owner_separator, &scope, &[]).ok(),
         None
     );
 
@@ -581,11 +675,14 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    assert_eq!(exact_thread_construction(&owner_marked, &scope, &[]), None);
+    assert_eq!(
+        exact_thread_construction(&owner_marked, &scope, &[]).ok(),
+        None
+    );
 }
 
 #[test]
-fn thread_scope_decodes_class_414_legacy_compact_tail() {
+fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
     let mut bytes = vec![0; 160];
     let mut payload = Vec::new();
     lp_utf16(&mut payload, "M190x8");
@@ -602,11 +699,13 @@ fn thread_scope_decodes_class_414_legacy_compact_tail() {
     bytes[after_profile + 21] = 0;
     bytes[after_profile + 22..after_profile + 30].copy_from_slice(&0.8f64.to_le_bytes());
     bytes[after_profile + 30..after_profile + 38].copy_from_slice(&18.50413f64.to_le_bytes());
-    bytes[after_profile + 38..after_profile + 42].copy_from_slice(&[0, 0, 0, 1]);
+    bytes.truncate(after_profile + 38);
+    bytes.extend(counted_trailer(3, true, &[988]));
 
     let expected = DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
         form: DesignThreadForm::CompactLegacy,
+        class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
         designation_offset: 38,
         designation: cadmpeg_core::text::NonBlankString::new("M190x8").unwrap(),
         nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -624,7 +723,7 @@ fn thread_scope_decodes_class_414_legacy_compact_tail() {
         extended: None,
     };
     assert_thread_construction(
-        parse_thread_payload(&bytes, 38, &ThreadPrefix::Compact, vec![988]),
+        parse_thread_payload(&bytes, 38, &ThreadPrefix::Compact("6H".into()), vec![988]),
         &expected,
     );
 
@@ -639,7 +738,7 @@ fn thread_scope_decodes_class_414_legacy_compact_tail() {
         crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
     scope
         .try_edit(|draft| {
-            draft.frame_length = 200;
+            draft.frame_length = 300;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -647,13 +746,21 @@ fn thread_scope_decodes_class_414_legacy_compact_tail() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    assert_thread_construction(exact_thread_construction(&bytes, &scope, &[]), &expected);
+    assert_thread_construction(
+        exact_thread_construction(&bytes, &scope, &[]).ok(),
+        &expected,
+    );
 
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("334".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap();
-    assert_eq!(exact_thread_construction(&bytes, &scope, &[]), None);
+    for (class, paired) in [("334", "262"), ("452", "260")] {
+        scope.class_tag =
+            crate::records::references::DesignClassTag::try_from(class.to_owned()).unwrap();
+        scope.paired_class_tag =
+            crate::records::references::DesignClassTag::try_from(paired.to_owned()).unwrap();
+        assert_thread_construction(
+            exact_thread_construction(&bytes, &scope, &[]).ok(),
+            &expected,
+        );
+    }
 }
 
 #[test]
@@ -838,7 +945,9 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             .collect::<Vec<_>>();
         let construction =
             exact_thread_construction(&bytes, &scope, &owners).expect("extended thread prefix");
-        assert!(exact_thread_construction(&bytes, &scope, &[]).is_none());
+        assert!(exact_thread_construction(&bytes, &scope, &[])
+            .ok()
+            .is_none());
         let shifted = |value: f64| {
             let mut shifted = owners.clone();
             let mut wire =
@@ -847,8 +956,12 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             shifted[0] = crate::records::parameters::DesignParameterOwner::try_from(wire).unwrap();
             shifted
         };
-        assert!(exact_thread_construction(&bytes, &scope, &shifted(0.25)).is_some());
-        assert!(exact_thread_construction(&bytes, &scope, &shifted(-0.25)).is_none());
+        assert!(exact_thread_construction(&bytes, &scope, &shifted(0.25))
+            .ok()
+            .is_some());
+        assert!(exact_thread_construction(&bytes, &scope, &shifted(-0.25))
+            .ok()
+            .is_none());
         assert_eq!(construction.designation_offset, 46);
         assert_eq!(
             construction.form,
@@ -867,6 +980,7 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
         );
         let hand = |bytes: &[u8]| {
             exact_thread_construction(bytes, &scope, &owners)
+                .ok()
                 .and_then(|construction| construction.extended?.right_handed)
         };
         let flag_at = if standard { trailer + 23 } else { trailer + 33 };
@@ -874,16 +988,20 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
         left[flag_at] = 0;
         assert_eq!((hand(&bytes), hand(&left)), (Some(true), Some(false)));
         left[flag_at] = 2;
-        assert!(exact_thread_construction(&left, &scope, &owners).is_none());
+        assert!(exact_thread_construction(&left, &scope, &owners)
+            .ok()
+            .is_none());
         for offset in [30, 34, 42] {
             let mut mutated = bytes.clone();
             mutated[offset] = 9;
-            assert!(exact_thread_construction(&mutated, &scope, &owners).is_none());
+            assert!(exact_thread_construction(&mutated, &scope, &owners)
+                .ok()
+                .is_none());
         }
         for flag in [1, 2] {
             let mut flagged = bytes.clone();
             flagged[trailer - 17] = flag;
-            let decoded = exact_thread_construction(&flagged, &scope, &owners);
+            let decoded = exact_thread_construction(&flagged, &scope, &owners).ok();
             if standard && flag == 1 {
                 let decoded = decoded.expect("modeled standard thread without prefix entries");
                 assert!(decoded.modeled);
@@ -912,7 +1030,9 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
         for angle in [0.0, 180.0, f64::NAN] {
             let mut refused = bytes.clone();
             refused[21..29].copy_from_slice(&angle.to_le_bytes());
-            assert!(exact_thread_construction(&refused, &scope, &owners).is_none());
+            assert!(exact_thread_construction(&refused, &scope, &owners)
+                .ok()
+                .is_none());
         }
         assert_eq!(construction.angle.degrees(), 60.0);
         if !standard {
@@ -929,12 +1049,16 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             ] {
                 let mut mutated = bytes.clone();
                 mutated[offset] = 9;
-                assert!(exact_thread_construction(&mutated, &scope, &owners).is_none());
+                assert!(exact_thread_construction(&mutated, &scope, &owners)
+                    .ok()
+                    .is_none());
             }
             let mut modeled = bytes.clone();
             modeled[30] = 1;
             modeled.splice(34..34, [1u64, 0x130].into_iter().flat_map(u64::to_le_bytes));
-            assert!(exact_thread_construction(&modeled, &scope, &owners).is_none());
+            assert!(exact_thread_construction(&modeled, &scope, &owners)
+                .ok()
+                .is_none());
         }
         if standard {
             for offset in [
@@ -949,7 +1073,9 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             ] {
                 let mut mutated = bytes.clone();
                 mutated[offset] = 9;
-                assert!(exact_thread_construction(&mutated, &scope, &owners).is_none());
+                assert!(exact_thread_construction(&mutated, &scope, &owners)
+                    .ok()
+                    .is_none());
             }
         }
     }

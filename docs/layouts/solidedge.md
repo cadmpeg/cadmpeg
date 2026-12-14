@@ -618,7 +618,7 @@ Parsed by:
 
 Unstated regions:
 
-- `0..76` (76 B): §12.2 states no field between the end of the feature name and the body name count.
+- `0..76` (76 B): §13.2 states no field between the end of the feature name and the body name count.
 
 ## Not tabulated
 

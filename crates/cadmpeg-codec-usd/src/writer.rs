@@ -63,9 +63,9 @@ use text::{
 };
 
 /// Face target for each of B-rep export and fallback in a batch of bodies.
-const AHEAD_FACES: usize = 4096;
+const AHEAD_FACES: usize = 16384;
 /// Most bodies in one batch.
-const AHEAD_BODIES: usize = 256;
+const AHEAD_BODIES: usize = 1024;
 /// Name of the root prim.
 const ROOT: &str = "World";
 /// Name of the abstract prim that holds shared definitions.

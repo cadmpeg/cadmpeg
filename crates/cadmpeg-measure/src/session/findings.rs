@@ -25,7 +25,7 @@
 //! and bodies the pass did not check.
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
@@ -733,7 +733,7 @@ impl<'ir> Measurer<'ir> {
             placements: &placements,
             density: None,
         };
-        let mut detailed = BTreeSet::new();
+        let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
         for &id in &flux_bodies {
             if !owners.body_faces(id).any(|face| starved.contains(face))
                 && !owners.body_edges(id).any(|edge| starved.contains(edge))
@@ -744,7 +744,9 @@ impl<'ir> Measurer<'ir> {
                         c.reason == crate::reason::UnavailableReason::VolumeClosureFlux
                     })
             {
-                detailed.extend(owners.body_faces(id));
+                for face in owners.body_faces(id) {
+                    detailed.entry(face).or_insert(FaceNeeds::ClosureFlux);
+                }
                 continue;
             }
             let mut shells = BTreeSet::new();
@@ -776,15 +778,17 @@ impl<'ir> Measurer<'ir> {
                 }) {
                     // A witness can establish the last orientation and make
                     // the body's closure error observable for the first time.
-                    detailed.extend(owners.body_faces(id));
+                    for face in owners.body_faces(id) {
+                        detailed.insert(face, FaceNeeds::Report);
+                    }
                     break;
                 }
             }
         }
-        let detailed: Vec<_> = detailed
+        let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed
             .into_iter()
-            .filter(|face| !starved.contains(face))
-            .filter_map(|face| owners.face(face))
+            .filter(|(face, _)| !starved.contains(face))
+            .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
             .collect();
         let readings = measured_in_order(
             ctx,
@@ -792,9 +796,9 @@ impl<'ir> Measurer<'ir> {
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &detailed,
-            |ctx, slice, face| measure(FaceNeeds::Report)(ctx, slice, face),
+            |ctx, slice, &(face, needs)| measure(needs)(ctx, slice, face),
         )?;
-        for (face, (result, exhausted)) in detailed.into_iter().zip(readings) {
+        for ((face, _), (result, exhausted)) in detailed.into_iter().zip(readings) {
             if exhausted {
                 // The face check finished. Only the shell witness and body
                 // check lack a reading, so keep the original face findings.
@@ -1509,5 +1513,97 @@ mod tests {
         ctx_combined.finish_session().expect("session");
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn closure_flux_recheck_skips_area_and_preserves_adaptive_error() {
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        use crate::context::Eval;
+        use crate::face::{FaceInput, FaceNeeds};
+        use crate::reason::UnavailableReason;
+        use crate::test_support::builders::Builder;
+        use crate::value::Quantity;
+
+        let mut builder = Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0..3)
+            .map(|i| {
+                (0..3)
+                    .map(|j| {
+                        let x = f64::from(i);
+                        let y = f64::from(j);
+                        ([x, y, 0.2 * (x - 1.0) * (x - 1.0) + 0.1 * y], 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = builder.nurbs(
+            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            &rows,
+        );
+        let f_id = builder.face(&patch, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Solid);
+        assert!(matches!(
+            &ir.geometry.surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+        ));
+
+        let owners = crate::owners::Owners::new(&ir);
+        let edges = crate::fast_map();
+        let face = owners.face(f_id.as_str()).expect("face");
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 26);
+        let slice_cf = pass.face_slice();
+        let slice_rep = pass.face_slice();
+        let input = FaceInput {
+            work: crate::context::Work::Orientation,
+            owners: &owners,
+            edges: &edges,
+            fidelity: None,
+            body: owners.face_body(face),
+            placement: Ok(crate::canonical::placement::Placement::identity()),
+            flux_origin: Some(Point3::new(0.0, 0.0, 0.0)),
+        };
+        let eval_cf = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice_cf,
+        };
+        let eval_rep = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice_rep,
+        };
+        let res_cf = input
+            .measure_for(&eval_cf, face, FaceNeeds::ClosureFlux)
+            .expect("closure flux");
+        let res_rep = input
+            .measure_for(&eval_rep, face, FaceNeeds::Report)
+            .expect("report");
+
+        // ClosureFlux skips area computation (left as not_computed).
+        assert!(matches!(
+            &res_cf.row.measures.area,
+            Quantity::Unavailable(u) if u.reason() == UnavailableReason::EvaluationWorkExhausted
+        ));
+        // Flux values and adaptive error bounds match Report bit-for-bit.
+        let flux_cf = res_cf.flux.expect("flux").expect("ok").declared;
+        let flux_rep = res_rep.flux.expect("flux").expect("ok").declared;
+        assert_eq!(
+            flux_cf.closure().map(f64::to_bits),
+            flux_rep.closure().map(f64::to_bits)
+        );
+        assert_eq!(
+            flux_cf.closure_error().to_bits(),
+            flux_rep.closure_error().to_bits()
+        );
+        assert_eq!(
+            res_cf.boundary_length.to_bits(),
+            res_rep.boundary_length.to_bits()
+        );
+        assert_eq!(res_cf.tau_b.to_bits(), res_rep.tau_b.to_bits());
     }
 }

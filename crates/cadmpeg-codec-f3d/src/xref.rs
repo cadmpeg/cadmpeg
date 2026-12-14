@@ -916,6 +916,29 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
     Ok(occurrences)
 }
 
+/// The container reference that places the `Component Insert` `scope`: the one
+/// its construction selects, else the one whose placement source is the
+/// carrier that the relation of its unbound placement names in the same Design
+/// stream, when exactly one reference has that source.
+pub(crate) fn component_insert_scope_reference<'a>(
+    references: &'a [XrefReference],
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> Option<&'a XrefReference> {
+    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    if let Some(construction) = scope.component_insert_construction() {
+        return component_insert_reference(references, stream, construction);
+    }
+    let carrier = u64::from(scope.component_insert_placement()?.carrier_record_index?);
+    let mut matches = references.iter().filter(|reference| {
+        reference
+            .placement_source
+            .as_ref()
+            .is_some_and(|source| source.stream == stream && source.carrier_record_index == carrier)
+    });
+    let reference = matches.next()?;
+    matches.next().is_none().then_some(reference)
+}
+
 /// Return the occurrence bound to a construction carrier in its Design stream.
 /// A carrier that stores no equal matrix keeps its own placement, so only an
 /// equal repeated matrix requires the reference to carry the scope transform.

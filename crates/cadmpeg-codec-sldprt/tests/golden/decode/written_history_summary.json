@@ -360,6 +360,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "topology.shell-edge-unpaired",
+            "kind": "reference_graph_not_closed",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "3 shell edge(s) have other than two coedge uses; shell closure is not established.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "body.resolution-unread",
             "kind": "decode_diagnostic",
             "namespace": "sldprt"

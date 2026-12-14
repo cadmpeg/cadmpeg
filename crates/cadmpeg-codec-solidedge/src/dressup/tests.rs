@@ -14,8 +14,8 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::math::Vector3;
 
 use crate::test_support::{dressup_document, Dress, HoleProps, Member2d, ProfileFrame, Slot};
@@ -194,6 +194,14 @@ fn simple_hole_four_millimetres_through_all() {
     assert_eq!(bore(hole).head, Some(HoleHead::Plain));
     assert_eq!(hole.extent, Some(Limit::ThroughAll));
     assert_eq!(hole.thread, None);
+    assert!(matches!(
+        &hole.targets,
+        Some(Targets::Selected(Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            ..
+        }))
+    ));
     let at = points(&result, hole);
     assert_eq!(at.len(), 1);
     assert!(near(at[0][0], 10.0) && near(at[0][1], 20.0) && near(at[0][2], 0.0));

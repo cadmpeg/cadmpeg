@@ -591,7 +591,8 @@ fn decode_histories(
             workers,
             max_inflight_weight: Some(WINDOW),
         }
-        .with_heavy_weight(8 << 20),
+        .with_heavy_weight(8 << 20)
+        .with_concurrent_heavy(),
         &breps[..end],
         |brep| brep.uncompressed_len,
         |local, brep| {
@@ -1516,29 +1517,47 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
-    losses.extend(
+    let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
+        profile_curves: &design.design_profile_curve_selections,
+        entities: &prereqs.design_entity_headers,
+        entity_selection_operands: &design.design_entity_selection_operands,
+        placements: &design.design_sketch_placements,
+        curve_identities: &design.sketch_curve_identities,
+        sketches: &sketches.planar,
+        sketch_entities: &sketches.entities,
+        spatial_sketches: &sketches.spatial,
+        spatial_sketch_entities: &sketches.spatial_entities,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let mut bound_profiles = HashMap::new();
+    for bound in [
         crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
             ctx,
             &profile_work,
             scan,
             &mut design.design_construction_operand_groups,
             &design.design_record_headers,
-            &crate::design::profile_select::SketchProfileResolution {
-                profile_curves: &design.design_profile_curve_selections,
-                entities: &prereqs.design_entity_headers,
-                entity_selection_operands: &design.design_entity_selection_operands,
-                placements: &design.design_sketch_placements,
-                curve_identities: &design.sketch_curve_identities,
-                sketches: &sketches.planar,
-                sketch_entities: &sketches.entities,
-                spatial_sketches: &sketches.spatial,
-                spatial_sketch_entities: &sketches.spatial_entities,
-                linear_tolerance: geometry.tolerances.linear.get(),
-                angular_tolerance: geometry.tolerances.angular.get(),
-            },
+            &sketch_resolution,
             (&design.design_parameter_scopes, &mut revolutions),
         )?,
-    );
+        crate::design::profile_select::bind_face_source_profiles(
+            ctx,
+            &profile_work,
+            &design.design_face_source_groups,
+            &sketch_resolution,
+        )?,
+        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
+            ctx,
+            &profile_work,
+            &design.design_parameter_scopes,
+            &design.design_construction_operand_groups,
+            &sketch_resolution,
+        )?,
+    ] {
+        losses.extend(bound.losses);
+        bound_profiles.extend(bound.profiles);
+    }
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
         &design.design_construction_operand_groups,
@@ -1713,6 +1732,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &crate::design::swept_selections::OperandSources {
             groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_source_groups,
+            profiles: &bound_profiles,
             placements: &design.design_sketch_placements,
             curves: &design.sketch_curve_identities,
             sketches: &sketches.planar,
@@ -1945,6 +1966,7 @@ fn extend_related_design_records(
             scan,
             &prereqs.design_types,
             &design.design_parameter_scopes,
+            &prereqs.design_entity_headers,
         )?;
     design.design_canvas_images =
         crate::design::decode::canvas::decode_canvas_images(scan, &design.design_parameter_scopes)?;
