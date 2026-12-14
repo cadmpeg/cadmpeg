@@ -34,6 +34,7 @@ Records `assembly_variable_reference_operand_path_locator`, `assembly_compact_ri
 Records `combine_body_node_prefix`, `body_consumer_browser_node_prefix`: Offsets are relative to the browser-node record header. The GUID code units start at offset 25.
 Records `fixed_pipe_operation_prefix`, `legacy_pipe_operation_prefix`: Offsets are relative to the primary indexed header. The variable reference table follows the fixed prefix.
 Records `timeline_body_owner_prefix`, `timeline_body_owner_marked_prefix`: Offsets are relative to the object's primary indexed header. The counted references start at the end of this prefix, and the reference to the owned scope follows them.
+Records `timeline_group_prefix`, `timeline_group_marked_prefix`: Offsets are relative to the group's primary indexed header. The counted member references start at the end of this prefix.
 Records `compact_selection_tail_flags_2`, `compact_selection_tail_flags_3`: Offsets are relative to T = 36 + 11 * member_count; the paired header follows this tail.
 Records `coil_compact_persistent_selection_prefix`, `coil_compact_face_selection_prefix`: Offsets are relative to the first placement selection header. The asset and context UUID payloads follow the fixed UTF-16 length fields and therefore have variable length.
 Records `work_plane_direct_352_matrix_frame`, `work_plane_direct_363_matrix_frame`, `work_plane_direct_374_matrix_frame`: Offsets are relative to the primary indexed placement header. The two-byte lane at offset 62 is opaque.
@@ -593,6 +594,110 @@ offset = 9
 type = "bytes[2]"
 source = "spec"
 anchor = "a same-segment marked reference to the owning sketch container"
+
+[[record]]
+name = "sketch_derivation_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "In version `1`, the record stores the indexed header"
+size = 22
+note = "Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the record stores the indexed header, ten zero bytes, and the projection flag at offset 21"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "the record stores the indexed header, ten zero bytes, and the projection flag at offset 21"
+
+[[record.field]]
+name = "projection_flag"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "the projection flag at offset 21"
+
+[[record]]
+name = "sketch_derivation_prefix_v4"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "In version `4`, the record stores the indexed header"
+size = 25
+note = "Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "leading_flag"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "zero_pair"
+offset = 22
+type = "bytes[2]"
+source = "spec"
+anchor = "a leading byte `0` or `1`, two zero bytes, and the projection flag at offset 24"
+
+[[record.field]]
+name = "projection_flag"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "the projection flag at offset 24"
+
+[[record]]
+name = "sketch_derivation_result_map_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "The result map is a record of type `CA72DD8E-2861-4DDD-9721-03039B5FB113`"
+size = 25
+note = "Offsets are relative to the result map's primary indexed header. The result entries and the eight closing bytes follow the count."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "It stores the indexed header, ten zero bytes, and the u32 result count `R` at offset 21"
+
+[[record.field]]
+name = "result_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "the u32 result count `R` at offset 21"
 
 [[record]]
 name = "design_decal_scope_prefix"
@@ -13155,6 +13260,106 @@ offset = 25
 type = "u32"
 source = "spec"
 anchor = "offset 25 stores u32 `N`"
+
+[[record]]
+name = "timeline_group_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/timeline_group.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A timeline group has type GUID"
+size = 30
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "In the plain form of a group, bytes 11 through 20 of the primary record are zero"
+
+[[record.field]]
+name = "ordinal"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "offset 21 stores the u32 group ordinal"
+
+[[record.field]]
+name = "flag"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+
+[[record.field]]
+name = "member_count"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "A u32 member count `N`, `N` not zero, follows the flag"
+
+[[record]]
+name = "timeline_group_marked_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/timeline_group.rs"
+kind = "byte"
+section = "3.1"
+anchor = "In the marked form of a group, bytes 11 through 19 are zero"
+size = 34
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "In the marked form of a group, bytes 11 through 19 are zero"
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte 20 is `0x01`"
+
+[[record.field]]
+name = "zero_u32"
+offset = 21
+type = "bytes[4]"
+source = "spec"
+anchor = "bytes 21 through 24 are zero"
+
+[[record.field]]
+name = "ordinal"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "offset 25 stores the u32 group ordinal"
+
+[[record.field]]
+name = "flag"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "A one-byte flag, `0` or `1`, follows the ordinal"
+
+[[record.field]]
+name = "member_count"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "A u32 member count `N`, `N` not zero, follows the flag"
 
 [[record]]
 name = "timeline_owned_base_feature_typed_body_entry"

@@ -97,6 +97,8 @@ pub(super) struct ProductPrereqs {
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
     pub(super) design_new_components:
         Vec<crate::records::feature::new_component::DesignNewComponent>,
+    pub(super) design_timeline_groups:
+        Vec<crate::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     /// Registered component entities with no context-UUID binding in this
@@ -169,6 +171,7 @@ impl ProductPrereqs {
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
+            design_timeline_groups,
             design_record_losses: _,
             design_component_naming_spaces,
             design_unbound_component_naming_spaces: _,
@@ -181,6 +184,7 @@ impl ProductPrereqs {
             native.design_feature_timelines = timelines;
         }
         native.design_new_components = design_new_components;
+        native.design_timeline_groups = design_timeline_groups;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
         native.design_types = design_types;
@@ -431,6 +435,11 @@ fn read(
     } else {
         crate::design::decode::new_component::decode(ctx, scan)?
     };
+    let design_timeline_groups = if geometry_only {
+        Vec::new()
+    } else {
+        crate::design::decode::timeline_group::decode(ctx, scan, &mut design_record_losses)?
+    };
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
@@ -509,6 +518,7 @@ fn read(
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,
+        design_timeline_groups,
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,

@@ -6,7 +6,7 @@ use super::fillets::{
     revolve_face_group_role_admitted, revolve_profile_face_admitted,
 };
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
-use super::{design_stream, push_constant_finding, Ctx};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::{design, history, ids, records};
 use cadmpeg_core::decode::u64_from_index;
@@ -393,19 +393,9 @@ pub(super) fn validate_face_operands<'a>(
                                         && group.members().len() == 1
                                 }) && operand.is_terminal_face_recipe()
                             }
-                            Some(design::DesignFeatureFamily::Draft) => {
-                                group.is_some_and(|group| match group.role() {
-                                    DesignOperandRole::ROLE_0X10 => {
-                                        operand.recipe_kind
-                                            == records::recipes::ConstructionRecipeKind::BoundedFace
-                                    }
-                                    DesignOperandRole::ROLE_0X21 => {
-                                        operand.recipe_kind
-                                            == records::recipes::ConstructionRecipeKind::Face
-                                    }
-                                    _ => false,
-                                })
-                            }
+                            Some(design::DesignFeatureFamily::Draft) => group.is_some_and(|group| {
+                                draft_face_recipe_admitted(group.role(), operand.recipe_kind)
+                            }),
                             Some(design::DesignFeatureFamily::Revolve) => {
                                 group.is_some_and(|group| {
                                     revolve_face_group_role_admitted(group.role())
@@ -693,7 +683,7 @@ pub(super) fn validate_face_group_member_resolution(
                     member.0, member.1, member.2
                 )
             };
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design Extrude face group has an unresolved recipe operand",
@@ -854,5 +844,20 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
                 Some(group.id.clone()),
             );
         }
+    }
+}
+
+/// Whether a Draft face run of `role` admits a face recipe of `kind`: the
+/// drafted faces are bounded faces, and the neutral plane is a face or a
+/// bounded face.
+pub(super) fn draft_face_recipe_admitted(
+    role: DesignOperandRole,
+    kind: records::recipes::ConstructionRecipeKind,
+) -> bool {
+    use records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    match role {
+        DesignOperandRole::ROLE_0X10 => kind == BoundedFace,
+        DesignOperandRole::ROLE_0X21 => matches!(kind, Face | BoundedFace),
+        _ => false,
     }
 }

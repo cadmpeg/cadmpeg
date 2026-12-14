@@ -165,7 +165,7 @@ pub(crate) const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
 pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
     0xb5, 0xa9, 0xd9, 0xfa, 0xd2, 0x11, 0x05, 0x33, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-const PROFILE_SELECTION_TYPE: [u8; 16] = [
+pub(crate) const PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x3b, 0x24, 0x77, 0xa4, 0xd1, 0x11, 0x8f, 0x96, 0x00, 0x08, 0x26, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
 /// Profile selection of a sheet-metal plate; it uses the profile-selection layout.
@@ -2673,9 +2673,14 @@ pub(crate) fn project(
                         }
                         FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
                         FeatureFamily::Combine => combine::project(ctx, feature, &index),
-                        FeatureFamily::Split => {
-                            split::project(ctx, feature, &index, &history, &mut split_losses)
-                        }
+                        FeatureFamily::Split => split::project(
+                            ctx,
+                            feature,
+                            Some(label),
+                            &index,
+                            &history,
+                            &mut split_losses,
+                        ),
                         FeatureFamily::Stitch => stitch::project(ctx, feature, &index),
                     }
                     .transpose()?

@@ -310,6 +310,7 @@ pub(crate) fn project_with_states(
         scope_records,
         timelines,
         &records.design_types,
+        &records.design_timeline_groups,
         losses,
     )?;
     let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));
@@ -504,8 +505,22 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
-    let incidence =
+    let mut incidence =
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
+    incidence.derive(
+        &records.sketch_derivations,
+        records
+            .sketch_curve_identities
+            .iter()
+            .map(|curve| (curve.id.as_str(), curve.record_index))
+            .chain(
+                records
+                    .sketch_points
+                    .iter()
+                    .map(|point| (point.id.as_str(), point.record_index)),
+            ),
+        losses,
+    );
     let sketch_records = sketch::Records::new(sketches, stated);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
