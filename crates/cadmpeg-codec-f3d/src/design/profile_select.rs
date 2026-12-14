@@ -191,10 +191,13 @@ pub(crate) fn bind_extrude_profile_selections(
             // A round forks a window of extrusions and ends at the first fork
             // that the serial order does not admit. That extrusion binds
             // serially, and the rest fork again. A round that admits its whole
-            // window doubles the next window. After a round that admits or
+            // window doubles the next window. A round that stops early limits
+            // the next window to one more than it admitted, so that fewer
+            // forks run past the next stop. After a round that admits or
             // starts no fork, twice as many extrusions bind serially.
             let mut serial = 1;
             let mut ahead: usize = 2;
+            let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
@@ -207,6 +210,7 @@ pub(crate) fn bind_extrude_profile_selections(
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
                         .checked_mul(workers)
+                        .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
                         .map_or(extrusions.len(), |end| end.min(extrusions.len()));
                     let results =
@@ -248,7 +252,11 @@ pub(crate) fn bind_extrude_profile_selections(
                 }
                 if done > start && done == end {
                     ahead = (ahead * 2).min(extrusions.len());
+                    limit = limit.and_then(|limit| limit.checked_mul(2));
                     continue;
+                }
+                if end > start {
+                    limit = Some((done - start + 1).max(2));
                 }
                 ahead = 2;
                 serial = if done == start {
@@ -309,6 +317,71 @@ fn divide_loop_regions(
     };
     *regions = atomic;
     Ok(true)
+}
+
+/// Why the Extrude profile `profile` names no region of its Sketch and stays
+/// a native pick within it.
+fn native_profile_reason(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    sketches: &[crate::design::sketches::Sketch],
+    (curves, entities): (
+        &[SketchCurveIdentity],
+        &[crate::design::sketches::SketchEntity],
+    ),
+) -> Option<String> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    let ProfileRef::Planar(planar) = profile else {
+        return None;
+    };
+    match planar {
+        PlanarProfileRef::SketchSelection { sketch, .. } => {
+            let held = sketches.iter().find(|held| held.id == *sketch)?;
+            let operand = scope
+                .extrude_profile()
+                .filter(|operand| operand.planar_region_selection().is_some());
+            Some(match operand.zip(native_stream(&scope.id)) {
+                Some((operand, stream)) => {
+                    unresolved_region_reason(stream, operand, held, curves, entities)
+                }
+                None => format!(
+                    "its curve selections bound no unique region of the curve arrangement of Sketch {sketch}"
+                ),
+            })
+        }
+        PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let held = sketches.iter().find(|held| held.id == *sketch)?;
+            (held.profiles.len() != 1 || profiles.as_ref() != [0]).then(|| {
+                format!(
+                    "it names the profile loops {:?} of Sketch {sketch} by index with no exterior flags, so no loop is stated as a hole",
+                    profiles.as_ref()
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Why the region selection of `profile` names no region of `sketch`.
+fn unresolved_region_reason(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &crate::design::sketches::Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[crate::design::sketches::SketchEntity],
+) -> String {
+    let absent = region_members::absent_members(stream, profile, sketch, curves, entities);
+    if absent.is_empty() {
+        format!(
+            "its boundary rings match no unique region of the curve arrangement of Sketch {}",
+            sketch.id
+        )
+    } else {
+        format!(
+            "its boundary members name the curve identities {absent:?}, which Sketch {} does not hold",
+            sketch.id
+        )
+    }
 }
 
 fn bind_one_extrude_profile_selection(
@@ -1068,6 +1141,21 @@ fn bind_one_extrude_profile_selection(
             losses.push(
                 crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
                     "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name."
+                )),
+            );
+        }
+        if let Some(reason) = native_profile_reason(
+            profile,
+            scope,
+            sketches,
+            (
+                curve_resolution.curve_identities,
+                curve_resolution.sketch_entities,
+            ),
+        ) {
+            losses.push(
+                crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                    "Feature {feature_id} keeps its profile as a native pick within its Sketch: {reason}."
                 )),
             );
         }
@@ -6156,6 +6244,14 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
+/// What binding the sketch selections of profile operands yields.
+pub(crate) struct BoundSketchSelections {
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// The planar profile of each resolved sketch-profile operand, by stream
+    /// and operand record index.
+    pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
+}
+
 /// Bind stored profile selections through Sketch curve identities and retain
 /// unresolved region selections as native profile groups.
 pub(crate) fn bind_loft_and_revolve_sketch_selections(
@@ -6166,7 +6262,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     headers: &[DesignRecordHeader],
     resolution: &SketchProfileResolution<'_>,
     (scopes, revolutions): (&[DesignParameterScope], &mut [Revolution<'_>]),
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+) -> Result<BoundSketchSelections, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     let scoped = ScopedExtrudeProfileResolution {
@@ -6523,22 +6619,33 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolve_profile_curve_arrangement_regions(group, &path_resolution, scoped)?
                     }
                 };
-                if let Some(selected) = selected {
-                    resolved_profiles.insert(group.id.clone(), (selected, Some(profile)));
+                match selected {
+                    Some(selected) => {
+                        resolved_profiles.insert(group.id.clone(), (selected, Some(profile)));
+                    }
+                    None => losses.push(unresolved_section(
+                        &group.id,
+                        &format!(
+                            "its curve selections bound no unique region of the curve arrangement of Sketch {sketch_id}"
+                        ),
+                    )),
                 }
                 continue;
             }
             if profile.planar_region_selection().is_some() {
-                let selected = resolved_sketch_profile_regions(
-                    stream,
-                    &profile,
-                    sketch,
-                    resolution.curve_identities,
-                    resolution.sketch_entities,
-                    false,
-                )
-                .and_then(|regions| PlanarProfileRef::sketch_regions(sketch_id, regions).ok());
+                let selected =
+                    planar_selection_regions(stream, &profile, sketch, resolution, scoped)?;
                 let Some(selected) = selected else {
+                    losses.push(unresolved_section(
+                        &group.id,
+                        &unresolved_region_reason(
+                            stream,
+                            &profile,
+                            sketch,
+                            resolution.curve_identities,
+                            resolution.sketch_entities,
+                        ),
+                    ));
                     continue;
                 };
                 ProfileRef::Planar(selected)
@@ -6633,16 +6740,217 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             revolution.inferred = inferred.contains(&revolution.group);
         }
     }
+    let mut profiles = HashMap::new();
     for group in groups {
-        if let Some((_, Some(profile))) = resolved_profiles
-            .remove(&group.id)
-            .or_else(|| resolved_revolve_profiles.remove(&group.id))
-        {
+        let resolved = match resolved_profiles.remove(&group.id) {
+            Some((ProfileRef::Planar(planar), Some(profile))) => {
+                if let Some(stream) = native_stream(&group.id) {
+                    profiles.insert((stream.to_owned(), profile.record_index), planar);
+                }
+                Some(profile)
+            }
+            Some((_, profile)) => profile,
+            None => resolved_revolve_profiles
+                .remove(&group.id)
+                .and_then(|(_, profile)| profile),
+        };
+        if let Some(profile) = resolved {
             losses.extend(profile.flags_assumption_loss());
             group.sketch_profile = Some(profile);
         }
     }
-    Ok(losses)
+    Ok(BoundSketchSelections { losses, profiles })
+}
+
+/// The loss of a Loft section group `group` that stays a native pick within
+/// its Sketch for `reason`.
+fn unresolved_section(group: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+        "Loft section group {group} keeps its profile as a native pick within its Sketch: {reason}."
+    ))
+}
+
+/// The regions that the planar region selection of `profile` names in
+/// `sketch`: by its stored loop flags, else by its counted member rings over
+/// the Sketch curve arrangement.
+fn planar_selection_regions(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &crate::design::sketches::Sketch,
+    resolution: &SketchProfileResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let flagged = resolved_sketch_profile_regions(
+        stream,
+        profile,
+        sketch,
+        resolution.curve_identities,
+        resolution.sketch_entities,
+        false,
+    )
+    .and_then(|regions| {
+        crate::design::profiles::PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()
+    });
+    if flagged.is_some() {
+        return Ok(flagged);
+    }
+    region_members::resolve(
+        stream,
+        profile,
+        sketch,
+        resolution.curve_identities,
+        resolution.sketch_entities,
+        scoped,
+        false,
+    )
+}
+
+/// Resolve the region selection of one planar sketch-profile operand and insert
+/// it into `bound`, recording a loss note under `owner_description` when the
+/// region selection matches no unique sketch region.
+fn bind_planar_selection_operand(
+    stream: &str,
+    owner_description: &str,
+    operand: &DesignSketchProfileOperand,
+    resolution: &SketchProfileResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    bound: &mut BoundSketchSelections,
+) -> Result<(), CodecError> {
+    if operand.planar_region_selection().is_none() {
+        return Ok(());
+    }
+    let mut placements = resolution.placements.iter().filter(|placement| {
+        native_stream(&placement.id) == Some(stream) && placement.entity_id == operand.entity_id
+    });
+    let (Some(placement), None) = (placements.next(), placements.next()) else {
+        return Ok(());
+    };
+    let sketch_id = crate::ids::neutral_sketch_id(placement);
+    let Some(sketch) = resolution
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == sketch_id)
+    else {
+        return Ok(());
+    };
+    match planar_selection_regions(stream, operand, sketch, resolution, scoped)? {
+        Some(selected) => {
+            bound
+                .profiles
+                .insert((stream.to_owned(), operand.record_index), selected);
+        }
+        None => bound.losses.push(
+            crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                "{owner_description} keeps its profile as a native pick within its Sketch: {}.",
+                unresolved_region_reason(
+                    stream,
+                    operand,
+                    sketch,
+                    resolution.curve_identities,
+                    resolution.sketch_entities,
+                )
+            )),
+        ),
+    }
+    Ok(())
+}
+
+/// Resolve the region selection of each sketch-profile operand that the
+/// source pairs of a sheet-metal Face carrier hold. The map holds the
+/// regions of each resolved operand by stream and record index; a loss names
+/// each operand that stays a native pick and why.
+pub(crate) fn bind_face_source_profiles(
+    ctx: &DecodeContext<'_>,
+    profile_work: &ProfileGeometryWork,
+    faces: &[crate::records::topology::face::DesignFaceSourceGroup],
+    resolution: &SketchProfileResolution<'_>,
+) -> Result<BoundSketchSelections, CodecError> {
+    let scoped = ScopedExtrudeProfileResolution {
+        entities: resolution.sketch_entities,
+        spatial_entities: resolution.spatial_sketch_entities,
+        histories: &[],
+        linear_tolerance: resolution.linear_tolerance,
+        angular_tolerance: resolution.angular_tolerance,
+        profile_work,
+        ctx,
+    };
+    let mut bound = BoundSketchSelections {
+        losses: Vec::new(),
+        profiles: HashMap::new(),
+    };
+    for face in faces {
+        let Some(stream) = native_stream(&face.id) else {
+            continue;
+        };
+        for operand in face.source_profiles.iter().flatten() {
+            let owner = format!(
+                "Face source profile {} of {}",
+                operand.record_index, face.id
+            );
+            bind_planar_selection_operand(stream, &owner, operand, resolution, scoped, &mut bound)?;
+        }
+    }
+    Ok(bound)
+}
+
+/// Resolve the region selection of each sketch-profile operand carried by a
+/// `BaseFlange` or `ContourFlange` scope (or its `PROFILE` construction group).
+pub(crate) fn bind_sheet_metal_sketch_profiles(
+    ctx: &DecodeContext<'_>,
+    profile_work: &ProfileGeometryWork,
+    scopes: &[DesignParameterScope],
+    groups: &[DesignConstructionOperandGroup],
+    resolution: &SketchProfileResolution<'_>,
+) -> Result<BoundSketchSelections, CodecError> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let scoped = ScopedExtrudeProfileResolution {
+        entities: resolution.sketch_entities,
+        spatial_entities: resolution.spatial_sketch_entities,
+        histories: &[],
+        linear_tolerance: resolution.linear_tolerance,
+        angular_tolerance: resolution.angular_tolerance,
+        profile_work,
+        ctx,
+    };
+    let mut bound = BoundSketchSelections {
+        losses: Vec::new(),
+        profiles: HashMap::new(),
+    };
+    for scope in scopes.iter().filter(|scope| {
+        matches!(
+            scope.kind(),
+            DesignFeatureKind::BaseFlange | DesignFeatureKind::ContourFlange
+        )
+    }) {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        let group_profiles = groups
+            .iter()
+            .filter(|group| {
+                native_stream(&group.id) == Some(stream)
+                    && group.scope_record_index == scope.record_index
+                    && group.role() == DesignOperandRole::PROFILE
+            })
+            .filter_map(|group| group.sketch_profile.as_ref());
+        for operand in scope
+            .base_flange_profile()
+            .into_iter()
+            .chain(group_profiles)
+        {
+            if !seen.insert(operand.record_index) {
+                continue;
+            }
+            let owner = format!(
+                "Sheet-metal profile {} of {}",
+                operand.record_index, scope.id
+            );
+            bind_planar_selection_operand(stream, &owner, operand, resolution, scoped, &mut bound)?;
+        }
+    }
+    Ok(bound)
 }
 
 #[cfg(test)]

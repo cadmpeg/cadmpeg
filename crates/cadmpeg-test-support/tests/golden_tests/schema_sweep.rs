@@ -302,6 +302,33 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "sketch block instance with resolved placement",
+            design_document(
+                "sketch_entities",
+                json!({
+                    "id": "test:sweep:sketch-entity#0",
+                    "sketch": "test:sweep:sketch#0",
+                    "definition": {
+                        "kind": "defined",
+                        "value": {
+                            "form": {
+                                "kind": "block_instance",
+                                "value": {
+                                    "block": "test:sweep:sketch#1",
+                                    "angle": {"kind": "literal", "value": 0.5},
+                                    "scale": {"kind": "literal", "value": 2.0},
+                                    "placement": [[1.0, 0.0, 3.0], [0.0, 1.0, 4.0]],
+                                },
+                            },
+                        },
+                    },
+                    "roles": [],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
             "current state with poses",
             design_document(
                 "scopes",

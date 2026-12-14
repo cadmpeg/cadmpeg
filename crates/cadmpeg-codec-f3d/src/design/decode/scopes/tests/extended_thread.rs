@@ -172,7 +172,7 @@ impl Fixture {
                 crate::records::parameters::DesignParameterOwner::try_from(wire).unwrap()
             })
             .collect::<Vec<_>>();
-        exact_thread_construction(bytes, &scope, &owners)
+        exact_thread_construction(bytes, &scope, &owners).ok()
     }
 }
 
@@ -246,7 +246,7 @@ fn the_extended_standard_trailer_reads_both_hands_and_rejects_other_flags() {
             if let Some(decoded) = decoded {
                 assert!(decoded.modeled);
                 assert_eq!(decoded.profile.as_str(), "ISO Metric profile");
-                assert_eq!(extended(&decoded).class, "6g");
+                assert_eq!(decoded.class.as_str(), "6g");
                 assert!(extended(&decoded).external);
             }
         }
@@ -264,10 +264,10 @@ fn the_extended_prefix_reads_its_class_designation_copy_and_sense() {
     );
     assert_eq!(construction.face_group_record_indices, [101]);
     assert!(!construction.modeled);
+    assert_eq!(construction.class.as_str(), "6g");
     assert_eq!(
         extended(&construction),
         &DesignThreadExtended {
-            class: "6g".into(),
             external: true,
             full_length: Some(true),
             right_handed: Some(true),
@@ -277,7 +277,7 @@ fn the_extended_prefix_reads_its_class_designation_copy_and_sense() {
     let mut class = Fixture::cosmetic();
     class.class = "4g6g";
     let construction = class.decode().expect("four-unit class");
-    assert_eq!(extended(&construction).class, "4g6g");
+    assert_eq!(construction.class.as_str(), "4g6g");
     assert_eq!(
         construction.designation_offset,
         u64_from_index(34 + (4 + 8) + (4 + 14))
@@ -421,10 +421,10 @@ fn owner_marked_extended_thread_retains_sense_modeled_state_and_face_pairs() {
         );
         assert_eq!(construction.face_group_record_indices, [101, 105]);
         assert_eq!(construction.modeled, modeled);
+        assert_eq!(construction.class.as_str(), "6H");
         assert_eq!(
             extended(&construction),
             &DesignThreadExtended {
-                class: "6H".into(),
                 external: false,
                 full_length: Some(true),
                 right_handed: Some(true),
@@ -473,7 +473,9 @@ fn compact_owned_thread_validates_prefix_scalar_marker_and_trailer() {
             ..Fixture::cosmetic()
         };
         let bytes = fixture.bytes();
-        for offset in [20, 24, 33, 37, 38, 42, bytes.len() - 1] {
+        // Offset 43 is the high byte of the first class unit, so the class
+        // is no longer ASCII.
+        for offset in [20, 24, 33, 37, 38, 43, bytes.len() - 1] {
             let mut damaged = bytes.clone();
             damaged[offset] ^= 1;
             assert!(fixture.decode_bytes(&damaged).is_none(), "offset {offset}");

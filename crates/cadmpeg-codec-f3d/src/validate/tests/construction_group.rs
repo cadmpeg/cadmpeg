@@ -1208,6 +1208,16 @@ fn sheet_metal_fold_and_line_bend_groups_validate_their_source_roles() {
         (DesignFeatureKind::Bend, DesignOperandRole::ROLE_0X10, true),
         (DesignFeatureKind::Bend, DesignOperandRole::BODIES_A, false),
         (
+            DesignFeatureKind::ContourFlange,
+            DesignOperandRole::PROFILE,
+            true,
+        ),
+        (
+            DesignFeatureKind::ContourFlange,
+            DesignOperandRole::BODIES_A,
+            false,
+        ),
+        (
             DesignFeatureKind::Unfold,
             DesignOperandRole::ROLE_0X10,
             true,

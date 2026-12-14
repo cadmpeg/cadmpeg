@@ -115,7 +115,7 @@ impl Fields {
         for word in [0x8000_000a_u32, self.topology] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        if !matches!(version, 16 | 19..=21) {
+        if !matches!(version, 16 | 17 | 19..=21) {
             bytes.extend_from_slice(&self.qualifier.to_le_bytes());
         }
         bytes.extend_from_slice(&self.naming.to_le_bytes());
@@ -230,9 +230,9 @@ fn face_selector_forms_that_differ_in_any_control_stay_unparsed() {
         ("foreign entity context", |f| f.entities[1].0 = 0x8000_0005),
         ("zero entity", |f| f.entities[0].1 = 0),
     ];
-    for version in [16, 19, 20, 21, 23, 29] {
+    for version in [16, 17, 19, 20, 21, 23, 29] {
         for (name, edit) in edits {
-            if name == "qualifier" && matches!(version, 16 | 19..=21) {
+            if name == "qualifier" && matches!(version, 16 | 17 | 19..=21) {
                 continue;
             }
             let mut fields = Fields::new();
@@ -1435,7 +1435,7 @@ impl Direct {
         for word in [0x8000_000a_u32, self.topology] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        if !matches!(version, 16 | 19..=21) {
+        if !matches!(version, 16 | 17 | 19..=21) {
             bytes.extend_from_slice(&self.qualifier.to_le_bytes());
         }
         bytes.extend_from_slice(&self.naming.to_le_bytes());
@@ -1476,7 +1476,7 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
         ]
     );
     assert_ne!(DIRECT_SELECTOR_TYPE, SELECTOR_TYPE);
-    for version in [16, 19, 20, 21, 23, 29] {
+    for version in [16, 17, 19, 20, 21, 23, 29] {
         let bytes = Direct::new().bytes(version);
         let selector = parse_direct_bytes(&bytes, version)
             .expect("framed")
@@ -1540,7 +1540,7 @@ fn a_direct_face_selector_that_differs_in_any_control_stays_unparsed() {
             let mut fields = Direct::new();
             edit(&mut fields);
             // A qualifier word exists only outside versions 16 and 19 to 21.
-            if label == "qualifier" && matches!(version, 16 | 19..=21) {
+            if label == "qualifier" && matches!(version, 16 | 17 | 19..=21) {
                 continue;
             }
             assert!(

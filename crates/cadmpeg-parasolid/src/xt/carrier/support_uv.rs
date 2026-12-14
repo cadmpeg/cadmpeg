@@ -1010,17 +1010,24 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    struct Ext11Task<'a> {
+        procedural_id: &'a ProceduralCurveId,
+        points: Vec<Point3>,
+        parameters: Vec<f64>,
+        fit_tolerance: f64,
+        ext11: &'a SupportUv,
+        surfaces: [&'a SurfaceId; 2],
+        missing: [bool; 2],
+    }
     if pending.is_empty() {
         return Ok(());
     }
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    let mut replacements = Vec::new();
+    let mut tasks = Vec::new();
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
-        let points = &samples.points();
-        let parameters = &samples.parameters();
         // A lane reproduces its chart within the chordal error and within the
         // modeller linear precision.
-        let fit_tolerance = &fit_tolerance.max(LINEAR_RESOLUTION_MM);
+        let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
         let Some(procedural) =
             model_index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
         else {
@@ -1043,24 +1050,103 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
         if !missing.into_iter().any(|missing| missing) {
             continue;
         }
-        let Some(assigned) = assign_ext11_support_uv_to_surfaces_with_index(
-            &model_index,
-            [surfaces[0], surfaces[1]],
-            points,
-            *fit_tolerance,
-            &serialized.ext11,
-            geometry_budget,
-        )?
-        else {
+        tasks.push(Ext11Task {
+            procedural_id,
+            points: samples.points(),
+            parameters: samples.parameters(),
+            fit_tolerance,
+            ext11: &serialized.ext11,
+            surfaces,
+            missing,
+        });
+    }
+    let mut assigned_list = Vec::new();
+    if tasks.len() >= 4 && cadmpeg_core::parallelism() > 1 {
+        attempt_in_order(
+            (geometry_budget.ctx, cadmpeg_core::parallelism()),
+            &tasks,
+            &mut BlendGrids::new(),
+            || {
+                (!geometry_budget.exhausted())
+                    .then(|| geometry_budget.frozen_blend_frame_cache())
+                    .flatten()
+                    .map(|frozen| (frozen, geometry_budget.remaining()))
+            },
+            |ctx, (frozen, allowance), _, task| {
+                let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
+                let assigned = assign_ext11_support_uv_to_surfaces_with_index(
+                    &model_index,
+                    task.surfaces,
+                    &task.points,
+                    task.fit_tolerance,
+                    task.ext11,
+                    &work,
+                )
+                .ok()?;
+                Some((
+                    assigned,
+                    work.consumed(),
+                    work.exhausted(),
+                    work.into_blend_frame_fork()?,
+                ))
+            },
+            |_, task, fork| {
+                let admitted = fork.filter(|fork| {
+                    let (_, work, exhausted, blend_frames) = &fork.value;
+                    !*exhausted
+                        && !geometry_budget.exhausted()
+                        && geometry_budget.remaining() >= *work
+                        && geometry_budget.admits_blend_frame_fork(blend_frames)
+                        && geometry_budget.ctx.commit_fork(fork)
+                });
+                let assigned = match admitted {
+                    Some(fork) => {
+                        let (assigned, work, _, blend_frames) = fork.value;
+                        geometry_budget.absorb_blend_frame_fork(blend_frames);
+                        let consumed = geometry_budget.consume_work(work);
+                        debug_assert!(consumed.is_ok());
+                        assigned
+                    }
+                    None => assign_ext11_support_uv_to_surfaces_with_index(
+                        &model_index,
+                        task.surfaces,
+                        &task.points,
+                        task.fit_tolerance,
+                        task.ext11,
+                        geometry_budget,
+                    )?,
+                };
+                assigned_list.push(assigned);
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
+    } else {
+        for task in &tasks {
+            assigned_list.push(assign_ext11_support_uv_to_surfaces_with_index(
+                &model_index,
+                task.surfaces,
+                &task.points,
+                task.fit_tolerance,
+                task.ext11,
+                geometry_budget,
+            )?);
+        }
+    }
+    let mut replacements = Vec::new();
+    for (task, assigned) in tasks.into_iter().zip(assigned_list) {
+        let Some(assigned) = assigned else {
             continue;
         };
         let mut side_lanes: [Option<SideLane>; 2] = [None, None];
         for side in 0..2 {
-            if !missing[side] {
+            if !task.missing[side] {
                 continue;
             }
             let Some(surface_geometry) = model_index
-                .surfaces(surfaces[side].as_str(), cadmpeg_ir::index::StandardIndex)
+                .surfaces(
+                    task.surfaces[side].as_str(),
+                    cadmpeg_ir::index::StandardIndex,
+                )
                 .map(|surface| &surface.geometry)
             else {
                 continue;
@@ -1096,9 +1182,9 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
             let Some((control_points, periods)) = lane else {
                 continue;
             };
-            let replacement = linear_pcurve_geometry(parameters, &control_points, periods)?;
+            let replacement = linear_pcurve_geometry(&task.parameters, &control_points, periods)?;
 
-            replacements.push((procedural_id.clone(), side, replacement));
+            replacements.push((task.procedural_id.clone(), side, replacement));
         }
     }
     drop(model_index);
@@ -1251,14 +1337,108 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
         });
     }
     let (invalid, endpoint_witnesses, lane_geometry_exhausted) = {
+        struct InvalidateTask<'a> {
+            procedural_id: &'a ProceduralCurveId,
+            side: usize,
+            owner: &'a CurveId,
+            surface: &'a SurfaceId,
+            geometry: &'a SurfaceGeometry,
+            pcurve: &'a cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
+            parameter_range: [f64; 2],
+            points: Vec<Point3>,
+            parameters: Vec<f64>,
+            tolerance: f64,
+        }
+        enum InvalidateOutcome {
+            Invalid,
+            Witness([Point3; 2]),
+            Neither,
+        }
+        struct SpeculativeInvalidation {
+            outcome: InvalidateOutcome,
+            geometry_work: usize,
+            geometry_exhausted: bool,
+            geometry_allowance: usize,
+            support_work: usize,
+            support_exhausted: bool,
+            blend_frames: super::blend::BlendSurfaceFrameCache,
+        }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
         let mut invalid = Vec::new();
         let mut endpoint_witnesses: EndpointWitnesses = BTreeMap::new();
         let mut lane_geometry_exhausted = false;
+        let validate_samples = |eval_ctx: &DecodeContext<'_>,
+                                task: &InvalidateTask<'_>,
+                                support_budget: &WorkBudget,
+                                geometry_budget: &GeometryWorkBudget<'_>|
+         -> Result<InvalidateOutcome, cadmpeg_core::CodecError> {
+            let mut inconsistent = false;
+            let mut fully_validated = true;
+            let mut endpoints = [None, None];
+            for (sample_index, (parameter, point)) in
+                task.parameters.iter().zip(&task.points).enumerate()
+            {
+                if geometry_budget.exhausted() {
+                    fully_validated = false;
+                    break;
+                }
+                if !support_budget.charge() {
+                    fully_validated = false;
+                    break;
+                }
+                let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::pcurve_uv(
+                        eval_ctx,
+                        &task.pcurve.geometry,
+                        *parameter,
+                    ),
+                )?)?
+                else {
+                    fully_validated = false;
+                    continue;
+                };
+                let Some(actual) = decoded_surface_point_with_geometry_and_budget(
+                    &index,
+                    task.surface,
+                    task.geometry,
+                    uv.u,
+                    uv.v,
+                    0,
+                    geometry_budget,
+                )?
+                else {
+                    fully_validated = false;
+                    break;
+                };
+                if sample_index == 0 {
+                    endpoints[0] = Some(actual);
+                }
+                if sample_index + 1 == task.parameters.len() {
+                    endpoints[1] = Some(actual);
+                }
+                if Point3::distance(actual, *point) > task.tolerance {
+                    inconsistent = true;
+                    fully_validated = false;
+                    break;
+                }
+            }
+            if inconsistent {
+                Ok(InvalidateOutcome::Invalid)
+            } else if fully_validated {
+                if let [Some(first), Some(last)] = endpoints {
+                    Ok(InvalidateOutcome::Witness([first, last]))
+                } else {
+                    Ok(InvalidateOutcome::Neither)
+                }
+            } else {
+                Ok(InvalidateOutcome::Neither)
+            }
+        };
+        let mut tasks = Vec::new();
         for (procedural_id, samples, fit_tolerance, _) in pending {
-            let points = &samples.points();
-            let parameters = &samples.parameters();
+            let points = samples.points();
+            let parameters = samples.parameters();
             let Some(procedural) =
                 index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
@@ -1275,14 +1455,11 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
                     continue;
                 };
-                if constant_pcurve_contradicts_chart(&pcurve.geometry, points) {
+                if constant_pcurve_contradicts_chart(&pcurve.geometry, &points) {
                     invalid.push((procedural_id.clone(), side));
                     continue;
                 }
                 if validated_lanes.contains(&(procedural_id.clone(), side)) {
-                    continue;
-                }
-                if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
                     continue;
                 }
                 let Some(geometry) = index
@@ -1293,92 +1470,152 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 };
                 let tolerance =
                     blend_spine_cache_fit_tolerance_with_index(&index, surface, *fit_tolerance);
-                let parent_geometry_budget = geometry_budget;
-                let lane_geometry_budget = match lane_work {
-                    Some(lane_work) => {
-                        let Some(slice) = lane_work.admit(parent_geometry_budget) else {
-                            lane_geometry_exhausted = true;
-                            continue;
-                        };
-                        Some(slice)
-                    }
-                    None => None,
-                };
-                let geometry_budget = lane_geometry_budget
-                    .as_ref()
-                    .unwrap_or(parent_geometry_budget);
-                let mut inconsistent = false;
-                let mut fully_validated = true;
-                let mut endpoints = [None, None];
-                for (sample_index, (parameter, point)) in parameters.iter().zip(points).enumerate()
-                {
-                    if geometry_budget.exhausted() {
-                        fully_validated = false;
-                        break;
-                    }
-                    if !support_budget.charge() {
-                        fully_validated = false;
-                        break;
-                    }
-                    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve.geometry, *parameter),
-                    )?)?
-                    else {
-                        fully_validated = false;
-                        continue;
-                    };
-                    let Some(actual) = decoded_surface_point_with_geometry_and_budget(
-                        &index,
-                        surface,
-                        geometry,
-                        uv.u,
-                        uv.v,
-                        0,
-                        geometry_budget,
-                    )?
-                    else {
-                        fully_validated = false;
-                        break;
-                    };
-                    if sample_index == 0 {
-                        endpoints[0] = Some(actual);
-                    }
-                    if sample_index + 1 == parameters.len() {
-                        endpoints[1] = Some(actual);
-                    }
-                    if Point3::distance(actual, *point) > tolerance {
-                        inconsistent = true;
-                        fully_validated = false;
-                        break;
-                    }
+                tasks.push(InvalidateTask {
+                    procedural_id,
+                    side,
+                    owner,
+                    surface,
+                    geometry,
+                    pcurve,
+                    parameter_range: context.parameter_range().endpoints(),
+                    points: points.clone(),
+                    parameters: parameters.clone(),
+                    tolerance,
+                });
+            }
+        }
+        let mut record_outcome =
+            |task: &InvalidateTask<'_>, outcome: InvalidateOutcome| match outcome {
+                InvalidateOutcome::Invalid => {
+                    invalid.push((task.procedural_id.clone(), task.side));
                 }
-                if let Some(lane_geometry_budget) = &lane_geometry_budget {
-                    let parent_exhausted = parent_geometry_budget
-                        .consume_child(lane_geometry_budget)
-                        .is_err();
-                    let child_exhausted = lane_geometry_budget.exhausted();
-                    lane_geometry_exhausted |= child_exhausted || parent_exhausted;
+                InvalidateOutcome::Witness(endpoints) => {
+                    let key = (task.owner.clone(), task.surface.clone());
+                    endpoint_witnesses.entry(key).or_default().push((
+                        task.pcurve.geometry.clone(),
+                        task.parameter_range,
+                        endpoints,
+                    ));
                 }
-                if inconsistent {
-                    invalid.push((procedural_id.clone(), side));
-                } else if fully_validated {
-                    if let [Some(first), Some(last)] = endpoints {
-                        let key = (owner.clone(), surface.clone());
-
-                        let entries = match endpoint_witnesses.entry(key) {
-                            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                            std::collections::btree_map::Entry::Vacant(entry) => {
-                                entry.insert(Vec::new())
+                InvalidateOutcome::Neither => {}
+            };
+        let run_serial = |task: &InvalidateTask<'_>,
+                          lane_geometry_exhausted: &mut bool|
+         -> Result<InvalidateOutcome, cadmpeg_core::CodecError> {
+            let parent_geometry_budget = geometry_budget;
+            let lane_geometry_budget = match lane_work {
+                Some(lane_work) => {
+                    let Some(slice) = lane_work.admit(parent_geometry_budget) else {
+                        *lane_geometry_exhausted = true;
+                        return Ok(InvalidateOutcome::Neither);
+                    };
+                    Some(slice)
+                }
+                None => None,
+            };
+            let active_budget = lane_geometry_budget
+                .as_ref()
+                .unwrap_or(parent_geometry_budget);
+            let outcome = validate_samples(ctx, task, support_budget, active_budget)?;
+            if let Some(lane_geometry_budget) = &lane_geometry_budget {
+                let parent_exhausted = parent_geometry_budget
+                    .consume_child(lane_geometry_budget)
+                    .is_err();
+                let child_exhausted = lane_geometry_budget.exhausted();
+                *lane_geometry_exhausted |= child_exhausted || parent_exhausted;
+            }
+            Ok(outcome)
+        };
+        if tasks.len() >= 4 && cadmpeg_core::parallelism() > 1 {
+            attempt_in_order(
+                (ctx, cadmpeg_core::parallelism()),
+                &tasks,
+                &mut BlendGrids::new(),
+                || {
+                    if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
+                        return None;
+                    }
+                    let geom_allowance = match lane_work {
+                        Some(lw) => {
+                            let slice = geometry_budget.slice_limit(lw.slice);
+                            if geometry_budget.remaining() < slice {
+                                return None;
                             }
-                        };
-
-                        entries.push((
-                            pcurve.geometry.clone(),
-                            context.parameter_range().endpoints(),
-                            [first, last],
-                        ));
+                            slice
+                        }
+                        None => geometry_budget.remaining(),
+                    };
+                    geometry_budget
+                        .frozen_blend_frame_cache()
+                        .map(|frozen| (frozen, geom_allowance, support_budget.remaining()))
+                },
+                |fork_ctx, (frozen, geom_allowance, support_allowance), _, task| {
+                    let fork_geom = GeometryWorkBudget::forked(fork_ctx, *geom_allowance, frozen);
+                    let fork_support = WorkBudget::new(*support_allowance);
+                    let outcome =
+                        validate_samples(fork_ctx, task, &fork_support, &fork_geom).ok()?;
+                    Some(SpeculativeInvalidation {
+                        outcome,
+                        geometry_work: fork_geom.consumed(),
+                        geometry_exhausted: fork_geom.exhausted(),
+                        geometry_allowance: *geom_allowance,
+                        support_work: fork_support.consumed(),
+                        support_exhausted: fork_support.exhausted(),
+                        blend_frames: fork_geom.into_blend_frame_fork()?,
+                    })
+                },
+                |_, task, fork| {
+                    if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
+                        return Ok(ControlFlow::Continue(()));
                     }
+                    let slice_limit = lane_work.map(|lw| geometry_budget.slice_limit(lw.slice));
+                    let admitted = fork.filter(|fork| {
+                        let spec = &fork.value;
+                        !spec.support_exhausted
+                            && support_budget.remaining() >= spec.support_work
+                            && match slice_limit {
+                                Some(slice) => {
+                                    spec.geometry_allowance == slice
+                                        && geometry_budget.remaining() >= slice
+                                        && spec.geometry_work <= slice
+                                }
+                                None => {
+                                    !spec.geometry_exhausted
+                                        && geometry_budget.remaining() >= spec.geometry_work
+                                }
+                            }
+                            && geometry_budget.admits_blend_frame_fork(&spec.blend_frames)
+                            && ctx.commit_fork(fork)
+                    });
+                    let outcome = match admitted {
+                        Some(fork) => {
+                            let spec = fork.value;
+                            if spec.support_work > 0 {
+                                let charged = support_budget.charge_by(spec.support_work);
+                                debug_assert!(charged);
+                            }
+                            geometry_budget.absorb_blend_frame_fork(spec.blend_frames);
+                            let parent_exhausted =
+                                geometry_budget.consume_work(spec.geometry_work).is_err();
+                            if slice_limit.is_some() {
+                                lane_geometry_exhausted |=
+                                    spec.geometry_exhausted || parent_exhausted;
+                            }
+                            spec.outcome
+                        }
+                        None => run_serial(task, &mut lane_geometry_exhausted)?,
+                    };
+                    record_outcome(task, outcome);
+                    Ok(ControlFlow::Continue(()))
+                },
+            )?;
+        } else {
+            for task in &tasks {
+                if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
+                    continue;
                 }
+                let outcome = run_serial(task, &mut lane_geometry_exhausted)?;
+                record_outcome(task, outcome);
             }
         }
         (invalid, endpoint_witnesses, lane_geometry_exhausted)
@@ -1876,12 +2113,16 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
         Option<Forked<R>>,
     ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let projections = super::geometry_work::projections::Projections::current();
     for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
         let forks = match (workers > 1 && batch.len() > 1).then(&ahead).flatten() {
             Some(inputs) => {
                 let batch_grids = &*grids;
                 ctx.fork_each(workers, batch, |fork, task| {
-                    speculate(fork, &inputs, batch_grids, task)
+                    super::geometry_work::projections::Projections::scoped(
+                        projections.as_ref(),
+                        || speculate(fork, &inputs, batch_grids, task),
+                    )
                 })
             }
             None => Vec::new(),

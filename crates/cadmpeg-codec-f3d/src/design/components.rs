@@ -2247,10 +2247,12 @@ fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> Product
 ///
 /// The timeline item run names the top-level inserts. An unlisted scope is an
 /// internal operation operand and has no occurrence of its own. A container
-/// reference whose role and transform select a top-level insert places it;
-/// any other top-level insert projects an unresolved occurrence from its own
-/// placement. The prototype of that occurrence stays unresolved because the
-/// source names no target document or object this decoder can identify.
+/// reference whose role and transform select a top-level insert, or whose
+/// placement source is the carrier that the relation of an unbound insert
+/// names, places it; any other top-level insert projects an unresolved
+/// occurrence from its own placement. The prototype of that occurrence stays
+/// unresolved because the source names no target document or object this
+/// decoder can identify.
 #[derive(Debug, Default)]
 pub(crate) struct ComponentInserts {
     /// Occurrence of each placed top-level insert, keyed by scope id.
@@ -2309,9 +2311,7 @@ impl ComponentInserts {
                 continue;
             };
             let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-            let reference = construction.and_then(|construction| {
-                crate::xref::component_insert_reference(references, stream, construction)
-            });
+            let reference = crate::xref::component_insert_scope_reference(references, scope);
             let Some(authored) = &authored else {
                 if reference.is_none() {
                     inserts.unordered += 1;

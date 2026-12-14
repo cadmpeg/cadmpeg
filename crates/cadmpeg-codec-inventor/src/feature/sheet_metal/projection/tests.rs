@@ -765,6 +765,7 @@ fn stored_edge(item: u32) -> historical::SelectedEdge {
             tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
         },
         faces: None,
+        fitted: false,
     }
 }
 

@@ -1421,7 +1421,7 @@ size = 80
 [[record.gap]]
 offset = 0
 size = 76
-note = "§12.2 states no field between the end of the feature name and the body name count."
+note = "§13.2 states no field between the end of the feature name and the body name count."
 
 [[record.field]]
 name = "count"
