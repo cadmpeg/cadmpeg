@@ -184,20 +184,14 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         summary_field(&text, "shrunk_bytes").parse::<u64>().unwrap(),
         u64::try_from(shrunk_bytes.len()).unwrap()
     );
-    assert_eq!(
-        summary_field(&text, "records_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(original_records).unwrap() - i64::try_from(shrunk_records).unwrap()
-    );
-    assert_eq!(
-        summary_field(&text, "bytes_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(plain_bytes.len()).unwrap() - i64::try_from(shrunk_bytes.len()).unwrap()
-    );
     assert_eq!(summary_field(&text, "reproduced"), "yes");
+    assert_eq!(
+        summary_field(&text, "reproduced_entity"),
+        summary_field(&text, "finding_entity")
+    );
+    assert_eq!(summary_field(&text, "new_findings"), "0");
     assert_eq!(summary_field(&text, "budget_seconds"), "10");
+    assert_eq!(summary_field(&text, "budget_exhausted"), "no");
     assert!(reproduces(&shrunk_bytes));
 }
 
@@ -236,8 +230,8 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     let bytes = fs::read(&output).unwrap();
     assert_eq!(summary["reproduced"], true);
     assert_eq!(summary["budget_seconds"].as_f64(), Some(1e-9));
-    assert_eq!(summary["records_removed"].as_i64(), Some(0));
-    assert_eq!(summary["bytes_removed"].as_i64(), Some(0));
+    assert_eq!(summary["budget_exhausted"], true);
+    assert_eq!(summary["new_findings"], cadmpeg_core::json!([]));
     assert_eq!(
         summary["shrunk_bytes"].as_u64(),
         Some(u64::try_from(bytes.len()).unwrap())
