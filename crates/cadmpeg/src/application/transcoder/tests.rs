@@ -615,7 +615,7 @@ fn missing_states_and_reject_empty_parse() {
         write:
             crate::WriteArgs {
                 missing_states,
-                reject_empty,
+                refusals: crate::WriteRefusals { reject_empty, .. },
                 ..
             },
         ..
@@ -631,7 +631,7 @@ fn missing_states_and_reject_empty_parse() {
         write:
             crate::WriteArgs {
                 missing_states,
-                reject_empty,
+                refusals: crate::WriteRefusals { reject_empty, .. },
                 ..
             },
         ..
