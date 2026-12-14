@@ -53,10 +53,7 @@ fn circle(name: usize) -> SketchEntity {
 fn boundary(names: &[usize]) -> Vec<BoundaryUse> {
     names
         .iter()
-        .map(|name| BoundaryUse {
-            entity: curve(*name),
-            fragment: None,
-        })
+        .map(|name| BoundaryUse::whole(curve(*name)))
         .collect()
 }
 

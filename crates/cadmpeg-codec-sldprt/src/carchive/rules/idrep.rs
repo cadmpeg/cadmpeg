@@ -56,6 +56,7 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     let prod = r.ptr(None)?;
     let fid = r.u32()?;
     let ts = r.u32()?;
+    r.note_fr(fid, ts);
     Ok(V::map([
         ("prod", V::from(prod)),
         ("fid", V::from(fid)),
@@ -306,6 +307,9 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     }
     let own_bytes = own_bytes.to_vec();
     r.skip(n);
+    if let Some((fid, ts)) = r.fr_ids_of(&f) {
+        r.note_id_rep(&c, fid, ts, own_bytes.clone());
+    }
     Ok(V::map([("fr", V::from(f)), ("own", V::Bytes(own_bytes))]))
 }
 

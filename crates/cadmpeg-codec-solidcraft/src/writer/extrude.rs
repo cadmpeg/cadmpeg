@@ -87,6 +87,7 @@ pub(super) fn record(
         Some(Span::Symmetric {
             amount: Some(value),
             measure: Some(measure),
+            limit: None,
         }) if !reversed => {
             extent["distance"] = json!(dim(value)?);
             extent["direction"] = json!("symmetric");

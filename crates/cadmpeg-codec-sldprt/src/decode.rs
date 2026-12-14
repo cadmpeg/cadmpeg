@@ -2662,13 +2662,19 @@ fn build_ir(
             )?,
         );
         plane_bindings.extend(
-            crate::resolved_features::profiles::project_compact_sketch_profiles(
+            crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
                 &mut read.nodes,
                 &mut read.sketches,
                 &mut read.sketch_entities,
                 &histories,
-                &lanes,
+                crate::resolved_features::lane_cache::CachedLanes {
+                    lanes: &lanes,
+                    context: crate::resolved_features::lane_cache::CachedLaneContext {
+                        exact: Some(&exact_profiles),
+                        ..Default::default()
+                    },
+                },
                 &mut pmi_losses,
             )?,
         );
@@ -2708,6 +2714,7 @@ fn build_ir(
                 crate::resolved_features::lane_cache::CachedLaneContext {
                     cache: Some(lane_cache),
                     plane_frames: None,
+                    exact: Some(&exact_profiles),
                 },
                 ctx,
                 &mut read.nodes,
@@ -2804,6 +2811,7 @@ fn build_ir(
                 context: crate::resolved_features::lane_cache::CachedLaneContext {
                     cache: Some(lane_cache),
                     plane_frames: None,
+                    exact: Some(&exact_profiles),
                 },
             },
         )?;
@@ -2867,6 +2875,7 @@ fn build_ir(
                 context: crate::resolved_features::lane_cache::CachedLaneContext {
                     cache: Some(lane_cache),
                     plane_frames: None,
+                    exact: Some(&exact_profiles),
                 },
             },
         )?;
@@ -2915,6 +2924,7 @@ fn build_ir(
                     context: crate::resolved_features::lane_cache::CachedLaneContext {
                         cache: Some(lane_cache),
                         plane_frames: None,
+                        exact: Some(&exact_profiles),
                     },
                 },
                 &mut annotations,
@@ -3299,6 +3309,7 @@ fn build_ir(
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
                     planes: &plane_bindings,
+                    exact_profiles: &exact_profiles,
                 },
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,

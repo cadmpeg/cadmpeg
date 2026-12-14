@@ -2015,18 +2015,16 @@ coordinates followed by `21`. Its split form stores two coordinates, `3a`, a
 six-byte body-local control payload, and two more coordinates at the bounded
 body end. The control payload does not occupy a coordinate slot.
 
-A placement-complete direct torus replay continues after `21` with the control
-bytes `b1 48 0a e3`, a twelve-slot local system, and two terminal radius
-scalars. Local-system support slots 0 through 8 use the first-coordinate lane;
-in slot 6, `28 b1 b2 b3 b4 b5 b6 b7` stores the negative IEEE-754 image `bf b1
-b2 b3 b4 b5 b6 b7`. Origin slots 9 through 11 use the positional row lane.
-Slots 0 through 2 and 6 through 8 are equal-scale orthogonal support
-directions; their normalized cross product is the torus axis. The origin is
-the torus center. The first terminal scalar is a positive major radius. The
-second is a nonzero signed minor radius; its magnitude is the analytic minor
-radius. The five-coordinate envelope independently satisfies the two-radius
-equation below. The local system and both radius scalars consume the remainder
-of the bounded body.
+A placement-complete positional type-26 row begins with an envelope ending in
+`e3`, followed by a twelve-slot local system and two terminal radius slots.
+Every local-system slot uses the first-coordinate lane before the positional row
+lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
+through 8 are equal-scale orthogonal support directions; their normalized cross
+product is the frame axis. The origin is the surface center. The two terminal
+radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
+`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
+of radius `radius2` when `radius1 = 0`. The local system and both radius slots
+consume the remainder of the bounded body.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2341,20 +2339,23 @@ positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there.
 
-The stateful plane scalar lane, which the compact rotation origin, the
-stateful standard envelope, and the support-frame origins share, also defines
-these tiny-magnitude literals. A three-byte form `<prefix> XX YY`
-reconstructs a double from `(byte0, XX, fill...)`.
+The surface-row frame lane and the stateful plane scalar lane share these
+tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
+double from `(byte0, XX, fill...)`.
 
 | Prefix | `byte0` | Fill                  |
 | ------ | ------- | --------------------- |
 | `1a`   | `3C`    | `YY` repeated 6 times |
 | `1b`   | `3C`    | `YY 00 00 00 00 00`   |
+| `1f`   | `3D`    | `YY` repeated 6 times |
 | `20`   | `3D`    | `YY 00 00 00 00 00`   |
 | `33`   | `BC`    | `YY` repeated 6 times |
 | `34`   | `BC`    | `YY 00 00 00 00 00`   |
+| `38`   | `BD`    | `YY` repeated 6 times |
 | `39`   | `BD`    | `YY 00 00 00 00 00`   |
 
+In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
+`36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
 `3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
 
@@ -6232,6 +6233,13 @@ first positional replay-row separator or the following entity label, whichever
 comes first. Positional saved arc bodies begin at the row identifier and end
 before the row-closing `e3`. These bodies preserve the exact stored fields
 independently of decoded geometry.
+A named saved line stores `id`, `end1`, and `end2`. Each endpoint is a
+three-scalar array. Its `f1 f7 <ref> e3` close follows the `end2` scalars and
+precedes positional line rows; `id` and `end1` precede that close. The named
+record ends at the next `entity(` label, so fields of a following named
+record, such as an `entity(conic)`, never belong to it.
+The named endpoints and the positional endpoints use the same section space.
+
 The line prototype can close with `f1 e3`; positional line rows follow that
 close. In saved-section three-scalar coordinate fields and in saved-line and
 positional saved-arc coordinate rows, `e4` and `e5` after a slot repeat that

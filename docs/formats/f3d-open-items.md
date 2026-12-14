@@ -3859,13 +3859,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** Which setting does the selection flag of the compact and marked UnStitch prologues encode, and which records do their identity and source runs name? How many source references does an UnStitch store when its selection spans two or more bodies?
 
-**Known.** `f3d.md` §3.1 "An `UnStitch` scope separates selected faces" defines the three prologue forms, the three counted reference runs, the face group, and the flag and runs of the extended prologue. The extended prologue stores a source run of zero or one reference for a selection in one body.
+**Known.** `f3d.md` §3.1 "An `UnStitch` scope separates selected faces" defines the three prologue forms, the three counted reference runs, the face group, and the flag and runs of the extended prologue. The extended prologue stores a source run of zero or one reference for a selection in one body. For the extended prologue, the decoder assumes that chain selection adds every face of the body of a selected face to the face group and that `B` is `1` only when the operation separates every face of the body. It does not compare the members of the face group with the faces of the body.
 
-**Need.** Saves that store the compact or the marked prologue with chain selection on and off. An UnStitch that separates every face of two bodies.
+**Need.** Saves that store the compact or the marked prologue with chain selection on and off. An UnStitch that separates every face of two bodies. A decoder reading of the faces of the consumed body, to check that the face group holds each of them.
 
 **Conflict.** None.
 
-**Note.** The decoder separates the member faces of the face group and states the chain-selection flag of each extended prologue that it reads. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, when the scope has no single face group with members, when the ordered-reference table holds a record other than the group and its members, when a group member repeats or is no face operand, as in a body selection, and when the extended prologue names another face group, a separated-body count other than the member count, a separated or consumed body that another part names, more than one source reference, or chain selection with an empty source run.
+**Note.** The decoder separates the member faces of the face group and states the chain-selection flag of each extended prologue that it reads. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, when the scope has no single face group with members, when the ordered-reference table holds a record other than the group and its members, when a group member repeats or is no face operand, as in a body selection, and when the extended prologue names another face group, a separated-body count other than the member count, a separated body that repeats, a separated or consumed body that another part names, more than one source reference, or chain selection with an empty source run. It also records that loss when the extended prologue passes these checks and names one consumed body: the note states the chain-selection flag and assumes that the members are every face of that body.
 
 ### DR-488. UnStitch frames outside the three prologue forms and incomplete face groups
 
@@ -4607,3 +4607,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
+
+### DR-1266. Flag bytes of a timeline group
+
+**Question.** What do the flag byte after the group ordinal and the one or two flag bytes after the member references of a timeline group record?
+
+**Known.** `f3d.md` §3.1 "A timeline group has type GUID" gives the group record. A one-byte flag, `0` or `1`, follows the u32 group ordinal. After the `N` member references, version `1` stores one flag byte and version `2` stores two flag bytes, each `0` or `1`, before the LP-UTF16 label. A group whose members are suppressed stores `0` at the first flag byte after the references and `1` at the second.
+
+**Need.** Make a timeline group of two features and save. Collapse the group in the timeline and save again. Suppress the group and save again. Compare the flag bytes of the group record in the three saves.
+
+**Conflict.** None.
+
+**Note.** The decoder reads no flag byte of a timeline group.

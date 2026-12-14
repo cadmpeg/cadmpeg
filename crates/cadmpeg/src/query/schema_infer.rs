@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use cadmpeg_registry::InputCatalog;
 use serde_json::Value;
 
 use cadmpeg_ir::ids::is_valid_identity;
@@ -18,16 +19,28 @@ use cadmpeg_ir::ids::is_valid_identity;
 use super::document::CadirDocument;
 use super::item::{field_cell, ArenaTarget};
 use super::{cell, print_json};
+use crate::application::refusal::ApplicationError;
 
 /// Cap on the example cell so a byte array does not flood the table.
 const EXAMPLE_MAX: usize = 80;
 
-/// Infers a field table from a decoded CADIR document.
-pub(super) fn run(file: &str, arena: Option<&str>, json: bool) -> Result<()> {
-    let target = arena.map(ArenaTarget::parse).transpose()?;
-    let path = Path::new(file);
-    let doc = CadirDocument::load(path, "schema")?;
+/// Infers a field table from a CADIR document or a native CAD file.
+pub(super) fn run(
+    inputs: &InputCatalog,
+    file: &str,
+    arena: Option<&str>,
+    json: bool,
+    decode: &super::load::QueryDecodeArgs,
+) -> Result<(), ApplicationError> {
+    let target = arena
+        .map(ArenaTarget::parse)
+        .transpose()
+        .map_err(ApplicationError::from)?;
+    let doc = CadirDocument::open(inputs, Path::new(file), decode, "schema")?;
+    project(target, json, &doc).map_err(ApplicationError::from)
+}
 
+fn project(target: Option<ArenaTarget>, json: bool, doc: &CadirDocument) -> Result<()> {
     let Some(target) = target else {
         bail!("{}", need_arena_message(&doc.addressable()));
     };

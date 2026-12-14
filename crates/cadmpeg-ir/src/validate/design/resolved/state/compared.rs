@@ -153,8 +153,11 @@ impl<'a> State<'a> {
             }
         }
         let mut vertices = BTreeSet::new();
+        let mut ended = HashSet::with_hasher(super::FastBuildHasher::default());
         for edge in edges {
-            vertices.extend(self.ends(ctx, edge)?);
+            if ended.insert((std::ptr::from_ref(edge.topology), edge.index)) {
+                vertices.extend(self.ends(ctx, edge)?);
+            }
         }
         Ok(vertices)
     }

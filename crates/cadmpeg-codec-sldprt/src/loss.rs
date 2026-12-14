@@ -203,9 +203,10 @@ pub(crate) enum SldprtLossCode {
     SketchRelationPointPlaceUnsettled,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
-    /// reference names, the Top plane its feature-input reference names, the
-    /// only frame of its legacy configuration lane, or the Front lane fallback
-    /// frame (SF-01).
+    /// reference names where neither its own object nor the plane object that
+    /// its `sgSketch` plane pointer names gives one, the Top plane its
+    /// feature-input reference names, the only frame of its legacy
+    /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
@@ -290,9 +291,10 @@ pub(crate) enum SldprtLossCode {
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
-    /// A fillet or chamfer names its edges by the feature-local component paths
-    /// of the feature that made them; the sketch entities that generate those
-    /// edges are not established, so the selection keeps the paths.
+    /// A fillet or chamfer states edge picks that do not name the sketch
+    /// entities generating their faces: a pick that keeps its native
+    /// component path, a side face with no unique sketch generator, or a face
+    /// whose class has no established role.
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,

@@ -72,6 +72,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     body_sources: None,
                     axis_reference: None,
                     body_carrier: None,
+                    mirror_plane: None,
                     other_sources: false,
                 });
             assert!(super::super::pattern::featpattern(reader).is_err());
@@ -496,4 +497,24 @@ fn a_body_pattern_notes_its_helper_byte_and_counted_end_with_its_seed_list() {
     let counted = carrier.end.as_ref().unwrap();
     assert_eq!(counted.rows, [(2, vec![0x800c]), (1, vec![0x800c])]);
     assert_eq!(counted.body_ids, [7]);
+}
+
+#[test]
+fn mirror_patterns_record_a_referenced_mirror_plane() {
+    let mut bytes = pattern_head("moMirrorPattern_c");
+    bytes.extend(5_u16.to_le_bytes());
+    let plane = crate::carchive::reader::PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(4),
+    };
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        reader.objs.insert(5, "moCompRefPlane_c".into());
+        reader.positions.insert(5, 20);
+        reader.plane_objects.insert(20, plane);
+        super::super::pattern::featpattern(reader).unwrap();
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.pattern_seeds.len(), 1);
+        assert_eq!(reader.pattern_seeds[0].mirror_plane, Some(plane));
+    });
 }

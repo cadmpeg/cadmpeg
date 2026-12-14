@@ -96,6 +96,26 @@ const WORDED_EDGE_TAIL: usize = 4;
 /// `moSilhVertexRef_c` (`ref`).
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
+    let h = r.p;
+    let pushed = if face && !r.eq(h, &[2, 0, 0, 0]) && r.eq(h + 20, &MARKER) {
+        if let Some(&(_, start)) = r.open.last() {
+            r.begin_face_ref(start, h + 20);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let result = ref_inner(r);
+    if pushed {
+        r.end_face_ref(result.is_ok());
+    }
+    result
+}
+
+fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
+    let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
     r.st.face = face;
     let h = r.p;
     let kind2 = r.eq(h, &[2, 0, 0, 0])

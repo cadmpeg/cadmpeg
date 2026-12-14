@@ -330,6 +330,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 axis_reference: None,
                 body_carrier: None,
                 other_sources: false,
+                mirror_plane: None,
             });
         }
     }
@@ -576,10 +577,13 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     if class == "moMirrorPattern_c" {
         reader.st.sk.set_mirror(true);
+        let site = reader.p;
         // The mirror plane: a reference plane, or a planar face.
         let pl = reader.ptr(Some(&["moCompRefPlane_c", "moCompFace_c"]));
         reader.st.sk.set_mirror(false);
-        if pl?.obj_class() == Some("moCompFace_c") {
+        let pl = pl?;
+        reader.note_pattern_mirror_plane(site, &pl);
+        if pl.obj_class() == Some("moCompFace_c") {
             // The face's handle block and plane values up to the next named object.
             let Some(next) = reader
                 .find(&M12345[..8], reader.p, reader.p + MIRROR_FACE_HANDLE_REACH)
