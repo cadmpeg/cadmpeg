@@ -1764,6 +1764,9 @@ pub(crate) fn extrude_start_plane_candidate(
     if candidates.is_empty() {
         candidates =
             extrude_start_plane_geometry_candidates(group, resolution.operands, resolution.faces)?;
+        if candidates.len() != 1 {
+            return None;
+        }
     }
     candidates.retain(|candidate| {
         face_coincident_with_sketch(
