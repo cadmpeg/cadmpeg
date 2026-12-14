@@ -4628,6 +4628,22 @@ The timeline context stores its family counters in ascending order of their name
 
 **Sketch on a construction plane.** A `Sketch` item whose plane is the plane entity of a `WorkPlane` item uses the records of "Records of a Sketch item" with these values. The placement stores identity marker `0` and the matrix ([`sketch_item_placement_matrix`](../layouts/f3d.md#sketch_item_placement_matrix)). Matrix columns 0, 1, and 2 are the u direction, the v direction, and the normal of the plane entity, and column 3 is a point of the plane. Both tracked entity identities of the sketch's placement path store the Design entity ID of the plane entity. The three triples of its placement transform are the plane entity's origin, u direction, and v direction. The sketch frame record is the 162-byte matrix form. Its matrix has the axes of the placement matrix and an origin on the plane. The dependency table stores the input entry placement path → (`WorkPlane` scope, `4`) and the dependent entry `WorkPlane` scope → (placement path, `4`). Flag `4` marks an edge from a placement path to the scope of the plane entity that the path names.
 
+#### Bounded-face Extrude start prefix
+
+A selected-start bounded-face recipe with three prefix references that all use selector `1`, share the same design reference, and have empty alternate selector lanes uses the ordered face, edge, face form. Other three-reference forms, such as the form with negative design references in the first and third references (DR-335), retain the native selection.
+
+The first reference selects the start face, the second names an edge of that face boundary, and the third names the adjacent support face. A unique first-reference face with a complete preceding boundary containing the second-reference edge supplies the start slot. An unreferenced candidate face supplies no start-slot override. The start slot binds only when the selected face keeps its slot in the preceding history state; a carrier whose preceding slot differs retains the native selection.
+
+#### Profile loop selection
+
+A sketch profile selection stores loop indices. A loop-index selection without exterior flags specifies a region only when the sketch has one profile loop, the selection is index `0`, and all non-construction curves belong to that loop. Profile joins use the document linear tolerance.
+
+A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
+
+- The members reference curve identities absent from the `Sketch`.
+- The member rings match no unique region of the `Sketch` curve arrangement.
+- The selection lists multiple loop indices without exterior flags, leaving the hole loops ambiguous.
+
 ### 3.2 Materials
 
 Visual and physical materials are distinct serialized channels.
@@ -4709,33 +4725,36 @@ A preset reference is library-qualified: a library identifier paired with the na
 
 ## 4. Strict floors
 
-Each of these codes records recovery from input that breaks the format, with the output kept, and carries strict floor Warning (CADIR §3.2):
+Each of these codes records recovery from input that breaks the format, with the output kept, and carries strict floor `Warning` (CADIR §3.2):
 
 | Code | Kept output |
 |---|---|
-| `f3d/sketch.owner-conflict` | The sketch record stays with no resolved owner. |
-| `f3d/design.intent-unreadable` | The document keeps its geometry, topology, and product structure. Every design-intent record is omitted, and the native `design_intent_failures` arena states the failure. |
+| `f3d/sketch.owner-conflict` | The sketch record remains with no resolved owner. |
+| `f3d/design.intent-unreadable` | The document retains its geometry, topology, and product structure. All design-intent records are omitted, and the native `design_intent_failures` arena records the failure. |
 
-A record that the decoder gives up has the one loss of its give-up (CADIR §3.3) and no code of its own. The loss is `record.unreadable` when the stored record breaks the format: its framing or grammar fails, a reference names no record, or a value is outside its domain. A pinned decode refuses that loss. The loss is `record.undecoded` when the decoder has no reading for the stored form or a decoder bound refuses it. A pinned decode accepts that loss. A given-up Design record whose frame the decoder holds is a `design-record` part: its offset is the frame start in the Design stream, and the part keeps the frame bytes. A given-up Design record without a frame has the id `f3d:<stream>:design-entity#<record index>`. A given-up archive entry is an `archive-entry` part. Two directory entries that name one stored span give up one part. A given-up parameter frame is a `parameter-frame` part. Two give-ups of one Design frame start are one part, which spans the longest of the frames and states each cause; the part is `record.unreadable` when one of the give-ups is. A local component-occurrence frame that a class-256 carrier stores with a matrix at ordinal one is `record.unreadable`. A local component-occurrence frame that yields to a registered frame of the same occurrence, that repeats the occurrence key of another frame, or whose identity ordinal no matrix states is `record.undecoded`. A topology record that the model decode of an ASM stream reads and leaves out is a part of its topology kind in the stream of its BREP entry, at the record's offset in the entry, and keeps the record bytes; a given-up face drops its loops and coedges. The part is `record.unreadable` when a reference that the record needs is null or names no record of its kind: a face surface, a loop face, a coedge next, previous, edge, or loop, an edge vertex, a vertex point, a point position, or a region body. The part is `record.undecoded` when the reference names a record that the decode does not hold: a face that the face pass keeps and the graph does not emit, a loop whose ring holds no owned coedge, a coedge whose loop is no loop of a kept face, and a vertex whose point the decode does not hold. A `delta_state` marker that ends the BREP entry stores no header and states no state. An ASM history whose `delta_state` records do not read is an `asm-history` part from the history preamble, or from the first `delta_state` record of a stream without one, to the end of the BREP entry. When design-intent decoding fails, each Design stream and each Design configuration entry is an `archive-entry` part that holds Design content, and each history BREP whose solved-record boundary is followed by more than a bare `delta_state` marker is an `asm-history` part from that boundary to the end of the BREP entry; these parts have the cause of the design-intent failure. A Protein entry that opens no archive, or whose instance pages frame no record, is an `archive-entry` part. A Protein instance record that neither the schema reader nor a fixed source-less layout reads is a `protein-record` part in the stream `<Protein entry>/<instance member>`, at the record's offset in the dechunked instance stream, and is `record.undecoded`. An external-reference table that does not decode gives up the stored bytes it is read from: the `ComponentReferenceData.json` or `RedirectionsStream.dat` entry, or, in a document with no `RedirectionsStream.dat`, a `manifest-references` part over the reference extension of `Manifest.dat`.
+### Given-up records
 
-A sketch group lists as unproduced only the bodies of definitions its scope spans. Body ownership outside that span stays in the model and charges `design.scope-body-unspanned` for each definition with bodies. The group retains its sketches.
+A record that the decoder gives up has the single loss of its give-up (CADIR §3.3) and no separate loss code:
 
-A Base Feature scope binds first to the history of its body entity suffixes. Each suffix selects one body-binding row in the same native occurrence. All selected rows identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope.
+- `record.unreadable` (refused by a pinned decode) applies when stored bytes break the format: framing or grammar fails, a reference targets no record, or a value is out of domain.
+- `record.undecoded` (accepted by a pinned decode) applies when the decoder has no reading for the stored form or hits a decoder bound.
 
-### Bounded-face Extrude start prefix
+The table below lists each given-up part kind and its rule:
 
-A selected-start bounded-face recipe with three prefix references that all
-use selector 1 and the same design reference, and that have empty alternate
-selector lanes, uses the ordered face, edge, face form. Other three-reference
-forms, such as the form with negative design references in the first and third
-references (DR-335), keep the native selection. The first reference selects
-the start face.
-The second reference names an edge of that face boundary. The third reference
-names the adjacent support face. A unique first-reference face with a complete preceding
-boundary that contains the second-reference edge supplies the start slot.
-The unreferenced candidate face supplies no start-slot override. The start
-slot binds only when the selected face keeps its slot in the preceding history
-state; a carrier whose preceding slot differs keeps the native selection.
+| Part kind | Stream and location | Cause and retention rule |
+|---|---|---|
+| `design-record` | Offset of the frame start in the Design stream | Framed Design record given up; retains its frame bytes. Two give-ups at the same frame start merge into one part spanning the longest frame, listing both causes (`record.unreadable` if either is). Unframed Design records use ID `f3d:<stream>:design-entity#<record index>`. |
+| `archive-entry` | Archive entry | Unreadable/undecoded archive entry; two directory entries referencing one stored span produce one part. When design-intent decoding fails, every Design stream and Design configuration entry becomes an `archive-entry` part with the design-intent failure cause. A `.paramesh` or Protein entry that fails to open or whose instance pages frame no record also becomes an `archive-entry` part. |
+| `parameter-frame` | Parameter stream | Unreadable or undecoded parameter frame. |
+| Local occurrence frame | Occurrence entry | `record.unreadable` when a class-256 carrier stores a matrix at ordinal `1`. `record.undecoded` when it yields to a registered frame of the same occurrence, duplicates another frame's occurrence key, or has an identity ordinal with no matrix. |
+| Topology record | Offset in its BREP entry | Unreadable or omitted topology record (`record.unreadable` if a required reference—face surface, loop face, coedge next/previous/edge/loop, edge vertex, vertex point, point position, or region body—is null or missing; `record.undecoded` if a face/loop/coedge/vertex references a record omitted by the graph/face pass). Retains record bytes; a given-up face drops its loops and coedges. |
+| `asm-history` | From history preamble (or first `delta_state`) to end of BREP entry | Unreadable or undecoded `.smbh` / ASM history. A trailing `delta_state` marker at the end of a BREP entry stores no header or state. When design-intent decoding fails, any history BREP with bytes past a bare `delta_state` marker after the solved-record boundary becomes an `asm-history` part with the design-intent failure cause. |
+| `protein-record` | `<Protein entry>/<instance member>`, at offset in dechunked instance stream | Protein instance record readable by neither the schema reader nor a fixed source-less layout (`record.undecoded`). |
+| `manifest-references` / external-ref table | `ComponentReferenceData.json`, `RedirectionsStream.dat`, or reference extension of `Manifest.dat` | External-reference table that fails to decode gives up its stored source bytes (`manifest-references` when `RedirectionsStream.dat` is absent). |
+
+A sketch group lists as unproduced only the bodies of definitions within its scope span. Body ownership outside that span remains in the model and reports `design.scope-body-unspanned` for each definition with bodies, while the group retains its sketches.
+
+A Base Feature scope binds first to the history of its body entity suffixes: each suffix selects one body-binding row in the same native occurrence, and all selected rows must identify the same candidate BREP history. This binding takes precedence over a body-binding row after the scope.
 
 ## 5. Manufacture XML
 
@@ -4798,21 +4817,4 @@ Computed toolpaths, NC code, slice data, simulation results, and machine
 definitions occupy separate `Iron.Toolpath`, `Iron.NcCode`,
 `Iron.ToolpathSliceData`, `Iron.ProcessSimResults`, and `Iron.Machine` data.
 
-Manufacture definitions stay in the `native.f3d` CAM arenas. `cam.native-only` states that they have no CADIR model record.
-
-### Profile loop selection
-
-A sketch profile selection stores loop indices. A loop-index selection
-without exterior flags states a region only when the sketch has one profile
-loop, the selection is index zero, and all non-construction curves belong
-to that loop. Profile joins use the document linear tolerance.
-
-A profile selection of an Extrude, a Loft profile section, or a Face source
-pair that selects no region of its Sketch stays a native pick within that
-Sketch. The decoder records `feature.profile-region-unresolved`, and the
-message gives the reason:
-
-- The members name curve identities that the Sketch does not hold.
-- The member rings match no unique region of the Sketch curve arrangement.
-- The selection names several loop indices without exterior flags, so it
-  does not state which loops are holes.
+Manufacture definitions stay in the `native.f3d` CAM arenas. `cam.native-only` records that they have no CADIR model record.
