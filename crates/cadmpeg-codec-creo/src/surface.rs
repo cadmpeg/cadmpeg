@@ -8,6 +8,7 @@
 pub(crate) mod arrays;
 mod bends;
 pub(crate) mod cylinder_frame_readers;
+pub(crate) mod fillet;
 pub(crate) mod owners;
 pub(crate) mod revolution;
 pub(crate) mod row_prefix;
@@ -412,12 +413,13 @@ pub(crate) struct SurfaceParameterRecord {
 }
 
 /// Decoded carrier or the declared kind of an unresolved parameter body.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceParameterCarrier {
     Unresolved(SurfaceKind),
     WithheldConeOrigin { suffix_start: usize },
     RotationCylinderRefused,
     Resolved(InlineSurfaceCarrier),
+    ResolvedFillet(Box<fillet::FilletSurfaceCarrier>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1353,8 +1355,8 @@ impl SurfaceParameterRecord {
 
     /// Declared surface family, retained even when no carrier is decoded.
     pub(crate) fn kind(&self) -> SurfaceKind {
-        match self.carrier {
-            SurfaceParameterCarrier::Unresolved(kind) => kind,
+        match &self.carrier {
+            SurfaceParameterCarrier::Unresolved(kind) => *kind,
             SurfaceParameterCarrier::WithheldConeOrigin { .. } => SurfaceKind::Cone,
             SurfaceParameterCarrier::RotationCylinderRefused => SurfaceKind::Cylinder,
             SurfaceParameterCarrier::Resolved(carrier) => match carrier {
@@ -1363,8 +1365,9 @@ impl SurfaceParameterRecord {
                 }
                 InlineSurfaceCarrier::Cone(_) => SurfaceKind::Cone,
                 InlineSurfaceCarrier::Torus(_) => SurfaceKind::TorusOrSphere,
-                InlineSurfaceCarrier::Tabulated { variant, .. } => SurfaceKind::Extrusion(variant),
+                InlineSurfaceCarrier::Tabulated { variant, .. } => SurfaceKind::Extrusion(*variant),
             },
+            SurfaceParameterCarrier::ResolvedFillet(_) => SurfaceKind::Fillet,
         }
     }
 
@@ -1425,6 +1428,13 @@ impl SurfaceParameterRecord {
             SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Tabulated {
                 frame, ..
             }) => Some(frame),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn positional_fillet_carrier(&self) -> Option<&fillet::FilletSurfaceCarrier> {
+        match &self.carrier {
+            SurfaceParameterCarrier::ResolvedFillet(carrier) => Some(carrier),
             _ => None,
         }
     }
@@ -6021,6 +6031,7 @@ pub(crate) fn parameter_records_for_rows(
     };
     let mut records = Vec::new();
     let mut spline_replays = SplineReplayPrototypes::default();
+    let mut fillet_point_count: Option<usize> = None;
     for (index, (row, body_start)) in headers.iter().enumerate() {
         let next_row = headers
             .get(index + 1)
@@ -6031,14 +6042,41 @@ pub(crate) fn parameter_records_for_rows(
         } else {
             SurfaceBodyBoundary::SectionEnd
         };
-        let positional_spline_close = if let Some(prototype) =
+        let named_boundary = (row.kind == SurfaceKind::Fillet)
+            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], &cache))
+            .flatten();
+        let (fillet_carrier, fillet_body_end) = if row.kind == SurfaceKind::Fillet {
+            if let Some(relative) = named_boundary {
+                let carrier =
+                    fillet::decode_named_fillet_prototype_body(&payload[*body_start..body_end]);
+                if let Some(ref carrier) = carrier {
+                    fillet_point_count = Some(carrier.params.len());
+                }
+                body_end = body_start + relative;
+                boundary = SurfaceBodyBoundary::NamedRecord;
+                (carrier, Some(body_end))
+            } else if let Some((carrier, relative_end)) = fillet::decode_positional_fillet_body(
+                &payload[*body_start..body_end],
+                fillet_point_count,
+            ) {
+                fillet_point_count = Some(carrier.params.len());
+                (Some(carrier), Some(body_start + relative_end))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        let positional_spline_close = if fillet_body_end.is_some() {
+            None
+        } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
             positional_spline_replay_body_end(payload, prototype, *body_start, body_end, &cache)?
         } else {
             None
         };
-        let inline = if positional_spline_close.is_none() {
+        let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
             inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], &cache)?
         } else {
             None
@@ -6055,7 +6093,12 @@ pub(crate) fn parameter_records_for_rows(
                                 &cache,
                             )))
             });
-        if let Some(close) = positional_spline_close {
+        if let Some(close) = fillet_body_end {
+            body_end = close;
+            if named_boundary.is_none() {
+                boundary = SurfaceBodyBoundary::CompoundClose;
+            }
+        } else if let Some(close) = positional_spline_close {
             body_end = close;
             boundary = SurfaceBodyBoundary::CompoundClose;
         } else if let Some(layout) = inline {
@@ -6215,6 +6258,8 @@ pub(crate) fn parameter_records_for_rows(
             record.carrier = SurfaceParameterCarrier::WithheldConeOrigin { suffix_start };
         } else if let Some(carrier) = carrier {
             record.carrier = SurfaceParameterCarrier::Resolved(carrier);
+        } else if let Some(fillet_carrier) = fillet_carrier {
+            record.carrier = SurfaceParameterCarrier::ResolvedFillet(Box::new(fillet_carrier));
         }
         records.push(record);
     }

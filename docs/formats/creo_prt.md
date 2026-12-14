@@ -2236,7 +2236,19 @@ With `R(v) = P(v) - C(v)`, the carrier equation is
 A straight-edge fillet uses a cylinder carrier.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
-`par_v_1`. A complete placed carrier requires all three evaluable splines,
+`par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
+closing `0xe3` precede an inline spline sequence in the order contact spline
+(`pnt_spline`), centre spline (`ctr_spline`), and unit-tangent spline
+(`tan_spline`), followed by `par_v_0`, `par_v_1`, `offset_type` (`0x00`), and
+a closing `0xe3`. Each spline carries its `<id> <type> 0xe2 <flip> <tan_cond>`
+header, an optional `0xfc <n>` point-count override (inheriting `n` from the
+preceding `fillet_srf` instance when omitted), `3*n` control points, endpoint
+or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
+`tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
+parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
+`0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
 The `shrsrf_data` field identifies a separate serialization form; its name

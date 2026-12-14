@@ -533,10 +533,11 @@ pub(super) fn surface_transfer_coverage(
         coverage.record_source_row(row.kind);
         if transferred.iter().any(|(id, kinds)| {
             *id == row.id
-                && kinds
-                    .iter()
-                    .flatten()
-                    .any(|kind| kind.same_family(row.kind))
+                && kinds.iter().flatten().any(|kind| {
+                    kind.same_family(row.kind)
+                        || (row.kind == crate::surface::SurfaceKind::Fillet
+                            && *kind == crate::surface::SurfaceKind::Spline)
+                })
         }) {
             coverage.record_transferred_row(row.kind);
         }
