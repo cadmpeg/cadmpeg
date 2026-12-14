@@ -679,6 +679,8 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
+    /// A neutral flange retains unread relief settings in its native record.
+    DesignSheetFlangeReliefUnread,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -1147,6 +1149,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1512,6 +1515,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1634,6 +1638,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallUnread
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
+            | Self::DesignSheetFlangeReliefUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2265,6 +2270,7 @@ mod tests {
                 "design.sheet-wall-unread",
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
+                "design.sheet-flange-relief-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",

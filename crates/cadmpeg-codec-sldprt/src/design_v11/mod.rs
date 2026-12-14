@@ -577,6 +577,7 @@ pub(crate) fn project(
         },
     );
     losses.extend(edge_flange::note(&flanges.unprojected));
+    losses.extend(flanges.notes);
 
     let design_features = timeline
         .features
