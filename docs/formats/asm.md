@@ -174,7 +174,7 @@ The class lineage is `Begin-of-ASM-History-Data`; `history_stream` is the second
 
 `stream_size_duplicate` is equal to `stream_size` or larger. `stream_size` is not always the `state_id` of the head `delta_state` (see `asm-open-items.md` HS-01).
 
-An ACIS 217/218 history partition begins with the framed `Begin-of-ACIS-History-Data` record or directly with the first exact `delta_state` record. The ACIS preamble has the name chain `0e 05 "Begin" 0e 02 "of" 0e 04 "ACIS" 0e 07 "History" 0d 04 "Data"` and the leaf token `history_stream`. Its body has the four integers and four references of the ASM preamble body. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
+An ACIS 217/218 history partition begins with the framed `Begin-of-ACIS-History-Data` record or directly with the first exact `delta_state` record. The ACIS preamble has the name chain `0e 05 "Begin" 0e 02 "of" 0e 04 "ACIS" 0e 07 "History" 0d 04 "Data"` and the leaf token `history_stream`. Its body has the four integers and four references of the ASM preamble body. An `ACIS BinaryFile` stream of save-format major 218 can store the ASM preamble `Begin-of-ASM-History-Data` instead. Its last `delta_state` record is then followed by `End-of-ASM-History-Section`, the snapshot, and `End-of-ASM-data`. The stored preamble name, not the stream signature, selects the record names of the section and end records. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
 
 ### 3.2 `delta_state` records
 

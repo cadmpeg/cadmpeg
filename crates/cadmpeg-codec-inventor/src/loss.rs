@@ -121,6 +121,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeSelectorGeneratorsAssumed,
     /// An input edge assumes that secondary names preserve the matching pair join.
     FeatureEdgeSelectorSecondaryAssumed,
+    /// An input edge witness samples the fitted spline approximation of a procedural carrier.
+    FeatureEdgeSampleFitted,
     /// A Move Face feature retains a face operand that does not join exactly one stored face revision.
     FeatureMoveFaceSelectionNative,
     /// A Thread face stores a cone axis ratio that is not a finite number.
@@ -519,6 +521,7 @@ impl InventorLossCode {
                 "feature.edge-selector-generators-assumed"
             }
             Self::FeatureEdgeSelectorSecondaryAssumed => "feature.edge-selector-secondary-assumed",
+            Self::FeatureEdgeSampleFitted => "feature.edge-sample-fitted",
             Self::FeatureMoveFaceSelectionNative => "feature.move-face-selection-native",
             Self::FeatureFaceJoinThreadRatioNonfinite => "feature.face-join-thread-ratio-nonfinite",
             Self::FeatureFaceJoinThreadToleranceAssumed => {
@@ -755,6 +758,7 @@ impl InventorLossCode {
             | Self::FeatureEdgeInputStateAssumed
             | Self::FeatureEdgeOwnerIdenticalGeometry
             | Self::FeatureEdgeSelectorSecondaryAssumed
+            | Self::FeatureEdgeSampleFitted
             | Self::FeatureEdgeSelectorGeneratorsAssumed
             | Self::FeatureMoveFaceSelectionNative
             | Self::FeatureFaceJoinThreadRatioNonfinite
@@ -1008,6 +1012,7 @@ mod tests {
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-selector-generators-assumed",
                 "feature.edge-selector-secondary-assumed",
+                "feature.edge-sample-fitted",
                 "feature.move-face-selection-native",
                 "feature.face-join-thread-ratio-nonfinite",
                 "feature.face-join-thread-tolerance-assumed",

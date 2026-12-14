@@ -734,7 +734,7 @@ Spec §13 · layout: byte offsets · size: 18 B
 | 5 | 1 | `form` | `u8` | little | spec | The fixed selector prefix after the content header contains |
 | 6 | 4 | `body_reference` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
-| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. |
+| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word. |
 
 ## `meta_segment_pair`
 
