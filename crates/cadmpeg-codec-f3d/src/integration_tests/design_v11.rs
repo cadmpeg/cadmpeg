@@ -299,23 +299,21 @@ fn timeline_groups_are_folders_and_no_features() {
             folder(None, 1, 1)
         ]
     );
-    let codes = decoded
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.local_code())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes
+    let count = |code: crate::loss::F3dLossCode| {
+        decoded
+            .report()
+            .losses
             .iter()
-            .filter(|code| **code == "history.timeline-group-nesting-assumed")
-            .count(),
-        1,
-        "{codes:?}"
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert_eq!(
+        count(crate::loss::F3dLossCode::HistoryTimelineGroupNestingAssumed),
+        1
     );
-    assert!(
-        !codes.contains(&"history.timeline-group-unread"),
-        "{codes:?}"
+    assert_eq!(
+        count(crate::loss::F3dLossCode::HistoryTimelineGroupUnread),
+        0
     );
     let native = crate::test_support::native_fixture::f3d_native(ir);
     assert_eq!(native.design_timeline_groups.len(), 3);
@@ -326,6 +324,42 @@ fn timeline_groups_are_folders_and_no_features() {
         .filter(|finding| finding.check == Check::Design)
         .collect::<Vec<_>>();
     assert!(design.is_empty(), "{design:#?}");
+}
+
+/// A group whose members are not all items of its timeline stands for no
+/// folder and charges the unread-group loss; its item is still no feature.
+#[test]
+fn a_group_whose_members_are_no_run_has_no_folder() {
+    let bytes = timeline_design_on(
+        crate::test_support::assembly_fixture::f3d_without_brep(
+            "assembly-design",
+            "root.f3d",
+            &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
+        ),
+        &[800, 500],
+        &[(
+            "A917FE80-93D6-45AD-B741-93BB1ACA5E61",
+            "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+            2,
+            "Fusion",
+            &[800],
+        )],
+        &[(800, timeline_group(800, 1, &[500, 901], "Moves"))],
+    );
+    let decoded = super::decode(bytes);
+    let ir = decoded.ir();
+    let [Container::Ordered {
+        members, folders, ..
+    }] = ir.design.containers.as_slice()
+    else {
+        panic!("one ordered timeline")
+    };
+    assert_eq!(members.len(), 1);
+    assert_eq!(ir.design.features.len(), 1);
+    assert!(folders.is_empty(), "{folders:?}");
+    let unread = crate::loss::F3dLossCode::HistoryTimelineGroupUnread.kind();
+    let losses = &decoded.report().losses;
+    assert_eq!(losses.iter().filter(|loss| loss.code == unread).count(), 1);
 }
 
 #[test]
