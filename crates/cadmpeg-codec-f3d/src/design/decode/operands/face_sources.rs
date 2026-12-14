@@ -21,6 +21,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::topology::construction::DesignConstructionPersistentIdentity;
 use crate::records::topology::face::{DesignFaceSourceGroup, DesignFaceSourceMember};
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -190,18 +191,14 @@ pub(crate) fn decode_face_source_groups(
             };
             let source_profiles = profile_members
                 .iter()
-                .map(|(ordinal, record)| {
-                    let reference = reference_headers
-                        .iter()
-                        .flatten()
-                        .find(|header| header.record_index == *record)?;
-                    let header = DesignRecordHeader {
-                        id: scope.id.clone(),
-                        record_index: *record,
-                        class_tag: reference.class_tag.to_owned().try_into().ok()?,
-                        byte_offset: u64::try_from(reference.byte_offset).ok()?,
-                    };
-                    parse_sketch_profile(bytes, stream, *ordinal, &header, entities)
+                .map(|member| {
+                    source_profile(
+                        bytes,
+                        (stream, &scope.id),
+                        &reference_headers,
+                        *member,
+                        entities,
+                    )
                 })
                 .collect::<Vec<_>>();
             out.push(DesignFaceSourceGroup {
@@ -331,6 +328,29 @@ pub(crate) fn face_source_record_is_registered(
     ordinal
         .checked_add(256)
         .is_some_and(|value| value.to_string() == class_tag)
+}
+
+/// The sketch-profile operand of the source-pair member `record` at scope
+/// reference `ordinal`, framed at the header that the Face scope's reference
+/// table locates.
+pub(super) fn source_profile(
+    bytes: &[u8],
+    (stream, scope): (&str, &str),
+    reference_headers: &[Option<FaceSourceReferenceHeader<'_>>],
+    (ordinal, record): (u32, u32),
+    entities: &[DesignEntityHeader],
+) -> Option<DesignSketchProfileOperand> {
+    let reference = reference_headers
+        .iter()
+        .flatten()
+        .find(|header| header.record_index == record)?;
+    let header = DesignRecordHeader {
+        id: scope.to_owned(),
+        record_index: record,
+        class_tag: reference.class_tag.to_owned().try_into().ok()?,
+        byte_offset: u64::try_from(reference.byte_offset).ok()?,
+    };
+    parse_sketch_profile(bytes, stream, ordinal, &header, entities)
 }
 
 /// The scope-reference ordinal and record of the sketch-profile member of each
