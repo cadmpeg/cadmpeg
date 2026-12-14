@@ -114,13 +114,8 @@ pub(crate) fn scan_history_boundary(
 /// Whether a record name chain is the history-section wrapper of a
 /// construction-history archive: `End-of-ASM-History-Section` on the ASM
 /// branch or `End-of-ACIS-History-Section` on the ACIS branch.
-fn history_section_chain(parts: &[String]) -> bool {
-    matches!(parts, [end, of, branch, history, section]
-        if end == "End"
-            && of == "of"
-            && (branch == "ASM" || branch == "ACIS")
-            && history == "History"
-            && section == "Section")
+fn history_section_chain(parts: &[&str]) -> bool {
+    matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
 
 /// A decoded SAB token. The codec assigns typed values to the payload it
@@ -197,6 +192,12 @@ pub struct Record {
     pub offset: usize,
     /// Byte length of the record including its terminator.
     pub len: usize,
+}
+
+impl AsRef<Record> for Record {
+    fn as_ref(&self) -> &Record {
+        self
+    }
 }
 
 impl Record {
@@ -721,29 +722,29 @@ pub fn normalize_extended_base(
 
 /// Identifier intern table of a stream that writes `name%<u32 LE>` for the
 /// first use of an identifier and `%<u32 LE>` for each later use.
-struct NameTable {
+struct NameTable<'a> {
     enabled: bool,
-    entries: std::collections::BTreeMap<u32, String>,
+    entries: std::collections::BTreeMap<u32, &'a str>,
 }
 
-impl NameTable {
+impl<'a> NameTable<'a> {
     /// The identifier text with its table suffix resolved.
-    fn resolve(&mut self, raw: RawIdent<'_>, offset: usize) -> Result<String, StreamError> {
+    fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
-            return raw.text().map(str::to_owned);
+            return raw.text();
         }
         let Some((name, id)) = raw.interned()? else {
-            return raw.text().map(str::to_owned);
+            return raw.text();
         };
         if name.is_empty() {
-            return self.entries.get(&id).cloned().ok_or_else(|| StreamError {
+            return self.entries.get(&id).copied().ok_or_else(|| StreamError {
                 format: StreamFormat::Binary,
                 offset,
                 reason: format!("identifier refers to undefined name-table entry {id}"),
             });
         }
-        self.entries.insert(id, name.to_owned());
-        Ok(name.to_owned())
+        self.entries.insert(id, name);
+        Ok(name)
     }
 }
 
@@ -881,9 +882,10 @@ fn frame_impl(
         entries: std::collections::BTreeMap::new(),
     };
 
+    let mut name_parts = Vec::new();
     while pos < limit {
         let rec_start = pos;
-        let mut name_parts: Vec<String> = Vec::new();
+        name_parts.clear();
         let mut tokens: Vec<Token> = Vec::new();
         let mut depth_guards = Vec::new();
         let mut name_done = false;
@@ -923,16 +925,15 @@ fn frame_impl(
                     name_done = true;
                     // The history partition opens with the delta_state record.
                     // Stop at its name; the active slice ends before its payload.
-                    if name_parts.first().is_some_and(|n| n == "delta_state") {
+                    if name_parts.first() == Some(&"delta_state") {
                         is_delta = true;
                         break;
                     }
                 }
                 Lexed::Ident(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
-                    let identifier = identifier.as_str();
                     if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier.to_owned());
+                        embedded_history_parts.push(identifier);
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
                     payload_start = false;
@@ -941,9 +942,8 @@ fn frame_impl(
                 }
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
-                    let identifier = identifier.as_str();
                     if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier.to_owned());
+                        embedded_history_parts.push(identifier);
                     } else {
                         payload_start = false;
                     }

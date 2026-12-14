@@ -68,6 +68,10 @@ pub(crate) enum SolidEdgeLossCode {
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
+    SurfaceSweptScaleAssumed,
+    SurfaceSweptScaleUnsupported,
+    SurfaceSweptSectionUnsupported,
+    SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
@@ -284,6 +288,22 @@ impl SolidEdgeLossCode {
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceSweptScaleAssumed => (
+                "surface.swept-scale-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSweptScaleUnsupported => (
+                "surface.swept-scale-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptSectionUnsupported => (
+                "surface.swept-section-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptVectorUnsupported => (
+                "surface.swept-vector-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::CurveUnsupported => ("curve.unsupported", LossTaxonomy::GeometryNotTransferred),
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)

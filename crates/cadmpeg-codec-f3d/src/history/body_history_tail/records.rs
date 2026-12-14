@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Facts used when comparing revisions of the same entity in a body tail.
 
-use std::collections::HashMap;
+use crate::history::{binding::FastMap, HistoricalRecordArchive};
 
 use cadmpeg_asm::sab::{Record, Token};
 
@@ -36,28 +36,49 @@ impl TailRecord {
 /// always read the two revisions of one slot. Give equal payloads in that slot
 /// one representative, without relying on a digest for equality. Keep long
 /// revision runs verbatim so building the index never takes quadratic work.
-pub(crate) fn compact(archive: HashMap<i64, Record>) -> HashMap<i64, TailRecord> {
-    let mut rows = archive.into_iter().collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|(_, record)| record.index);
-    let mut out = HashMap::with_capacity(rows.len());
-    for group in rows.chunk_by(|(_, a), (_, b)| a.index == b.index) {
-        for (at, (revision, record)) in group.iter().enumerate() {
+pub(crate) fn compact(archive: HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
+    let mut rows = archive
+        .iter()
+        .map(|(revision, record)| (record.index, revision))
+        .collect::<Vec<_>>();
+    rows.sort_unstable_by_key(|&(slot, _)| slot);
+    let mut archive = archive;
+    let mut out = FastMap::with_capacity_and_hasher(
+        rows.len(),
+        crate::history::binding::FastBuildHasher::default(),
+    );
+    for group in rows.chunk_by(|a, b| a.0 == b.0) {
+        for (at, &(_, revision)) in group.iter().enumerate() {
+            let Some(record) = archive.get(revision) else {
+                continue;
+            };
+            let tokens = record.tokens.len();
+            let attribute = record.name.ends_with("-attrib");
+            let shape = shape(record).map(Box::new);
             let content = if group.len() > 8 {
-                Content::Original(Box::new(record.clone()))
+                let Ok(index) = usize::try_from(revision) else {
+                    continue;
+                };
+                let Some(record) = archive.0[index].take() else {
+                    continue;
+                };
+                Content::Original(Box::new(record))
             } else if !same_content(record, record) {
                 Content::Unordered
             } else {
-                let equal = group[..at]
-                    .iter()
-                    .find(|(_, other)| same_content(record, other));
-                Content::Class(equal.map_or(*revision, |(id, _)| *id))
+                let equal = group[..at].iter().find(|(_, id)| {
+                    archive
+                        .get(*id)
+                        .is_some_and(|other| same_content(record, other))
+                });
+                Content::Class(equal.map_or(revision, |(_, id)| *id))
             };
             out.insert(
-                *revision,
+                revision,
                 TailRecord {
-                    tokens: record.tokens.len(),
-                    attribute: record.name.ends_with("-attrib"),
-                    shape: shape(record).map(Box::new),
+                    tokens,
+                    attribute,
+                    shape,
                     content,
                 },
             );

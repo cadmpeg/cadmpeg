@@ -2,6 +2,7 @@
 
 mod motion_link;
 pub(crate) mod operand_keys;
+pub(crate) mod rigid_group_poses;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -399,13 +400,24 @@ impl OrdinaryRigidGroupTail {
         Self::previous_history_offsets(length).next().is_some()
     }
 
+    pub(crate) fn state_and_flags(&self) -> (usize, usize) {
+        (
+            crate::layout::ordinary_rigid_group_tail_76::STATE_BYTES,
+            self.final_reference - 2,
+        )
+    }
+
     pub(crate) fn read(tail: &[u8]) -> Option<Self> {
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         let target = |at| crate::bytes::local_reference_target(tail, at, false).is_some();
         if !tail
-            .get(short::ZERO_RUN..short::FIRST_REFERENCE)?
+            .get(short::ZERO_RUN..short::STATE_BYTES)?
             .iter()
             .all(|byte| *byte == 0)
+            || !tail
+                .get(short::STATE_BYTES..short::FIRST_REFERENCE)?
+                .iter()
+                .all(|byte| *byte <= 1)
             || !target(short::FIRST_REFERENCE)
         {
             return None;
@@ -2175,6 +2187,60 @@ mod tests {
                 .unwrap()
                 .offsets(),
             layout.offsets()
+        );
+    }
+
+    fn assert_ordinary_tail_state_layout(
+        name: &str,
+        length: usize,
+        references: &[usize],
+        prefix: usize,
+    ) {
+        let mut tail = vec![0; length];
+        tail[16] = 1;
+        tail[prefix] = 1;
+        tail[prefix + 1] = 1;
+        for &offset in references {
+            tail[offset] = 1;
+            tail[offset + 1] = 7;
+        }
+        let parsed = super::OrdinaryRigidGroupTail::read(&tail).unwrap();
+        assert_eq!(parsed.final_reference, *references.last().unwrap());
+        let table: toml::Value =
+            toml::from_str(include_str!("../../../../docs/layouts/f3d.toml")).unwrap();
+        let record = table["record"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["name"].as_str() == Some(name))
+            .unwrap();
+        let fields = record["field"].as_array().unwrap();
+        let zero = fields
+            .iter()
+            .find(|field| field["name"].as_str() == Some("zero_run"))
+            .unwrap();
+        assert_eq!(zero["offset"].as_integer(), Some(4));
+        assert_eq!(zero["type"].as_str(), Some("bytes[12]"));
+        let state = fields
+            .iter()
+            .find(|field| field["name"].as_str() == Some("state_bytes"))
+            .unwrap();
+        assert_eq!(state["offset"].as_integer(), Some(16));
+        assert_eq!(state["type"].as_str(), Some("bytes[3]"));
+    }
+
+    #[test]
+    fn ordinary_tail_77_absent_wide_state_matches_layout() {
+        assert_ordinary_tail_state_layout("ordinary_rigid_group_tail_77", 77, &[19, 50, 64], 61);
+    }
+
+    #[test]
+    fn ordinary_tail_87_present_narrow_state_matches_layout() {
+        assert_ordinary_tail_state_layout(
+            "ordinary_rigid_group_tail_87",
+            87,
+            &[19, 30, 61, 74],
+            72,
         );
     }
 

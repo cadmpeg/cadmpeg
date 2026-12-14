@@ -283,6 +283,7 @@ fn ratio_on_sketch_entity(curve: &Value) -> CadIr {
         "owner": key("feature", "s"),
         "plane": {"kind": "block"},
         "solve": {"status": "current"},
+        "loops": [],
         "native_options": {},
         "source_settings": {}
     })));

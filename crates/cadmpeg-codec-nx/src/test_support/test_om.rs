@@ -309,6 +309,13 @@ fn push_feature_operation(bytes: &mut Vec<u8>, object_indices: &[u8], label: &st
 /// area packs the supplied operations. `operations` is `(object_index_slots,
 /// label, typed_payload)`.
 pub(crate) fn composed_feature_history_section(operations: &[(&[u8], &str, Vec<u8>)]) -> Vec<u8> {
+    composed_feature_history_section_with_classes(operations, &[])
+}
+
+pub(crate) fn composed_feature_history_section_with_classes(
+    operations: &[(&[u8], &str, Vec<u8>)],
+    extra_classes: &[&str],
+) -> Vec<u8> {
     let mut bytes = size_framed_om_section();
     if operations.iter().any(|(_, _, payload)| {
         payload
@@ -391,6 +398,20 @@ pub(crate) fn composed_feature_history_section(operations: &[(&[u8], &str, Vec<u
         }
         bytes.splice(member..member, declarations);
     }
+    if !extra_classes.is_empty() {
+        let member = bytes
+            .windows(b"m_target".len())
+            .position(|w| w == b"m_target")
+            .unwrap()
+            - 1;
+        let mut declarations = Vec::new();
+        for name in extra_classes {
+            declarations.push(u8::try_from(name.len() + 1).unwrap());
+            declarations.extend_from_slice(name.as_bytes());
+            declarations.push(0x65);
+        }
+        bytes.splice(member..member, declarations);
+    }
     let record_area = bytes.len() + 20;
     bytes.extend_from_slice(
         &(u32::try_from(record_area).expect("fixture value fits u32")).to_le_bytes(),
@@ -445,12 +466,22 @@ pub(crate) fn composed_feature_history_payload(
     operations: &[(&[u8], &str, Vec<u8>)],
     store_records: &[&[u8]],
 ) -> Vec<u8> {
+    composed_feature_history_payload_with_classes(operations, &[], store_records)
+}
+
+/// Compose a `UG_PART` payload with additional class declarations in the
+/// feature-history OM section.
+pub(crate) fn composed_feature_history_payload_with_classes(
+    operations: &[(&[u8], &str, Vec<u8>)],
+    extra_classes: &[&str],
+    store_records: &[&[u8]],
+) -> Vec<u8> {
     let mut header = Vec::new();
     for word in [32u32, 9, 11, 1, 1, 24] {
         header.extend_from_slice(&word.to_le_bytes());
     }
     header.resize(32, 0);
-    composed_feature_history_payload_with_header(&header, operations, store_records)
+    composed_feature_history_payload_with_header(&header, operations, extra_classes, store_records)
 }
 
 /// Compose the same payload under a segment index with twenty-one
@@ -467,7 +498,7 @@ pub(crate) fn composed_feature_history_payload_over_sort_scratch(
     let store_len = composed_offset_store(store_records).len();
     let header = over_sort_scratch_header(section_len + store_len);
     let mut payload =
-        composed_feature_history_payload_with_header(&header, operations, store_records);
+        composed_feature_history_payload_with_header(&header, operations, &[], store_records);
     payload.extend_from_slice(&composed_feature_history_section(&[]));
     payload
 }
@@ -506,10 +537,14 @@ fn over_sort_scratch_header(body_len: usize) -> Vec<u8> {
 fn composed_feature_history_payload_with_header(
     header: &[u8],
     operations: &[(&[u8], &str, Vec<u8>)],
+    extra_classes: &[&str],
     store_records: &[&[u8]],
 ) -> Vec<u8> {
     let mut payload = header.to_vec();
-    payload.extend_from_slice(&composed_feature_history_section(operations));
+    payload.extend_from_slice(&composed_feature_history_section_with_classes(
+        operations,
+        extra_classes,
+    ));
 
     let mut store = composed_offset_store(store_records);
     let base = u32::try_from(payload.len()).expect("fixture value fits u32");

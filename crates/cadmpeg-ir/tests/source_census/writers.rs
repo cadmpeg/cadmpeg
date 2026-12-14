@@ -101,17 +101,29 @@ impl From<Declaration> for WritingDeclaration {
     }
 }
 
+/// One key whose writing declaration is hand-written code.
+pub(crate) struct HandWrittenKey {
+    pub(crate) path: &'static str,
+    pub(crate) scope: &'static [&'static str],
+    pub(crate) reader: &'static str,
+    pub(crate) variant: Option<&'static str>,
+    pub(crate) key: &'static str,
+    pub(crate) spelling: WriteSpelling,
+}
+
 /// Keys whose writing declaration is hand-written code, with the spelling read
-/// at that code, as (file, reading type, key, spelling).
+/// at that code.
 ///
 /// `WireMembers` serializes a map by hand: it writes `free_vertex` only for
 /// the `Vertex` variant, so the key is left out for every other state.
-pub(crate) const HAND_WRITTEN_KEYS: &[(&str, &str, &str, WriteSpelling)] = &[(
-    "crates/cadmpeg-asm/src/brep/records.rs",
-    "WireMembersWire",
-    "free_vertex",
-    WriteSpelling::Omitted,
-)];
+pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
+    path: "crates/cadmpeg-asm/src/brep/records.rs",
+    scope: &["brep", "records"],
+    reader: "WireMembersWire",
+    variant: None,
+    key: "free_vertex",
+    spelling: WriteSpelling::Omitted,
+}];
 
 /// Every declaration of the three wire crates, indexed for writer resolution
 /// by its module path: two modules' same-named types are two declarations.
@@ -145,6 +157,11 @@ pub(crate) struct WireIndex {
 }
 
 impl WireIndex {
+    /// Whether `declaration` derives `Serialize`.
+    pub(crate) fn derives_serialize(&self, declaration: &Declaration) -> bool {
+        self.writes_own_keys.contains(declaration)
+    }
+
     /// The writing declaration for the type `reader`, or why there is none.
     pub(crate) fn writing_declaration(
         &self,

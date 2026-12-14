@@ -23,6 +23,12 @@ impl fmt::Display for Base64Text<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         const INPUT_CHUNK: usize = 768;
         const OUTPUT_CHUNK: usize = 1024;
+        if self.0.len() >= 1 << 20
+            && cadmpeg_core::parallelism() > 1
+            && !cfg!(target_arch = "wasm32")
+        {
+            return encode_parallel(self.0, cadmpeg_core::parallelism(), formatter);
+        }
         let mut output = [0u8; OUTPUT_CHUNK];
         for chunk in self.0.chunks(INPUT_CHUNK) {
             let used = STANDARD
@@ -33,6 +39,27 @@ impl fmt::Display for Base64Text<'_> {
         }
         Ok(())
     }
+}
+
+fn encode_parallel(bytes: &[u8], workers: usize, out: &mut dyn fmt::Write) -> fmt::Result {
+    // Only the last chunk may need padding. Eight full chunks encode to 32 MiB.
+    let size = 3 * bytes.len().div_ceil(12).min(1 << 20);
+    let mut written = Ok(());
+    cadmpeg_core::parallelism::stream(
+        bytes.len().div_ceil(size),
+        workers,
+        cadmpeg_core::parallelism::Window {
+            items: 7,
+            weight: 32 << 20,
+        },
+        |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
+        String::len,
+        |_, text| {
+            written = out.write_str(&text);
+            written.is_ok()
+        },
+    );
+    written
 }
 
 /// Deserializes a standard, padded base64 string into bytes.
