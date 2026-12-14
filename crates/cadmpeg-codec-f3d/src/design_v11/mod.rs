@@ -409,7 +409,16 @@ pub(crate) fn project_with_states(
         &mut spans,
         &mut placement_losses,
     );
-    let joints = joint_inputs(records, &ir.model, scope_joints);
+    let places =
+        parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let joints = joint_inputs(
+        records,
+        &ir.model,
+        scope_joints,
+        stated,
+        &places,
+        &definitions,
+    );
     if !history {
         for (definition, projected) in scopes.values_mut() {
             joint::project(&mut projected.features, definition, &joints, losses);
@@ -426,8 +435,6 @@ pub(crate) fn project_with_states(
     }
     let mut scoped_parameters;
     let scoped_configurations;
-    let places =
-        parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
     {
         let features = scopes
             .values()
@@ -1021,6 +1028,9 @@ fn joint_inputs<'a>(
     records: &'a Records,
     model: &'a cadmpeg_ir::document::Model,
     joints: &'a [ScopeJoint],
+    stated: &'a [crate::design::parameters::Parameter],
+    places: &'a HashMap<String, parameters::OwnerPlace>,
+    definitions: &'a BTreeMap<String, ProductDefinitionId>,
 ) -> joint::Inputs<'a> {
     let scopes = records.design_parameter_scopes.as_slice();
     let joined = joints
@@ -1070,6 +1080,15 @@ fn joint_inputs<'a>(
             ),
         ),
     )
+    .with_geometric_relationships(joint::GeometricInputs::new(
+        scopes,
+        &records.xref_references,
+        &records.design_component_occurrences,
+        model,
+        stated,
+        places,
+        definitions,
+    ))
 }
 
 /// Most rounds `settle_components` runs: naming a component other than the
