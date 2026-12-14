@@ -437,9 +437,9 @@ fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
     let index = FaceRecipeIndex::new(&topology);
     assert!(!index.boundaries.contains_key(&104));
     assert_eq!(index.resolve(&operand), Some(100));
-    let mut recipe = index.prepare(&operand, false).unwrap();
+    let mut recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     recipe.candidates.insert(104);
-    assert_eq!(index.resolve_prepared_boundary(recipe, false), None);
+    assert_eq!(index.resolve_prepared_boundary(&recipe, false), None);
 }
 
 #[test]
@@ -784,7 +784,7 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     operand.recipe_program = vec![0, -1, 1];
     operand.recipe_program.extend_from_slice(&node.program);
     operand.recipe_nodes = vec![node];
-    let recipe = index.prepare(&operand, false).unwrap();
+    let recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
     assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
@@ -922,4 +922,105 @@ fn only_a_counted_bounded_face_recipe_reads_the_index() {
         assert_eq!(index.resolve_loop(&operand), None);
         assert_eq!(index.resolve_prior_feature(&operand), None);
     }
+}
+
+/// Add a second tetrahedron, faces 110 to 113, with the shape of faces 100 to
+/// 103.
+fn twin_tetrahedra() -> AsmHistoricalTopology {
+    let mut topology = topology();
+    let twin = self::topology();
+    topology
+        .faces
+        .extend(twin.faces.iter().map(|face| face + 10));
+    topology
+        .edges
+        .extend(twin.edges.iter().map(|edge| edge + 10));
+    topology
+        .vertices
+        .extend(twin.vertices.iter().map(|vertex| vertex + 10));
+    topology
+        .edge_vertices
+        .extend(twin.edge_vertices.iter().map(|edge| AsmHistoricalEdge {
+            edge: edge.edge + 10,
+            start_vertex: edge.start_vertex + 10,
+            end_vertex: edge.end_vertex + 10,
+        }));
+    topology
+        .face_loops
+        .extend(twin.face_loops.iter().map(|relation| {
+            AsmHistoricalRelation {
+                owner_ref: relation.owner_ref + 10,
+                member_refs: relation
+                    .member_refs
+                    .iter()
+                    .map(|loop_| loop_ + 10)
+                    .collect(),
+            }
+        }));
+    topology
+        .loop_coedges
+        .extend(twin.loop_coedges.iter().map(|relation| {
+            AsmHistoricalRelation {
+                owner_ref: relation.owner_ref + 10,
+                member_refs: relation
+                    .member_refs
+                    .iter()
+                    .map(|coedge| coedge + 1000)
+                    .collect(),
+            }
+        }));
+    topology
+        .coedge_topology
+        .extend(
+            twin.coedge_topology
+                .iter()
+                .map(|coedge| AsmHistoricalCoedge {
+                    coedge: coedge.coedge + 1000,
+                    owner_loop: coedge.owner_loop + 10,
+                    edge: coedge.edge + 10,
+                    next: coedge.next + 1000,
+                    previous: coedge.previous + 1000,
+                    radial_next: 0,
+                }),
+        );
+    topology
+}
+
+/// Let the first Design reference of each operand also name the twin face,
+/// and add a second Design reference of the operand that names `second`.
+fn name_twins(operand: &mut DesignFaceOperand, second: impl Fn(i64) -> Vec<i64>) {
+    let mut seconds = Vec::new();
+    for (ordinal, reference) in (0..).zip(&mut operand.recipe_references) {
+        reference
+            .candidate_faces
+            .push(crate::ids::brep_face_id(110 + ordinal));
+        let mut other = reference.clone();
+        other.design_reference = 10 + ordinal;
+        other.candidate_faces = second(ordinal)
+            .into_iter()
+            .map(crate::ids::brep_face_id)
+            .collect();
+        seconds.push(other);
+    }
+    operand.recipe_references.extend(seconds);
+}
+
+#[test]
+fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references() {
+    let topology = twin_tetrahedra();
+    let index = FaceRecipeIndex::new(&topology);
+    let mut operand = operand();
+    name_twins(&mut operand, |ordinal| vec![100 + ordinal]);
+    assert_eq!(index.resolve(&operand), None);
+    assert_eq!(index.complete_boundaries(&operand), Some(vec![100, 110]));
+    assert_eq!(index.resolve_every_name(&operand), Some(100));
+
+    let mut both = self::operand();
+    name_twins(&mut both, |ordinal| vec![100 + ordinal, 110 + ordinal]);
+    assert_eq!(index.complete_boundaries(&both), Some(vec![100, 110]));
+    assert_eq!(index.resolve_every_name(&both), None);
+
+    let unique = self::operand();
+    assert_eq!(index.complete_boundaries(&unique), Some(vec![100]));
+    assert_eq!(index.resolve_every_name(&unique), None);
 }

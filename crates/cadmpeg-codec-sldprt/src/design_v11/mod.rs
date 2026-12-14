@@ -20,6 +20,7 @@ mod configurations;
 mod driven;
 mod edge_flange;
 mod equations;
+mod imported;
 mod names;
 mod native_values;
 mod operation;
@@ -84,6 +85,8 @@ pub(crate) struct Witnessed<'a> {
     pub(crate) patterns: &'a WalkedPatterns,
     /// The route that gave each planar sketch its plane.
     pub(crate) planes: &'a PlaneBindings,
+    /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
+    pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }
 
 /// What a part's design is projected from.
@@ -345,7 +348,15 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
+                read::selections::Hops::read(
+                    lane,
+                    histories,
+                    witnessed.exact_profiles,
+                    scan,
+                    persistent,
+                    active,
+                    &mut Vec::new(),
+                ),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -381,7 +392,15 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active, losses),
+        read::selections::Hops::read(
+            lanes,
+            histories,
+            witnessed.exact_profiles,
+            scan,
+            persistent,
+            active,
+            losses,
+        ),
         objects,
         ir.tolerances.angular.get(),
     );
@@ -785,6 +804,9 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
+    if let Some(scan) = scan {
+        imported::project(&mut features, histories, scan, &bodies, losses);
+    }
     native_values::project(
         &mut features,
         &parameters,

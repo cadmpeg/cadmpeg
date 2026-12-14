@@ -831,3 +831,39 @@ fn fast_curve_charges_and_refuses_as_the_exact_path() {
         }
     }
 }
+
+#[test]
+fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
+    use crate::geometry::nurbs::NurbsPoleGrid;
+    fn compare<const S: usize>(surface: &NurbsSurface, at: [f64; 2]) {
+        let NurbsPoleGrid::Polynomial { rows } = surface.pole_grid() else {
+            panic!("expected a polynomial grid")
+        };
+        let mut bases = [super::AxisBasis::<4>::EMPTY; 2];
+        surface_bases::<2, 4>(surface, at, &mut bases).unwrap();
+        let read = |lanes: SurfaceLanes| {
+            let bits = fast_jet(&lanes)
+                .into_iter()
+                .map(|v| v.map(f64::to_bits))
+                .collect::<Vec<_>>();
+            (
+                bits,
+                lanes.point_work,
+                lanes.first.map(|x| x.1),
+                lanes.second.map(|x| x.1),
+            )
+        };
+        let polynomial = super::grid_lanes::<_, false, S, 4>(rows, &bases, true).unwrap();
+        let weighted = super::grid_lanes::<_, true, S, 4>(rows, &bases, true).unwrap();
+        assert_eq!(read(polynomial), read(weighted));
+    }
+    let surface = bicubic(
+        |u, v| Point3::new(u * u + v, v * v - u * v, u + v + 5.0),
+        None,
+    );
+    for at in [[0.0, 0.0], [0.3, 0.6], [0.5, 0.5], [1.0, 1.0]] {
+        compare::<1>(&surface, at);
+        compare::<3>(&surface, at);
+        compare::<6>(&surface, at);
+    }
+}

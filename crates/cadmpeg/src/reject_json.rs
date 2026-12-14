@@ -15,6 +15,11 @@ impl Args for RejectJson {
          --format/-o, and the machine-readable report from --report FILE, projected \
          with `cadmpeg query`"
             }
+            "edit" => {
+                "--json is not an output selector on edit; the artifact format comes from \
+         --format/-o, and the machine-readable report from --report FILE, projected \
+         with `cadmpeg query`"
+            }
             "dump" => {
                 "dump writes the CADIR JSON artifact itself; its standard output is \
          already JSON when -o is omitted; the dump report goes to --report FILE, \
@@ -22,8 +27,8 @@ impl Args for RejectJson {
             }
             _ => {
                 "this inspect tool has no JSON form; JSON lives on `inspect FILE --json` \
-         (the container summary), `inspect container --json`, and `inspect \
-         find --json`"
+         (the container summary), `inspect features --json`, `inspect container --json`, \
+         `inspect find --json`, and `inspect cmp-container --json`"
             }
         };
         command.arg(

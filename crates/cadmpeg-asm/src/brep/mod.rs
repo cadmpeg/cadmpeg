@@ -221,9 +221,9 @@ pub struct UnboundedFace {
 #[derive(Default)]
 pub struct ChainOrder {
     /// The regions of each body record.
-    pub body_regions: HashMap<i64, Vec<RegionId>>,
+    pub body_regions: FastMap<i64, Vec<RegionId>>,
     /// The faces of each shell record, including those of its subshells.
-    pub shell_faces: HashMap<i64, Vec<FaceId>>,
+    pub shell_faces: FastMap<i64, Vec<FaceId>>,
 }
 
 /// Flat wire shape of [`AsmBrep`].
@@ -423,6 +423,7 @@ struct Carriers {
 /// sets so only reachable entities appear in the output.
 #[derive(Default)]
 pub struct Reachable {
+    neutral: bool,
     /// Face slots admitted by the face pass.
     pub faces: FastSet<i64>,
     loops: FastSet<i64>,
@@ -554,7 +555,7 @@ pub fn decode_history_with_subtypes(
 /// Decode a History subset using a pre-parsed kernel header and subtype table.
 pub fn decode_history_with_header_and_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     format: IdFormat,
@@ -574,7 +575,7 @@ pub fn decode_history_with_header_and_subtypes(
 /// Keep stream subtype ordinals when decoding a materialized record table.
 pub fn decode_with_table(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
@@ -602,7 +603,7 @@ pub fn decode_with_table(
 /// kinds.
 pub fn decode_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -625,7 +626,7 @@ pub fn decode_with_carriers(
 #[cfg(any(test, feature = "test-support"))]
 pub fn decode_model_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -665,7 +666,7 @@ pub fn inspect_with_header(
 /// record table.
 pub fn inspect_with_table(
     scratch: &ScratchContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -710,7 +711,7 @@ pub fn inspect_with_source(
 
 fn decode_graph(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -727,9 +728,12 @@ fn decode_graph(
     };
 
     // Index records by RecordTable index (== position for a framed slice).
-    let mut by_index: HashMap<i64, &Record> = HashMap::with_capacity(records.len());
+    let mut by_index: FastMap<i64, &Record> = FastMap::with_capacity_and_hasher(
+        records.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
 
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         by_index.insert(
             i64::try_from(record.index).map_err(|_| {
                 cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
@@ -754,7 +758,10 @@ fn decode_graph(
         .and_then(|count| i64::try_from(count).ok());
 
     let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
-    let mut reach = Reachable::default();
+    let mut reach = Reachable {
+        neutral: matches!(purpose, Purpose::Neutral(_)),
+        ..Default::default()
+    };
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
@@ -841,7 +848,7 @@ fn decode_graph(
     emit_containers(
         ctx,
         &mut out,
-        ContainerInputs {
+        &ContainerInputs {
             records,
             shell_bytes,
             by_index: &by_index,
@@ -874,9 +881,12 @@ fn decode_graph(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
                 )?;
             } else if keep {
-                emit_annotation_records(
-                    ctx, &mut out, records, &by_index, &carriers, stream, format,
-                )?;
+                let emit = if reach.neutral {
+                    emit_annotation_records::<true>
+                } else {
+                    emit_annotation_records::<false>
+                };
+                emit(ctx, &mut out, records, &by_index, &carriers, stream, format)?;
             } else {
                 charge_annotation_records(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
@@ -892,23 +902,7 @@ fn decode_graph(
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
     if matches!(purpose, Purpose::Neutral(_)) {
-        // The neutral tolerance pass excludes comparisons against derived
-        // carrier fields. Keep those markers through body selection and
-        // stream qualification, which rewrite their entity ids.
-        out.annotation_records
-            .retain(|record| !record.derived_fields.is_empty());
-        out.annotation_records.shrink_to_fit();
-        out.edge_continuities = Vec::new();
-        out.edge_ownerships = Vec::new();
-        out.vertex_ownerships = Vec::new();
-        out.face_sidedness = Vec::new();
-        out.face_native_keys = Vec::new();
-        out.tolerant_coedge_parameters = Vec::new();
-        out.tolerant_edge_tails = Vec::new();
-        out.tolerant_vertex_tails = Vec::new();
-        out.mesh_surface_sentinels = Vec::new();
-        out.transform_hints = Vec::new();
-        out.wire_topologies = Vec::new();
+        out.face_sidedness.clear();
     }
     out.mark(units::Pass::End, 0);
 
@@ -917,7 +911,7 @@ fn decode_graph(
 
 fn inherited_attribute_target<S: std::hash::BuildHasher>(
     mut owner: i64,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
     targets: &HashMap<i64, AttributeTarget, S>,
 ) -> Option<AttributeTarget> {
     for _ in 0..=by_index.len() {

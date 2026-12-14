@@ -127,6 +127,7 @@ impl Walk for Sketch {
             name: _,
             plane,
             solve: _,
+            loops: _,
             native_options,
             source_settings,
             native_ref: _,

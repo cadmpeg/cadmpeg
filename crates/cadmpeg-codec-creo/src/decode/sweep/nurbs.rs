@@ -19,6 +19,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
+const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
+const EPS_FILLET_QUADRANT_PAD: f64 = 1.0e-6;
+const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
 /// Dense matrix entries one interpolation spline curve or surface may build.
 /// Interpolating `n` samples solves an `(n + 2) x (n + 2)` system whose
@@ -734,6 +737,159 @@ pub(in super::super) fn extruded_nurbs_surface(
             None
         }
     }
+}
+
+/// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
+/// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
+pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    carrier: &crate::surface::fillet::FilletSurfaceCarrier,
+) -> Result<Option<NurbsSurface>, CodecError> {
+    use crate::vecmath::{add, cross, dot, normalize, scale, sub};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::math::Point3;
+
+    let [u0, u1] = carrier.u_bounds;
+    let sweep = u1 - u0;
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+        return Ok(None);
+    }
+    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
+        1
+    } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
+        2
+    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
+        3
+    } else {
+        4
+    };
+    let delta = sweep / f64::from(segments);
+    let half = 0.5 * delta;
+    let w_mid = half.cos();
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
+        return Ok(None);
+    }
+    let inv_w_mid = 1.0 / w_mid;
+
+    let mut u_knots = Vec::with_capacity(2 * usize::from(segments) + 4);
+    u_knots.extend([u0, u0, u0]);
+    for segment in 1..segments {
+        let knot = u0 + f64::from(segment) * delta;
+        u_knots.push(knot);
+        u_knots.push(knot);
+    }
+    u_knots.extend([u1, u1, u1]);
+
+    let u_count = 2 * usize::from(segments) + 1;
+    let mut u_profile = Vec::with_capacity(u_count);
+    for segment in 0..segments {
+        let start_angle = if segment == 0 {
+            u0
+        } else {
+            u0 + f64::from(segment) * delta
+        };
+        let mid_angle = u0 + (f64::from(segment) + 0.5) * delta;
+        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
+        u_profile.push((
+            w_mid,
+            mid_angle.cos() * inv_w_mid,
+            mid_angle.sin() * inv_w_mid,
+        ));
+    }
+    u_profile.push((1.0, u1.cos(), u1.sin()));
+
+    let station_count = carrier.params.len();
+    if station_count < 2
+        || carrier.pnt_points.len() != station_count
+        || carrier.ctr_points.len() != station_count
+        || carrier.tan_points.len() != station_count
+    {
+        return Ok(None);
+    }
+    let mut radials = Vec::with_capacity(station_count);
+    let mut perp_vectors = Vec::with_capacity(station_count);
+    for index in 0..station_count {
+        let radial = sub(carrier.pnt_points[index], carrier.ctr_points[index]);
+        let Some(t_hat) = normalize(carrier.tan_points[index]) else {
+            return Ok(None);
+        };
+        radials.push(radial);
+        perp_vectors.push(cross(t_hat, radial));
+    }
+
+    let endpoint_derivatives =
+        |end_idx: usize, station_idx: usize| -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+            let c_d = carrier.ctr_end_tangents[end_idx];
+            let p_d = carrier.pnt_end_tangents[end_idx];
+            let t_d = carrier.tan_end_tangents[end_idx];
+            let t_vec = carrier.tan_points[station_idx];
+            let t_norm = dot(t_vec, t_vec).sqrt();
+            let t_hat = normalize(t_vec)?;
+            let td_proj = dot(t_d, t_hat);
+            let t_hat_d = scale(sub(t_d, scale(t_hat, td_proj)), 1.0 / t_norm);
+            let r_d = sub(p_d, c_d);
+            let b_d = add(cross(t_hat_d, radials[station_idx]), cross(t_hat, r_d));
+            Some((c_d, r_d, b_d))
+        };
+    let Some((c_d0, r_d0, b_d0)) = endpoint_derivatives(0, 0) else {
+        return Ok(None);
+    };
+    let Some((c_d1, r_d1, b_d1)) = endpoint_derivatives(1, station_count - 1) else {
+        return Ok(None);
+    };
+
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    let mut v_knots: Option<Vec<f64>> = None;
+
+    for (weight, coeff_r, coeff_b) in u_profile {
+        let mut row_points = Vec::with_capacity(station_count);
+        for index in 0..station_count {
+            let point = add(
+                carrier.ctr_points[index],
+                add(
+                    scale(radials[index], coeff_r),
+                    scale(perp_vectors[index], coeff_b),
+                ),
+            );
+            row_points.push(point);
+        }
+        let deriv0 = add(c_d0, add(scale(r_d0, coeff_r), scale(b_d0, coeff_b)));
+        let deriv1 = add(c_d1, add(scale(r_d1, coeff_r), scale(b_d1, coeff_b)));
+        let Some(curve) =
+            interpolation_curve_data(ctx, &row_points, &carrier.params, [deriv0, deriv1])?
+        else {
+            return Ok(None);
+        };
+        if let Some(ref expected) = v_knots {
+            if expected.len() != curve.knots.len() {
+                return Ok(None);
+            }
+        } else {
+            v_knots = Some(curve.knots);
+        }
+        let v_count = curve.controls.len();
+        pole_rows.push(
+            curve
+                .controls
+                .into_iter()
+                .map(|[x, y, z]| Point3::new(x, y, z))
+                .collect(),
+        );
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
+    }
+    let Some(v_knots) = v_knots else {
+        return Ok(None);
+    };
+    let Ok(surface) = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
+        false,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(surface))
 }
 
 pub(super) fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {

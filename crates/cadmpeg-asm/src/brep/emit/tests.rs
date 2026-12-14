@@ -17,7 +17,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::topology::Sense;
-use std::collections::HashSet;
 
 fn subtype_table(records: &[Record]) -> nurbs::toks::SubtypeTable {
     nurbs::toks::SubtypeTable::from_records(records)
@@ -576,16 +575,16 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
             })
         );
         let reversed_refs = if edge_reversed {
-            HashSet::from([4])
+            FastSet::from_iter([4])
         } else {
-            HashSet::new()
+            FastSet::default()
         };
         emit_carrier_curve(
             &mut out,
             4,
             &mut carriers,
             &reversed_refs,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -830,8 +829,8 @@ fn procedural_curve_admission_failures_keep_the_carrier() {
             &mut out,
             4,
             &mut carriers,
-            &HashSet::new(),
-            &HashSet::new(),
+            &FastSet::default(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -949,8 +948,8 @@ fn failed_procedural_curves_discard_only_their_candidate_children() {
             &mut out,
             4,
             &mut carriers,
-            &HashSet::from([4]),
-            &HashSet::from([4]),
+            &FastSet::from_iter([4]),
+            &FastSet::from_iter([4]),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1138,7 +1137,7 @@ fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
 
 #[test]
 fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
-    use std::collections::HashMap;
+    use crate::brep::FastMap;
     for continuity in [false, true] {
         for value in [0.02, 0.0, -1.0] {
             let mut tokens = vec![
@@ -1173,11 +1172,11 @@ fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
             emit_edges(
                 &mut out,
                 &records,
-                &HashMap::new(),
+                &FastMap::default(),
                 &reach,
                 CurveSenseRefs {
-                    reversed_curve_refs: &HashSet::new(),
-                    forward_curve_refs: &HashSet::new(),
+                    reversed_curve_refs: &FastSet::default(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 crate::asm_format!("sat"),
             )
@@ -1242,7 +1241,7 @@ fn faces_sharing_one_name_record_charge_each_name_copy() {
             &records,
             &by_index,
             &reach,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         );
         result.map(|()| out)
@@ -1409,16 +1408,16 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
             },
         );
         let edge_reversed_refs = if edge_reversed {
-            HashSet::from([4])
+            FastSet::from_iter([4])
         } else {
-            HashSet::new()
+            FastSet::default()
         };
         emit_carrier_curve(
             &mut out,
             4,
             &mut carriers,
             &edge_reversed_refs,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1500,16 +1499,16 @@ fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
                 },
             );
             let edge_reversed_refs = if edge_reversed {
-                HashSet::from([4])
+                FastSet::from_iter([4])
             } else {
-                HashSet::new()
+                FastSet::default()
             };
             emit_carrier_curve(
                 &mut out,
                 4,
                 &mut carriers,
                 &edge_reversed_refs,
-                &HashSet::new(),
+                &FastSet::default(),
                 crate::asm_format!("f3d"),
             )
             .expect("carrier emission succeeds");
@@ -1597,8 +1596,8 @@ fn a_cached_helix_with_a_zero_axis_counts_the_assumed_axis_when_it_is_emitted() 
             &mut out,
             4,
             &mut carriers,
-            &HashSet::new(),
-            &HashSet::new(),
+            &FastSet::default(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1672,8 +1671,8 @@ fn a_decode_counts_one_zero_axis_helix_record_once() {
 
 #[test]
 fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
+    use crate::brep::FastMap;
     use cadmpeg_ir::ids::VertexId;
-    use std::collections::HashMap;
 
     let format = crate::asm_format!("f3d");
     let record = |index, name: &str, tokens: Vec<Token>| Record {
@@ -1731,7 +1730,7 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
             let by_index = records
                 .iter()
                 .map(|r| (i64::try_from(r.index).unwrap(), r))
-                .collect::<HashMap<_, _>>();
+                .collect::<FastMap<_, _>>();
             let reach = Reachable {
                 edges: FastSet::from_iter([20]),
                 vertices: FastSet::from_iter([30, 31, 32]),
@@ -1740,9 +1739,9 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
             };
             let mut out = AsmBrep::default();
             let reversed_refs = if reversed {
-                HashSet::from([10])
+                FastSet::from_iter([10])
             } else {
-                HashSet::new()
+                FastSet::default()
             };
             emit_edges(
                 &mut out,
@@ -1751,7 +1750,7 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
                 &reach,
                 CurveSenseRefs {
                     reversed_curve_refs: &reversed_refs,
-                    forward_curve_refs: &HashSet::new(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 format,
             )

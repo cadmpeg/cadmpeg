@@ -12,9 +12,12 @@ use anyhow::Result;
 use clap::{Args, ValueEnum};
 use serde_json::{Map, Value};
 
+use cadmpeg_registry::{ForcedInput, InputCatalog};
+
 use super::document::CadirDocument;
 use super::item::{emit_values, ArenaTarget};
 use super::output::OutputArgs;
+use crate::application::refusal::ApplicationError;
 
 /// How to emit matching rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -31,7 +34,7 @@ enum JoinMode {
 /// Input selection for `query join`.
 #[derive(Debug, Args)]
 pub(crate) struct JoinArgs {
-    /// JSON file, or `-` for standard input.
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
     /// Left arena (`<home>.<arena>`, `native.<codec>.<arena>`, or bare
     /// `<arena>`). Same dotted names as `query counts --json`.
@@ -49,10 +52,21 @@ pub(crate) struct JoinArgs {
     /// array.
     #[arg(long, value_enum, default_value_t = JoinMode::Matched)]
     mode: JoinMode,
-    /// Join against this second CADIR document. Matching is by key value
-    /// only; local ids are not unique across files.
+    /// Join against this second CADIR document or native CAD file. Matching
+    /// is by key value only; local ids are not unique across files.
     #[arg(long, value_name = "FILE")]
     right_file: Option<PathBuf>,
+    /// Treat `--right-file` as this format.
+    ///
+    /// Without this flag, native format detection runs first. An unrecognized
+    /// JSON object is a JSON artifact. The left file uses `--input-format`.
+    #[arg(
+        long,
+        visible_alias = "from-right",
+        value_parser = crate::input_format::input_format_parser(),
+        requires = "right_file"
+    )]
+    input_format_right: Option<ForcedInput>,
     /// Print the first N output rows (left arena order, then right arena
     /// order).
     #[arg(long, value_name = "N")]
@@ -60,6 +74,9 @@ pub(crate) struct JoinArgs {
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection for the left file, and the limits for both files.
+    #[command(flatten)]
+    decode: super::load::QueryDecodeArgs,
 }
 
 struct JoinSpec<'a> {
@@ -79,19 +96,28 @@ thread_local! {
     static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `query join` against one or two CADIR documents.
-pub(super) fn run(args: &JoinArgs) -> Result<()> {
-    let output = args.output.mode();
-    let left_target = ArenaTarget::parse(&args.left_arena)?;
-    let right_target = ArenaTarget::parse(&args.right_arena)?;
-    let left_doc = CadirDocument::load(&args.file, "join")?;
-    let left_arena = left_doc.require_arena(&left_target)?;
+/// Runs `query join` against one or two CADIR documents or native CAD files.
+pub(super) fn run(inputs: &InputCatalog, args: &JoinArgs) -> Result<(), ApplicationError> {
+    let left_doc = CadirDocument::open(inputs, &args.file, &args.decode, "join")?;
+    let right_decode = args.decode.with_format(args.input_format_right);
     let right_doc = args
         .right_file
         .as_ref()
-        .map(|path| CadirDocument::load(path, "join"))
+        .map(|path| CadirDocument::open(inputs, path, &right_decode, "join"))
         .transpose()?;
-    let right_arena = match &right_doc {
+    project(args, &left_doc, right_doc.as_ref()).map_err(ApplicationError::from)
+}
+
+fn project(
+    args: &JoinArgs,
+    left_doc: &CadirDocument,
+    right_doc: Option<&CadirDocument>,
+) -> Result<()> {
+    let output = args.output.mode();
+    let left_target = ArenaTarget::parse(&args.left_arena)?;
+    let right_target = ArenaTarget::parse(&args.right_arena)?;
+    let left_arena = left_doc.require_arena(&left_target)?;
+    let right_arena = match right_doc {
         Some(doc) => doc.require_arena(&right_target)?,
         None => left_doc.require_arena(&right_target)?,
     };

@@ -1606,6 +1606,7 @@ struct F3dDecodeSession<'a> {
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
 }
 
@@ -1730,6 +1731,7 @@ impl<'a> F3dDecodeSession<'a> {
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
@@ -1796,6 +1798,7 @@ impl<'a> F3dDecodeSession<'a> {
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
             },
             SessionPath::Bodyless {
@@ -2158,6 +2161,7 @@ impl<'a> F3dDecodeSession<'a> {
                 definitions: &model.product_definitions,
             },
             geometry: design_intent::DesignGeometry {
+                body_keys: &self.native.body_native_keys,
                 primary_brep: match path {
                     FinalizePath::Geometry(index) => Some(&index.primary_model_brep_name),
                     FinalizePath::Bodyless(_) => None,
@@ -2192,6 +2196,7 @@ impl<'a> F3dDecodeSession<'a> {
         let design_intent::DesignOutputs {
             native,
             assets,
+            tail_nodes,
             sketches,
             losses,
             mut given_up,
@@ -2200,6 +2205,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.given_up.append(&mut given_up);
         self.ir.model.assets.extend(assets);
         self.sketches = sketches;
+        self.tail_nodes = tail_nodes;
         native
     }
 
@@ -2229,6 +2235,8 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(materials.given_up);
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
+                self.ir.model.physical_materials = materials.physical_materials;
+                self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
@@ -2276,6 +2284,9 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(decoded_materials.given_up);
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
+                self.ir.model.physical_materials = decoded_materials.physical_materials;
+                self.ir.model.mass_properties = decoded_materials.mass_properties;
+                self.report.losses.extend(decoded_materials.losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 if let Some(table) = prereqs.xref_table() {
                     report_xref_placement_failures(&mut self.report, table);
@@ -2726,6 +2737,7 @@ impl<'a> F3dDecodeSession<'a> {
                 parameters: self.parameters,
                 history_owners: self.history_owners,
                 sketches: self.sketches,
+                tail_nodes: self.tail_nodes,
                 joints: self.joints,
                 records: self.native.into(),
             },
@@ -2756,10 +2768,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     if matches!(scan.kind, container::F3dContainerKind::MultiDocument { .. }) {
         return crate::f3z::decode(ctx, &scan);
     }
-    let decoded = standalone(std::mem::take(&mut buffers.solved), ctx, &scan)?;
-    let body_tails = projection_tails(ctx, &scan, &decoded);
+    let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, &scan)?;
+    let body_tails = projection_tails(ctx, &scan, &mut decoded);
     let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
-        crate::design_v11::states::HistoryBreps::from_scan(&scan, &buffers.breps)
+        crate::design_v11::states::HistoryBreps::from_scan(&scan, &buffers.breps, &decoded.records)
     } else {
         Ok(crate::design_v11::states::HistoryBreps::default())
     };
@@ -2785,8 +2797,8 @@ pub(crate) fn decode_scanned(
     if matches!(scan.kind, container::F3dContainerKind::MultiDocument { .. }) {
         return crate::f3z::decode(ctx, scan);
     }
-    let decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
-    let body_tails = projection_tails(ctx, scan, &decoded);
+    let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
+    let body_tails = projection_tails(ctx, scan, &mut decoded);
     let mut decoded = project_document(
         ctx,
         decoded,
@@ -2817,6 +2829,14 @@ fn standalone(
         &mut decoded.ir,
         &poses,
         &std::collections::BTreeSet::new(),
+        &mut decoded.body.losses,
+    )?;
+    crate::design::assembly::rigid_group_poses::state_member_poses(
+        ctx,
+        &mut decoded.ir,
+        &decoded.joints,
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
     let has_scene = crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
@@ -2850,10 +2870,13 @@ type ProjectionTails =
 fn projection_tails(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
-    decoded: &AuthoredDecoded,
+    decoded: &mut AuthoredDecoded,
 ) -> ProjectionTails {
     if decoded.body.transfer.depth() < DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
         return Ok(Vec::new());
+    }
+    if let Some(nodes) = decoded.tail_nodes.take() {
+        return Ok(nodes);
     }
     crate::design::decode::body_reference_tails::decode(ctx, scan).map(|tails| tails.nodes)
 }
@@ -3026,6 +3049,7 @@ fn decode_scanned_document<'a>(
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
             },
@@ -4097,6 +4121,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
     /// The joints of the assembly scopes, in order of their ids.
@@ -4138,6 +4163,7 @@ struct RetainedArtifacts {
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     records: crate::design_v11::records::Records,
     joints: Vec<ScopeJoint>,
@@ -4220,6 +4246,7 @@ fn decode_result(
         parameters: retained.parameters,
         history_owners: retained.history_owners,
         sketches: retained.sketches,
+        tail_nodes: retained.tail_nodes,
         records: retained.records,
         joints,
     })
@@ -4433,19 +4460,36 @@ fn populate_annotations(
         })
         .collect::<HashMap<_, _>>();
     if let Some(records) = brep {
-        // Offsets are local to each ZIP entry, even after the graphs merge.
-        for run in records.chunk_by(|left, right| left.stream == right.stream) {
-            let stream = annotation_stream(&run[0].stream)?;
-            for record in run {
-                annotations.note(
-                    &record.id,
-                    &stream,
-                    record.offset,
-                    Some(record.tag.as_str()),
-                );
-                for field in &record.derived_fields {
-                    annotations.derived(&record.id, field)?;
+        let chunk = records
+            .len()
+            .div_ceil(cadmpeg_core::parallelism())
+            .max(4096);
+        let parts = crate::scoped::ordered(records.len().div_ceil(chunk), |index| {
+            let mut local = AnnotationBuilder::new();
+            let rows = &records[index * chunk..records.len().min((index + 1) * chunk)];
+            for run in rows.chunk_by(|left, right| left.stream == right.stream) {
+                let stream = annotation_stream(&run[0].stream)?;
+                for record in run {
+                    local.note(
+                        &record.id,
+                        &stream,
+                        record.offset,
+                        Some(record.tag.as_str()),
+                    );
                 }
+            }
+            Ok::<_, CodecError>(local.build().provenance)
+        });
+        let mut tables = cadmpeg_ir::Annotations::default();
+        let mut provenance = Vec::with_capacity(records.len());
+        for part in parts {
+            provenance.extend(part?);
+        }
+        tables.provenance = provenance.into_iter().collect();
+        annotations = AnnotationBuilder::resume(tables);
+        for record in records {
+            for field in &record.derived_fields {
+                annotations.derived(&record.id, field)?;
             }
         }
     }
@@ -4477,6 +4521,26 @@ fn populate_annotations(
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();
 
+    macro_rules! note_family {
+        ($family:expr, $tag:literal) => {{
+            let rows = &$family;
+            let chunk = rows.len().div_ceil(cadmpeg_core::parallelism()).max(4096);
+            let parts = crate::scoped::ordered(rows.len().div_ceil(chunk), |index| {
+                let mut local = AnnotationBuilder::new();
+                for entity in &rows[index * chunk..rows.len().min((index + 1) * chunk)] {
+                    let key = cadmpeg_ir::ids::Identity::new(&entity.id)
+                        .map_err(CodecError::malformed)?;
+                    note_source_annotation(&mut local, &streams, key, &entity.id, $tag);
+                }
+                Ok::<_, CodecError>(local.build().provenance)
+            });
+            let mut tables = annotations.build();
+            for part in parts {
+                tables.provenance.extend(part?);
+            }
+            annotations = AnnotationBuilder::resume(tables);
+        }};
+    }
     macro_rules! note {
         ($id:expr, $tag:expr $(,)?) => {{
             note_source_annotation(
@@ -4508,12 +4572,8 @@ fn populate_annotations(
         }};
     }
     {
-        for entity in &native.construction_recipes {
-            note!(&entity.id, "construction_recipe");
-        }
-        for entity in &native.persistent_references {
-            note!(&entity.id, "persistent_reference");
-        }
+        note_family!(native.construction_recipes, "construction_recipe");
+        note_family!(native.persistent_references, "persistent_reference");
         for entity in &native.lost_edge_references {
             note!(&entity.id, "EDGE_REFERENCE_LOST");
         }
@@ -4538,18 +4598,23 @@ fn populate_annotations(
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
+        let mut companions = crate::history::binding::FastMap::default();
+        for companion in &native.design_parameter_companions {
+            if let Some(projected) = constraints_by_native.get(companion.id()) {
+                companions
+                    .entry((
+                        crate::ids::native_stream(companion.id()),
+                        companion.record_index(),
+                    ))
+                    .or_insert(*projected);
+            }
+        }
         for entity in &native.design_dimension_presentation_frames {
             note!(&entity.id, "design_dimension_presentation_frame");
-            let projected = native
-                .design_parameter_companions
-                .iter()
-                .find_map(|companion| {
-                    (crate::ids::native_stream(companion.id())
-                        == crate::ids::native_stream(&entity.id)
-                        && companion.record_index() == entity.governing_companion_record_index)
-                        .then(|| constraints_by_native.get(companion.id()))
-                        .flatten()
-                });
+            let projected = companions.get(&(
+                crate::ids::native_stream(&entity.id),
+                entity.governing_companion_record_index,
+            ));
             if let Some(projected) = projected {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
@@ -4639,15 +4704,14 @@ fn populate_annotations(
         for entity in &native.sketch_geometry_groups {
             note!(&entity.id, "sketch_geometry_group");
         }
-        for entity in &native.sketch_curve_links {
-            note!(&entity.id, "sketch_curve_link");
+        for entity in &native.sketch_derivations {
+            note!(&entity.id, "sketch_derivation");
         }
+        note_family!(native.sketch_curve_links, "sketch_curve_link");
         for entity in &native.persistent_design_links {
             note!(&entity.id, "persistent_design_link");
         }
-        for entity in &native.persistent_subentity_tags {
-            note!(&entity.id, "persistent_subentity_tag");
-        }
+        note_family!(native.persistent_subentity_tags, "persistent_subentity_tag");
         for entity in &native.act_entities {
             note!(entity.id(), "ACTEntity");
         }
@@ -5700,6 +5764,7 @@ pub(crate) fn resolve_face_appearance_bindings(
         let id = face.id.as_str().to_owned();
         face_indices.insert(id, index);
     }
+    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
     for (face_guid, assignment) in assignments_by_guid {
@@ -5707,7 +5772,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         };
         let appearance = if let Some(token) = assignment.visual_guid {
-            materials::appearance_for_visual_token(&ir.model.appearances, token, None)?
+            appearance_index.visual_token(&ir.model.appearances, token, None)?
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \

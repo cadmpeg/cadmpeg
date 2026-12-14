@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
 
+use super::binding::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
@@ -20,12 +21,144 @@ pub(super) fn unique_history_state(
     matches.next().is_none().then_some(state)
 }
 
-pub(super) fn unique_history_state_in(history: &AsmHistory, state_id: i64) -> bool {
-    let mut states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    states.next().is_some() && states.next().is_none()
+/// State ids are local to a history. Only unique states participate in pairs,
+/// and a direct link in any history takes priority over longer chains.
+pub(super) struct StateLookup<'a> {
+    names: FastMap<&'a str, Option<usize>>,
+    holders: FastMap<i64, Vec<usize>>,
+    states: Vec<FastMap<i64, StateLink>>,
+}
+
+struct StateLink {
+    index: usize,
+    previous: Option<i64>,
+}
+
+impl<'a> StateLookup<'a> {
+    pub(super) fn new(histories: &'a [AsmHistory]) -> Self {
+        let mut names = FastMap::default();
+        let mut holders = FastMap::<_, Vec<_>>::default();
+        let mut states = Vec::with_capacity(histories.len());
+        for (h, history) in histories.iter().enumerate() {
+            names
+                .entry(history.id.as_str())
+                .and_modify(|v| *v = None)
+                .or_insert(Some(h));
+            let mut nodes = FastMap::default();
+            let mut ids = FastMap::default();
+            for (index, state) in history.states().iter().enumerate() {
+                nodes
+                    .entry(state.node_index)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(state.state_id));
+                ids.entry(state.state_id)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(index));
+            }
+            let mut links = FastMap::default();
+            for (id, index) in ids {
+                let Some(index) = index else { continue };
+                let state = &history.states()[index];
+                let linked = state
+                    .next_ref
+                    .and_then(|node| nodes.get(&node).copied().flatten());
+                let previous = reconcile_previous(state, linked);
+                links.insert(id, StateLink { index, previous });
+                holders.entry(id).or_default().push(h);
+            }
+            states.push(links);
+        }
+        Self {
+            names,
+            holders,
+            states,
+        }
+    }
+
+    pub(super) fn named(&self, name: &str) -> Option<usize> {
+        self.names.get(name).copied().flatten()
+    }
+
+    pub(super) fn previous(&self, history: Option<usize>, id: i64) -> Option<i64> {
+        let h = match history {
+            Some(h) => h,
+            None => {
+                let &[h] = self.holders.get(&id)?.as_slice() else {
+                    return None;
+                };
+                h
+            }
+        };
+        self.states[h].get(&id)?.previous
+    }
+
+    fn reaches(&self, h: usize, mut id: i64, previous: i64) -> bool {
+        let states = &self.states[h];
+        if !states.contains_key(&previous) {
+            return false;
+        }
+        for _ in 0..states.len() {
+            if id == previous {
+                return true;
+            }
+            let Some(next) = states.get(&id).and_then(|link| link.previous) else {
+                return false;
+            };
+            id = next;
+        }
+        false
+    }
+
+    pub(super) fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
+        let Some(holders) = self.holders.get(&id) else {
+            return Vec::new();
+        };
+        let Some(previous) = previous else {
+            return holders.clone();
+        };
+        let direct = holders
+            .iter()
+            .copied()
+            .filter(|&h| {
+                self.states[h][&id].previous == Some(previous)
+                    && self.states[h].contains_key(&previous)
+            })
+            .collect::<Vec<_>>();
+        if direct.is_empty() {
+            holders
+                .iter()
+                .copied()
+                .filter(|&h| self.reaches(h, id, previous))
+                .collect()
+        } else {
+            direct
+        }
+    }
+
+    pub(super) fn pair(
+        &self,
+        history: Option<usize>,
+        id: i64,
+        previous: i64,
+    ) -> Option<(usize, usize, usize)> {
+        let h = match history {
+            Some(h) => {
+                if !self.reaches(h, id, previous) {
+                    return None;
+                }
+                h
+            }
+            None => {
+                let candidates = self.candidates(id, Some(previous));
+                let &[h] = candidates.as_slice() else {
+                    return None;
+                };
+                h
+            }
+        };
+        let states = &self.states[h];
+        Some((h, states[&id].index, states[&previous].index))
+    }
 }
 
 /// Read the scope's predecessor, else the bound transition predecessor, else
@@ -472,6 +605,10 @@ pub(super) fn transition_or_header_previous_state_id(
     state: &AsmDeltaState,
 ) -> Option<i64> {
     let linked = header_previous_state_id(history, state);
+    reconcile_previous(state, linked)
+}
+
+fn reconcile_previous(state: &AsmDeltaState, linked: Option<i64>) -> Option<i64> {
     let derived = state
         .transition
         .as_ref()

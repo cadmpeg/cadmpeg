@@ -65,7 +65,7 @@ use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::ResolvedState;
+use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -856,7 +856,7 @@ struct Consumed {
 /// The one owner of the current bodies of each history in `held`, if any.
 fn history_owners(
     held: &[BTreeSet<BodyId>],
-    current: &ResolvedState,
+    current: &ResolvedStateView<'_>,
 ) -> Vec<Option<ProductDefinitionId>> {
     held.iter()
         .map(|bodies| {
@@ -883,7 +883,7 @@ impl Consumed {
         pairs: &BTreeMap<u64, HistoryPairOwner>,
         defined: &BTreeSet<&ProductDefinitionId>,
         history: Option<&ProductDefinitionId>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) {
         for key in self.placed.keys() {
             let pair = pairs.get(key);
@@ -1360,7 +1360,7 @@ struct Chain<'c, 'e> {
     /// The one owner of the current bodies of each history, if any.
     owners: &'c [Option<ProductDefinitionId>],
     consumed: &'c [Consumed],
-    current: &'c ResolvedState,
+    current: &'c ResolvedStateView<'c>,
 }
 
 impl Chain<'_, '_> {
@@ -1447,7 +1447,7 @@ impl<'r> Reader<'r, '_> {
             );
         }
         let current = ir
-            .resolved_current_state(&scope.definition, &scope.at)
+            .resolved_current_state_view(&scope.definition, &scope.at)
             .map_err(|error| {
                 CodecError::malformed(format_args!(
                     "F3D scope {} has no current state: {error}",
@@ -1627,7 +1627,7 @@ impl<'r> Reader<'r, '_> {
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Vec<Consumed> {
         let mut out = histories
             .iter()
@@ -1721,9 +1721,9 @@ impl<'r> Reader<'r, '_> {
         heads: &[Option<i64>],
         consumed: &[Consumed],
         wants: &[Vec<Option<Want>>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
-        const WINDOW: u64 = 48 * 1024 * 1024;
+        const WINDOW: u64 = 64 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -1833,8 +1833,9 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        // An oversized trailing history cannot overlap any other read. Wait
-        // for its exact reach instead of risking a second walk of the blob.
+        // A trailing stream larger than the light window needs the
+        // committed prefix's exact reach. Otherwise a shortened timeline
+        // can force a second walk of the entire stream.
         let parallel = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.bytes.len()) <= WINDOW)
@@ -1845,7 +1846,8 @@ impl<'r> Reader<'r, '_> {
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
-            };
+            }
+            .with_heavy_weight(8 << 20);
             // The worker count is bounded by the length of the History slice.
             'waves: for end in [2 * workers, 4 * workers, parallel] {
                 let end = end.min(parallel);
@@ -1861,13 +1863,7 @@ impl<'r> Reader<'r, '_> {
                 let forks = self.ctx.fork_each_with(
                     options,
                     &indices[start..end],
-                    |&index| {
-                        // Each reader holds both an archive and a working topology.
-                        // Allow extra space for the head so several medium histories
-                        // cannot fill the entire window with archive bytes alone.
-                        let bytes = u64_from_index(histories[index].blob.bytes.len());
-                        bytes + bytes.min(8 * 1024 * 1024)
-                    },
+                    |&index| u64_from_index(histories[index].blob.bytes.len()),
                     |ctx, &index| {
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
@@ -2293,7 +2289,7 @@ impl<'r> Reader<'r, '_> {
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
@@ -2623,6 +2619,7 @@ pub(crate) enum HistorySource<'a> {
 pub(crate) struct HistoryBreps<'a> {
     qualified: bool,
     entries: Vec<HistoryBrep<'a>>,
+    state_ids: HashMap<String, BTreeMap<i64, String>>,
 }
 
 struct HistoryBrep<'a> {
@@ -2635,6 +2632,7 @@ impl<'a> HistoryBreps<'a> {
     pub(crate) fn from_scan(
         scan: &ContainerScan<'_>,
         breps: &std::collections::BTreeMap<String, &'a [u8]>,
+        records: &Records,
     ) -> Result<Self, CodecError> {
         let (qualified, blobs) = selected_blobs(scan)?;
         let mut entries = Vec::with_capacity(blobs.len());
@@ -2648,7 +2646,26 @@ impl<'a> HistoryBreps<'a> {
                 bytes,
             });
         }
-        Ok(Self { qualified, entries })
+        let state_ids = records
+            .histories
+            .iter()
+            .filter_map(|history| {
+                let stream = crate::history::history_stream(&history.id)?;
+                Some((
+                    crate::ids::decode_identity_key_component(stream)?,
+                    history
+                        .states()
+                        .iter()
+                        .map(|state| (state.state_id, state.id.clone()))
+                        .collect(),
+                ))
+            })
+            .collect();
+        Ok(Self {
+            qualified,
+            entries,
+            state_ids,
+        })
     }
 }
 
@@ -2679,23 +2696,32 @@ fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>
 /// The model blobs of the document that hold a history partition. The inner
 /// error says why one of them is not read.
 fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, String>, CodecError> {
+    let mut known = None;
     let (qualified, blobs) = match source {
         HistorySource::Member(scan) => selected_blobs(scan)?,
         HistorySource::Standalone(Err(error)) => return Ok(Err(error.to_string())),
-        HistorySource::Standalone(Ok(held)) => (
-            held.qualified,
-            held.entries
-                .iter()
-                .map(|entry| Blob {
-                    stream: &entry.stream,
-                    width: entry.width,
-                    bytes: entry.bytes,
-                    namespace: None,
-                })
-                .collect(),
-        ),
+        HistorySource::Standalone(Ok(held)) => {
+            known = Some(&held.state_ids);
+            (
+                held.qualified,
+                held.entries
+                    .iter()
+                    .map(|entry| Blob {
+                        stream: &entry.stream,
+                        width: entry.width,
+                        bytes: entry.bytes,
+                        namespace: None,
+                    })
+                    .collect(),
+            )
+        }
     };
-    let ids = crate::history::map_headers(&blobs, stored_states::state_ids);
+    let ids = crate::history::map_headers(&blobs, |blob| {
+        known
+            .and_then(|ids| ids.get(blob.stream))
+            .cloned()
+            .or_else(|| stored_states::state_ids(blob))
+    });
     let mut out = Vec::new();
     for (mut blob, states) in blobs.into_iter().zip(ids) {
         let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);

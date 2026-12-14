@@ -67,8 +67,10 @@ use super::surfaces::exact_surface_stitch_operation;
 use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
-use super::thread::exact_thread_construction;
-use super::thread::{thread_modeled_entries_loss, thread_modeled_flag_loss};
+use super::thread::{
+    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
+    thread_modeled_flag_loss,
+};
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
 };
@@ -140,6 +142,64 @@ pub(crate) fn decode_parameter_scopes_for(
     sources: &ParameterScopeSources<'_>,
     geometry_only: bool,
 ) -> Result<DecodedParameterScopes, CodecError> {
+    let mut given_up = Vec::new();
+    let mut out = Vec::new();
+    let mut losses = Vec::new();
+    let mut work_plane_inferred_axes = HashMap::new();
+    let entries = scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+        .collect::<Vec<_>>();
+    let mut done = 0;
+    if !geometry_only && entries.len() > 1 {
+        let results = ctx.fork_each(cadmpeg_core::parallelism(), &entries, |ctx, entry| {
+            read_streams(ctx, scan, sources, false, std::slice::from_ref(entry)).ok()
+        });
+        for result in results {
+            if !ctx.commit_fork(&result) {
+                break;
+            }
+            let part = result.value;
+            given_up.extend(part.given_up);
+            out.extend(part.scopes);
+            losses.extend(part.losses);
+            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+            done += 1;
+        }
+    }
+    if done < entries.len() {
+        let part = read_streams(ctx, scan, sources, geometry_only, &entries[done..])?;
+        given_up.extend(part.given_up);
+        out.extend(part.scopes);
+        losses.extend(part.losses);
+        work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    for scope in out.iter().filter(|scope| {
+        scope.kind() == scope::DesignFeatureKind::Align && scope.move_operation().is_none()
+    }) {
+        losses.push(super::align::align_native_loss(
+            scope,
+            scope.align_envelope(),
+        ));
+    }
+    Ok(DecodedParameterScopes {
+        given_up: cadmpeg_ir::unknown::part::GivenUpPart::coalesce(given_up)?,
+        scopes: out,
+        losses,
+        work_plane_inferred_axes,
+    })
+}
+
+fn read_streams(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    geometry_only: bool,
+    entries: &[&cadmpeg_core::ContainerEntry],
+) -> Result<DecodedParameterScopes, CodecError> {
     use scope::DesignFeatureKind as Kind;
     let &ParameterScopeSources {
         entities,
@@ -155,11 +215,8 @@ pub(crate) fn decode_parameter_scopes_for(
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
     let mut placement_owners = None;
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
+    for &entry in entries {
+        let stream_scope_start = out.len();
         let stream_view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
@@ -226,7 +283,6 @@ pub(crate) fn decode_parameter_scopes_for(
                 })
                 .unwrap_or_default(),
         };
-        let stream_scope_start = out.len();
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut mesh_scope_ranges = HashMap::new();
         if class_types.values().any(|info| {
@@ -877,7 +933,11 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
             }
             {
-                let construction = exact_thread_construction(bytes, &scope, parameter_owners);
+                let construction = exact_thread_construction(bytes, &scope, parameter_owners)
+                    .map_err(|refusal| {
+                        losses.extend(thread_construction_loss(bytes, &scope, refusal));
+                    })
+                    .ok();
                 losses.extend(
                     construction
                         .as_ref()
@@ -1025,7 +1085,14 @@ pub(crate) fn decode_parameter_scopes_for(
                             bytes, &scope,
                         )
                     })
-                    .flatten();
+                    .flatten()
+                    .map(|mut placement| {
+                        placement.carrier_record_index =
+                            super::component_constructions::unresolved_component_insert_carrier(
+                                bytes, &records, &scope,
+                            );
+                        placement
+                    });
                 if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
                     slot.construction = construction;
                     slot.unresolved_placement = unresolved_placement;
@@ -1153,18 +1220,8 @@ pub(crate) fn decode_parameter_scopes_for(
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    out.dedup_by(|a, b| a.id == b.id);
-    for scope in out.iter().filter(|scope| {
-        scope.kind() == scope::DesignFeatureKind::Align && scope.move_operation().is_none()
-    }) {
-        losses.push(super::align::align_native_loss(
-            scope,
-            scope.align_envelope(),
-        ));
-    }
     Ok(DecodedParameterScopes {
-        given_up: cadmpeg_ir::unknown::part::GivenUpPart::coalesce(given_up)?,
+        given_up,
         scopes: out,
         losses,
         work_plane_inferred_axes,

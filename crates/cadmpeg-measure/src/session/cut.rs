@@ -98,10 +98,15 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
                 return None;
             }
             let item_used = local_pass.used();
-            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                total.checked_add(item_used).filter(|total| *total <= spare)
-            })
-            .ok()?;
+            let mut total = used.load(Ordering::Relaxed);
+            loop {
+                let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
+                match used.compare_exchange_weak(total, next, Ordering::Relaxed, Ordering::Relaxed)
+                {
+                    Ok(_) => break,
+                    Err(actual) => total = actual,
+                }
+            }
             ahead.finish(position, marker.mark(item, &result));
             Some((result, slice_exhausted, item_used))
         });
@@ -204,14 +209,14 @@ impl BodyReads {
 }
 
 /// What the declared volume and solid centroid can still read.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum VolumeNeed<'ir> {
     Decided,
-    /// A missing flux decides the sum when every member before it in
-    /// region and shell order has been read. `through` ends the common
-    /// prefix of that order and face ID order.
+    /// The first missing flux in shell order decides the failure.
     Flux {
-        through: Option<&'ir str>,
+        positions: Arc<FastMap<&'ir str, usize>>,
+        available: Vec<Option<bool>>,
+        next: usize,
     },
     /// A missing flux decides the sum, but an open shell takes precedence.
     Closure,
@@ -265,17 +270,19 @@ impl<'ir> FaceCut<'ir> {
         let volume = if reads.volume && complete && open.is_empty() {
             // Keep small batches together instead of splitting off a
             // second pass to check for natural edges.
-            let through = if faces.len() >= MIN_PARALLEL_ITEMS {
-                shells
-                    .flat_map(|shell| owners.stated_shell_faces(&shell.id))
-                    .zip(faces)
-                    .take_while(|(face, (id, _))| face.id.as_str() == *id)
-                    .last()
-                    .map(|(_, (id, _))| *id)
-            } else {
-                None
-            };
-            VolumeNeed::Flux { through }
+            let mut positions = crate::fast_map();
+            let mut available = Vec::new();
+            if faces.len() >= MIN_PARALLEL_ITEMS {
+                for face in shells.flat_map(|shell| owners.stated_shell_faces(&shell.id)) {
+                    positions.entry(face.id.as_str()).or_insert(available.len());
+                    available.push(None);
+                }
+            }
+            VolumeNeed::Flux {
+                positions: Arc::new(positions),
+                available,
+                next: 0,
+            }
         } else {
             VolumeNeed::Decided
         };
@@ -354,10 +361,21 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
         if mark.natural {
             self.open.insert(mark.shell);
             self.volume = VolumeNeed::Decided;
-        } else if mark.missing_flux
-            && matches!(self.volume, VolumeNeed::Flux { through: Some(end) } if mark.face <= end)
+        } else if let VolumeNeed::Flux {
+            positions,
+            available,
+            next,
+        } = &mut self.volume
         {
-            self.volume = VolumeNeed::Closure;
+            if let Some(&at) = positions.get(mark.face) {
+                available[at] = Some(!mark.missing_flux);
+                while available.get(*next) == Some(&Some(true)) {
+                    *next += 1;
+                }
+                if available.get(*next) == Some(&Some(false)) {
+                    self.volume = VolumeNeed::Closure;
+                }
+            }
         }
     }
 
@@ -393,7 +411,14 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 continue;
             };
             let shell = face.shell.as_str();
+            // A shell sign needs every member's flux. A missing flux
+            // leaves only edge-neighbour votes for this shell.
             if checked.insert(shell)
+                && !owners.stated_shell_faces(&face.shell).iter().any(|member| {
+                    faces
+                        .get(member.id.as_str())
+                        .is_some_and(|r| !matches!(r.flux, Some(Ok(_))))
+                })
                 && owners
                     .shell(shell)
                     .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
@@ -453,6 +478,42 @@ mod tests {
     use crate::budget::{ItemKind, PassAllowance};
     use crate::test_support::builders::service_context;
     use crate::MIN_PARALLEL_ITEMS;
+
+    #[test]
+    fn interleaved_shells_wait_for_the_first_missing_flux_in_shell_order() {
+        use super::{FaceCut, FaceMark, Verdict, VolumeNeed};
+        let positions = [("a", 0), ("c", 1), ("b", 2), ("d", 3)]
+            .into_iter()
+            .collect();
+        let mut cut = FaceCut {
+            area: false,
+            open: std::collections::BTreeSet::new(),
+            witnessed: Vec::new(),
+            volume: VolumeNeed::Flux {
+                positions: std::sync::Arc::new(positions),
+                available: vec![None; 4],
+                next: 0,
+            },
+        };
+        let mark = |face, missing_flux| FaceMark {
+            face,
+            missing_flux,
+            unavailable_area: false,
+            verdict: Verdict::Settled,
+            shell: if matches!(face, "a" | "c") {
+                "first"
+            } else {
+                "second"
+            },
+            natural: false,
+        };
+        cut.read(mark("a", false));
+        cut.read(mark("b", true));
+        assert!(!cut.ended());
+        cut.read(mark("c", false));
+        assert!(cut.ended());
+        assert!(cut.needs_closure());
+    }
 
     /// A decision that needs only the first item.
     #[derive(Clone, Copy)]
