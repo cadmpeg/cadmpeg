@@ -92,7 +92,7 @@ cadmpeg edit bracket.cadir.json --config Machined --scope Bracket -o bracket.edi
 cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --dry-run --report -
 ```
 
-- `--set PARAM=VALUE` (repeatable): `PARAM` matches a parameter ID, unique ID suffix, or unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`). `--set` takes no expression.
+- `--set PARAM=VALUE` (repeatable): `PARAM` matches a parameter ID, unique parameter name, unique `owner.name`, or unique ID suffix, the names `query params` prints. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`). `--set` takes no expression.
 - `--config CONFIG`: selects a configuration by ID, unique ID suffix, or unique name. Cannot be combined with `--set`.
 - `--scope SCOPE`: selects the product definition of `--config` by ID, unique ID suffix, source name, or label (optional when the document has only one design scope). Requires `--config`.
 - A `--set` to the value the parameter has, or a `--config` of the active configuration, changes nothing and marks no state stale.
@@ -373,7 +373,7 @@ Output formats:
 - `step`, `iges`, `usd`, `xt`: ISO 10303-21 Part 21, IGES Fixed ASCII, OpenUSD layers/packages, and Parasolid binary transmit.
 - `fcstd`, `f3d`, `rhino`, `sldprt`, `solidcraft`: native writers for their supported subsets.
 
-Run `cadmpeg formats [--json]` to inspect compiled readers, compiled writers, `edit_support` (`verified_history`, `unverified_history`, `evaluated_only`, or `null`), compiled write dialects, and `declared_dialect_count`. Run `cadmpeg dialects [FORMAT] [--json]` to list each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
+Run `cadmpeg formats` to list compiled readers, compiled writers, and extensions. `cadmpeg formats --json` adds `edit_support` (`verified_history`, `unverified_history`, `evaluated_only`, or `null`), compiled write dialects, and `declared_dialect_count`. Run `cadmpeg dialects [FORMAT] [--json]` to list each declared dialect with `declared_read`, `declared_write`, and `compiled_write_target`.
 
 Each output file is written atomically. Multi-file writers (such as SolidWorks) write the root to `-o FILE` and additional definitions to `<stem>-<n>.<ext>` alongside it; they refuse stdout and write files individually. Existing outputs and inputs are preserved unless `--force` is passed, and an explicit `--to` overrides a conflicting output extension with a warning.
 
@@ -394,7 +394,7 @@ cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 Report guarantees:
 
 - Every report carries `ir_version`. Within a version, releases only add fields or enum values; consumers ignore unknown keys.
-- Unreached stages are `null` or absent; refused runs may contain only the header, `status`, and `refusal`.
+- Unreached stages are `null` or absent; refused and failed runs may contain only the header, `status`, and `refusal` or `error`.
 - `message` and `notes` are human-readable and may change between releases.
 - `check --report FILE` includes `input_path`; `check --json` omits it.
 - `query` accepts reports matching its own `ir_version`.
@@ -519,7 +519,7 @@ In `group --by PATH`, TSV columns are `value`, `kind`, and `count`, sorted by co
 | --- | --- | --- |
 | `0` | Success / positive verdict | Completed non-verdict commands (`dump`, `query`, `measure`, `inspect` except `cmp`, including `measure` with unavailable quantities or refused mesh faces, and `inspect features` hitting a budget ceiling), plus positive verdicts on `convert`, `edit`, `check`, `diff`, and `inspect cmp`. |
 | `1` | Negative verdict or semantic refusal | `convert` (refused write), `edit` (`edit_rejected`, `edit_requires_history`, `edit_target_unverified`, `strict_export_rejected`), `check` (failed check), `diff` (models differ, `inconclusive`, or `insufficient_depth` on container-depth input), `inspect cmp` (differences found), `dump` (`strict_decode_rejected`, `unsupported_dialect`), `measure` (`strict_decode_rejected`, `unsupported_dialect`, `strict_measure_rejected`, `stale_state_rejected`, `insufficient_depth`). |
-| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, or `inspect features` on a format other than Fusion, an unrecognized file, or a scan that stops before it selects a reader. |
+| `2` | Operational error | Invalid arguments, unrecognized input format, decode/encode failure, I/O error, `--report -` when CAD output goes to stdout, incompatible `query` view, a `query` field path that reaches no value, or `inspect features` on a format other than Fusion, an unrecognized file, or a scan that stops before it selects a reader. |
 
 Run `cadmpeg help <command>` for full command options.
 
