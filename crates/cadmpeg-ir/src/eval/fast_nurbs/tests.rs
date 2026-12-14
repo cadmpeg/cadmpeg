@@ -910,7 +910,10 @@ fn axis_basis_const_order_is_bit_identical_to_exact() {
 #[test]
 fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
     use crate::geometry::nurbs::NurbsPoleGrid;
-    fn compare<const S: usize>(surface: &NurbsSurface, at: [f64; 2]) {
+    fn compare<const ORDER: usize, const S: usize, const L: usize>(
+        surface: &NurbsSurface,
+        at: [f64; 2],
+    ) {
         let NurbsPoleGrid::Polynomial { rows } = surface.pole_grid() else {
             panic!("expected a polynomial grid")
         };
@@ -928,17 +931,215 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
                 lanes.second.map(|x| x.1),
             )
         };
-        let polynomial = super::grid_lanes::<_, false, S, 4>(rows, &bases, true).unwrap();
-        let weighted = super::grid_lanes::<_, true, S, 4>(rows, &bases, true).unwrap();
+        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4>(rows, &bases, true).unwrap();
+        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4>(rows, &bases, true).unwrap();
         assert_eq!(read(polynomial), read(weighted));
+    }
+    fn compare_all(surface: &NurbsSurface, at: [f64; 2]) {
+        compare::<0, 1, 1>(surface, at);
+        compare::<1, 3, 2>(surface, at);
+        compare::<2, 6, 3>(surface, at);
     }
     let surface = bicubic(
         |u, v| Point3::new(u * u + v, v * v - u * v, u + v + 5.0),
         None,
     );
     for at in [[0.0, 0.0], [0.3, 0.6], [0.5, 0.5], [1.0, 1.0]] {
-        compare::<1>(&surface, at);
-        compare::<3>(&surface, at);
-        compare::<6>(&surface, at);
+        compare_all(&surface, at);
     }
+}
+
+#[test]
+fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
+    let mut random = Lcg(53);
+    for _ in 0..400 {
+        let u_deg = random.below(4);
+        let v_deg = random.below(4);
+        let u_count = u_deg + 1 + random.below(4);
+        let v_count = v_deg + 1 + random.below(4);
+        let mk_knots = |random: &mut Lcg, deg: usize, count: usize| {
+            if deg == 0 {
+                let mut k = vec![0.0];
+                let mut at = 0.0;
+                for _ in 0..count {
+                    at += random.between(0.05, 1.0);
+                    k.push(at);
+                }
+                k
+            } else {
+                clamped_knots(random, deg, count)
+            }
+        };
+        let u_knots = mk_knots(&mut random, u_deg, u_count);
+        let v_knots = mk_knots(&mut random, v_deg, v_count);
+        let points = (0..u_count)
+            .map(|_| {
+                (0..v_count)
+                    .map(|_| {
+                        Point3::new(
+                            random.between(-2.0, 2.0),
+                            random.between(-2.0, 2.0),
+                            random.between(-2.0, 2.0),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let weights = (random.below(2) == 0).then(|| {
+            (0..u_count)
+                .map(|_| (0..v_count).map(|_| random.between(0.2, 5.0)).collect())
+                .collect()
+        });
+        let surface = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(u32::try_from(u_deg).unwrap(), u_knots, false),
+            NurbsSurfaceAxis::new(u32::try_from(v_deg).unwrap(), v_knots, false),
+            NurbsSurfaceLanes::new(points, weights),
+            false,
+        )
+        .unwrap();
+        let at = [
+            random_parameter(&mut random, surface.u_knots()),
+            random_parameter(&mut random, surface.v_knots()),
+        ];
+        let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
+        for charged in [false, true] {
+            let Some(lanes0) = surface_lanes::<0>(&surface, at, charged) else {
+                continue;
+            };
+            let cache = lanes0.point_cache.unwrap();
+            let cached = super::surface_first_from_cached(&surface, &cache, charged);
+            let direct = surface_lanes::<1>(&surface, at, charged).and_then(|l| l.first);
+            assert_eq!(
+                cached.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
+                direct.map(|(v, w)| (v.map(|vec| vec.map(|x| x.get().to_bits())), w)),
+                "u_deg={u_deg} v_deg={v_deg} charged={charged}"
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_second_with_bases_is_bit_identical_to_local_second() {
+    // Near-cancelling rational bicubic surface that accepts point and first
+    // partials in S=6 while rejecting second partials.
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let points = (0..4)
+        .map(|i| {
+            (0..4)
+                .map(|j| {
+                    let u = f64::from(i) / 3.0;
+                    let v = f64::from(j) / 3.0;
+                    Point3::new(u + 100.0, v - 50.0, 1.0e-11 * (u * u - v * v))
+                })
+                .collect()
+        })
+        .collect();
+    let weights = Some(
+        (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| if (i + j) % 2 == 0 { 1.0 } else { 1.5 })
+                    .collect()
+            })
+            .collect(),
+    );
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, knots.clone(), false),
+        NurbsSurfaceAxis::new(3, knots, false),
+        NurbsSurfaceLanes::new(points, weights),
+        false,
+    )
+    .unwrap();
+    let at = [0.37, 0.61];
+    let lanes = surface_lanes::<2>(&surface, at, true).unwrap();
+    assert!(lanes.first.is_some());
+    assert!(lanes.second.is_none());
+    let bases = lanes.basis_pair.as_deref().unwrap();
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let unlimited = 1_usize << 24;
+    let base_budget = WorkBudget::new(unlimited);
+    let base_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
+        &base_budget,
+        |admission| -> Result<_, EvaluationFailure<()>> {
+            let scratch = decode::Scratch::new(admission);
+            let local =
+                crate::eval::surface_local::nurbs_surface_local(&scratch, &surface, at[0], at[1])
+                    .map_err(|e| e.map(|_| ()))?;
+            let exact = local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+            local.second(&scratch, &exact)
+        },
+    );
+    let total_work = unlimited - base_budget.remaining();
+
+    for charge_each in [false, true] {
+        crate::eval::tests::CHARGE_EACH_STEP.set(charge_each);
+        for budget in (0..=total_work + 5).chain([unlimited]) {
+            let b_fast = WorkBudget::new(budget);
+            let r_fast = EvaluationAdmission::Decode(&ctx).within_work_slice(
+                &b_fast,
+                |admission| -> Result<_, EvaluationFailure<()>> {
+                    let scratch = decode::Scratch::new(admission);
+                    let l = surface_lanes::<2>(&surface, at, true).unwrap();
+                    let (_, fw) = l.first.unwrap();
+                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
+                        .ok_or(EvaluationFailure::WorkExhausted)?;
+                    crate::eval::surface_local::exact_second_with_bases(&scratch, &surface, bases)
+                        .unwrap_or_else(|| {
+                            let local = crate::eval::surface_local::nurbs_surface_local(
+                                &decode::Scratch::new(EvaluationAdmission::Standard),
+                                &surface,
+                                at[0],
+                                at[1],
+                            )
+                            .map_err(|e| e.map(|_| ()))?;
+                            let exact = local
+                                .first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+                            local.second(&scratch, &exact)
+                        })
+                },
+            );
+
+            let b_exact = WorkBudget::new(budget);
+            let r_exact = EvaluationAdmission::Decode(&ctx).within_work_slice(
+                &b_exact,
+                |admission| -> Result<_, EvaluationFailure<()>> {
+                    let scratch = decode::Scratch::new(admission);
+                    let l = surface_lanes::<2>(&surface, at, true).unwrap();
+                    let (_, fw) = l.first.unwrap();
+                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
+                        .ok_or(EvaluationFailure::WorkExhausted)?;
+                    let local = crate::eval::surface_local::nurbs_surface_local(
+                        &decode::Scratch::new(EvaluationAdmission::Standard),
+                        &surface,
+                        at[0],
+                        at[1],
+                    )
+                    .map_err(|e| e.map(|_| ()))?;
+                    let exact =
+                        local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
+                    local.second(&scratch, &exact)
+                },
+            );
+
+            assert_eq!(
+                b_fast.remaining(),
+                b_exact.remaining(),
+                "budget={budget} charge_each={charge_each}"
+            );
+            assert_eq!(b_fast.exhausted(), b_exact.exhausted());
+            match (r_fast, r_exact) {
+                (Ok(a), Ok(b)) => {
+                    assert_eq!(
+                        a.map(|v| v.map(|x| x.get().to_bits())),
+                        b.map(|v| v.map(|x| x.get().to_bits()))
+                    );
+                }
+                (Err(a), Err(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}")),
+                _ => panic!("mismatch at budget={budget}"),
+            }
+        }
+    }
+    crate::eval::tests::CHARGE_EACH_STEP.set(false);
+    assert!(base_res.is_ok());
 }
