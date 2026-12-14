@@ -22,7 +22,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{AppearanceId, BodyId};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Color;
@@ -858,18 +858,29 @@ pub(crate) fn decode_with_body_bindings<'a>(
             }
             fixed
         };
+        let mut definitions = std::collections::HashMap::<&str, Vec<_>>::new();
+        for ((asset_id, schema), category) in &catalog {
+            definitions
+                .entry(asset_id.as_str())
+                .or_default()
+                .push((schema, category));
+        }
         for appearance in &mut appearances {
             if let Some(name) = appearance.name.as_deref() {
-                let mut matches = catalog.iter().filter(|((asset_id, schema), _)| {
-                    asset_id == name
-                        && appearance
-                            .schema
-                            .as_ref()
-                            .is_none_or(|expected| expected == schema)
-                });
-                if let Some(((_, schema), category)) = matches.next() {
+                let mut matches =
+                    definitions
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .filter(|(schema, _)| {
+                            appearance
+                                .schema
+                                .as_ref()
+                                .is_none_or(|expected| expected == *schema)
+                        });
+                if let Some((schema, category)) = matches.next() {
                     if matches.next().is_none() {
-                        appearance.schema = Some(schema.to_owned());
+                        appearance.schema = Some((*schema).clone());
                         appearance.category =
                             (category.as_deref()).map(std::borrow::ToOwned::to_owned);
                     }
@@ -891,8 +902,9 @@ pub(crate) fn decode_with_body_bindings<'a>(
     out.dedup_by(|a, b| a.id == b.id);
     let assignments = decode_design_assignments(scan)?;
     let act_channels = decode_act_channels(scan)?;
+    let mut index = AppearanceIndex::new(&out);
     for assignment in &assignments {
-        if appearance_for_assignment(&out, assignment)?.is_none() {
+        if index.assignment(&out, assignment)?.is_none() {
             out.push(Appearance {
                 id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
                 name: (assignment
@@ -914,15 +926,23 @@ pub(crate) fn decode_with_body_bindings<'a>(
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
             });
+            let position = out.len() - 1;
+            index.insert(position, &out[position]);
         }
     }
+    let mut first_assignments = std::collections::HashMap::new();
+    for assignment in &assignments {
+        first_assignments
+            .entry(assignment.visual_guid.to_ascii_lowercase())
+            .or_insert(assignment);
+    }
     for appearance in &mut out {
-        if let Some(assignment) = assignments.iter().find(|assignment| {
-            appearance.visual_guid.as_deref().is_some_and(|guid| {
-                crate::design::presentation::visual_token(guid).is_some()
-                    && guid.eq_ignore_ascii_case(&assignment.visual_guid)
-            })
-        }) {
+        if let Some(assignment) = appearance
+            .visual_guid
+            .as_deref()
+            .filter(|guid| crate::design::presentation::visual_token(guid).is_some())
+            .and_then(|guid| first_assignments.get(&guid.to_ascii_lowercase()))
+        {
             appearance.physical_token = (assignment
                 .physical_token
                 .as_ref()
@@ -932,43 +952,39 @@ pub(crate) fn decode_with_body_bindings<'a>(
     }
     let mut bindings = bind_bodies(&out, &assignments, &act_channels, body_bindings)?;
     let body_overrides = decode_body_appearance_overrides(ctx, scan, body_bindings)?;
-    let mut overridden = BTreeSet::new();
     let mut losses = Vec::new();
     let (physical_materials, mass_properties) =
         resolve_body_physical_materials(scan, body_bindings, &phys_defs, &mut losses)?;
+    let mut overrides = Vec::with_capacity(body_overrides.len());
     for over in &body_overrides {
-        let Some(appearance) = appearance_for_visual_token(&out, &over.visual_guid, None)? else {
+        let Some(appearance) = index.visual_token(&out, &over.visual_guid, None)? else {
             continue;
         };
         // The override is assumed to take precedence over the body's material
         // assignment, so it replaces that binding. The override record stores
         // only the body's entity suffix, not the component-qualified entity ID
         // that names an ACT entity, so the binding has no source entity.
-        bind_body_override(
-            &mut bindings,
-            &mut overridden,
-            &mut losses,
-            AppearanceBinding {
-                id: crate::ids::body_appearance_binding_id(
-                    over.entity_suffix,
-                    over.visual_guid.identity_key(),
+        overrides.push(AppearanceBinding {
+            id: crate::ids::body_appearance_binding_id(
+                over.entity_suffix,
+                over.visual_guid.identity_key(),
+            ),
+            target: AppearanceTarget::Body(over.body.clone()).into(),
+            appearance: appearance.id.clone(),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: named_act_channels(
+                format_args!(
+                    "f3d:appearance:body#{}:{}",
+                    over.entity_suffix, over.visual_guid
                 ),
-                target: AppearanceTarget::Body(over.body.clone()).into(),
-                appearance: appearance.id.clone(),
-                precedence: None,
-                source_entity_id: None,
-                visible: None,
-                channels: named_act_channels(
-                    format_args!(
-                        "f3d:appearance:body#{}:{}",
-                        over.entity_suffix, over.visual_guid
-                    ),
-                    act_channels.get(&over.entity_suffix),
-                )?,
-                native_ref: None,
-            },
-        );
+                act_channels.get(&over.entity_suffix),
+            )?,
+            native_ref: None,
+        });
     }
+    bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
     let face_assignments = decode_face_appearance_assignments(scan)?;
     let has_topology_assignments =
         !assignments.is_empty() || !body_overrides.is_empty() || !face_assignments.is_empty();
@@ -1736,6 +1752,7 @@ fn bind_bodies(
     act_channels: &std::collections::HashMap<u64, BTreeMap<String, String>>,
     body_bindings: &[DesignBodyBinding],
 ) -> Result<Vec<AppearanceBinding>, CodecError> {
+    let index = AppearanceIndex::new(appearances);
     let mut out = Vec::new();
     for assignment in assignments {
         let Some(body) = resolved_body_for_map_pair(
@@ -1749,7 +1766,7 @@ fn bind_bodies(
         else {
             continue;
         };
-        let Some(appearance) = appearance_for_assignment(appearances, assignment)? else {
+        let Some(appearance) = index.assignment(appearances, assignment)? else {
             continue;
         };
         out.push(AppearanceBinding {
@@ -1789,61 +1806,95 @@ pub(crate) fn appearance_for_assignment<'a>(
     appearances: &'a [Appearance],
     assignment: &DesignMaterialAssignment,
 ) -> Result<Option<&'a Appearance>, CodecError> {
-    appearance_for_visual_token(
-        appearances,
-        &assignment.visual_guid,
-        assignment
-            .visual_preset
-            .as_ref()
-            .map(|field| field.value.as_str()),
-    )
+    AppearanceIndex::new(appearances).assignment(appearances, assignment)
 }
 
-/// Resolve one complete serialized visual token to a unique appearance.
+/// The positions of the appearances of one slice by admitted visual token,
+/// compared without ASCII case, and by name.
 ///
-/// A preset name is an optional fallback for assignments whose visual token
-/// names no decoded asset. Absence of a preset supplies no fallback identity.
-pub(crate) fn appearance_for_visual_token<'a>(
-    appearances: &'a [Appearance],
-    serialized_token: &DesignVisualToken,
-    fallback_name: Option<&str>,
-) -> Result<Option<&'a Appearance>, CodecError> {
-    let exact = unique_appearance(
-        appearances.iter().filter(|appearance| {
-            appearance.visual_guid.as_deref().is_some_and(|token| {
-                DesignVisualToken::try_from(token.to_owned())
-                    .is_ok_and(|token| serialized_token.matches(&token))
-            })
-        }),
-        "visual token",
-    )?;
-    if exact.is_some() {
-        return Ok(exact);
+/// A complete visual token resolves to a unique appearance. A preset name is
+/// an optional fallback for a token that names no decoded asset.
+#[derive(Default)]
+pub(crate) struct AppearanceIndex {
+    tokens: std::collections::HashMap<String, Vec<usize>>,
+    names: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl AppearanceIndex {
+    pub(crate) fn new(appearances: &[Appearance]) -> Self {
+        let mut index = Self::default();
+        for (position, appearance) in appearances.iter().enumerate() {
+            index.insert(position, appearance);
+        }
+        index
     }
-    let Some(name) = fallback_name else {
-        return Ok(None);
-    };
-    unique_appearance(
-        appearances
-            .iter()
-            .filter(|appearance| appearance.name.as_deref() == Some(name)),
-        "visual preset",
-    )
+
+    /// Index `appearance`, which the slice holds at `position`.
+    fn insert(&mut self, position: usize, appearance: &Appearance) {
+        if let Some(token) = appearance
+            .visual_guid
+            .as_deref()
+            .filter(|token| DesignVisualToken::try_from((*token).to_owned()).is_ok())
+        {
+            self.tokens
+                .entry(token.to_ascii_lowercase())
+                .or_default()
+                .push(position);
+        }
+        if let Some(name) = &appearance.name {
+            self.names.entry(name.clone()).or_default().push(position);
+        }
+    }
+
+    /// See [`appearance_for_assignment`].
+    fn assignment<'a>(
+        &self,
+        appearances: &'a [Appearance],
+        assignment: &DesignMaterialAssignment,
+    ) -> Result<Option<&'a Appearance>, CodecError> {
+        self.visual_token(
+            appearances,
+            &assignment.visual_guid,
+            assignment
+                .visual_preset
+                .as_ref()
+                .map(|field| field.value.as_str()),
+        )
+    }
+
+    pub(crate) fn visual_token<'a>(
+        &self,
+        appearances: &'a [Appearance],
+        serialized_token: &DesignVisualToken,
+        fallback_name: Option<&str>,
+    ) -> Result<Option<&'a Appearance>, CodecError> {
+        let exact = unique_appearance(
+            appearances,
+            self.tokens.get(&serialized_token.to_ascii_lowercase()),
+            "visual token",
+        )?;
+        if exact.is_some() {
+            return Ok(exact);
+        }
+        let Some(name) = fallback_name else {
+            return Ok(None);
+        };
+        unique_appearance(appearances, self.names.get(name), "visual preset")
+    }
 }
 
 fn unique_appearance<'a>(
-    mut matches: impl Iterator<Item = &'a Appearance>,
+    appearances: &'a [Appearance],
+    positions: Option<&Vec<usize>>,
     identity: &str,
 ) -> Result<Option<&'a Appearance>, CodecError> {
-    let Some(appearance) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
+    match positions.map_or(&[][..], Vec::as_slice) {
+        [] => Ok(None),
+        [position] => Ok(appearances.get(*position)),
+        _ => Err(CodecError::malformed(format_args!(
             "F3D {identity} matches multiple appearance assets"
-        )));
+        ))),
     }
-    Ok(Some(appearance))
 }
 
 /// Resolve one material owner through its exact ordered body-map pair.
@@ -2623,35 +2674,50 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
 /// among several differing overrides of one body is known, so the decoder
 /// assumes the first in decode order binds and charges each later differing
 /// override it drops.
-fn bind_body_override(
+/// Binds each body override in order. A repeat of an appearance already
+/// bound to its body changes nothing and does not consume the body's
+/// override; the first override of a body replaces the body's other
+/// bindings.
+fn bind_body_overrides(
     bindings: &mut Vec<AppearanceBinding>,
     overridden: &mut BTreeSet<AppearanceTarget>,
     losses: &mut Vec<LossNote>,
-    binding: AppearanceBinding,
+    overrides: impl IntoIterator<Item = AppearanceBinding>,
 ) {
-    // A repeat of the appearance already bound to the body changes nothing and
-    // does not consume the body's override.
-    if bindings.iter().any(|existing| {
-        existing.target.entity == binding.target.entity && existing.appearance == binding.appearance
-    }) {
-        return;
+    let mut bound = BTreeMap::<AppearanceTarget, Vec<AppearanceId>>::new();
+    for existing in bindings.iter() {
+        bound
+            .entry(existing.target.entity.clone())
+            .or_default()
+            .push(existing.appearance.clone());
     }
-    if !overridden.insert(binding.target.entity.clone()) {
-        losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-            "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
-            binding.appearance
-        )));
-        return;
+    let mut replaced = BTreeSet::new();
+    let mut added = Vec::new();
+    for binding in overrides {
+        let entity = &binding.target.entity;
+        let current = bound.get(entity).map_or(&[][..], Vec::as_slice);
+        if current.contains(&binding.appearance) {
+            continue;
+        }
+        if !overridden.insert(entity.clone()) {
+            losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
+                "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
+                binding.appearance
+            )));
+            continue;
+        }
+        if !current.is_empty() {
+            losses.push(F3dLossCode::BodyOverridePrecedenceAssumed.note(format!(
+                "A body-override appearance {} replaced the appearance named by the body's material assignment; the override is assumed to take precedence.",
+                binding.appearance
+            )));
+            replaced.insert(entity.clone());
+        }
+        bound.insert(entity.clone(), vec![binding.appearance.clone()]);
+        added.push(binding);
     }
-    let before = bindings.len();
-    bindings.retain(|existing| existing.target.entity != binding.target.entity);
-    if bindings.len() != before {
-        losses.push(F3dLossCode::BodyOverridePrecedenceAssumed.note(format!(
-            "A body-override appearance {} replaced the appearance named by the body's material assignment; the override is assumed to take precedence.",
-            binding.appearance
-        )));
-    }
-    bindings.push(binding);
+    bindings.retain(|existing| !replaced.contains(&existing.target.entity));
+    bindings.append(&mut added);
 }
 
 #[cfg(test)]

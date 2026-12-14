@@ -3787,6 +3787,34 @@ pub(crate) mod timeline_body_owner_marked_prefix {
     pub(crate) const BODY_COUNT: usize = 25;
 }
 
+/// Byte offsets for the `timeline_group_prefix` record.
+///
+/// Spec §3.1. Record length 30 B.
+pub(crate) mod timeline_group_prefix {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 21;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 25;
+    /// Offset of `member_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MEMBER_COUNT: usize = 26;
+}
+
+/// Byte offsets for the `timeline_group_marked_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+pub(crate) mod timeline_group_marked_prefix {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Offset of `zero_u32` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_U32: usize = 21;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 25;
+}
+
 /// Byte offsets for the `timeline_owned_base_feature_typed_body_entry` record.
 ///
 /// Spec §3.1. Record length 55 B.

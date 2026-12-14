@@ -1246,6 +1246,7 @@ fn restate(
         .collect::<HashSet<_>>();
     sketch_entities.retain(|kept| !left_out.contains(&kept.id));
     out.records.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: owner.clone(),
         name: record.name.clone(),
@@ -2115,6 +2116,7 @@ mod tests {
             ..Default::default()
         };
         let record = |id, owner| Sketch {
+            loops: Vec::new(),
             id,
             owner,
             name: None,

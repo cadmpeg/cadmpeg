@@ -8,6 +8,7 @@
 //! charges `measure:output.empty`, which `--reject-empty` refuses.
 
 mod args;
+pub(crate) mod design_diff;
 pub(crate) mod geometry_diff;
 mod history;
 mod mesh;
@@ -244,6 +245,27 @@ fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
         );
     }
     Ok(())
+}
+
+/// Refuse a document whose recorded scope excludes design, for `diff --design`.
+///
+/// A native file decoded at design depth keeps `scope.design` even when its
+/// design arenas are empty. Only a document that recorded a shallower scope
+/// is refused.
+pub(crate) fn require_design(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
+    if loaded.ir.scope().design {
+        return Ok(());
+    }
+    Err(
+        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            depth: DepthReport {
+                needed: DecodeDepth::Design,
+                recorded: loaded.ir.scope().depth(),
+            },
+            decode_report: loaded.reported_decode().cloned(),
+        })
+        .with_load(loaded),
+    )
 }
 
 /// Measure the loaded document under one session.

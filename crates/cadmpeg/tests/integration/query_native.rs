@@ -49,6 +49,11 @@ fn cadir_json_accepts_every_cadir_view() {
     success(["query", "summary", file]).stdout(predicate::str::contains("kind\tCADIR document"));
     success(["query", "item", file, "geometry.points", "point#1"])
         .stdout(predicate::str::contains("point#1"));
+    success(["query", "group", file, "geometry.points", "--by", "id"]).stdout(
+        "value\tkind\tcount\n\
+         point#1\tstring\t1\n\
+         point#2\tstring\t1\n",
+    );
     success([
         "query",
         "graph",

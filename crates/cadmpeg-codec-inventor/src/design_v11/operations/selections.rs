@@ -229,10 +229,7 @@ pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected
 
 fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
     ids.iter()
-        .map(|entity| BoundaryUse {
-            entity: entity.clone(),
-            fragment: None,
-        })
+        .map(|entity| BoundaryUse::whole(entity.clone()))
         .collect()
 }
 

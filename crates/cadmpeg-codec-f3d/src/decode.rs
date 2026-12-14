@@ -5761,6 +5761,7 @@ pub(crate) fn resolve_face_appearance_bindings(
         let id = face.id.as_str().to_owned();
         face_indices.insert(id, index);
     }
+    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
     for (face_guid, assignment) in assignments_by_guid {
@@ -5768,7 +5769,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         };
         let appearance = if let Some(token) = assignment.visual_guid {
-            materials::appearance_for_visual_token(&ir.model.appearances, token, None)?
+            appearance_index.visual_token(&ir.model.appearances, token, None)?
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \

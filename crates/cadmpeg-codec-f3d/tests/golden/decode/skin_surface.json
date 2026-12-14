@@ -729,6 +729,7 @@
         "design_sheet_metal_settings": [],
         "design_sketch_placements": [],
         "design_surface_trim_operations": [],
+        "design_timeline_groups": [],
         "design_types": [],
         "display_poses": [],
         "edge_continuities": [

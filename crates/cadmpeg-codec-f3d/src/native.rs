@@ -47,7 +47,7 @@ use crate::records::{
     feature::{
         assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
-        work_geometry::DesignEdgeTreatmentVertexOperand,
+        timeline_group::DesignTimelineGroup, work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
@@ -235,6 +235,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_sheet_metal_settings",
     "design_sketch_placements",
     "design_surface_trim_operations",
+    "design_timeline_groups",
     "design_types",
     "display_poses",
     "edge_continuities",
@@ -1387,6 +1388,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "design_timeline_groups",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_timeline_groups)
+        },
+        len: |model| model.design_timeline_groups.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "design_fillet_radius_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -2094,6 +2105,9 @@ pub(crate) struct F3dNative {
     /// New-component groups joined to their occurrence steps.
     #[serde(default)]
     pub(crate) design_new_components: Vec<DesignNewComponent>,
+    /// Timeline groups with their member items.
+    #[serde(default)]
+    pub(crate) design_timeline_groups: Vec<DesignTimelineGroup>,
     /// Counted construction-operand groups owned by feature parameter scopes.
     #[serde(default)]
     pub(crate) design_construction_operand_groups: Vec<DesignConstructionOperandGroup>,
@@ -2632,6 +2646,7 @@ impl F3dNative {
             design_face_source_groups,
             design_feature_timelines,
             design_new_components,
+            design_timeline_groups,
             design_construction_operand_groups,
             design_construction_operand_identities,
             design_extrude_selection_groups,
@@ -2733,6 +2748,7 @@ impl F3dNative {
                 }
                 "design_feature_timelines"
                 | "design_new_components"
+                | "design_timeline_groups"
                 | "design_parameter_owners"
                 | "design_joint_motions"
                 | "design_body_bindings"

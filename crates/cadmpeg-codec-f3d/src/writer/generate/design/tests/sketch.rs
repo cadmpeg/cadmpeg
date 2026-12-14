@@ -241,6 +241,7 @@ impl Source {
             FeatureOperation::Sketch(sketch_id(self.name)),
         ));
         ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
             id: sketch_id(self.name),
             owner: id.clone(),
             name: None,
