@@ -152,7 +152,7 @@ Common input admission flags:
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
-Without `-o`, or with `-o -`, artifact-producing commands write the artifact to stdout and diagnostics to stderr. An input path `-` reads stdin on every command that takes one input file. Formats that detection names only by their extension need `--input-format` on stdin.
+Without `-o`, or with `-o -`, artifact-producing commands write the artifact to stdout and diagnostics to stderr. An input path `-` reads stdin, up to 4 GiB, on every command that takes one input file. Formats that detection names only by their extension need `--input-format` on stdin.
 
 The terminal shows one summary line each for decode losses, decode notes, export losses, and check entity counts. `-v` (`--verbose`) on `convert`, `edit`, `dump`, `check`, and `measure` prints the full listings.
 

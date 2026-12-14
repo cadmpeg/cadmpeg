@@ -3,10 +3,15 @@
 //! detection and the codecs can seek in it.
 
 use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
+
+/// The most standard input that [`spool`] copies: the desktop input ceiling.
+// resource-cap: MAX_STANDARD_INPUT_BYTES = N
+const MAX_STANDARD_INPUT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// The file that holds standard input, after [`spool`] copied it.
 static SPOOLED: OnceLock<PathBuf> = OnceLock::new();
@@ -24,7 +29,17 @@ pub(crate) fn spool(path: &mut PathBuf) -> Result<Option<tempfile::TempDir>> {
     let spooled = directory.path().join("stdin");
     let mut file =
         File::create(&spooled).with_context(|| format!("creating {}", spooled.display()))?;
-    std::io::copy(&mut std::io::stdin().lock(), &mut file).context("reading standard input")?;
+    let copied = std::io::copy(
+        &mut std::io::stdin().lock().take(MAX_STANDARD_INPUT_BYTES + 1),
+        &mut file,
+    )
+    .context("reading standard input")?;
+    if copied > MAX_STANDARD_INPUT_BYTES {
+        bail!(
+            "standard input exceeds {MAX_STANDARD_INPUT_BYTES} bytes; write it to a file and pass \
+             the file path"
+        );
+    }
     file.sync_all()
         .with_context(|| format!("writing {}", spooled.display()))?;
     *path = SPOOLED.get_or_init(|| spooled).clone();
