@@ -280,8 +280,8 @@ fn offsets_scope(reversed: bool) -> DesignParameterScope {
     }))
 }
 
-fn offset(value: f64) -> Option<Dimension<PositiveLength>> {
-    Some(Dimension::Literal(PositiveLength::new(value).unwrap()))
+fn offset(value: f64) -> Dimension<PositiveLength> {
+    Dimension::Literal(PositiveLength::new(value).unwrap())
 }
 
 #[test]
@@ -297,8 +297,8 @@ fn a_two_offset_set_states_each_offset_on_its_support_face() {
         assert_eq!(
             section(&held.sets[0]).1.size,
             Some(FilletSize::Offsets {
-                first: offset(first),
-                second: offset(second),
+                first: Some(offset(first)),
+                second: Some(offset(second)),
             })
         );
         assert!(held.native_options.is_empty());
@@ -315,7 +315,7 @@ fn an_offset_that_is_not_positive_stays_an_option_of_its_role() {
     assert_eq!(
         section(&held.sets[0]).1.size,
         Some(FilletSize::Offsets {
-            first: offset(3.0),
+            first: Some(offset(3.0)),
             second: None,
         })
     );
