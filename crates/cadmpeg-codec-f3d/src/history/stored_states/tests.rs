@@ -668,3 +668,51 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         assert_eq!(stated(built.states), stated(decoded.0));
     }
 }
+
+#[test]
+fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 16,
+        bodies: 16,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
+        states
+            .into_iter()
+            .map(|(want, records)| (want, records.map(StateRecords::stated)))
+            .collect::<Vec<_>>()
+    };
+
+    let run = |policy: &DecodePolicy| {
+        crate::test_support::with_decode_policy(policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut releasing = Releasing::default();
+            reader
+                .read(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current,
+                        keys: &BTreeSet::new(),
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut releasing,
+                )
+                .expect("no ceiling")
+                .expect("history read ok");
+            stated(releasing.states)
+        })
+    };
+
+    let unconstrained = run(&DecodePolicy::default());
+    let mut fallback_policy = DecodePolicy::default();
+    fallback_policy.limits.max_recursion_depth = 18;
+    let constrained = run(&fallback_policy);
+    assert_eq!(unconstrained, constrained);
+}
