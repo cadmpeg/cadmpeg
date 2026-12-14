@@ -194,7 +194,7 @@ pub(crate) fn bind_extrude_profile_selections(
             // window doubles the next window. After a round that admits or
             // starts no fork, twice as many extrusions bind serially.
             let mut serial = 1;
-            let mut ahead = 2;
+            let mut ahead: usize = 2;
             while done < extrusions.len() {
                 let start = done;
                 let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
@@ -205,7 +205,10 @@ pub(crate) fn bind_extrude_profile_selections(
                 // A flag that an earlier step left open belongs to the next
                 // serial bind, so no extrusion forks while one is set.
                 if let Some(forks) = profile_work.forks(workers) {
-                    end = extrusions.len().min(done.saturating_add(ahead * workers));
+                    end = ahead
+                        .checked_mul(workers)
+                        .and_then(|window| done.checked_add(window))
+                        .map_or(extrusions.len(), |end| end.min(extrusions.len()));
                     let results =
                         ctx.fork_each(workers, &extrusions[done..end], |ctx, extrusion| {
                             let local = forks.local();
@@ -244,7 +247,7 @@ pub(crate) fn bind_extrude_profile_selections(
                     }
                 }
                 if done > start && done == end {
-                    ahead = ahead.saturating_mul(2);
+                    ahead = (ahead * 2).min(extrusions.len());
                     continue;
                 }
                 ahead = 2;
