@@ -188,6 +188,93 @@ impl LimitProfile {
     }
 }
 
+/// The target, destination, and write-policy flags of `convert` and `edit`.
+#[derive(Debug, Args)]
+struct WriteArgs {
+    /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
+    /// dialect of the format the output path implies. Inferred from the
+    /// output extension when omitted.
+    #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
+    format: Option<String>,
+    #[command(flatten)]
+    destinations: ConversionDestinations,
+    /// Run every admission, the check, and the export plan, and write the
+    /// report. Write no CAD file, temporary file, or decode sidecar.
+    #[arg(long)]
+    dry_run: bool,
+    /// Do not write if the check finds an error in what the output writes
+    /// (`export:record.invalid`), or cannot run to its end.
+    #[arg(long)]
+    reject_errors: bool,
+    /// Do not write if the output holds no geometry
+    /// (`export:output.empty`).
+    #[arg(long)]
+    reject_empty: bool,
+    /// Also report the geometry findings of `cadmpeg check` (ring and
+    /// pcurve order, orientation, closure). They are warnings or
+    /// information and change neither the output nor the exit status, so
+    /// the write skips them unless asked.
+    #[arg(long)]
+    geometry_findings: bool,
+    /// Do not write if a loss at or above `--reject-lossy-floor` was
+    /// reported. `--reject-lossy=decode` judges this decode's report or
+    /// the CADIR read's, `=export` the write's, and the bare flag both. Every scope decodes
+    /// the whole source, as `--full-decode` does, so a loss in its design
+    /// intent counts.
+    #[arg(
+        long,
+        value_enum,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "any",
+        value_name = "SCOPE"
+    )]
+    reject_lossy: Option<LossyScope>,
+    /// The least severity `--reject-lossy` refuses. At `info` a replay
+    /// that carries undecoded records (`export:source.carried`) refuses.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = LossyFloor::Info,
+        requires = "reject_lossy",
+        value_name = "SEVERITY"
+    )]
+    reject_lossy_floor: LossyFloor,
+    /// The form a writer to a target that holds no feature without its
+    /// state gives features whose states the document lacks. Every other
+    /// target ignores it.
+    #[arg(long, value_enum, default_value_t = MissingStates::GeometryTrue)]
+    missing_states: MissingStates,
+}
+
+impl WriteArgs {
+    /// The conversion arguments of these flags.
+    fn conversion(
+        self,
+        full_decode: bool,
+        no_salvage: bool,
+        forced_input: Option<ForcedInput>,
+    ) -> (Option<String>, commands::ConversionArgs) {
+        let conversion = commands::ConversionArgs {
+            strictness: StrictnessFlags {
+                reject_errors: self.reject_errors,
+                reject_empty: self.reject_empty,
+                reject_lossy: self.reject_lossy,
+                lossy_floor: self.reject_lossy_floor,
+                no_salvage,
+            },
+            missing_states: self.missing_states.into(),
+            full_decode,
+            geometry_findings: self.geometry_findings,
+            destination: self.destinations.destination,
+            report: self.destinations.report,
+            forced_input,
+            dry_run: self.dry_run,
+        };
+        (self.format, conversion)
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Convert a CAD file to another format.
@@ -212,64 +299,12 @@ enum Command {
         file: inspect::FileArg,
         #[command(flatten)]
         _reject_json: crate::reject_json::RejectJson,
-        /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
-        /// dialect of the format the output path implies. Inferred from the
-        /// output extension when omitted.
-        #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
-        format: Option<String>,
         #[command(flatten)]
-        destinations: ConversionDestinations,
-        /// Plan the export and write the report. Write no CAD file, temporary
-        /// file, or decode sidecar.
-        #[arg(long)]
-        dry_run: bool,
-        /// Do not write if the check finds an error in what the output writes
-        /// (`export:record.invalid`), or cannot run to its end.
-        #[arg(long)]
-        reject_errors: bool,
-        /// Do not write if the output holds no geometry
-        /// (`export:output.empty`).
-        #[arg(long)]
-        reject_empty: bool,
+        write: WriteArgs,
         /// Decode the whole source, design intent included, even when the
         /// output format needs only its geometry.
         #[arg(long, conflicts_with = "container_only")]
         full_decode: bool,
-        /// Also report the geometry findings of `cadmpeg check` (ring and
-        /// pcurve order, orientation, closure). They are warnings or
-        /// information and change neither the output nor the exit status, so
-        /// convert skips them unless asked.
-        #[arg(long)]
-        geometry_findings: bool,
-        /// Do not write if a loss at or above `--reject-lossy-floor` was
-        /// reported. `--reject-lossy=decode` judges this decode's report or
-        /// the CADIR read's, `=export` the write's, and the bare flag both. Every scope decodes
-        /// the whole source, as `--full-decode` does, so a loss in its design
-        /// intent counts.
-        #[arg(
-            long,
-            value_enum,
-            num_args = 0..=1,
-            require_equals = true,
-            default_missing_value = "any",
-            value_name = "SCOPE"
-        )]
-        reject_lossy: Option<LossyScope>,
-        /// The least severity `--reject-lossy` refuses. At `info` a replay
-        /// that carries undecoded records (`export:source.carried`) refuses.
-        #[arg(
-            long,
-            value_enum,
-            default_value_t = LossyFloor::Info,
-            requires = "reject_lossy",
-            value_name = "SEVERITY"
-        )]
-        reject_lossy_floor: LossyFloor,
-        /// The form a writer to a target that holds no feature without its
-        /// state gives features whose states the document lacks. Every other
-        /// target ignores it.
-        #[arg(long, value_enum, default_value_t = MissingStates::GeometryTrue)]
-        missing_states: MissingStates,
         #[command(flatten)]
         input_args: InputArgs,
         #[command(flatten)]
@@ -280,8 +315,10 @@ enum Command {
     /// `--set` and `--config` are mutually exclusive. The output path's
     /// extension selects the format. Pass `--to` when the path has no
     /// recognized extension or when writing to standard output.
-    /// `--dry-run` runs the edit, the check, and the export plan, and writes
-    /// no CAD file, temporary file, or decode sidecar.
+    /// Edit decodes the whole source, then checks and writes as `convert`
+    /// does: the `--reject-*` flags, `--missing-states`,
+    /// `--geometry-findings`, and `--dry-run` act as they do there. The write
+    /// refuses a target that cannot keep the edit.
     #[command(
         display_order = 1,
         after_help = "Examples:\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --report -\n  cadmpeg edit part.cadir.json --config Machined -o part.edited.cadir.json\n  cadmpeg edit part.cadir.json --set width=30mm -o part.edited.cadir.json --dry-run --report -"
@@ -291,17 +328,8 @@ enum Command {
         file: inspect::FileArg,
         #[command(flatten)]
         _reject_json: crate::reject_json::RejectJson,
-        /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
-        /// dialect of the format the output path implies. Inferred from the
-        /// output extension when omitted.
-        #[arg(short, long, visible_alias = "to", value_name = "FORMAT[:DIALECT]")]
-        format: Option<String>,
         #[command(flatten)]
-        destinations: ConversionDestinations,
-        /// Run the edit, the check, and the export plan. Write no CAD file,
-        /// temporary file, or decode sidecar.
-        #[arg(long)]
-        dry_run: bool,
+        write: WriteArgs,
         /// Set a parameter to a value. Repeat the flag for each parameter.
         /// `PARAM` is an id, one unique id suffix, or one unique parameter
         /// name. `VALUE` is `true`, `false`, a JSON string, or a number with
@@ -326,7 +354,12 @@ enum Command {
         /// The product definition of `--config`. The value is an id, one
         /// unique id suffix, the source name, or the label. One design scope
         /// selects that scope.
-        #[arg(long, value_name = "SCOPE", requires = "config")]
+        #[arg(
+            long,
+            value_name = "SCOPE",
+            requires = "config",
+            conflicts_with = "set"
+        )]
         scope: Option<String>,
         #[command(flatten)]
         input_args: InputArgs,
@@ -730,73 +763,58 @@ fn main() -> ExitCode {
         Command::Convert {
             file,
             _reject_json: _,
-            format,
-            destinations,
-            dry_run,
-            reject_errors,
-            reject_empty,
+            write,
             full_decode,
-            geometry_findings,
-            reject_lossy,
-            reject_lossy_floor,
-            missing_states,
             input_args,
             decode,
         } => {
-            let conversion_args = commands::ConversionArgs {
-                strictness: StrictnessFlags {
-                    reject_errors,
-                    reject_empty,
-                    reject_lossy,
-                    lossy_floor: reject_lossy_floor,
-                    no_salvage: decode.policy.no_salvage,
-                },
-                missing_states: missing_states.into(),
+            let (format, conversion) = write.conversion(
                 full_decode,
-                geometry_findings,
-                destination: destinations.destination,
-                report: destinations.report,
-                forced_input: input_args.input_format,
-                dry_run,
-            };
+                decode.policy.no_salvage,
+                input_args.input_format,
+            );
             commands::convert(
                 &inputs,
                 file.path(),
                 format.as_deref(),
-                &conversion_args,
+                &conversion,
                 &decode,
+                None,
             )
+            .map(|()| ExitCode::SUCCESS)
         }
-        .map(|()| ExitCode::SUCCESS),
         Command::Edit {
             file,
             _reject_json: _,
-            format,
-            destinations,
-            dry_run,
+            write,
             set,
             config,
             scope,
             input_args,
             decode,
-        } => edit::edit(
-            &inputs,
-            &edit::EditCommand {
-                path: file.path(),
-                to: format.as_deref(),
-                destinations: &destinations,
-                dry_run,
-                sets: &set,
-                config: config.as_deref(),
-                scope: scope.as_deref(),
-                forced: input_args.input_format,
-                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
-                    cadmpeg_core::decode::DecodeDepth::Design,
-                )),
-                work: decode.limits.work_profile(),
-            },
-        )
-        .map(|()| ExitCode::SUCCESS),
+        } => {
+            let (format, conversion) =
+                write.conversion(false, decode.no_salvage, input_args.input_format);
+            let request = match config.as_deref() {
+                Some(config) => edit::EditRequest::Configuration {
+                    config,
+                    scope: scope.as_deref(),
+                },
+                None => edit::EditRequest::Parameters(&set),
+            };
+            commands::convert(
+                &inputs,
+                file.path(),
+                format.as_deref(),
+                &conversion,
+                &DecodeArgs {
+                    container_only: false,
+                    policy: decode,
+                },
+                Some(&request),
+            )
+            .map(|()| ExitCode::SUCCESS)
+        }
         Command::Measure {
             file,
             selection,

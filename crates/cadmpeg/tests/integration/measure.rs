@@ -927,7 +927,7 @@ fn json_refusal_envelope() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["command"], "measure");
     let mut keys: Vec<&str> = value
         .as_object()

@@ -7,7 +7,7 @@ use reporting::{
     command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
     print_decode_report, print_dry_run, print_export_emission, print_fidelity_summary,
     print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
-    Payload,
+    Outputs, Payload, WrittenOutput,
 };
 
 use std::fs::File;
@@ -32,6 +32,7 @@ use crate::application::transcoder::{
     StrictnessFlags, TargetSelection, Validation,
 };
 use crate::application::validators::validate_loaded;
+use crate::edit::EditRequest;
 use crate::loader;
 use crate::measure::design_diff::{combine_verdicts, DesignDiff, DesignReport};
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
@@ -60,8 +61,26 @@ pub(crate) struct ConversionArgs {
     pub(crate) report: Option<ReportDestination>,
     /// Explicit input format selected by the user.
     pub(crate) forced_input: Option<ForcedInput>,
-    /// Plan the export and write no CAD file, temporary file, or sidecar.
+    /// Run every admission and the plan, and write no CAD file, temporary
+    /// file, or decode sidecar.
     pub(crate) dry_run: bool,
+}
+
+/// A refusal of the command report's own destination. The command writes no
+/// report for it.
+#[derive(Debug)]
+struct ReportDestinationRefused(String);
+
+impl std::fmt::Display for ReportDestinationRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ReportDestinationRefused {}
+
+fn report_destination_refused(error: anyhow::Error) -> ApplicationError {
+    anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
 }
 
 /// Attempt to persist a semantic refusal without replacing it with a report
@@ -86,9 +105,11 @@ fn write_refusal<P: reporting::ReportBody>(
 }
 
 /// Report any refusal returned by a command, including early admission and
-/// resource failures. Report I/O cannot replace the original exit status.
+/// resource failures. A command that writes an artifact also reports an
+/// operational failure, except a refusal of the report's own destination.
+/// Report I/O cannot replace the original exit status.
 ///
-/// `dry_run` records `"dry_run": true` on a refused `convert --dry-run`.
+/// `dry_run` records `"dry_run": true` on a failed `--dry-run`.
 pub(crate) fn report_failure<T>(
     result: CommandResult<T>,
     input: &Path,
@@ -99,6 +120,22 @@ pub(crate) fn report_failure<T>(
 ) -> CommandResult<T> {
     result.inspect_err(|error| {
         let Some(refusal) = error.refusal() else {
+            if let ApplicationError::Operational(operational) = error {
+                if matches!(command, "dump" | "convert" | "edit")
+                    && operational
+                        .downcast_ref::<ReportDestinationRefused>()
+                        .is_none()
+                {
+                    let message = format!("{operational:#}");
+                    write_refusal(
+                        input,
+                        output,
+                        command,
+                        &CommandReportBody::Failed(&message, dry_run).payload(),
+                        json,
+                    );
+                }
+            }
             return;
         };
         let reports = refusal.evidence().reports;
@@ -387,11 +424,10 @@ pub(crate) fn admit_report_destination(
     primary_on_stdout: bool,
 ) -> Result<(), ApplicationError> {
     if primary_on_stdout && matches!(report, Some(ReportDestination::Stdout)) {
-        return Err(anyhow!(
+        return Err(report_destination_refused(anyhow!(
             "refusing --report -: standard output already receives this command's primary output; \
              pass -o FILE, or --dry-run on convert"
-        )
-        .into());
+        )));
     }
     Ok(())
 }
@@ -412,14 +448,17 @@ pub(crate) fn dump(
         )?;
         let destination = destination.resolve(path)?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
-            report_file.check(path)?;
+            report_file
+                .check(path)
+                .map_err(report_destination_refused)?;
             if let Some(out) = destination.path() {
                 artifact_store::check_distinct_output_paths(
                     out,
                     "CADIR output",
                     &report_file.path,
                     "command report",
-                )?;
+                )
+                .map_err(report_destination_refused)?;
             }
         }
         let spool = destination.path().and_then(PayloadSpool::beside);
@@ -461,8 +500,8 @@ pub(crate) fn dump(
                 load: loaded.load_reports(),
                 check_report: None,
                 export: Some(&emission.report),
-                dry_run: None,
-                planned_outputs: None,
+                dry_run: false,
+                outputs: Outputs::Written(&WrittenOutput::of(&emission.artifact)),
                 edit: None,
             },
         )?;
@@ -513,8 +552,8 @@ pub(crate) fn check_cmd(
             load: loaded.load_reports(),
             check_report: Some(&report),
             export: None,
-            dry_run: None,
-            planned_outputs: None,
+            dry_run: false,
+            outputs: Outputs::None,
             edit: None,
         };
         write_command_report(path, report_path, "check", body)?;
@@ -532,25 +571,22 @@ pub(crate) fn check_cmd(
     report_failure(result, path, report_path, "check", json, false)
 }
 
-/// Convert a CAD file to another format.
+/// Converts a CAD file to another format, after `edit` when it is given:
+/// one load, an optional edit, the check, the export plan, and the write.
 pub(crate) fn convert(
     inputs: &InputCatalog,
     path: &Path,
     to: Option<&str>,
     conversion: &ConversionArgs,
     args: &DecodeArgs,
+    edit: Option<&EditRequest<'_>>,
 ) -> CommandResult<()> {
+    let command = if edit.is_some() { "edit" } else { "convert" };
     let result = (|| {
-        let destination = if conversion.dry_run {
-            DestinationPolicy::DryRun {
-                target_path: conversion.destination.path().map(Path::to_path_buf),
-            }
-        } else {
-            conversion.destination.clone()
-        };
         admit_report_destination(
             conversion.report.as_ref(),
-            matches!(destination, DestinationPolicy::Stdout { .. }),
+            matches!(conversion.destination, DestinationPolicy::Stdout { .. })
+                && !conversion.dry_run,
         )?;
         if conversion.dry_run {
             eprintln!("dry-run: no CAD file or decode sidecar is written");
@@ -558,24 +594,33 @@ pub(crate) fn convert(
         let policy = ConversionPolicy {
             strictness: conversion.strictness,
             missing_states: conversion.missing_states,
-            destination,
-            write_codes: &[],
+            destination: conversion.destination.clone(),
+            dry_run: conversion.dry_run,
         };
         let selection = TargetSelection::resolve(to, policy.destination.path())?;
         let target = export_target(selection);
         if let Some(report_file) = conversion.report.as_ref().and_then(ReportDestination::file) {
-            report_file.check(path)?;
+            report_file
+                .check(path)
+                .map_err(report_destination_refused)?;
             if let DestinationPolicy::File(destination) = &policy.destination {
                 artifact_store::check_distinct_output_paths(
                     &destination.path,
                     "CAD output",
                     &report_file.path,
                     "command report",
-                )?;
+                )
+                .map_err(report_destination_refused)?;
             }
         }
+        if let Some(edit) = edit {
+            target.admit_edit(&edit.document_edit())?;
+        }
 
-        let options = if conversion.full_decode || conversion.strictness.needs_full_decode() {
+        let options = if edit.is_some()
+            || conversion.full_decode
+            || conversion.strictness.needs_full_decode()
+        {
             args.policy.options_for(DecodeDemand::everything())
         } else {
             args.options_for(target.demand())
@@ -594,8 +639,19 @@ pub(crate) fn convert(
                 GeometryFindings::Declared
             },
         };
-        let prepared = transcoder::prepare(inputs, &source, target, &policy)?;
-        let planned = prepared.plan()?;
+        let mut opened = transcoder::open_conversion(inputs, &source, &target, &policy)?;
+        let edited = match edit {
+            Some(edit) => Some(
+                crate::edit::apply(&mut opened.document, edit)
+                    .map_err(|error| error.with_load(&opened.document))?,
+            ),
+            None => None,
+        };
+        let prepared = transcoder::prepare_opened(opened, inputs, &source, target, &policy)?;
+        let planned = prepared.plan().map_err(|error| match &edited {
+            Some(edited) => error.after_edit(&edited.affected),
+            None => error,
+        })?;
         if let DestinationPolicy::File(destination) = &policy.destination {
             artifact_store::check_plan_outputs(
                 path,
@@ -605,24 +661,20 @@ pub(crate) fn convert(
             )?;
         }
 
+        let full = FullReport::of(conversion.report.as_ref());
         let reports = {
             let prepared = planned.prepared();
             let mut stderr = io::stderr();
             if let Some(report) = prepared.document.decode_report() {
-                print_decode_report(
-                    &mut stderr,
-                    report,
-                    FullReport::of(conversion.report.as_ref()),
-                )?;
+                print_decode_report(&mut stderr, report, full)?;
                 writeln!(stderr)?;
+            }
+            for line in edited.iter().flat_map(|edited| &edited.summary) {
+                writeln!(stderr, "{line}")?;
             }
             match &prepared.validation {
                 Validation::Complete(report) => {
-                    print_check_report(
-                        &mut stderr,
-                        report,
-                        FullReport::of(conversion.report.as_ref()),
-                    )?;
+                    print_check_report(&mut stderr, report, full)?;
                     let total = report.error_count();
                     if total > 0 {
                         writeln!(
@@ -647,14 +699,11 @@ pub(crate) fn convert(
                 )
             })
         };
+        let edit_report = edited.as_ref().map(|edited| &edited.report);
         if conversion.dry_run {
-            let outputs = planned.output_paths();
-            print_dry_run(
-                &mut io::stderr(),
-                planned.report(),
-                &outputs,
-                FullReport::of(conversion.report.as_ref()),
-            )?;
+            let mut outputs = planned.output_paths();
+            outputs.extend(planned.sidecar_path());
+            print_dry_run(&mut io::stderr(), planned.report(), &outputs, full)?;
             if let Some((destination, load, validation)) = reports {
                 let planned_outputs = outputs
                     .iter()
@@ -663,14 +712,14 @@ pub(crate) fn convert(
                 write_command_report(
                     path,
                     Some(destination),
-                    "convert",
+                    command,
                     CommandReportBody::Ok {
                         load: load.as_ref(),
                         check_report: validation.as_ref(),
                         export: Some(planned.report()),
-                        dry_run: Some(true),
-                        planned_outputs: Some(&planned_outputs),
-                        edit: None,
+                        dry_run: true,
+                        outputs: Outputs::Planned(&planned_outputs),
+                        edit: edit_report,
                     },
                 )?;
             }
@@ -679,27 +728,24 @@ pub(crate) fn convert(
         let emission = planned
             .write()
             .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
-        print_export_emission(
-            &mut io::stderr(),
-            &emission,
-            FullReport::of(conversion.report.as_ref()),
-        )?;
+        print_export_emission(&mut io::stderr(), &emission, full)?;
         if let Some((destination, load, validation)) = reports {
+            let written = WrittenOutput::of(&emission.artifact);
             if let Err(error) = write_command_report(
                 path,
                 Some(destination),
-                "convert",
+                command,
                 CommandReportBody::Ok {
                     load: load.as_ref(),
                     check_report: validation.as_ref(),
                     export: Some(&emission.report),
-                    dry_run: None,
-                    planned_outputs: None,
-                    edit: None,
+                    dry_run: false,
+                    outputs: Outputs::Written(&written),
+                    edit: edit_report,
                 },
             ) {
                 eprintln!(
-                    "warning: CAD output was written, but the convert report could not be written: {error:#}"
+                    "warning: CAD output was written, but the {command} report could not be written: {error:#}"
                 );
             }
         }
@@ -709,7 +755,7 @@ pub(crate) fn convert(
         result,
         path,
         conversion.report.as_ref(),
-        "convert",
+        command,
         false,
         conversion.dry_run,
     )

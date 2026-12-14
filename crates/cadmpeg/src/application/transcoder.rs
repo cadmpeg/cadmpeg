@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result as AnyResult};
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EncodeError, Encoder, ExportPlan, MissingStateForm, OutputNames, Outputs,
+    target::TargetRequest, EditSupport, EncodeError, Encoder, ExportPlan, MissingStateForm,
+    OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -21,7 +22,7 @@ use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 use crate::application::artifact_store::{
     self, FileDestination, PayloadSpool, ReportDestination, SidecarPersistOutcome,
 };
-use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::document::{DocumentEdit, LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::validate_loaded_with_demand;
 use crate::loader;
@@ -59,18 +60,48 @@ impl ExportTarget {
         }
     }
 
-    /// How the selected encoder persists a parametric edit.
-    #[must_use]
-    pub(crate) fn edit_support(&self) -> cadmpeg_ir::codec::write::EditSupport {
-        self.encoder.edit_support()
-    }
-
-    /// The selected output format.
-    #[must_use]
-    pub(crate) fn format(&self) -> Format {
-        self.selection.format
+    /// Refuses a write of `edit` that the selected encoder cannot persist:
+    /// a parameter edit to a target that writes evaluated geometry only, and
+    /// any edit to a target whose cache-free edit reopen is unverified.
+    pub(crate) fn admit_edit(&self, edit: &DocumentEdit) -> Result<(), ApplicationError> {
+        let format = self.selection.format.name();
+        match (self.encoder.edit_support(), edit) {
+            (EditSupport::VerifiedHistory, _)
+            | (
+                EditSupport::EvaluatedOnly,
+                DocumentEdit::Configuration(_) | DocumentEdit::Recorded,
+            ) => Ok(()),
+            (EditSupport::EvaluatedOnly, DocumentEdit::Parameters(_)) => {
+                Err(ConversionRefusal::EditRequiresHistory {
+                    message: format!(
+                        "{format} writes evaluated geometry only and cannot keep {}; write a \
+                         target whose edit_support is verified_history (`cadmpeg formats --json`)",
+                        edit.describe()
+                    ),
+                }
+                .into())
+            }
+            (EditSupport::UnverifiedHistory, _) => Err(ConversionRefusal::EditTargetUnverified {
+                message: format!(
+                    "{format} output is not verified to rebuild {} when it reopens without \
+                     caches; write a target whose edit_support is verified_history \
+                     (`cadmpeg formats --json`)",
+                    edit.describe()
+                ),
+            }
+            .into()),
+        }
     }
 }
+
+/// Loss codes that refuse the write of an edited document: a dropped edit,
+/// a stale state written as current, and an edit whose persistence the
+/// writer cannot verify.
+const EDIT_WRITE_CODES: [&str; 3] = [
+    "export:edit.dropped",
+    "export:evaluation.stale",
+    "export:edit.unverified",
+];
 
 /// The output format and target token selected by the command line.
 ///
@@ -302,11 +333,6 @@ pub(crate) enum DestinationPolicy {
     },
     /// Write to a file.
     File(FileDestination),
-    /// Resolve names as a file destination and write no file.
-    DryRun {
-        /// Named output path. None when the caller named no file.
-        target_path: Option<PathBuf>,
-    },
 }
 
 /// Conversion output and report destinations admitted from command arguments.
@@ -361,7 +387,6 @@ impl DestinationPolicy {
         match self {
             Self::Stdout { .. } => None,
             Self::File(destination) => Some(&destination.path),
-            Self::DryRun { target_path } => target_path.as_deref(),
         }
     }
 
@@ -379,7 +404,7 @@ impl DestinationPolicy {
                 ),
             }
             .into()),
-            Self::Stdout { .. } | Self::File(..) | Self::DryRun { .. } => Ok(()),
+            Self::Stdout { .. } | Self::File(..) => Ok(()),
         }
     }
 
@@ -393,9 +418,6 @@ impl DestinationPolicy {
                 destination.check(source)?;
                 Ok(ResolvedDestination::File(destination.path.clone()))
             }
-            Self::DryRun { target_path } => Ok(ResolvedDestination::DryRun {
-                target_path: target_path.clone(),
-            }),
         }
     }
 }
@@ -410,19 +432,15 @@ pub(crate) struct ConversionPolicy {
     pub(crate) missing_states: MissingStateForm,
     /// Output destination rules.
     pub(crate) destination: DestinationPolicy,
-    /// Loss codes the write refuses in addition to [`StrictnessFlags`].
-    pub(crate) write_codes: &'static [&'static str],
+    /// Run every admission and the plan, and write nothing: no CAD file,
+    /// temporary file, or decode sidecar.
+    pub(crate) dry_run: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum ResolvedDestination {
     Stdout,
     File(PathBuf),
-    /// The planned file path. Nothing is written.
-    DryRun {
-        /// Named output path. None when the caller named no file.
-        target_path: Option<PathBuf>,
-    },
 }
 
 impl ResolvedDestination {
@@ -430,7 +448,6 @@ impl ResolvedDestination {
         match self {
             Self::Stdout => None,
             Self::File(path) => Some(path),
-            Self::DryRun { target_path } => target_path.as_deref(),
         }
     }
 }
@@ -505,10 +522,10 @@ pub(crate) fn open_conversion(
         .map_err(ApplicationError::from)?;
 
     let spool = match &destination {
-        ResolvedDestination::File(path) if format == Format::Cadir => PayloadSpool::beside(path),
-        ResolvedDestination::File(_)
-        | ResolvedDestination::Stdout
-        | ResolvedDestination::DryRun { .. } => None,
+        ResolvedDestination::File(path) if format == Format::Cadir && !policy.dry_run => {
+            PayloadSpool::beside(path)
+        }
+        ResolvedDestination::File(_) | ResolvedDestination::Stdout => None,
     };
     let readers = if format == Format::Cadir {
         loader::DigestReaders::Any
@@ -533,9 +550,11 @@ pub(crate) fn open_conversion(
     })
 }
 
-/// Validates an opened conversion.
+/// Admits the write of an opened document that differs from its decode, and
+/// validates it.
 ///
-/// Plan refusals and the write's strictness apply in `plan`.
+/// Plan refusals and the write's strictness apply in `plan`; the write of an
+/// edited document also refuses the edit loss codes.
 pub(crate) fn prepare_opened(
     opened: OpenedConversion,
     inputs: &InputCatalog,
@@ -549,6 +568,14 @@ pub(crate) fn prepare_opened(
         destination,
         assets,
     } = opened;
+    let edit = document
+        .edit_since_decode(&source.options.policy)
+        .map_err(|error| ApplicationError::from(anyhow::Error::new(error)).with_load(&document))?;
+    if let Some(edit) = &edit {
+        target
+            .admit_edit(edit)
+            .map_err(|error| error.with_load(&document))?;
+    }
     let validation = match validate_loaded_with_demand(
         inputs,
         &document,
@@ -564,8 +591,10 @@ pub(crate) fn prepare_opened(
         Err(error) => return Err(error.with_load(&document)),
     };
     let mut write_strictness = policy.strictness.write();
-    for code in policy.write_codes {
-        write_strictness = write_strictness.with_code(code);
+    if edit.is_some() {
+        for code in EDIT_WRITE_CODES {
+            write_strictness = write_strictness.with_code(code);
+        }
     }
     Ok(PreparedConversion {
         document,
@@ -579,22 +608,6 @@ pub(crate) fn prepare_opened(
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
-}
-
-/// Loads and validates a conversion without planning or writing it.
-///
-/// Applies destination admission. The load applies the decode's strictness. Runs
-/// validation. Plan refusals and the write's strictness apply in `plan`.
-/// Prints only the load's notices (see `loader::load_artifact`); does not
-/// print reports or write destination artifacts.
-pub(crate) fn prepare(
-    inputs: &InputCatalog,
-    source: &SourceRequest<'_>,
-    target: ExportTarget,
-    policy: &ConversionPolicy,
-) -> Result<PreparedConversion, ApplicationError> {
-    let opened = open_conversion(inputs, source, &target, policy)?;
-    prepare_opened(opened, inputs, source, target, policy)
 }
 
 fn is_resource_limit(error: &ApplicationError) -> bool {
@@ -662,14 +675,6 @@ impl PreparedConversion {
             return Ok(None);
         }
         let path = match &self.destination {
-            ResolvedDestination::DryRun { target_path: None } => {
-                return Err(ApplicationError::from(anyhow!(
-                    "the {} encode writes {} files; pass -o FILE to name the planned outputs",
-                    self.selection.format.name(),
-                    definitions.len()
-                ))
-                .at_stage(RefusalStage::Plan));
-            }
             ResolvedDestination::Stdout => {
                 return Err(ApplicationError::from(anyhow!(
                     "the {} encode writes {} files, and standard output takes one; name an output file",
@@ -678,10 +683,7 @@ impl PreparedConversion {
                 ))
                 .at_stage(RefusalStage::Plan));
             }
-            ResolvedDestination::File(path)
-            | ResolvedDestination::DryRun {
-                target_path: Some(path),
-            } => path,
+            ResolvedDestination::File(path) => path,
         };
         let text =
             |part: Option<&std::ffi::OsStr>| part.map(|part| part.to_string_lossy().into_owned());
@@ -744,6 +746,23 @@ impl PlannedConversion {
         })
     }
 
+    /// The decode sidecar that the write of a CADIR output from a decoded,
+    /// restored, or read document writes beside the output file.
+    pub(crate) fn sidecar_path(&self) -> Option<PathBuf> {
+        let ResolvedDestination::File(path) = &self.prepared.destination else {
+            return None;
+        };
+        let decoded = matches!(
+            self.prepared.document.origin,
+            LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
+        );
+        if self.prepared.selection.format == Format::Cadir && decoded {
+            cadmpeg_ir::decode_sidecar_path(path)
+        } else {
+            None
+        }
+    }
+
     /// Writes the destination artifact and optional CADIR sidecar.
     pub(crate) fn write(self) -> AnyResult<ExportEmission> {
         emit_export_plan(
@@ -801,6 +820,7 @@ fn plan_refusal(
         .into(),
         EncodeError::Failed(failure) => ConversionRefusal::EncodeFailed {
             failure,
+            edited_features: None,
             decode_report,
             validation,
         }
@@ -864,7 +884,6 @@ pub(crate) fn emit_export_plan(
                 },
             })
         }
-        ResolvedDestination::DryRun { .. } => Err(anyhow!("a dry-run destination is not written")),
     }
 }
 

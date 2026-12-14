@@ -308,7 +308,7 @@ struct ReportProbe {
     /// Binary that wrote the report. Optional: not every report carries one.
     #[serde(default)]
     generator: Option<String>,
-    /// `ok` | `refused`.
+    /// `ok`, `refused`, or `failed`.
     status: String,
     /// Null on success.
     #[serde(default)]

@@ -2,7 +2,8 @@
 //! Typed conversion refusals.
 //!
 //! The command-report envelope serializes [`RefusalCode`] under `refusal.code`
-//! with `status: "refused"`. [`ConversionRefusal::evidence`] is the one
+//! with `status: "refused"` for a refusal that exits 1 and `status: "failed"`
+//! for one that exits 2. [`ConversionRefusal::evidence`] is the one
 //! projection every surface reads.
 
 use std::borrow::Cow;
@@ -73,6 +74,24 @@ impl ApplicationError {
         {
             if let ConversionRefusal::ResourceLimit { stage: current, .. } = refusal.as_mut() {
                 *current = stage;
+            }
+        }
+        self
+    }
+
+    /// Names the features an edit before a failed write affected.
+    #[must_use]
+    pub(crate) fn after_edit(mut self, features: &[String]) -> Self {
+        if let Self::Refusal(ref mut refusal)
+        | Self::RefusalWithLoad {
+            ref mut refusal, ..
+        } = self
+        {
+            if let ConversionRefusal::EncodeFailed {
+                edited_features, ..
+            } = refusal.as_mut()
+            {
+                *edited_features = Some(features.to_vec());
             }
         }
         self
@@ -438,6 +457,9 @@ pub(crate) enum ConversionRefusal {
     EncodeFailed {
         /// The writer's failure.
         failure: WriterFailure,
+        /// The features whose states an edit before the write invalidated,
+        /// by name, when the document was edited.
+        edited_features: Option<Vec<String>>,
         /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
         /// Validation report of a check that ran to its end.
@@ -726,11 +748,21 @@ impl ConversionRefusal {
             },
             Self::EncodeFailed {
                 failure,
+                edited_features,
                 decode_report,
                 validation,
             } => RefusalEvidence {
                 code: RefusalCode::EncodeFailed,
-                message: Cow::Owned(format!("encode failed: {failure}")),
+                message: Cow::Owned(match edited_features {
+                    None => format!("encode failed: {failure}"),
+                    Some(features) if features.is_empty() => {
+                        format!("encode failed after the edit, which affects no feature: {failure}")
+                    }
+                    Some(features) => format!(
+                        "encode failed after the edit, which affects the features {}: {failure}",
+                        features.join(", ")
+                    ),
+                }),
                 detail: None,
                 reports: RefusalReports {
                     decode: decode_report.as_ref(),
@@ -807,7 +839,7 @@ impl ConversionRefusal {
     /// Semantic model refusals exit 1. Resource, codec, and binary-stdout
     /// failures exit 2.
     #[must_use]
-    fn exit_code(&self) -> u8 {
+    pub(crate) fn exit_code(&self) -> u8 {
         self.code().disposition().exit_code
     }
 }

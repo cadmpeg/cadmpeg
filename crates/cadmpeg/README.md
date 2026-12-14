@@ -61,7 +61,7 @@ cadmpeg convert bracket.f3d --to step > bracket.step
 
 Binary outputs (`fcstd`, `f3d`, `sldprt`, `rhino`) require `-o FILE` by default to prevent accidental terminal output; pass `--binary-stdout` for a binary pipe.
 
-`--dry-run` runs that same plan and the same strictness refusals, then writes no CAD file, temporary file, or decode sidecar. `-o FILE` names the planned output paths. Without `-o`, pass `--to FORMAT`.
+`--dry-run` runs the same admissions, plan, and strictness refusals as the real run, then writes no CAD file, temporary file, or decode sidecar. An existing output without `--force`, a missing output directory, an output at the input or report path, and a binary format without `-o` refuse as they do without `--dry-run`. `-o FILE` names the planned output paths. Without `-o`, pass `--to FORMAT`.
 
 ```sh
 cadmpeg convert bracket.f3d -o bracket.step --dry-run --report -
@@ -86,7 +86,7 @@ Decode refusals report `strict_decode_rejected` at stage `decode`; write refusal
 
 ## Edit
 
-`edit` changes parameters or the active configuration, checks the document, and writes the target:
+`edit` changes parameters or the active configuration, then checks and writes the document as `convert` does. It takes the `--reject-*`, `--missing-states`, `--geometry-findings`, and `--dry-run` flags of `convert`, and decodes the whole source:
 
 ```sh
 cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --report -
@@ -94,7 +94,7 @@ cadmpeg edit bracket.cadir.json --config Machined --scope Bracket -o bracket.edi
 cadmpeg edit bracket.cadir.json --set width=30mm -o bracket.edited.cadir.json --dry-run --report -
 ```
 
-`--set PARAM=VALUE` may repeat. `PARAM` is a parameter id, one unique id suffix, or one unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`). `--config CONFIG` selects a configuration by id, unique id suffix, or unique name. `--scope SCOPE` selects the product definition by id, unique id suffix, source name, or label. One design scope selects that scope. `--set` and `--config` cannot be combined.
+`--set PARAM=VALUE` may repeat. `PARAM` is a parameter id, one unique id suffix, or one unique parameter name. `VALUE` is `true`, `false`, a JSON string, or a number with an optional unit (`30mm`, `30 mm`, `-3.5 deg`); `--set` takes no expression. `--config CONFIG` selects a configuration by id, unique id suffix, or unique name. `--scope SCOPE` selects the product definition of `--config` by id, unique id suffix, source name, or label. One design scope selects that scope. `--set` and `--config` cannot be combined, and `--scope` requires `--config`. A `--set` to the value the parameter has, or a `--config` of the active configuration, changes nothing and marks no state stale.
 
 The target encoder's edit support decides which edits it can persist:
 
@@ -104,7 +104,18 @@ The target encoder's edit support decides which edits it can persist:
 | Evaluated geometry | `step`, `iges`, `rhino`, `xt`, `usd` | refused (`edit_requires_history`) | admitted when the switched configuration leaves no exported state stale |
 | Unverified history | `f3d`, `sldprt`, `fcstd` | refused (`edit_target_unverified`) | refused (`edit_target_unverified`) |
 
-A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. `--dry-run` runs the edit, the check, and the export plan, and writes no CAD file or decode sidecar. The report's `edit` object lists `applied_edits`, `recomputed_parameters`, `affected_features`, and `invalidated_states`.
+A refused edit writes no CAD file. The write also refuses `export:edit.dropped`, `export:evaluation.stale`, and `export:edit.unverified`. The same rules apply to `convert` of a CADIR file whose content differs from the digest its decode sidecar records, such as the output of `edit -o FILE.cadir.json`: the target must keep the edit. `edit` prints one line per edited value and one line of its impact on standard error.
+
+The report's `edit` object lists:
+
+- `applied_edits`: per `--set`, the parameter id, `name`, `requested` value, `old_value` and `new_value`, and `changed`; for `--config`, the scope and the old and new configuration, each with its name, and `changed`.
+- `recomputed_parameters`: the other parameters whose value changed, with `old_value` and `new_value`.
+- `cleared_parameters`: the parameters whose value the edit cleared, with `old_value`.
+- `removed_overrides`: the configuration and arrangement overrides that stated a value and no expression, which the edit removed.
+- `affected_features`: the features whose states the edit invalidated, by `id` and `name`.
+- `invalidated_states`: the current states and evaluations that are no longer current.
+
+A value is `{ "value", "unit" }` in the canonical unit of its kind: millimetres, radians, kilograms, and seconds.
 
 ## Inspect, dump, and check
 
@@ -289,7 +300,7 @@ Each output file is written atomically. Multi-file writers (such as SolidWorks) 
 
 ## Reports and contract
 
-Pass `--report FILE` to `dump` or `convert` to save a versioned JSON report covering decode, check, and export stages. `--report -` writes that report to standard output when the CAD output does not go there. Pass `-o FILE`, or `--dry-run` on `convert`. When the CAD output goes to standard output, `--report -` exits `2`.
+Pass `--report FILE` to `dump`, `convert`, or `edit` to save a versioned JSON report covering decode, check, and export stages. `--report -` writes that report to standard output when the CAD output does not go there. Pass `-o FILE`, or `--dry-run` on `convert` or `edit`. When the CAD output goes to standard output, `--report -` exits `2`.
 
 ```sh
 cadmpeg convert bracket.f3d -o bracket.step \
@@ -297,7 +308,9 @@ cadmpeg convert bracket.f3d -o bracket.step \
 cadmpeg dump bracket.f3d -o bracket.cadir.json --report -
 ```
 
-A convert dry-run report sets `dry_run` to `true` and lists `planned_outputs`. `export` is the planned export report. No CAD file or decode sidecar is written.
+A dry-run report of `convert` or `edit` sets `dry_run` to `true` and lists `planned_outputs`, the decode sidecar of a CADIR output included. `export` is the planned export report. No CAD file or decode sidecar is written. A report of a real run lists `written_outputs`: each file's `path`, `kind` (`cad` or `decode_sidecar`), and, for a CAD file, `sha256` and `entities`.
+
+`status` is `ok` (exit `0`), `refused` (exit `1`), or `failed` (exit `2`). A `failed` report of a typed failure, such as `decode_failed`, `encode_failed`, or `resource_limit`, holds the `refusal` object. `dump`, `convert`, and `edit` also write a `failed` report for any other failure, with `error` set to its message, except when the report destination itself is refused.
 
 `inspect`, `check`, `diff`, and `measure` produce no separate artifact and accept `--json` (stdout) or `-o`/`--output` (file). `--report -` is refused on those commands because standard output already receives their result.
 

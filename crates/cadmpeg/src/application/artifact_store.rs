@@ -851,7 +851,10 @@ mod tests {
     #[test]
     fn a_report_dash_is_standard_output_and_an_output_dash_is_a_file() {
         use clap::Parser;
-        let crate::Command::Convert { destinations, .. } = crate::Cli::try_parse_from([
+        let crate::Command::Convert {
+            write: crate::WriteArgs { destinations, .. },
+            ..
+        } = crate::Cli::try_parse_from([
             "cadmpeg",
             "convert",
             "input.step",
@@ -927,7 +930,10 @@ mod tests {
             .command
             {
                 crate::Command::Dump { destinations, .. } => destinations,
-                crate::Command::Convert { destinations, .. } => {
+                crate::Command::Convert {
+                    write: crate::WriteArgs { destinations, .. },
+                    ..
+                } => {
                     let crate::application::transcoder::DestinationPolicy::File(file) =
                         destinations.destination
                     else {
