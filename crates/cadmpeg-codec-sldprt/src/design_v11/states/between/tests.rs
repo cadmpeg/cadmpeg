@@ -719,7 +719,7 @@ fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
 }
 
 #[test]
-fn between_strided_replay_matches_serial_and_refusal_parity() {
+fn between_parallel_replay_matches_serial_and_refusal_parity() {
     const COUNT: usize = 16;
     let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
     let features: Vec<Feature> = names_vec
