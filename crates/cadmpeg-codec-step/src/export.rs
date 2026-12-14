@@ -687,6 +687,11 @@ fn neutral_product_ids(
                 .part_number
                 .as_deref()
                 .and_then(sanitize_neutral_product_id)
+                .or_else(|| {
+                    root.source_name
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                })
                 .unwrap_or_else(|| "root".to_owned());
             let id = make_unique_id(candidate, &mut used);
             base_ids.insert(base, id);
@@ -716,6 +721,12 @@ fn neutral_product_ids(
                 .part_number
                 .as_deref()
                 .and_then(sanitize_neutral_product_id)
+                .or_else(|| {
+                    product
+                        .source_name
+                        .as_deref()
+                        .and_then(sanitize_neutral_product_id)
+                })
                 .unwrap_or_else(|| "root".to_owned());
             make_unique_id(candidate, &mut used)
         } else {
