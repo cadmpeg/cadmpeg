@@ -141,6 +141,9 @@ pub(in crate::feature) struct SelectedEdge {
     /// Entity indexes of the two faces that use the owner, when the edge has
     /// exactly one matched owner and its coedge ring holds two distinct faces.
     pub(in crate::feature) faces: Option<[i64; 2]>,
+    /// Whether the geometry samples the fitted spline approximation of a
+    /// procedural carrier.
+    pub(in crate::feature) fitted: bool,
 }
 
 pub(crate) const fn supported_schema(schema: u32) -> bool {
@@ -189,16 +192,20 @@ pub(in crate::feature) fn selected(
         let mut ordered = owners.iter().copied().collect::<Vec<_>>();
         ordered.sort_unstable();
         let mut geometry = None::<super::geometry::EdgeGeometry>;
+        let mut fitted = false;
         let mut agree = true;
         for candidate in &ordered {
             let Some(edge) = by_index.get(candidate) else {
                 agree = false;
                 break;
             };
-            let Some(found) = super::geometry::revision(ctx, edge, &by_index, &subtypes)? else {
+            let Some((found, approximation)) =
+                super::geometry::revision(ctx, edge, &by_index, &subtypes)?
+            else {
                 agree = false;
                 break;
             };
+            fitted |= approximation;
             match &geometry {
                 Some(first) if !first.same_as(&found) => {
                     agree = false;
@@ -228,6 +235,7 @@ pub(in crate::feature) fn selected(
                 } else {
                     None
                 },
+                fitted,
             },
         ));
     }
@@ -543,6 +551,36 @@ pub(super) fn generator_losses(
         Vec::new()
     } else {
         vec![crate::loss::InventorLossCode::FeatureEdgeSelectorGeneratorsAssumed.note(format!("{count} feature(s) select an input edge through a selector with three or four generators; the selection assumes that the extra generators do not change the matched edge."))]
+    }
+}
+
+/// One note counting the features that select an input edge whose geometry
+/// samples the fitted spline approximation of a procedural carrier.
+pub(super) fn fitted_losses(
+    inventory: &crate::feature::FeatureInventory,
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let fitted = inventory
+        .edge_inputs
+        .historical
+        .iter()
+        .filter(|(_, edge)| edge.fitted)
+        .filter_map(|((token, source), _)| edge_id(token, *source).ok())
+        .collect::<HashSet<_>>();
+    let count = operations
+        .values()
+        .filter(|operation| {
+            operation
+                .edges()
+                .into_iter()
+                .flat_map(EdgeRead::input_edges)
+                .any(|edge| fitted.contains(&edge.id))
+        })
+        .count();
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![crate::loss::InventorLossCode::FeatureEdgeSampleFitted.note(format!("{count} feature(s) select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier."))]
     }
 }
 
