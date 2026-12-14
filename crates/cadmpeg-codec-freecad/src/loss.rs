@@ -33,6 +33,21 @@ pub(crate) enum FreecadLossCode {
     /// An edge has no stated parameter interval; the written interval comes
     /// from its end vertices or is one full turn of a closed conic.
     WriterIntervalAssumed,
+    /// A design feature has no `PartDesign` encoding; the history omits it.
+    WriterFeatureNotTransferred,
+    /// A written dress-up feature needs edge references that only the target
+    /// engine can resolve; the feature is written suppressed.
+    WriterEdgeReferencesUnresolved,
+    /// A sketch entity has no `Sketcher` geometry encoding.
+    WriterSketchEntityNotTransferred,
+    /// A sketch relation has no `Sketcher` constraint encoding, does not hold
+    /// for the stored geometry, or is redundant with the written constraints.
+    WriterSketchConstraintNotTransferred,
+    /// The writer reads a design value with the most likely of more than one
+    /// reading.
+    WriterDesignReadingAssumed,
+    /// A parameter cell holds the parameter value, not its expression.
+    WriterParameterExpressionNotTransferred,
     /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
@@ -226,6 +241,16 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
+            Self::WriterFeatureNotTransferred => "writer.feature-not-transferred",
+            Self::WriterEdgeReferencesUnresolved => "writer.edge-references-unresolved",
+            Self::WriterSketchEntityNotTransferred => "writer.sketch-entity-not-transferred",
+            Self::WriterSketchConstraintNotTransferred => {
+                "writer.sketch-constraint-not-transferred"
+            }
+            Self::WriterDesignReadingAssumed => "writer.design-reading-assumed",
+            Self::WriterParameterExpressionNotTransferred => {
+                "writer.parameter-expression-not-transferred"
+            }
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
@@ -337,6 +362,12 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred
             | Self::WriterPlaneAssumed
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -410,8 +441,15 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -539,6 +577,12 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.interval-assumed",
+                "writer.feature-not-transferred",
+                "writer.edge-references-unresolved",
+                "writer.sketch-entity-not-transferred",
+                "writer.sketch-constraint-not-transferred",
+                "writer.design-reading-assumed",
+                "writer.parameter-expression-not-transferred",
                 "writer.plane-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",

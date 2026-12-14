@@ -70,12 +70,8 @@ pub(super) fn group(
     Ok(())
 }
 
-pub(super) fn placement(
-    builder: &mut FcstdDocumentBuilder,
-    object: &str,
-    property: &str,
-    transform: Transform,
-) -> Result<(), CodecError> {
+/// The `PropertyPlacement` value of a proper rigid transform.
+pub(super) fn placement_value(transform: Transform) -> Result<FcstdPropertyValue, CodecError> {
     if !transform.is_proper_rigid() {
         return Err(CodecError::NotImplemented(
             "FCStd placement requires a proper rigid transform".to_owned(),
@@ -123,11 +119,20 @@ pub(super) fn placement(
         ])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
+    Ok(value("PropertyPlacement", &attributes, vec![]))
+}
+
+pub(super) fn placement(
+    builder: &mut FcstdDocumentBuilder,
+    object: &str,
+    property: &str,
+    transform: Transform,
+) -> Result<(), CodecError> {
     builder.add_property(
         object,
         property,
         "App::PropertyPlacement",
-        vec![value("PropertyPlacement", &attributes, vec![])],
+        vec![placement_value(transform)?],
     )?;
     Ok(())
 }
@@ -221,6 +226,7 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
+    let history = super::design::applies(ir);
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
         let written = match super::topology::body(ir, body) {
             Ok(result) => result,
@@ -239,7 +245,16 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         let bytes = written.bytes;
         let name = format!("Body{index}");
         builder.add_object(&name, "Part::Feature")?;
-        label(&mut builder, &name, body.name.as_deref().unwrap_or(&name))?;
+        let body_label = body.name.as_deref().unwrap_or(&name);
+        if history {
+            label(
+                &mut builder,
+                &name,
+                &format!("{body_label} (stored geometry)"),
+            )?;
+        } else {
+            label(&mut builder, &name, body_label)?;
+        }
         let file = format!("{name}.brp");
         builder.add_property(
             &name,
@@ -274,9 +289,10 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             }
         }
         let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true) && !history).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
+    let design = super::design::write(ir, &mut builder, &mut losses)?;
     let definitions = ir
         .model
         .product_definitions
@@ -303,10 +319,18 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
                 .or(definition.source_name.as_deref())
                 .unwrap_or(name),
         )?;
+        let owns_history = definition.bodies.iter().any(|id| bodies.contains_key(id))
+            || ir.model.product_definitions.len() == 1;
         let children = definition
             .bodies
             .iter()
             .filter_map(|id| bodies.get(id).cloned())
+            .chain(
+                design
+                    .iter()
+                    .filter(|_| owns_history)
+                    .flat_map(|design| design.bodies.iter().chain(&design.sheet).cloned()),
+            )
             .chain(
                 definition
                     .occurrences
@@ -391,6 +415,25 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             dropped(&mut losses, face.id.as_str(), "face name and face color");
         }
     }
+    if let Some(design) = &design {
+        macro_rules! design_coverage {
+            ($($arena:ident),*) => {$({
+                coverage.design.$arena = ArenaDisposition::Reported;
+                for record in &ir.design.$arena {
+                    if !design.held.contains(record.id.as_str()) {
+                        dropped(&mut losses, record.id.as_str(), "design record outside the written history");
+                    }
+                }
+            })*};
+        }
+        design_coverage!(
+            features,
+            sketches,
+            sketch_entities,
+            sketch_constraints,
+            parameters
+        );
+    }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
     let mut body = ExportBody::synthesized(
@@ -401,6 +444,10 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     );
     body.losses = losses;
     body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
+    if design.is_some() {
+        body.notes
+            .push("PartDesign history constructed from the neutral design layer".to_owned());
+    }
     Ok(body)
 }
 

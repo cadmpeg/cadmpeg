@@ -108,6 +108,19 @@ const PATCH_ONLY: &str =
      not by schema-4 construction, so it is written as the dialect the retained document \
      declares";
 
+/// Whether a `SolidWorks` design history takes the synthesis design writer.
+///
+/// The parametric plan admits a narrow resolved history. A `SolidWorks` part
+/// reads patterns, holes, and dress-ups that the design writer lowers, so its
+/// history is written by synthesis instead.
+pub(super) fn solidworks_design(ir: &CadIr) -> bool {
+    super::design::applies(ir)
+        && ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() == "sldprt")
+}
+
 /// Choose the retained graph, the design history, or neutral topology once.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
@@ -132,7 +145,7 @@ pub(crate) fn plan(
                 "FCStd construction writes schema 4. Other rows require a retained document.",
             ));
         }
-        if super::parametric::has_history(ir) {
+        if super::parametric::has_history(ir) && !solidworks_design(ir) {
             return super::parametric::plan(ir);
         }
         if namespace.is_some() && ir.geometry.bodies.is_empty() {

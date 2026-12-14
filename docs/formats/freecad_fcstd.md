@@ -2738,8 +2738,9 @@ No other FreeCAD code carries a strict floor.
 
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, or when a geometry-depth decode holds bodies. Construction uses the
-parametric path when the input carries design history, and topology synthesis when it
-does not.
+parametric path when the input carries design history, except a `SolidWorks` history,
+which topology synthesis writes (§15.1); topology synthesis writes neutral bodies when
+the input carries no design history.
 
 Parametric construction compiles a resolved design history into `PartDesign::Body`
 objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
@@ -2795,6 +2796,80 @@ topology and geometry, product fields, face display fields, and reduced color pr
 The export arena vocabulary reports omitted features, PMI, materials, drawings, pcurves,
 and other unrepresented arenas. Native records from other formats are reported through
 native dispositions.
+
+### 15.1 Design history
+
+The synthesis path writes this history for a `SolidWorks` source; another source with
+a design history keeps the parametric path. When the design layer holds a solid
+feature, the schema-4 writer also writes an editable `PartDesign` history. It embeds no
+kernel: `FreeCAD` builds the solids on recompute. Each written object is
+`Touched`. The stored bodies stay as hidden `Part::Feature` objects with the
+label suffix ` (stored geometry)`, for comparison.
+
+The writer walks the first timeline container in member order. A new-body
+boolean starts a `PartDesign::Body` when the current body has a solid feature;
+join and cut apply to the current body. Each body has its `App::Origin`, and its
+`Group` lists its sketches, datum lines and features in history order. Each
+solid feature links the previous solid feature as `BaseFeature`; the last one
+is the `Tip`.
+
+A sketch is written when a feature first reads it, in the body of that feature;
+the writer writes the remaining sketches in the last body. The sketch attaches
+to the body origin's `XY_Plane` with map mode `ObjectXY` and an attachment
+offset at its solved frame, so that `FreeCAD` places it on recompute. Without
+a solved frame, a sketch on a principal plane takes the frame of that plane:
+`xy_plane` has sketch axes +X and +Y, `xz_plane` +X and -Z, and `yz_plane` -Z
+and +Y. `fcstd/writer.design-reading-assumed` names this reading. Lines,
+circles, arcs, ellipses and bounded parabolas become `Sketcher` geometry, with
+construction and centerline entities as construction geometry. Arcs run
+counterclockwise from their start angle. A point entity at a start, end or
+center locus of the curve its role names becomes that locus; the writer writes
+a coincidence for each further role. A point entity with no locus is a
+geometry point when a constraint or a hole reads it.
+
+Typed relations become `Sketcher` constraints: coincident, concentric,
+collinear, parallel, perpendicular, tangent, horizontal, vertical, midpoint,
+symmetric, equal, distance (aligned, horizontal and vertical), length, radius,
+diameter, and angle between two lines. A driven parameter gives a reference
+constraint. The writer admits a driving constraint only when the stored
+geometry satisfies it and its equations are independent of the admitted
+constraints at the stored geometry, because `FreeCAD` refuses to solve a sketch
+with a redundant or conflicting constraint. A native relation has no specified
+constraint and is not written. `fcstd/writer.sketch-constraint-not-transferred`
+names each relation that the sketch does not hold.
+
+Each parameter that a written property or constraint reads becomes an aliased
+cell of the `Spreadsheet::Sheet` `Parameters`. Column A holds the parameter
+name and owner, column B the value, column C the source expression text. A
+source literal `<number>[<unit>]` keeps its unit; another value is written in
+millimetres or degrees, and a parameter whose expression the cell does not
+hold charges `fcstd/writer.parameter-expression-not-transferred`. The alias is
+the parameter name and the owner feature name as an identifier; it is never a
+`FreeCAD` unit symbol or a cell address. The `ExpressionEngine` of each object
+binds the property or `Constraints[<index>]` to `Parameters.<alias>`.
+
+| Operation | `PartDesign` feature |
+|---|---|
+| extrusion, join or new body | `Pad`: `SideType`, `Type`/`Length`, second side `Type2`/`Length2`, through-all as `UpToLast`, next as `UpToFirst`, `Reversed`, start offset as `StartType` `Offset` |
+| extrusion, cut | `Pocket`, with through-all as `ThroughAll` |
+| revolution, join or cut | `Revolution` or `Groove`; the axis is a construction line of the profile (`Axis<k>`) or an attached `PartDesign::Line` at the solved axis |
+| hole | `Hole`: diameter, depth or through-all, counterbore, countersink, flat or angled bottom |
+| linear or circular pattern | `LinearPattern` or `PolarPattern` on attached `PartDesign::Line` directions, with count and pitch bound to cells |
+| mirror | `Mirrored` on an origin plane or an attached `PartDesign::Plane` |
+| constant-radius fillet, equal-distance chamfer | `Fillet` or `Chamfer`, suppressed, with no edges |
+
+An extrusion that states no start and owns one more non-driven parameter than
+its extent reads takes that parameter as a start offset; the stored model gives
+the side of the offset. A pattern whose seed features are not read patterns the
+previous solid feature. Both readings charge
+`fcstd/writer.design-reading-assumed`. A dress-up feature needs edge
+references that only the target engine can resolve: the writer writes it
+suppressed, keeps the source edge picks in its `Label2` description,
+and charges `fcstd/writer.edge-references-unresolved`. Each other feature
+charges `fcstd/writer.feature-not-transferred`, and the history continues
+without it. The design arenas `features`, `sketches`, `sketch_entities`,
+`sketch_constraints` and `parameters` are reported; each record outside the
+written history charges `fcstd/writer.record-omitted`.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
