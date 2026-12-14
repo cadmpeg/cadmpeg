@@ -325,7 +325,7 @@ fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
         panic!("variable radius");
     };
     assert!(stations.law.is_none());
-    assert!(stations.chain_start.is_none());
+    assert!(stations.chain_start.is_some());
     stations
         .points
         .iter()
@@ -356,7 +356,7 @@ fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
             "{name}"
         );
         assert!(
-            has_loss(
+            !has_loss(
                 &result,
                 AlibreLossCode::HistoryVariableFilletDirectionAssumed
             ),
@@ -481,6 +481,10 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
         panic!("loft");
     };
     assert_eq!(loft.sections.len(), 2);
+    assert!(matches!(
+        loft.output.body,
+        Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    ));
     let sections: Vec<_> = loft
         .sections
         .iter()

@@ -445,6 +445,61 @@
                       "size": {
                         "kind": "variable",
                         "value": {
+                          "chain_start": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "bounded",
+                                      "value": {
+                                        "ends": [],
+                                        "faces": [
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "start"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 2,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 3,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
                           "points": [
                             {
                               "at": {
@@ -5221,18 +5276,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.variable-fillet-direction-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "variable fillet(s) VarFillet3 take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6197,7 +6240,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e6212bd9685bc6216a5875026c177c0c4fa2cb6b2c8bf8d39d4f2257460dcc7d",
+    "content_digest": "801cdca206e52cd5076e3a78ba6b0cd3f398deff22c6afa35e8e5970e50e4ecb",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},

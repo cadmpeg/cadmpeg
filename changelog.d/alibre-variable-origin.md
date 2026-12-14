@@ -1,0 +1,1 @@
+Alibre variable fillets on one edge between two extrusion side faces now bind the chain start to the vertex on the sketch-plane cap when all three faces resolve. Other forms retain the direction loss. Loft operations now state solid output. Add three CC0 native parts and STEP twins for forward extrusion, reversed extrusion, and revolution variable fillets.
