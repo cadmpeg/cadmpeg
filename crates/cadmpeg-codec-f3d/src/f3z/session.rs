@@ -63,7 +63,7 @@ impl F3zMember {
 /// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
 /// decode holds its member's expanded entries until it ends, and every result
 /// stays until composition takes it.
-const MEMBER_WORKERS: usize = 4;
+const MEMBER_WORKERS: usize = 12;
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -388,7 +388,9 @@ impl<'a> F3zSession<'a> {
     }
 
     /// The decodable members that the model root reaches through member
-    /// references, the root first, each once, in depth-first order.
+    /// references, each once, the largest first. Composition takes each
+    /// result by its member path, so this order changes only when a decode
+    /// starts.
     fn reachable_members(&self) -> Vec<&str> {
         let listed = self
             .members
@@ -411,10 +413,11 @@ impl<'a> F3zSession<'a> {
             ) {
                 continue;
             }
-            reachable.push(id);
+            reachable.push((id, member.bytes));
             stack.extend(member.references.iter().rev().map(String::as_str));
         }
-        reachable
+        reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
+        reachable.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Composes one result for every listed entry, in any arrival order,
