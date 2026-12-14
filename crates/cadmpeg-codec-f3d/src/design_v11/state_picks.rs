@@ -129,11 +129,8 @@ pub(crate) fn resolve(
             unresolved: Vec::new(),
         };
         walker.operation(&mut feature.definition.operation);
-        for reason in std::mem::take(&mut walker.unresolved) {
-            losses.push(
-                F3dLossCode::FeatureExtrudeLimitFaceUnresolved
-                    .note(format!("feature {}: {reason}.", feature.id)),
-            );
+        for (code, reason) in std::mem::take(&mut walker.unresolved) {
+            losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
         }
         if walker.unstored > 0 {
             losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
@@ -1295,54 +1292,93 @@ struct FeatureWalker<'a> {
     /// state gives up.
     unstored: usize,
     marks: &'a mut Vec<Mark>,
-    /// Why each Extrude start or end pick keeps its native identity.
-    unresolved: Vec<String>,
+    /// Why each Extrude extent or Shell removed-face pick keeps its native identity.
+    unresolved: Vec<(F3dLossCode, String)>,
 }
 
 impl FeatureWalker<'_> {
-    /// Record why each native pick of `selection`, the Extrude extent that
-    /// `end` names, selects no entity of its anchored state.
-    fn unresolved_end<O: MemberOrder>(&mut self, end: &str, selection: &Selection<O>) {
-        let Picks::Named(members) = &selection.picks else {
-            return;
-        };
+    /// Record why each native pick of `selection` keeps its native identity
+    /// instead of resolving to an entity of its anchored state.
+    fn unresolved_picks<O: MemberOrder>(
+        &mut self,
+        code: F3dLossCode,
+        role: &str,
+        expected: ExpectedKind,
+        selection: &Selection<O>,
+    ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
-        for pick in members.as_slice() {
-            if pick.resolved.is_some()
-                || pick.context.is_some()
-                || pick.target != (PickTarget::Native { within: None })
-            {
-                continue;
+        let mut seen = HashSet::new();
+        let record_pick =
+            |pick: &Picked, seen: &mut HashSet<u32>, out: &mut Vec<(F3dLossCode, String)>| {
+                if pick.resolved.is_some()
+                    || pick.context.is_some()
+                    || pick.target != (PickTarget::Native { within: None })
+                {
+                    return;
+                }
+                let Some(NativeNameValue::Integers(values)) =
+                    pick.native.as_ref().map(|native| &native.value)
+                else {
+                    return;
+                };
+                let Some(record) = (match values.as_slice() {
+                    &[value] => u32::try_from(value).ok(),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                if !seen.insert(record) {
+                    return;
+                }
+                let reason = self.unresolved_reason(&stored, record, expected);
+                out.push((
+                    code,
+                    format!("its {role} pick {record} keeps its native identity: {reason}"),
+                ));
+            };
+        let mut out = Vec::new();
+        match &selection.picks {
+            Picks::Unread => {}
+            Picks::Named(members) => {
+                for pick in members.as_slice() {
+                    record_pick(pick, &mut seen, &mut out);
+                }
             }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                continue;
-            };
-            let Some(record) = (match values.as_slice() {
-                &[value] => u32::try_from(value).ok(),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let reason = self.unresolved_reason(&stored, record);
-            self.unresolved.push(format!(
-                "its {end} pick {record} keeps its native identity: {reason}"
-            ));
+            Picks::Rule {
+                terms, resolved, ..
+            } => {
+                for pick in terms.iter().flat_map(|term| term.seeds.as_slice()) {
+                    record_pick(pick, &mut seen, &mut out);
+                }
+                for pick in resolved.iter().flat_map(Members::as_slice) {
+                    record_pick(pick, &mut seen, &mut out);
+                }
+            }
         }
+        self.unresolved.extend(out);
     }
 
-    fn unresolved_reason(&self, stored: &[&LiveState], record: u32) -> String {
+    fn unresolved_reason(
+        &self,
+        stored: &[&LiveState],
+        record: u32,
+        expected: ExpectedKind,
+    ) -> String {
         if stored.is_empty() {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
-        if let Some((kind, slots, _)) = self.slots.resolve(key, ExpectedKind::FaceOrBody) {
+        if let Some((kind, slots, _)) = self.slots.resolve(key, expected) {
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
                 EntityKind::Edge => "edge",
             };
+            if slots.len() > 1 {
+                return format!(
+                    "{entity} slots {slots:?} select multiple {entity}s rather than one {entity} of the input state"
+                );
+            }
             for &slot in &slots {
                 let count =
                     self.states
@@ -1857,12 +1893,22 @@ impl FeatureWalker<'_> {
                     self.span("span", span);
                 }
                 if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {
-                    self.unresolved_end("start face", faces);
+                    self.unresolved_picks(
+                        F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                        "start face",
+                        ExpectedKind::FaceOrBody,
+                        faces,
+                    );
                 }
                 if let Some(Span::Between { start, end }) = &extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
                         if let Limit::ToGeometry { target, .. } = limit.as_ref() {
-                            self.unresolved_end(name, target);
+                            self.unresolved_picks(
+                                F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                                name,
+                                ExpectedKind::FaceOrBody,
+                                target,
+                            );
                         }
                     }
                 }
@@ -1996,6 +2042,12 @@ impl FeatureWalker<'_> {
                     self.selection("bodies", bodies, ExpectedKind::Body);
                 }
                 self.selection("removed", &mut shell.removed, ExpectedKind::Face);
+                self.unresolved_picks(
+                    F3dLossCode::FeatureShellRemovedFaceUnresolved,
+                    "removed face",
+                    ExpectedKind::Face,
+                    &shell.removed,
+                );
             }
             FeatureOperation::Draft(draft) => {
                 for (index, set) in draft.sets.iter_mut().enumerate() {

@@ -564,6 +564,13 @@ pub(super) fn parse_construction_operand_group_in_stream(
                             | DesignOperandRole::PROFILE
                             | DesignOperandRole::ROLE_0X12
                     )
+                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
+                    paired_class_tag == "262"
+                        && header.class_tag.as_str() == "291"
+                        && matches!(
+                            role,
+                            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
+                        )
                 } else {
                     let ordinal = index_from_u32(scope_reference_ordinal);
                     let matching_role = if scope.is_legacy_class_330_blind_cut() {

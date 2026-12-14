@@ -346,6 +346,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeFaceRecipeEveryNameAssumed,
     /// An Extrude start or termination pick names no unique face of its input state.
     FeatureExtrudeLimitFaceUnresolved,
+    /// A Shell removed-face pick names no unique face of its input state.
+    FeatureShellRemovedFaceUnresolved,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -1580,6 +1582,7 @@ impl F3dLossCode {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
+            Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -2350,6 +2353,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
@@ -3142,6 +3146,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
@@ -3878,6 +3883,7 @@ mod tests {
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
+                "feature.shell-removed-face-unresolved",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
