@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format-agnostic byte tools under `cadmpeg inspect`.
+//! `cadmpeg inspect` subcommands.
 //!
-//! These subcommands read a file as bytes. They know nothing about CAD formats,
+//! `features` lists native features under the scan budget. The other
+//! subcommands read a file as bytes. They know nothing about CAD formats,
 //! so they work on a container, on an entry extracted from one, and on a probe
 //! variant that no codec accepts yet. `cadmpeg inspect FILE` without a
 //! subcommand still runs the codec-aware container summary.
@@ -9,8 +10,10 @@
 //! Every offset and length argument accepts hexadecimal with an `0x` prefix or
 //! decimal, with `_` allowed between digits.
 
+mod cmp_container;
 mod container;
 mod diff;
+mod features;
 mod hexdump;
 mod layout;
 mod numeric;
@@ -24,7 +27,7 @@ use std::process::ExitCode;
 
 use crate::application::artifact_store::OptionalFileDestination;
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
 use clap::{Args, Subcommand, ValueEnum};
 
 use crate::LimitProfile;
@@ -95,6 +98,20 @@ impl clap::FromArgMatches for InspectArgs {
 /// a subcommand-conflict error.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteCommand {
+    /// List native features under the scan budget.
+    ///
+    /// Writes the detected format, the scanned count, and one row per admitted
+    /// feature: ordinal, kind, suppression, and operand state. A scan that
+    /// stops on a ceiling or a partial record keeps the admitted rows and
+    /// states the stop reason.
+    ///
+    /// `query features` reads the decoded design: timeline order, configuration
+    /// state, and dependencies.
+    #[command(after_help = "Examples:\n  \
+        cadmpeg inspect features corpus/sldprt/cut_blind_default.SLDPRT\n  \
+        cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
+        cadmpeg query features corpus/alibre/box.stp")]
+    Features(features::FeaturesArgs),
     /// One byte tool named directly under `inspect`.
     #[command(flatten)]
     Tool(ByteTool),
@@ -134,6 +151,12 @@ pub(crate) enum ByteTool {
     /// `cadmpeg diff` compares decoded models.
     /// Exit status 1 means the files differ.
     Cmp(CmpArgs),
+    /// Compare decompressed members of two ZIP or CFB containers.
+    ///
+    /// Compression, entry order, timestamps, header offsets, and CFB sector
+    /// layout are ignored. Exit status 1 means a member was added, removed,
+    /// or its bytes differ.
+    CmpContainer(CmpContainerArgs),
 }
 
 /// One resolved input file.
@@ -490,6 +513,30 @@ pub(crate) struct CmpArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
+/// Arguments for `cadmpeg inspect cmp-container`.
+#[derive(Debug, Args)]
+pub(crate) struct CmpContainerArgs {
+    /// First ZIP or CFB container.
+    a: PathBuf,
+    /// Second ZIP or CFB container.
+    b: PathBuf,
+    /// Print the comparison as a JSON command report.
+    #[arg(long)]
+    json: bool,
+    /// Merge two differing spans separated by this many equal bytes or fewer.
+    #[arg(long, default_value_t = 8)]
+    gap: u64,
+    /// Stop listing after this many runs per member; 0 lists every run.
+    #[arg(long, default_value = "32", value_parser = parse_limit)]
+    max_runs: CountLimit,
+    /// Resource-limit profile applied while reading both containers.
+    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
+    limits: LimitProfile,
+    /// Override the profile's maximum number of physical input bytes.
+    #[arg(long)]
+    max_input_bytes: Option<u64>,
+}
+
 /// Runs one byte subcommand.
 ///
 /// # Errors
@@ -497,23 +544,31 @@ pub(crate) struct CmpArgs {
 /// Returns an operational error when a file cannot be read, an argument does
 /// not parse, or a requested offset lies past end of file.
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
-    let tool = match command {
-        ByteCommand::Tool(tool) | ByteCommand::Bytes { tool } => tool,
-    };
-    let json_subcommand = match &tool {
-        ByteTool::Find(args) if args.json => Some("find"),
-        ByteTool::Container(args) if args.json => Some("container"),
-        _ => None,
-    };
-    let result = match &tool {
-        ByteTool::Hex(args) => hex(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Read(args) => read(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Find(args) => find(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Strings(args) => strings(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Struct(args) => structure(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
-        ByteTool::Cmp(args) => cmp_files(args),
+    let (json_subcommand, result) = match command {
+        ByteCommand::Features(args) => (
+            args.json.then_some("features"),
+            features::run(&args).map(|()| ExitCode::SUCCESS),
+        ),
+        ByteCommand::Tool(tool) | ByteCommand::Bytes { tool } => {
+            let subcommand = match &tool {
+                ByteTool::Find(args) if args.json => Some("find"),
+                ByteTool::Container(args) if args.json => Some("container"),
+                ByteTool::CmpContainer(args) if args.json => Some("cmp-container"),
+                _ => None,
+            };
+            let result = match &tool {
+                ByteTool::Hex(args) => hex(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Read(args) => read(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Find(args) => find(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Strings(args) => strings(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Struct(args) => structure(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Container(args) => container_list(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Extract(args) => extract_entry(args).map(|()| ExitCode::SUCCESS),
+                ByteTool::Cmp(args) => cmp_files(args),
+                ByteTool::CmpContainer(args) => cmp_containers(args),
+            };
+            (subcommand, result)
+        }
     };
     result.inspect_err(|error| {
         let Some(subcommand) = json_subcommand else {
@@ -531,7 +586,7 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
         let payload = crate::commands::reporting::Payload::Refused(
             cadmpeg_core::json!({ "subcommand": subcommand }), &refusal,
         );
-        match crate::commands::reporting::payload_report_json("inspect", payload) {
+        match crate::commands::reporting::payload_report_json("inspect", &payload) {
             Ok(report) => println!("{report}"),
             Err(error) => eprintln!("warning: could not serialize inspect refusal report: {error:#}; preserving the original refusal"),
         }
@@ -641,9 +696,12 @@ fn find(args: &FindArgs) -> Result<()> {
     };
     let pattern = pattern.map_err(|message| anyhow::anyhow!(message))?;
     let bytes = read_whole(file)?;
-    let limit = args.max;
-    let hits = search::find_all(&bytes, &pattern, limit);
-    let truncated = limit.is_some_and(|max| hits.len() >= max.get());
+    let probe = args.max.and_then(|max| max.checked_add(1));
+    let mut hits = search::find_all(&bytes, &pattern, probe);
+    let truncated = args.max.is_some_and(|max| hits.len() > max.get());
+    if truncated {
+        hits.pop();
+    }
     if args.json {
         let payload = cadmpeg_core::json!({
             "subcommand": "find",
@@ -678,11 +736,10 @@ fn find(args: &FindArgs) -> Result<()> {
                     len.checked_add(cadmpeg_core::decode::u64_from_index(pattern.len()))
                 })
                 .ok_or_else(|| anyhow!("inspection context length exceeds u64"))?;
-            if let Some(start) = offset.checked_sub(args.context) {
-                print!("{}", window(&bytes, start, len)?);
-            } else {
-                print!("{}", window(&bytes, 0, len)?);
-            }
+            print!(
+                "{}",
+                window(&bytes, *offset - args.context.min(*offset), len)?
+            );
         }
     }
     if truncated {
@@ -799,10 +856,42 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
+fn cmp_containers(args: &CmpContainerArgs) -> Result<ExitCode> {
+    let limits = args.limits.limits(args.max_input_bytes);
+    let a = read_container(&args.a, limits)?;
+    let b = read_container(&args.b, limits)?;
+    let comparison = cmp_container::compare(&a, &b, limits, args.gap, args.max_runs)?;
+    if args.json {
+        print!("{}", cmp_container::render_json(&comparison)?);
+    } else {
+        print!("{}", cmp_container::render(&comparison, &args.a, &args.b));
+    }
+    Ok(if comparison.is_identical() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+/// Reads one container under `limits`.
+///
+/// A file past the input ceiling returns `CodecError::ResourceLimit` with no
+/// added context, so `run` can emit the JSON refusal report.
+fn read_container(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy { limits };
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut file = File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut bytes = Vec::new();
+    ctx.complete_input(&mut file, &mut bytes)?;
+    ctx.finish_session()?;
+    Ok(bytes)
+}
+
 fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
     let a = read_whole(&args.a)?;
     let b = read_whole(&args.b)?;
-    let summary = diff::compare(&a, &b, args.gap);
+    let summary = diff::compare(&a, &b, args.gap, args.max_runs);
     println!(
         "a: {} ({} bytes)\nb: {} ({} bytes)",
         args.a.display(),
@@ -830,12 +919,9 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
         summary.differing(),
         summary.compared(),
         args.gap,
-        summary.runs().len()
+        summary.run_count
     );
-    let shown = args.max_runs.map_or(summary.runs().len(), |max| {
-        max.get().min(summary.runs().len())
-    });
-    for run in &summary.runs()[..shown] {
+    for run in summary.runs() {
         println!(
             "  0x{:08x}..0x{:08x}  {} bytes",
             run.start(),
@@ -843,24 +929,19 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
             run.len()
         );
     }
-    if shown < summary.runs().len() {
+    let shown = summary.runs().len();
+    if shown < summary.run_count {
         println!(
             "  … {} more runs (raise --max-runs)",
-            summary.runs().len() - shown
+            summary.run_count - shown
         );
     }
     if args.context > 0 {
-        if let Some(window_start) = first.checked_sub(args.context / 2) {
-            println!("\na @ 0x{window_start:x}:");
-            print!("{}", window(&a, window_start, args.context)?);
-            println!("b @ 0x{window_start:x}:");
-            print!("{}", window(&b, window_start, args.context)?);
-        } else {
-            println!("\na @ 0x0:");
-            print!("{}", window(&a, 0, args.context)?);
-            println!("b @ 0x0:");
-            print!("{}", window(&b, 0, args.context)?);
-        }
+        let window_start = first - (args.context / 2).min(first);
+        println!("\na @ 0x{window_start:x}:");
+        print!("{}", window(&a, window_start, args.context)?);
+        println!("b @ 0x{window_start:x}:");
+        print!("{}", window(&b, window_start, args.context)?);
     }
     Ok(ExitCode::from(1))
 }

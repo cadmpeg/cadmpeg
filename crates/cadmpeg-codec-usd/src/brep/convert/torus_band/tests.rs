@@ -281,7 +281,8 @@ fn loops_with_the_face_on_one_side_do_not_decide_the_band() {
 fn two_loops_on_one_circle_bound_the_whole_tube() {
     let brep = face(false, vec![circle(PI, true), circle(PI, false)]);
     let (band, turns) = band(&brep, &torus(MAJOR, MINOR)).unwrap();
-    assert_band(band, PI, 3.0 * PI);
+    let [low, high] = band.expect("a band");
+    assert_eq!([low, high], [PI, 3.0 * PI]);
     assert_turns(&turns, &[(0, [0.0, TAU])]);
 }
 

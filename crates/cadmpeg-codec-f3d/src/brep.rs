@@ -107,13 +107,15 @@ impl Brep {
         &self,
         selectors: &HashSet<u64>,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
+        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
+        ordered.sort_unstable();
         let mut resolved = HashMap::new();
-        for selector in selectors {
-            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), *selector)?
+        for selector in ordered {
+            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), selector)?
             else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), *selector) {
+            if let Some(previous) = resolved.insert(body.clone(), selector) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "F3D body {} is selected by both {previous} and {selector}",
                     body.as_str()
@@ -129,7 +131,7 @@ impl Brep {
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $(self.asm.$field.append(&mut asm.$field);)+
+                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
             };
         }
         append_vecs!(
@@ -184,7 +186,7 @@ impl Brep {
         let mut other = Self { asm, ..other };
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
-                $(self.$field.append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_derived!(
@@ -194,6 +196,44 @@ impl Brep {
             creation_timestamps,
         );
     }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
+    }
+}
+
+fn model_purpose(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> DecodePurpose {
+    if ctx.wants_native("f3d") {
+        DecodePurpose::Model
+    } else {
+        DecodePurpose::Neutral
+    }
+}
+
+fn model_graph(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    asm: AsmBrep,
+) -> Result<Brep, CodecError> {
+    if ctx.wants_native("f3d") {
+        return Brep::from_asm(asm);
+    }
+    let mut brep = Brep {
+        asm,
+        ..Brep::default()
+    };
+    if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
+        for attribute in &brep.asm.attributes {
+            brep.persistent_subentity_tags
+                .extend(persistent_subentity_tags(attribute)?);
+        }
+    }
+    Ok(brep)
 }
 
 /// Decode a framed active slice into the IR B-rep graph.
@@ -207,14 +247,10 @@ pub(crate) fn decode(
     stream: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_purpose(
+    model_graph(
         ctx,
-        records,
-        bytes,
-        stream,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_purpose(ctx, records, bytes, stream, format, model_purpose(ctx))?,
+    )
 }
 
 /// Decode the record table of one stored history state of the ASM stream
@@ -223,7 +259,7 @@ pub(crate) fn decode(
 /// [`Brep::from_asm`] fails on the graph.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -246,7 +282,7 @@ pub(crate) fn decode_state(
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -278,20 +314,24 @@ pub(crate) fn decode_text(
     entry: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_header(
+    model_graph(
         ctx,
-        &stream.records,
-        bytes,
-        Some(&stream.header.as_kernel_header()),
-        entry,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_header(
+            ctx,
+            &stream.records,
+            bytes,
+            Some(&stream.header.as_kernel_header()),
+            entry,
+            format,
+            model_purpose(ctx),
+        )?,
+    )
 }
 
 /// Decode the topology, bounded curve caches, analytic measurements, and exact
 /// cacheless helix constructions used to bind ASM history. Free-form surface
 /// shapes remain unmaterialized.
+#[cfg(test)]
 pub(crate) fn decode_history_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -311,7 +351,7 @@ pub(crate) fn decode_history_topology(
 /// Decode a History subset against the complete state's subtype table.
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[&Record],
     bytes: &[u8],
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,

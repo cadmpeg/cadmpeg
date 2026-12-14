@@ -825,102 +825,65 @@ pub(crate) fn type_display_relation_parameters(
     Ok(())
 }
 
-/// Charge one loss for each fillet or chamfer of `features` that names its
-/// edges by generated-edge paths and whose paths do not all settle their
-/// generating sketch entities: a path settles when each entry names an end
-/// face or a side face that `generators` joins to a profile line.
+/// Charge one loss for each fillet or chamfer of `features` whose stated edge
+/// picks do not all name their generators: a pick that keeps its native path,
+/// and a face beside or at the end of a picked edge that is a side face with
+/// no sketch generator or whose class has no established role.
 pub(crate) fn note_blend_edge_generators(
     features: &[cadmpeg_ir::design::feature::Feature],
     lanes: &[crate::records::FeatureInputLane],
-    histories: &[crate::records::FeatureHistory],
-    generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let mut classes_by_lane = HashMap::new();
     for lane in lanes {
-        let classes = super::side_generators::SurfaceClasses::of(lane);
+        let classes = super::side_generators::SurfaceClasses::of(lane, None);
         if classes.is_some_and(|classes| classes.assumed) {
             losses.push(crate::loss::SldprtLossCode::FeatureSurfaceClassCellAssumed.note(
                 "the sole unmatched surface class cell is taken as the end-face class after inline identity joins".to_owned()));
         }
-        classes_by_lane.entry(lane.id.as_str()).or_insert(classes);
     }
-    let history = crate::records::HistoryFeatures::new(histories);
-    let unresolved = |feature: &cadmpeg_ir::design::feature::Feature| -> Vec<String> {
-        let Some(native) = feature
+    for feature in features {
+        let picks = match &feature.definition.operation {
+            DesignOperation::Fillet(fillet) => fillet
+                .sets
+                .iter()
+                .filter_map(|set| match set {
+                    FilletSet::Edges { edges, .. } => Some(named_picks(&edges.picks)),
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>(),
+            DesignOperation::Chamfer(chamfer) => chamfer
+                .sets
+                .iter()
+                .flat_map(|set| named_picks(&set.edges.picks))
+                .collect(),
+            _ => continue,
+        };
+        if picks.is_empty() {
+            continue;
+        }
+        let name = feature
+            .name
+            .as_deref()
+            .or(feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str))
+            .unwrap_or(feature.id.as_str());
+        let name = name.chars().take(160).collect::<String>();
+        if feature
             .native_ref
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            return vec!["native feature owner is unresolved".into()];
-        };
-        let owned = lanes
-            .iter()
-            .flat_map(|lane| &lane.edge_selections)
-            .filter(|selection| selection.feature_ref == native)
-            .collect::<Vec<_>>();
-        let operands = operand_selections(&owned);
-        if operands.is_empty() {
-            return vec!["native edge operands are unresolved".into()];
-        }
-        let mut reasons = Vec::new();
-        for selection in operands {
-            let classes = classes_by_lane
-                .get(selection.parent.as_str())
-                .copied()
-                .flatten();
-            let source = selection
-                .terminal_feature_ref
-                .as_deref()
-                .and_then(|record| history.get(record))
-                .and_then(crate::records::Feature::source_value);
-            let details = match (classes, source) {
-                (Some(classes), Some(source)) => {
-                    generators.unresolved_components(selection, &classes, source)
-                }
-                (None, _) => vec!["surface identity classes are unresolved".into()],
-                (_, None) => vec!["terminal producer source is unresolved".into()],
-            };
-            for detail in details {
-                reasons.push(detail);
-            }
-        }
-        reasons
-    };
-    for feature in features {
-        let named = match &feature.definition.operation {
-            DesignOperation::Fillet(fillet) => fillet.sets.iter().any(|set| {
-                matches!(set, FilletSet::Edges { edges, .. }
-                    if matches!(edges.picks, Picks::Named(_)))
-            }),
-            DesignOperation::Chamfer(chamfer) => {
-                let mut sets = chamfer.sets.iter();
-                sets.any(|set| matches!(set.edges.picks, Picks::Named(_)))
-            }
-            _ => false,
-        };
-        if named
-            && feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                .is_some_and(|native| {
-                    let mut owned = lanes
-                        .iter()
-                        .flat_map(|lane| &lane.edge_selections)
-                        .filter(|selection| selection.feature_ref == native)
-                        .peekable();
-                    owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
-                })
+            .is_some_and(|native| {
+                let mut owned = lanes
+                    .iter()
+                    .flat_map(|lane| &lane.edge_selections)
+                    .filter(|selection| selection.feature_ref == native)
+                    .peekable();
+                owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
+            })
         {
-            let name = feature
-                .name
-                .as_deref()
-                .or(feature
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str))
-                .unwrap_or(feature.id.as_str());
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendMarkReferencesAssumed.note(format!(
                     "every edge vector of {name} lies inside a mark record; the record's edge \
@@ -928,29 +891,62 @@ pub(crate) fn note_blend_edge_generators(
                 )),
             );
         }
-        let reasons = if named {
-            unresolved(feature)
-        } else {
-            Vec::new()
-        };
+        let reasons = picks
+            .into_iter()
+            .flat_map(unstated_generators)
+            .collect::<Vec<_>>();
         if !reasons.is_empty() {
-            let name = feature
-                .name
-                .as_deref()
-                .or(feature
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str))
-                .unwrap_or(feature.id.as_str());
-            let name = name.chars().take(160).collect::<String>();
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendEdgeGeneratorUnstated.note(format!(
-                    "the edges of {name} are named by feature-local component paths; the sketch \
-                     entities that generate some of them are not established: {}",
+                    "the sketch entities that generate some edges of {name} are not stated: {}",
                     summarize_generator_reasons(&reasons)
                 )),
             );
         }
+    }
+}
+
+/// The picks `picks` names, none where it is unread or a rule.
+fn named_picks<O: cadmpeg_ir::design::selection::MemberOrder>(
+    picks: &Picks<O>,
+) -> &[cadmpeg_ir::design::selection::Picked] {
+    match picks {
+        Picks::Named(picks) => picks.as_slice(),
+        _ => &[],
+    }
+}
+
+/// Why the pick `picked` of a blend edge does not name the generators of its
+/// faces: a pick that keeps its native path, and each face beside or at the
+/// end of its edge that is a side face with no sketch generator or whose
+/// class has no established role.
+fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<String> {
+    use cadmpeg_ir::design::names::{GenerationRole, TopoName};
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    match &picked.target {
+        PickTarget::Native { .. } => vec!["edge keeps its native component path".to_owned()],
+        PickTarget::Entity(TopoName::Bounded { faces, ends, .. }) => faces
+            .iter()
+            .chain(ends)
+            .filter_map(|face| match face {
+                TopoName::Generated {
+                    role: Some(GenerationRole::Side),
+                    generator: None,
+                    index,
+                    ..
+                } => Some(match index {
+                    Some(index) => format!("side face {index} has no unique sketch generator"),
+                    None => "side face has no unique sketch generator".to_owned(),
+                }),
+                TopoName::Generated {
+                    role: Some(GenerationRole::Other(class)),
+                    ..
+                } => Some(format!("face of class {class} has no established role")),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

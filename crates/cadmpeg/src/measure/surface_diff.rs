@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Body;
@@ -8,7 +10,8 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_measure::compare::{CompareOptions, Comparison};
 use cadmpeg_measure::reason::CompareCause;
 use cadmpeg_measure::report::MeasureReport;
-use cadmpeg_tessellate::{Options, Tessellator};
+use cadmpeg_tessellate::{FaceMesh, Options, Refusal, Tessellator};
+use serde::Serialize;
 
 use crate::application::document::LoadedDocument;
 
@@ -18,57 +21,192 @@ struct Mesh {
     deviation: f64,
 }
 
-fn faces<'a>(ir: &'a CadIr, body: &Body) -> Vec<&'a FaceId> {
-    ir.geometry
-        .faces
-        .iter()
-        .filter(|face| {
-            ir.geometry.shells.iter().any(|shell| {
-                shell.id == face.shell
-                    && ir
-                        .geometry
-                        .regions
-                        .iter()
-                        .any(|region| region.id == shell.region && region.body == body.id)
-            })
-        })
-        .map(|face| &face.id)
-        .collect()
+struct BodySurface<'a> {
+    body: &'a Body,
+    faces: Vec<&'a FaceId>,
+    diagonal: Option<f64>,
 }
 
-fn mesh(ir: &CadIr, body: &Body, faces: &[&FaceId], options: Options) -> Option<Mesh> {
+struct FaceFault {
+    face: String,
+    status: &'static str,
+    reason: String,
+}
+
+/// One face whose mesh `diff --geometry` could not use.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct SurfaceDiagnostic {
+    pub(super) a: String,
+    pub(super) b: String,
+    pub(super) side: &'static str,
+    pub(super) body: String,
+    pub(super) face: String,
+    pub(super) status: &'static str,
+    pub(super) reason: String,
+}
+
+/// Refinement stopped before the chord or angle limits were verified.
+pub(super) const REFINEMENT_EXHAUSTED: &str =
+    "refinement stopped before the chord or angle limits were verified";
+
+const PLACEMENT_UNMAPPED: &str = "the body placement does not map a mesh vertex";
+const CORNER_OUTSIDE: &str = "a triangle corner is outside the face mesh";
+
+/// Faces of each body, in arena order.
+///
+/// Duplicate parent IDs can give a face more than one body. Each body gets the face once.
+pub(super) fn faces_by_body(ir: &CadIr) -> BTreeMap<&str, Vec<&FaceId>> {
+    let mut bodies: BTreeMap<&str, Vec<&FaceId>> = BTreeMap::new();
+    for body in &ir.geometry.bodies {
+        bodies.entry(body.id.as_str()).or_default();
+    }
+    let mut regions = BTreeMap::<_, BTreeSet<_>>::new();
+    for region in &ir.geometry.regions {
+        regions
+            .entry(&region.id)
+            .or_default()
+            .insert(region.body.as_str());
+    }
+    let mut shells = BTreeMap::<_, BTreeSet<&str>>::new();
+    for shell in &ir.geometry.shells {
+        if let Some(owners) = regions.get(&shell.region) {
+            shells
+                .entry(&shell.id)
+                .or_default()
+                .extend(owners.iter().copied());
+        }
+    }
+    for face in &ir.geometry.faces {
+        if let Some(owners) = shells.get(&face.shell) {
+            for &owner in owners {
+                if let Some(owned) = bodies.get_mut(owner) {
+                    owned.push(&face.id);
+                }
+            }
+        }
+    }
+    bodies
+}
+
+fn body_surfaces<'a>(ir: &'a CadIr, report: &MeasureReport) -> BTreeMap<&'a str, BodySurface<'a>> {
+    let owned = faces_by_body(ir);
+    let mut bodies = BTreeMap::new();
+    for body in &ir.geometry.bodies {
+        let id = body.id.as_str();
+        let faces = owned.get(id).cloned().unwrap_or_default();
+        bodies.entry(id).or_insert_with(|| BodySurface {
+            body,
+            faces,
+            diagonal: None,
+        });
+    }
+    for row in report.bodies().iter().rev() {
+        if let Some(body) = bodies.get_mut(row.body().as_str()) {
+            body.diagonal = row
+                .bbox()
+                .measured()
+                .map(|bbox| bbox.value().min.get().distance(bbox.value().max.get()));
+        }
+    }
+    bodies
+}
+
+fn mesh(
+    ir: &CadIr,
+    body: &Body,
+    faces: &[&FaceId],
+    options: Options,
+) -> Result<Mesh, Vec<FaceFault>> {
     let mut output = Mesh {
         points: Vec::new(),
         triangles: Vec::new(),
         deviation: 0.0,
     };
+    let mut faults = Vec::new();
     let mut tessellator = Tessellator::new(ir, options);
-    for result in tessellator.faces(faces) {
-        let face = result.ok()?;
-        if face.refinement_exhausted {
-            return None;
+    let results = tessellator.faces(faces);
+    for (&face_id, result) in faces.iter().zip(results) {
+        match result {
+            Err(ref refusal) => faults.push(refused(face_id, refusal)),
+            Ok(face) if face.refinement_exhausted => faults.push(exhausted(face_id)),
+            Ok(face) => {
+                if let Err(fault) = absorb_face(&mut output, body, face_id, face) {
+                    faults.push(fault);
+                }
+            }
         }
-        output.deviation = f64::max(output.deviation, face.deviation);
-        let points: Vec<_> = face
-            .positions
-            .into_iter()
-            .map(|p| match body.transform {
-                Some(t) => t.apply_point(p).map(cadmpeg_ir::units::FinitePoint3::get),
-                None => Some(p),
-            })
-            .collect::<Option<_>>()?;
-        for [a, b, c] in face.triangles {
-            let triangle = [*points.get(a)?, *points.get(b)?, *points.get(c)?];
-            output.points.push(Point3::new(
-                (triangle[0].x + triangle[1].x + triangle[2].x) / 3.0,
-                (triangle[0].y + triangle[1].y + triangle[2].y) / 3.0,
-                (triangle[0].z + triangle[1].z + triangle[2].z) / 3.0,
-            ));
-            output.triangles.push(triangle);
-        }
-        output.points.extend(points);
     }
-    Some(output)
+    if faults.is_empty() {
+        Ok(output)
+    } else {
+        Err(faults)
+    }
+}
+
+fn refused(face: &FaceId, refusal: &Refusal) -> FaceFault {
+    FaceFault {
+        face: face.as_str().to_owned(),
+        status: "refused",
+        reason: refusal.reason().to_owned(),
+    }
+}
+
+fn exhausted(face: &FaceId) -> FaceFault {
+    FaceFault {
+        face: face.as_str().to_owned(),
+        status: "exhausted",
+        reason: REFINEMENT_EXHAUSTED.to_owned(),
+    }
+}
+
+fn placed_points(body: &Body, positions: Vec<Point3>) -> Option<Vec<Point3>> {
+    positions
+        .into_iter()
+        .map(|point| match body.transform {
+            Some(transform) => transform
+                .apply_point(point)
+                .map(cadmpeg_ir::units::FinitePoint3::get),
+            None => Some(point),
+        })
+        .collect()
+}
+
+fn triangle_corners(points: &[Point3], [a, b, c]: [usize; 3]) -> Option<[Point3; 3]> {
+    Some([*points.get(a)?, *points.get(b)?, *points.get(c)?])
+}
+
+fn absorb_face(
+    output: &mut Mesh,
+    body: &Body,
+    face_id: &FaceId,
+    face: FaceMesh,
+) -> Result<(), FaceFault> {
+    let unusable = |reason: &str| FaceFault {
+        face: face_id.as_str().to_owned(),
+        status: "unusable",
+        reason: reason.to_owned(),
+    };
+    let Some(points) = placed_points(body, face.positions) else {
+        return Err(unusable(PLACEMENT_UNMAPPED));
+    };
+    let mut samples = Vec::new();
+    let mut triangles = Vec::new();
+    for corners in face.triangles {
+        let Some(triangle) = triangle_corners(&points, corners) else {
+            return Err(unusable(CORNER_OUTSIDE));
+        };
+        samples.push(Point3::new(
+            (triangle[0].x + triangle[1].x + triangle[2].x) / 3.0,
+            (triangle[0].y + triangle[1].y + triangle[2].y) / 3.0,
+            (triangle[0].z + triangle[1].z + triangle[2].z) / 3.0,
+        ));
+        triangles.push(triangle);
+    }
+    output.deviation = f64::max(output.deviation, face.deviation);
+    output.points.append(&mut samples);
+    output.triangles.append(&mut triangles);
+    output.points.extend(points);
+    Ok(())
 }
 
 fn segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
@@ -113,20 +251,27 @@ fn lower_bound(p: Point3, triangle: [Point3; 3]) -> f64 {
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
-    a.points
-        .iter()
-        .map(|&p| {
-            let mut nearest = f64::INFINITY;
-            for &triangle in &b.triangles {
-                if lower_bound(p, triangle) < nearest {
-                    nearest = nearest.min(triangle_distance(p, triangle));
+    let mut farthest = 0.0_f64;
+    for &point in &a.points {
+        let mut nearest = f64::INFINITY;
+        for &triangle in &b.triangles {
+            if lower_bound(point, triangle) < nearest {
+                nearest = nearest.min(triangle_distance(point, triangle));
+                if nearest <= farthest {
+                    break;
                 }
             }
-            nearest
-        })
-        .fold(0.0, f64::max)
+        }
+        farthest = farthest.max(nearest);
+    }
+    farthest
 }
 
+/// Sampled surface distances.
+///
+/// Each entry names a face the tessellator refused or exhausted, or whose
+/// mesh could not be placed. A pair in that state, and a mesh with no
+/// triangle, records `compare.surface-unverified`.
 pub(super) fn compare_surfaces(
     left: &LoadedDocument,
     right: &LoadedDocument,
@@ -134,43 +279,26 @@ pub(super) fn compare_surfaces(
     b: &MeasureReport,
     options: &CompareOptions,
     comparison: &mut Comparison,
-) {
+) -> Vec<SurfaceDiagnostic> {
+    let mut diagnostics = Vec::new();
+    if comparison.pairs().is_empty() {
+        return diagnostics;
+    }
+    let left_bodies = body_surfaces(&left.ir, a);
+    let right_bodies = body_surfaces(&right.ir, b);
     for index in 0..comparison.pairs().len() {
         let pair = &comparison.pairs()[index];
-        let Some(body_a) = left
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.id.as_str() == pair.a())
+        let (Some(body_a), Some(body_b)) = (left_bodies.get(pair.a()), right_bodies.get(pair.b()))
         else {
             continue;
         };
-        let Some(body_b) = right
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.id.as_str() == pair.b())
-        else {
-            continue;
-        };
-        let faces_a = faces(&left.ir, body_a);
-        let faces_b = faces(&right.ir, body_b);
-        if faces_a.is_empty() || faces_b.is_empty() {
+        if body_a.faces.is_empty() || body_b.faces.is_empty() {
             continue;
         }
-        let diagonal = |report: &MeasureReport, id: &str| {
-            report
-                .bodies()
-                .iter()
-                .find(|body| body.body() == id)
-                .and_then(|body| body.bbox().measured())
-                .map(|bbox| bbox.value().min.get().distance(bbox.value().max.get()))
-        };
-        let diag = diagonal(a, pair.a())
+        let diag = body_a
+            .diagonal
             .into_iter()
-            .chain(diagonal(b, pair.b()))
+            .chain(body_b.diagonal)
             .fold(0.0, f64::max);
         let diag = if diag > 0.0 { diag } else { 10.0 };
         let chord = (diag * 1e-3).clamp(1e-3, 1.0);
@@ -180,10 +308,27 @@ pub(super) fn compare_surfaces(
             pcurve_tolerance: None,
             max_vertices: 50_000,
         };
-        let (Some(mesh_a), Some(mesh_b)) = (
-            mesh(&left.ir, body_a, &faces_a, tessellation),
-            mesh(&right.ir, body_b, &faces_b, tessellation),
-        ) else {
+        let pair_a = pair.a().to_owned();
+        let pair_b = pair.b().to_owned();
+        let mesh_a = mesh(&left.ir, body_a.body, &body_a.faces, tessellation);
+        let mesh_b = mesh(&right.ir, body_b.body, &body_b.faces, tessellation);
+        record_faults(
+            &mut diagnostics,
+            &pair_a,
+            &pair_b,
+            "a",
+            body_a.body.id.as_str(),
+            &mesh_a,
+        );
+        record_faults(
+            &mut diagnostics,
+            &pair_a,
+            &pair_b,
+            "b",
+            body_b.body.id.as_str(),
+            &mesh_b,
+        );
+        let (Ok(mesh_a), Ok(mesh_b)) = (&mesh_a, &mesh_b) else {
             comparison.add_inconclusive_cause(CompareCause::SurfaceUnverified);
             continue;
         };
@@ -191,7 +336,7 @@ pub(super) fn compare_surfaces(
             comparison.add_inconclusive_cause(CompareCause::SurfaceUnverified);
             continue;
         }
-        let distance = directed(&mesh_a, &mesh_b).max(directed(&mesh_b, &mesh_a));
+        let distance = directed(mesh_a, mesh_b).max(directed(mesh_b, mesh_a));
         let tolerance = 2.0 * chord
             + mesh_a.deviation
             + mesh_b.deviation
@@ -199,5 +344,68 @@ pub(super) fn compare_surfaces(
             + right.ir.tolerances.linear.get()
             + options.relative_floor() * diag;
         comparison.record_surface_distance(index, distance, tolerance);
+    }
+    diagnostics
+}
+
+fn record_faults(
+    diagnostics: &mut Vec<SurfaceDiagnostic>,
+    pair_a: &str,
+    pair_b: &str,
+    side: &'static str,
+    body: &str,
+    result: &Result<Mesh, Vec<FaceFault>>,
+) {
+    let Err(faults) = result else {
+        return;
+    };
+    for fault in faults {
+        diagnostics.push(SurfaceDiagnostic {
+            a: pair_a.to_owned(),
+            b: pair_b.to_owned(),
+            side,
+            body: body.to_owned(),
+            face: fault.face.clone(),
+            status: fault.status,
+            reason: fault.reason.clone(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{directed, triangle_distance, Mesh, Point3};
+
+    #[test]
+    fn directed_distance_matches_exhaustive_nearest_distances() {
+        let p = |x, y| Point3::new(x, y, 0.0);
+        let source = Mesh {
+            points: vec![p(3., 0.), p(0., 0.), p(0.5, 0.5), p(8., 1.)],
+            triangles: Vec::new(),
+            deviation: 0.,
+        };
+        let mut target = Mesh {
+            points: Vec::new(),
+            triangles: vec![
+                [p(0., 0.); 3],
+                [p(0., 0.), p(1., 0.), p(0., 1.)],
+                [p(7., 1.); 3],
+            ],
+            deviation: 0.,
+        };
+        let expected = source
+            .points
+            .iter()
+            .map(|&point| {
+                target
+                    .triangles
+                    .iter()
+                    .map(|&triangle| triangle_distance(point, triangle))
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(0.0, f64::max);
+        assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
+        target.triangles.reverse();
+        assert_eq!(directed(&source, &target).to_bits(), expected.to_bits());
     }
 }
