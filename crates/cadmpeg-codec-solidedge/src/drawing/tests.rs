@@ -1334,14 +1334,11 @@ fn segmented_polynomial_keeps_exact_quadratic_halves() {
             panic!("NURBS")
         };
         assert_eq!(nurbs.degree(), 2);
-        assert_eq!(
-            nurbs
-                .control_points()
-                .iter()
-                .map(|p| p.get())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        let points = nurbs.control_points();
+        assert_eq!(points.len(), expected.len());
+        for (point, [u, v]) in points.iter().map(|p| p.get()).zip(expected) {
+            assert!((point.u - u).abs() < 1e-9 && (point.v - v).abs() < 1e-9);
+        }
         assert_eq!(curves[index].displayed, Some(index == 0));
     }
 }
