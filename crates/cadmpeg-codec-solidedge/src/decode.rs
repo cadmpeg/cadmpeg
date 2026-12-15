@@ -35,7 +35,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }),
     );
     let mut stored_resolutions = std::collections::BTreeMap::new();
-    if !ctx.container_only() {
+    let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
+    if !ctx.container_only() && drawing {
+        crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
+    }
+    if !ctx.container_only() && !drawing {
         let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
         let definition = root_definition();
         let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
@@ -70,6 +74,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         let design = ctx.depth() >= DecodeDepth::Design;
         if design {
             sheet_metal::project_rule(ctx, &member, &definition, &mut ir, &mut body.losses)?;
+        }
+        if let Err(reason) = &cluster {
+            assembly::cluster_unread(&member, reason, &mut body.losses);
         }
         if let Ok(cluster) = cluster {
             assembly::project(
@@ -303,7 +310,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
     }
     ir.tolerances = precision::part_tolerances(precisions);
-    body.transfer = DecodeTransfer::at(ctx.depth(), !ir.geometry.bodies.is_empty());
+    body.transfer = DecodeTransfer::at(
+        ctx.depth(),
+        !ir.geometry.bodies.is_empty() || !ir.model.drawings.is_empty(),
+    );
     Ok(Decoded {
         ir,
         body,

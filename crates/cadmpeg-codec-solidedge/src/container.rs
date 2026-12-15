@@ -52,14 +52,16 @@ const FAMILY_CLASS: CompoundClassId = CompoundClassId::from_guid(
 );
 
 fn evidence<'a>(paths: impl IntoIterator<Item = &'a str>, class: CompoundClassId) -> bool {
-    let (mut sites, mut roots, mut info, mut publish) = (false, false, false, false);
+    let (mut sites, mut roots, mut info, mut publish, mut draft) =
+        (false, false, false, false, false);
     for path in paths {
         sites |= path.eq_ignore_ascii_case(SITES_LIST);
+        draft |= path.eq_ignore_ascii_case("JDraftViewerInfo/JDraftDocumentInfo");
         roots |= path.eq_ignore_ascii_case(PSM_ROOTS);
         info |= path.eq_ignore_ascii_case(FAMILY_INFO);
         publish |= path.eq_ignore_ascii_case(FAMILY_PUBLISH);
     }
-    (sites && roots && DOCUMENT_CLASSES.contains(&class))
+    (sites && roots && (DOCUMENT_CLASSES.contains(&class) || draft))
         || (info && publish && class == FAMILY_CLASS)
 }
 
@@ -70,7 +72,10 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         {
             Confidence::High
         }
-        _ => Confidence::No,
+        _ => match CompoundSnapshot::new(ctx, prefix) {
+            Ok(snapshot) if crate::drawing::is_drawing(ctx, &snapshot)? => Confidence::High,
+            _ => Confidence::No,
+        },
     })
 }
 
@@ -82,7 +87,8 @@ pub(crate) fn open<'a>(
     if !evidence(
         snapshot.entries().iter().map(CompoundEntry::path),
         snapshot.root_class(),
-    ) {
+    ) && !crate::drawing::is_drawing(ctx, &snapshot)?
+    {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
         ));
@@ -207,6 +213,28 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.snapshot.stream(&format!("{prefix}{path}"))
     }
 
+    /// The number of `JSite<N>` storages, each the site of a referenced
+    /// document.
+    pub(crate) fn site_storages(&self) -> usize {
+        let Some(prefix) = self.prefix.as_deref() else {
+            return 0;
+        };
+        self.snapshot
+            .entries()
+            .iter()
+            .filter(|entry| {
+                matches!(entry, CompoundEntry::Storage(_))
+                    && entry
+                        .path()
+                        .strip_prefix(prefix)
+                        .and_then(|path| path.strip_prefix("JSite"))
+                        .is_some_and(|suffix| {
+                            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                        })
+            })
+            .count()
+    }
+
     /// Open a stream of the snapshot.
     pub(crate) fn open(
         &self,
@@ -236,4 +264,23 @@ pub(crate) fn summary(
         losses,
         Vec::new(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_directory_identifies_content_without_opening_streams() {
+        let paths = [
+            "PSMroots",
+            "JSitesList",
+            "JDraftViewerInfo/JDraftDocumentInfo",
+        ];
+        assert!(evidence(paths, crate::test_support::OTHER));
+        assert!(!evidence(
+            paths[..2].iter().copied(),
+            crate::test_support::OTHER
+        ));
+    }
 }

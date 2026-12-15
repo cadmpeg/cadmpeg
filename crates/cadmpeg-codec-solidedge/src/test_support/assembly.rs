@@ -6,14 +6,36 @@ use super::{
 };
 
 /// The class names of an assembly document, by form.
-const ASSEMBLY_CLASSES: [&str; 3] = [
+const ASSEMBLY_CLASSES: [&str; 16] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
+    "Constraints Collection Object",
+    "CLSID_JAsmGroundConstraint",
+    "CLSID_JAsmPlanarConstraint",
+    "CLSID_JAsmAxialConstraint",
+    "CLSID_JAsmTangentConstraint",
+    "CLSID_JAsmAngularConstraint",
+    "CLSID_JMembassy",
+    "CLSID_JAsmPointConstraint",
+    "CLSID_JAsmGearConstraint",
+    "CLSID_JDoubleValue",
+    "CLSID_SEAssemblyRigidSetConstraint",
+    "CLSID_JAsmCoordinateSystemConstraint",
+    "CLSID_SECenterPlaneConstraint",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;
 const SITE_FORM: u16 = 2;
+const RELATIONS_FORM: u16 = 3;
+const GROUND_FORM: u16 = 4;
+const PLANAR_FORM: u16 = 5;
+const AXIAL_FORM: u16 = 6;
+const TANGENT_FORM: u16 = 7;
+const ANGULAR_FORM: u16 = 8;
+const PICK_FORM: u16 = 9;
+/// The object identifier of the relation list.
+pub(crate) const RELATIONS: u32 = 2;
 /// The object identifier of the references collection.
 pub(crate) const COLLECTION: u32 = 1;
 /// Bytes of an occurrence object, the frame included.
@@ -33,6 +55,7 @@ pub(crate) struct OccurrenceSpec {
     /// The translation in metres.
     pub(crate) translation: [f64; 3],
     pub(crate) unit: f64,
+    pub(crate) early_tail: bool,
     /// The object length to keep, the frame included, or `None` for all of it.
     pub(crate) keep: Option<usize>,
 }
@@ -47,6 +70,7 @@ impl OccurrenceSpec {
             rotation: IDENTITY,
             translation: [0.0; 3],
             unit: 1.0,
+            early_tail: false,
             keep: None,
         }
     }
@@ -106,10 +130,15 @@ pub(crate) fn link_stream(links: [&str; 2], long: [Option<&str>; 2]) -> Vec<u8> 
 fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     let mut body = vec![0_u8; OCCURRENCE_LEN - 8];
     put_words(&mut body, 16, &[spec.state]);
-    put_words(&mut body, 113, &[spec.site]);
-    put_reals(&mut body, 125, &spec.rotation);
-    put_reals(&mut body, 197, &spec.translation);
-    put_reals(&mut body, 221, &[spec.unit]);
+    let (site, rotation, translation, unit) = if spec.early_tail {
+        (101, 113, 185, 209)
+    } else {
+        (113, 125, 197, 221)
+    };
+    put_words(&mut body, site, &[spec.site]);
+    put_reals(&mut body, rotation, &spec.rotation);
+    put_reals(&mut body, translation, &spec.translation);
+    put_reals(&mut body, unit, &[spec.unit]);
     if let Some(keep) = spec.keep {
         body.truncate(keep.checked_sub(8).unwrap());
     }
@@ -200,6 +229,371 @@ fn assembly_streams(
     structure: Option<Vec<u8>>,
     table: Option<Vec<u8>>,
 ) -> Vec<(String, Vec<u8>)> {
+    assembly_streams_with_classes(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        Vec::new(),
+        table,
+        &ASSEMBLY_CLASSES,
+    )
+}
+
+/// One relation object of an assembly.
+#[derive(Clone)]
+pub(crate) enum RelationSpec {
+    OperandSlots {
+        id: u32,
+        form: u16,
+        len: usize,
+        words: Vec<(usize, u32)>,
+    },
+    Point {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        selectors: [u8; 2],
+        flags: u32,
+    },
+    Gear {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        values: [f64; 2],
+        flags: u32,
+    },
+    Ground {
+        id: u32,
+        reference: u32,
+        rotation: [f64; 9],
+        /// In metres.
+        translation: [f64; 3],
+    },
+    Planar {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        /// In metres.
+        offset: f64,
+        flags: u32,
+        dimension: u32,
+    },
+    Axial {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        flags: u32,
+        offset: f64,
+    },
+    Tangent {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        flags: u32,
+        dimension: u32,
+    },
+    Angular {
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 2],
+        /// In radians.
+        angle: f64,
+        flags: u32,
+        dimension: u32,
+    },
+    /// `spec` with `bytes` written at the object offset `at`; the object grows
+    /// where they end past it.
+    Patched {
+        spec: Box<RelationSpec>,
+        at: usize,
+        bytes: Vec<u8>,
+    },
+}
+
+impl RelationSpec {
+    /// The object identifier.
+    pub(crate) fn id(&self) -> u32 {
+        match self {
+            Self::OperandSlots { id, .. }
+            | Self::Point { id, .. }
+            | Self::Gear { id, .. }
+            | Self::Ground { id, .. }
+            | Self::Planar { id, .. }
+            | Self::Axial { id, .. }
+            | Self::Tangent { id, .. }
+            | Self::Angular { id, .. } => *id,
+            Self::Patched { spec, .. } => spec.id(),
+        }
+    }
+
+    fn pair_body(len: usize, operands: [u32; 2], picks: [u32; 2]) -> Vec<u8> {
+        let mut body = vec![0_u8; len - 8];
+        put_words(
+            &mut body,
+            8,
+            &[operands[0], operands[1], picks[0], picks[1]],
+        );
+        body
+    }
+
+    fn object(&self) -> Object {
+        let (form, body) = match self {
+            Self::OperandSlots {
+                form, len, words, ..
+            } => {
+                let mut body = vec![0; len - 8];
+                for &(at, value) in words {
+                    put_words(&mut body, at, &[value]);
+                }
+                (*form, body)
+            }
+            Self::Point {
+                operands,
+                picks,
+                selectors,
+                flags,
+                ..
+            } => {
+                let mut body = vec![0; 62 - 8];
+                for i in 0..2 {
+                    put_words(&mut body, 8 + i * 9, &[operands[i], picks[i]]);
+                    body[8 + i * 9] = selectors[i];
+                }
+                put_words(&mut body, 30, &[*flags]);
+                (10, body)
+            }
+            Self::Gear {
+                id,
+                operands,
+                picks,
+                flags,
+                ..
+            } => {
+                let mut body = Self::pair_body(41, *operands, *picks);
+                put_words(&mut body, 24, &[*id + 1000, *id + 1001, 1, *flags]);
+                (11, body)
+            }
+            Self::Ground {
+                reference,
+                rotation,
+                translation,
+                ..
+            } => {
+                let mut body = vec![0_u8; 127 - 8];
+                put_words(&mut body, 8, &[*reference]);
+                put_reals(&mut body, 12, rotation);
+                put_reals(&mut body, 84, translation);
+                put_reals(&mut body, 108, &[1.0]);
+                (GROUND_FORM, body)
+            }
+            Self::Planar {
+                operands,
+                picks,
+                offset,
+                flags,
+                dimension,
+                ..
+            } => {
+                let mut body = Self::pair_body(52, *operands, *picks);
+                put_reals(&mut body, 32, &[*offset]);
+                put_words(&mut body, 40, &[1, *flags, *dimension]);
+                (PLANAR_FORM, body)
+            }
+            Self::Axial {
+                operands,
+                picks,
+                flags,
+                offset,
+                ..
+            } => {
+                let mut body = Self::pair_body(64, *operands, *picks);
+                put_words(&mut body, 32, &[1, *flags]);
+                put_reals(&mut body, 40, &[*offset]);
+                put_words(&mut body, 52, &[1]);
+                (AXIAL_FORM, body)
+            }
+            Self::Tangent {
+                operands,
+                picks,
+                flags,
+                dimension,
+                ..
+            } => {
+                let mut body = Self::pair_body(60, *operands, *picks);
+                put_words(&mut body, 32, &[1, *flags, *dimension]);
+                put_words(&mut body, 52, &[4]);
+                (TANGENT_FORM, body)
+            }
+            Self::Angular {
+                operands,
+                picks,
+                angle,
+                flags,
+                dimension,
+                ..
+            } => {
+                let mut body = vec![0_u8; 54 - 8];
+                for (group, at) in [0_usize, 13].into_iter().enumerate() {
+                    body[at..at + 4].copy_from_slice(&operands[group].to_le_bytes());
+                    body[at + 4..at + 8].copy_from_slice(&picks[group].to_le_bytes());
+                    body[at + 8] = 2;
+                    body[at + 9..at + 13].copy_from_slice(&operands[group].to_le_bytes());
+                }
+                put_reals(&mut body, 34, &[*angle]);
+                put_words(&mut body, 42, &[1, *flags, *dimension]);
+                (ANGULAR_FORM, body)
+            }
+            Self::Patched { spec, at, bytes } => {
+                let mut object = spec.object();
+                let start = at.checked_sub(8).unwrap();
+                let end = start + bytes.len();
+                if object.body.len() < end {
+                    object.body.resize(end, 0);
+                }
+                object.body[start..end].copy_from_slice(bytes);
+                return object;
+            }
+        };
+        Object {
+            id: self.id(),
+            form,
+            flags: 0,
+            body,
+        }
+    }
+}
+
+/// A pick object with the identifier `id`.
+fn pick_object(id: u32) -> Object {
+    Object {
+        id,
+        form: PICK_FORM,
+        flags: 0,
+        body: vec![0; 64],
+    }
+}
+
+/// The bytes after the frame of the relation list object: `n` at offset 16,
+/// `ceil(n / 8)` bitmap bytes, then an entry of an identifier and a byte for
+/// each listed relation.
+pub(crate) fn relation_list_body(listed: &[u32]) -> Vec<u8> {
+    let mut body = vec![0_u8; 12];
+    put_words(&mut body, 16, &[u32::try_from(listed.len()).unwrap()]);
+    body.resize(12 + listed.len().div_ceil(8), 0);
+    for id in listed {
+        body.extend_from_slice(&id.to_le_bytes());
+        body.push(0);
+    }
+    body
+}
+
+/// As [`assembly_document`], with a relation list of `listed` and the objects
+/// of `relations` and of the pick objects `picks`.
+pub(crate) fn assembly_document_with_relations(
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    listed: &[u32],
+    relations: &[RelationSpec],
+    picks: &[u32],
+) -> Vec<u8> {
+    assembly_document_with_list(
+        occurrences,
+        sites,
+        Some(relation_list_body(listed)),
+        relations,
+        picks,
+    )
+}
+
+/// As [`assembly_document_with_relations`], with the relation list object body
+/// `list`, or without a relation list object for `None`.
+pub(crate) fn assembly_document_with_list(
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    list: Option<Vec<u8>>,
+    relations: &[RelationSpec],
+    picks: &[u32],
+) -> Vec<u8> {
+    let mut extra: Vec<Object> = list
+        .into_iter()
+        .map(|body| Object {
+            id: RELATIONS,
+            form: RELATIONS_FORM,
+            flags: 0,
+            body,
+        })
+        .collect();
+    extra.extend(relations.iter().map(RelationSpec::object));
+    for relation in relations {
+        let mut relation = relation;
+        while let RelationSpec::Patched { spec, .. } = relation {
+            relation = spec.as_ref();
+        }
+        if let RelationSpec::Gear { id, values, .. } = relation {
+            for (index, value) in values.iter().enumerate() {
+                let mut body = vec![0; 8];
+                body.copy_from_slice(&value.to_le_bytes());
+                extra.push(Object {
+                    id: *id + 1000 + u32::try_from(index).unwrap(),
+                    form: 12,
+                    flags: 0,
+                    body,
+                });
+            }
+        }
+    }
+    extra.extend(picks.iter().map(|id| pick_object(*id)));
+    let ids: Vec<u32> = occurrences.iter().map(|spec| spec.id).collect();
+    assembly_document_full(&ids, occurrences, sites, None, extra)
+}
+
+fn assembly_document_full(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    extra: Vec<Object>,
+) -> Vec<u8> {
+    document_of(&assembly_streams_with_classes(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        extra,
+        None,
+        &ASSEMBLY_CLASSES,
+    ))
+}
+
+pub(crate) fn assembly_document_unprefixed(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+) -> Vec<u8> {
+    let mut classes = ASSEMBLY_CLASSES;
+    classes[1] = "JAsmReference";
+    classes[2] = "JSite";
+    document_of(&assembly_streams_with_classes(
+        listed,
+        occurrences,
+        sites,
+        None,
+        Vec::new(),
+        None,
+        &classes,
+    ))
+}
+
+fn assembly_streams_with_classes(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    extra: Vec<Object>,
+    table: Option<Vec<u8>>,
+    classes: &[&str],
+) -> Vec<(String, Vec<u8>)> {
     let mut collection = vec![0_u8; 12];
     put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
     collection.resize(12 + listed.len().div_ceil(8), 0);
@@ -220,6 +614,7 @@ fn assembly_streams(
             body: occurrence_body(occurrence),
         });
     }
+    objects.extend(extra);
     let mut streams = Vec::new();
     for site in sites {
         objects.push(Object {
@@ -240,10 +635,7 @@ fn assembly_streams(
     let mut files = vec![
         ("PSMcluster0".to_owned(), cluster),
         ("PSMspacemap/0x00000000".to_owned(), map),
-        (
-            "PSMtypetable".to_owned(),
-            type_table(&ASSEMBLY_CLASSES, &[]),
-        ),
+        ("PSMtypetable".to_owned(), type_table(classes, &[])),
     ];
     files.extend(streams);
     if let Some(structure) = structure {
@@ -407,4 +799,17 @@ pub(crate) fn assembly_document_with_visibility(
     hidden: &[u32],
 ) -> Vec<u8> {
     assembly_document_with_table(listed, occurrences, sites, Some(visibility_stream(hidden)))
+}
+
+pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {
+    use crate::layout::assembly_plane_pick as plane;
+    let mut bytes = vec![0; plane::LEN];
+    bytes[plane::MARKER..plane::MARKER + 4].copy_from_slice(&plane::MARKER_VALUE.to_le_bytes());
+    bytes[plane::TAG] = plane::TAG_VALUE;
+    for (at, values) in [(plane::POINT, point), (plane::NORMAL, normal)] {
+        for (index, value) in values.into_iter().enumerate() {
+            bytes[at + index * 8..at + (index + 1) * 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
 }
