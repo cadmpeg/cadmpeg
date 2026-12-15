@@ -340,40 +340,15 @@ fn rollback_ids_bind_multiple_parts_after_names_change() {
     )
     .unwrap();
     let mut second = model.ir.geometry.bodies[0].clone();
-    second.id = id("body", "second").into();
+    second.id = cadmpeg_ir::ids::BodyId::mint(id("body", "second")).unwrap();
     second.name = Some("Final second".into());
     model.ir.geometry.bodies[0].name = Some("Final first".into());
     model.ir.geometry.bodies.push(second);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
-    let states = [
-        json!([]),
-        json!([
-            {"id":"first", "type":"SOLID", "properties":{"name":"Initial"}},
-            {"id":"second", "type":"SOLID", "properties":{"name":"Initial"}}
-        ]),
-        json!([
-            {"id":"first", "type":"SOLID", "properties":{"name":"Final first"}},
-            {"id":"second", "type":"SOLID", "properties":{"name":"Final second"}}
-        ]),
-    ];
-    zip.start_file("partstudios/studio/bodydetails/index.json", options)
-        .unwrap();
-    zip.write_all(b"[0,1,2]").unwrap();
-    for (ordinal, bodies) in states.into_iter().enumerate() {
-        zip.start_file(
-            format!("partstudios/studio/bodydetails/{ordinal}.json"),
-            options,
-        )
-        .unwrap();
-        zip.write_all(
-            json!({"bodies":bodies,"microversionId":"synthetic-microversion"})
-                .to_string()
-                .as_bytes(),
-        )
-        .unwrap();
-    }
-    let bytes = zip.finish().unwrap().into_inner();
+    let bytes = with_parts(&[
+        (0, &[]),
+        (1, &[("first", "Initial"), ("second", "Initial")]),
+        (2, &[("first", "Final first"), ("second", "Final second")]),
+    ]);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &bytes,
@@ -389,6 +364,9 @@ fn rollback_ids_bind_multiple_parts_after_names_change() {
         &[],
         &mut super::Report::default(),
     );
+    assert!(inputs.parts(0).unwrap().is_empty());
+    assert_eq!(inputs.parts(1).unwrap().len(), 2);
+    assert_eq!(inputs.parts(2).unwrap().len(), 2);
     let bound = part_bodies(&[0], &inputs, &model, 2);
     assert_eq!(
         bound[&0],
