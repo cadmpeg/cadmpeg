@@ -100,6 +100,7 @@ pub(super) struct Index<'a> {
     pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
+    group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
     edge_records: BTreeSet<OperandKey<'a>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
@@ -252,21 +253,34 @@ impl<'a> Index<'a> {
         for bodies in meshes.values_mut() {
             bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
-        let grouped = records
-            .design_construction_operand_groups
-            .iter()
-            .filter_map(|group| {
-                let selected = group.selected.as_ref()?;
-                let stream = native_stream(&group.id)?;
-                (selected.entity == DesignGroupEntity::Edge).then_some((stream, group, selected))
-            });
-        let mut edges = unique(grouped.flat_map(|(stream, group, selected)| {
-            let members = group.members().iter().zip(&selected.member_slots);
-            members.filter_map(move |(member, slot)| {
-                let key = (stream, group.scope_record_index, member.value);
-                Some((key, (Some(selected.state_id), (*slot)?)))
-            })
-        }));
+        let grouped = |entity| {
+            records
+                .design_construction_operand_groups
+                .iter()
+                .filter_map(move |group| {
+                    let selected = group.selected.as_ref()?;
+                    let stream = native_stream(&group.id)?;
+                    (selected.entity == entity).then_some((stream, group, selected))
+                })
+        };
+        let group_faces = unique(grouped(DesignGroupEntity::Face).flat_map(
+            |(stream, group, selected)| {
+                let members = group.members().iter().zip(&selected.member_slots);
+                members.filter_map(move |(member, slot)| {
+                    let key = (stream, group.scope_record_index, member.value);
+                    Some((key, (selected.state_id, (*slot)?)))
+                })
+            },
+        ));
+        let mut edges = unique(grouped(DesignGroupEntity::Edge).flat_map(
+            |(stream, group, selected)| {
+                let members = group.members().iter().zip(&selected.member_slots);
+                members.filter_map(move |(member, slot)| {
+                    let key = (stream, group.scope_record_index, member.value);
+                    Some((key, (Some(selected.state_id), (*slot)?)))
+                })
+            },
+        ));
         for (key, edge) in unique(
             records
                 .design_edge_identity_operands
@@ -372,6 +386,7 @@ impl<'a> Index<'a> {
                 },
             )),
             edges,
+            group_faces,
             edge_records: records
                 .design_edge_operands
                 .iter()
@@ -475,7 +490,7 @@ impl<'a> Index<'a> {
                             return None;
                         };
                         let pt = crate::design::datum::position(stored)?;
-                        Some((crate::ids::neutral_feature_id(scope), pt))
+                        Some((crate::record_ids::neutral_feature_id(scope), pt))
                     })
                     .collect(),
         }
@@ -648,7 +663,7 @@ impl<'a> Read<'a> {
         (first.id == scope.id
             && !rest.iter().any(|other| {
                 self.features
-                    .contains(&crate::ids::neutral_feature_id(other))
+                    .contains(&crate::record_ids::neutral_feature_id(other))
             }))
         .then_some(group)
     }
@@ -890,7 +905,7 @@ impl<'a> Read<'a> {
                     && other.history_state_id() == Some(state)
                     && self.index.scope_histories.get(&other.id) == bound
             })
-            .map(crate::ids::neutral_feature_id)
+            .map(crate::record_ids::neutral_feature_id)
             .find(|feature| self.features.contains(feature))?;
         Some(Anchor::Pinned(Position::After(Member::Feature(committer))))
     }
@@ -1000,7 +1015,7 @@ impl<'a> Read<'a> {
                             })
                             .and_then(|creator| *creator);
                         let within = creator
-                            .map(crate::ids::neutral_feature_id)
+                            .map(crate::record_ids::neutral_feature_id)
                             .filter(|feature| self.features.contains(feature))
                             .map(NativeOwner::Feature);
                         named(PickTarget::Native { within }, node.record_index)
@@ -1018,7 +1033,7 @@ impl<'a> Read<'a> {
             .records
             .design_parameter_scopes
             .iter()
-            .find(|scope| crate::ids::neutral_feature_id(scope) == *feature)
+            .find(|scope| crate::record_ids::neutral_feature_id(scope) == *feature)
         {
             if let Some(picks) = self.source_move_faces(scope) {
                 return Some(picks);
@@ -1041,11 +1056,11 @@ impl<'a> Read<'a> {
     }
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
-        use crate::design_v11::move_faces::FaceMotion;
+        use crate::history::face_motion::FaceMotion;
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
-        let previous = crate::history::history_states::effective_scope_previous_history_state_id(
+        let previous = crate::history_records::states::effective_scope_previous_history_state_id(
             scope,
             &records.histories,
         )?;
@@ -1100,7 +1115,7 @@ impl<'a> Read<'a> {
             .map(|member| member.value)
             .collect::<Vec<_>>();
         let operands = self.direct_faces(scope).to_vec();
-        let slots = super::move_faces::binding::selected(
+        let slots = crate::history::face_motion::binding::selected(
             &members,
             &motion,
             &records.histories,
@@ -1315,7 +1330,7 @@ impl<'a> Read<'a> {
 
     /// The pick of the construction plane whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
-        let feature = crate::ids::neutral_feature_id(plane);
+        let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
             named(
                 PickTarget::Datum {
@@ -1329,7 +1344,7 @@ impl<'a> Read<'a> {
 
     /// The pick of the feature whose scope is `feature`.
     pub(super) fn feature(&self, feature: &DesignParameterScope) -> Option<Picked> {
-        let id = crate::ids::neutral_feature_id(feature);
+        let id = crate::record_ids::neutral_feature_id(feature);
         self.features
             .contains(&id)
             .then(|| named(PickTarget::FeatureResult(id), feature.record_index))
@@ -1606,8 +1621,8 @@ impl<'a> Read<'a> {
     /// `suffix`.
     fn within(&self, stream: &str, suffix: u64) -> Option<PickTarget> {
         let placement = (*self.index.sketch_placements.get(&(stream, suffix))?)?;
-        let planar = crate::ids::neutral_sketch_id(placement);
-        let spatial = crate::ids::neutral_spatial_sketch_id(placement);
+        let planar = crate::record_ids::neutral_sketch_id(placement);
+        let spatial = crate::record_ids::neutral_spatial_sketch_id(placement);
         let within = if self.sketches.contains(&planar) {
             NativeOwner::Sketch(planar)
         } else if self.spatial_sketches.contains(&spatial) {
@@ -1650,6 +1665,10 @@ impl<'a> Read<'a> {
                 .map(|face| face.witness.clone());
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
+        if let Some(Some((state, slot))) = self.index.group_faces.get(&key) {
+            return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
+                .map(|face| face.witness.clone());
+        }
         let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
@@ -2065,7 +2084,7 @@ mod tests {
             .unwrap();
         let mut document = Document::new([stored, missing, plate]);
         let plate_feature =
-            crate::ids::neutral_feature_id(&document.records.design_parameter_scopes[2]);
+            crate::record_ids::neutral_feature_id(&document.records.design_parameter_scopes[2]);
         document
             .records
             .design_face_operands
