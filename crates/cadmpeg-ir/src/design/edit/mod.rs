@@ -67,10 +67,12 @@ use crate::report::Severity;
 use crate::CadIr;
 
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
+pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
-pub use history::{ContainerOrder, DependencyEdgeKind, DependencyNode};
+pub(crate) use history::ContainerOrder;
+pub use history::{DependencyEdgeKind, DependencyNode};
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

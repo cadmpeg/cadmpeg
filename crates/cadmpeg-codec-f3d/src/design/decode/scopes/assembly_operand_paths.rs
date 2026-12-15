@@ -926,7 +926,7 @@ fn exact_assembly_operand_path(
                             for _ in 0..lists {
                                 let keys =
                                     usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
-                                if !(2..=64).contains(&keys) {
+                                if !(1..=64).contains(&keys) {
                                     return None;
                                 }
                                 position += 4;

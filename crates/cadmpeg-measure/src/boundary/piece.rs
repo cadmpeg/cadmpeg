@@ -738,7 +738,7 @@ impl<'ir> Piece<'ir> {
             Source::Curve(curve) => curve.point(eval, t),
             Source::Pcurve { span, chart } => {
                 let uv = span.uv(eval, t)?;
-                Ok(chart.partials(eval, uv[0], uv[1])?.point)
+                chart.point(eval, uv[0], uv[1])
             }
         }
     }

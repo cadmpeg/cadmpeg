@@ -625,6 +625,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "topology.shell-edge-unpaired",
+            "kind": "reference_graph_not_closed",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "4 shell edge(s) have other than two coedge uses; shell closure is not established.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "geometry.pcurve-not-transferred",
             "kind": "geometry_not_transferred",
             "namespace": "sldprt"

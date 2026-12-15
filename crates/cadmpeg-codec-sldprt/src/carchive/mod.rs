@@ -62,6 +62,8 @@ pub(crate) struct Walk {
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
+    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
+    pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
@@ -269,6 +271,7 @@ fn read<'b>(
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
         scale_tails: r.scale_tails,
+        macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         #[cfg(test)]
         trace: r.trace,

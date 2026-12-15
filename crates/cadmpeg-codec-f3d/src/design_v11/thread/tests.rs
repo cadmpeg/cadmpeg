@@ -5,18 +5,18 @@ use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, D
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
 pub(super) fn construction() -> DesignThreadConstruction {
     json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "designation_offset": 100,
+        "form": "standard_extended", "class": "6g", "designation_offset": 100,
         "designation": "M10x1.5", "nominal_size_text": "10", "nominal_size": 10.0,
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "face_group_record_indices": [100],
-        "extended": {"class": "6g", "external": true,
-            "full_length": true, "right_handed": false}
+        "extended": {"external": true, "full_length": true, "right_handed": false}
     }))
     .unwrap()
 }
@@ -102,18 +102,19 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
 }
 
 #[test]
-fn a_thread_class_without_an_extended_table_comes_from_its_fixed_prefix() {
+fn a_thread_class_without_an_extended_table_comes_from_its_prefix_class() {
     let mut stored = construction();
     stored.extended = None;
     for (form, class) in [
         (DesignThreadForm::Standard, "6g"),
-        (DesignThreadForm::StandardLegacy, "6g"),
+        (DesignThreadForm::StandardLegacy, "2A"),
         (DesignThreadForm::StandardCompact, "6g"),
-        (DesignThreadForm::Compact(None), "6H"),
+        (DesignThreadForm::Compact(None), "1B"),
         (DesignThreadForm::CompactOwnersLeading, "6H"),
-        (DesignThreadForm::CompactOwnersTrailing, "6H"),
+        (DesignThreadForm::CompactOwnersTrailing, "3B"),
     ] {
         stored.form = form;
+        stored.class = NonBlankString::new(class).unwrap();
         let stated = document(&stored).stated();
         let standard = stated_thread(&stated).spec.standard.as_ref().unwrap();
         assert_eq!(
@@ -172,7 +173,7 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard", "designation_offset": 0,
+        "form": "standard", "class": "2A", "designation_offset": 0,
         "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,

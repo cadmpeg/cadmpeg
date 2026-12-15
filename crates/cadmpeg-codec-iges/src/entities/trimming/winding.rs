@@ -480,7 +480,10 @@ fn planar_model_boundary_signed_area(
 ) -> Result<Option<SignedArea>, CodecError> {
     let mut points = Vec::new();
     for item in items {
-        let Some(curve) = index.curves(item.model_curve.as_str(), cadmpeg_ir::index::StandardIndex)
+        let Some(model_curve) = item.model_curve.as_ref() else {
+            return Ok(None);
+        };
+        let Some(curve) = index.curves(model_curve.as_str(), cadmpeg_ir::index::StandardIndex)
         else {
             return Ok(None);
         };
@@ -497,7 +500,7 @@ fn planar_model_boundary_signed_area(
             };
             item_points.push(point.get());
         }
-        if item.segment.sense == Sense::Reversed {
+        if item.sense == Sense::Reversed {
             item_points.reverse();
         }
         points.extend(item_points);
@@ -549,8 +552,8 @@ fn support_oriented_area(twice_area: f64, support: &SolvedSurfaceGeometry) -> f6
 /// `stated` parameter ranges within `resolution`, and exactly two
 /// boundaries turn once around that axis, one of them the outer boundary,
 /// the two bound the strip between them.
-pub(super) fn trimmed_boundary_windings<'a, 'b: 'a>(
-    boundaries: impl IntoIterator<Item = (&'a [BoundaryItem<'b>], bool)>,
+pub(super) fn trimmed_boundary_windings<'a>(
+    boundaries: impl IntoIterator<Item = (&'a [BoundaryItem], bool)>,
     index: &ModelIndex<'_>,
     support: &SurfaceGeometry,
     stated: [Option<[f64; 2]>; 2],

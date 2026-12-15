@@ -152,3 +152,46 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
     }
     assert_eq!(found.len(), 4);
 }
+
+#[test]
+fn state_faces_checkpoint_chunks_match_visit_topologies() {
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let state_count = 70usize;
+    let mut states = Vec::with_capacity(state_count);
+    for step in (1..=state_count).rev() {
+        let state_id = i64::try_from(step).unwrap();
+        let prev = (step > 1).then_some(state_id - 1);
+        let mut s = crate::test_support::history::linked_state(state_id, prev);
+        s.1 = Some(AsmHistoricalTopology {
+            faces: vec![1, 2],
+            loops: vec![10],
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 1,
+                member_refs: vec![10],
+            }],
+            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                entity: 1,
+                carrier: 40,
+            }],
+            ..Default::default()
+        });
+        states.push(s);
+    }
+    let history =
+        crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+    let mut queries = super::FastMap::default();
+    for idx in 0..state_count {
+        queries.insert(
+            idx,
+            super::FastSet::from_iter([(AsmHistoricalEntityKind::Loop, 10)]),
+        );
+    }
+    let parallel = super::StateFaces::collect_history_faces(&history, &queries);
+    let serial = super::StateFaces::collect_history_faces_serial(&history, &queries);
+    assert_eq!(parallel, serial);
+    assert_eq!(parallel.len(), state_count);
+}

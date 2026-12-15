@@ -319,6 +319,7 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
                             tangent: UnitVector3::X_AXIS,
                         },
                         faces: None,
+                        fitted: false,
                     },
                 );
             }
