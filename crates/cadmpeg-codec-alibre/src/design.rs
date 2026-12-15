@@ -517,7 +517,6 @@ impl Projection<'_> {
                 source_settings: BTreeMap::new(),
             })),
             Operation::Revolve {
-                cut,
                 sketch,
                 axis_origin,
                 axis_direction,
@@ -548,11 +547,7 @@ impl Projection<'_> {
                         end: Box::new(Limit::Amount(self.dimension(*angle))),
                     }),
                     fit: None,
-                    output: if cut.is_some() {
-                        solid_output(*cut)
-                    } else {
-                        output()
-                    },
+                    output: output(),
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),
                 }))

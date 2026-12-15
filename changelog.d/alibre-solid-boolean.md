@@ -1,1 +1,1 @@
-Alibre: read the stored extrusion and revolution boolean selector. Later additive features join the body; subtractive features cut it. The initial additive feature creates a body.
+Alibre: read the stored boolean selector of an extrusion. The first additive extrusion creates a body, a later additive extrusion joins it, and a subtractive extrusion cuts it.

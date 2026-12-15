@@ -1161,7 +1161,6 @@ mod synthetic {
             30,
             "R",
             Operation::Revolve {
-                cut: Some(false),
                 sketch: 1,
                 axis_origin: [0.0; 3],
                 axis_direction: [0.0, 0.0, 1.0],
