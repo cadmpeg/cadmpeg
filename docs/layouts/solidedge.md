@@ -619,7 +619,7 @@ Parsed by:
 
 ## `variable_table_header`
 
-Spec §10.1 · layout: byte offsets · size: 8 B
+Spec §15.1 · layout: byte offsets · size: 8 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
@@ -631,7 +631,7 @@ Parsed by:
 
 ## `variable_record`
 
-Spec §10.1 · layout: byte offsets · size: 24 B
+Spec §15.1 · layout: byte offsets · size: 24 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
@@ -647,7 +647,7 @@ Parsed by:
 
 ## `parts_lite_body_entry`
 
-Spec §13.2 · layout: byte offsets · size: 32 B
+Spec §12.2 · layout: byte offsets · size: 32 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
@@ -665,7 +665,7 @@ Parsed by:
 
 ## `parts_lite_body_name`
 
-Spec §13.2 · layout: byte offsets · size: 80 B
+Spec §12.2 · layout: byte offsets · size: 80 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
@@ -676,7 +676,7 @@ Parsed by:
 
 Unstated regions:
 
-- `0..76` (76 B): §13.2 states no field between the end of the feature name and the body name count.
+- `0..76` (76 B): §12.2 states no field between the end of the feature name and the body name count.
 
 ## Not tabulated
 

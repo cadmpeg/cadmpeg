@@ -467,66 +467,66 @@ pub(crate) mod file_moniker_extension {
 
 /// Byte offsets for the `variable_table_header` record.
 ///
-/// Spec §10.1. Record length 8 B.
+/// Spec §15.1. Record length 8 B.
 pub(crate) mod variable_table_header {
-    /// Record length in bytes. Spec §10.1.
+    /// Record length in bytes. Spec §15.1.
     pub(crate) const LEN: usize = 8;
-    /// Offset of `count` (`u32`, little-endian). Spec §10.1.
+    /// Offset of `count` (`u32`, little-endian). Spec §15.1.
     pub(crate) const COUNT: usize = 0;
-    /// Offset of `version` (`u32`, little-endian). Spec §10.1.
+    /// Offset of `version` (`u32`, little-endian). Spec §15.1.
     pub(crate) const VERSION: usize = 4;
-    /// Stated value of `version` (`u32`). Spec §10.1.
+    /// Stated value of `version` (`u32`). Spec §15.1.
     pub(crate) const VERSION_VALUE: u32 = 0x0000_0001;
 }
 
 /// Byte offsets for the `variable_record` record.
 ///
-/// Spec §10.1. Record length 24 B.
+/// Spec §15.1. Record length 24 B.
 pub(crate) mod variable_record {
-    /// Record length in bytes. Spec §10.1.
+    /// Record length in bytes. Spec §15.1.
     pub(crate) const LEN: usize = 24;
-    /// Offset of `key` (`u32`, little-endian). Spec §10.1.
+    /// Offset of `key` (`u32`, little-endian). Spec §15.1.
     pub(crate) const KEY: usize = 0;
-    /// Offset of `index` (`u32`, little-endian). Spec §10.1.
+    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
     pub(crate) const INDEX: usize = 4;
-    /// Offset of `object` (`u32`, little-endian). Spec §10.1.
+    /// Offset of `object` (`u32`, little-endian). Spec §15.1.
     pub(crate) const OBJECT: usize = 8;
-    /// Offset of `unit` (`u16`, little-endian). Spec §10.1.
+    /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
     pub(crate) const UNIT: usize = 12;
-    /// Offset of `reserved` (`u16`, little-endian). Spec §10.1.
+    /// Offset of `reserved` (`u16`, little-endian). Spec §15.1.
     pub(crate) const RESERVED: usize = 14;
-    /// Stated value of `reserved` (`u16`). Spec §10.1.
+    /// Stated value of `reserved` (`u16`). Spec §15.1.
     pub(crate) const RESERVED_VALUE: u16 = 0x0000;
-    /// Offset of `value` (`f64`, little-endian). Spec §10.1.
+    /// Offset of `value` (`f64`, little-endian). Spec §15.1.
     pub(crate) const VALUE: usize = 16;
 }
 
 /// Byte offsets for the `parts_lite_body_entry` record.
 ///
-/// Spec §13.2. Record length 32 B.
+/// Spec §12.2. Record length 32 B.
 pub(crate) mod parts_lite_body_entry {
-    /// Record length in bytes. Spec §13.2.
+    /// Record length in bytes. Spec §12.2.
     pub(crate) const LEN: usize = 32;
-    /// Stated value of `magic` (`bytes[4]`). Spec §13.2.
+    /// Stated value of `magic` (`bytes[4]`). Spec §12.2.
     pub(crate) const MAGIC_VALUE: [u8; 4] = *b"QQQQ";
-    /// Stated value of `marker_word` (`u32`). Spec §13.2.
+    /// Stated value of `marker_word` (`u32`). Spec §12.2.
     pub(crate) const MARKER_WORD_VALUE: u32 = 0x0000_0008;
-    /// Offset of `flags` (`u32`, little-endian). Spec §13.2.
+    /// Offset of `flags` (`u32`, little-endian). Spec §12.2.
     pub(crate) const FLAGS: usize = 8;
-    /// Offset of `kind` (`u32`, little-endian). Spec §13.2.
+    /// Offset of `kind` (`u32`, little-endian). Spec §12.2.
     pub(crate) const KIND: usize = 16;
-    /// Offset of `body_id` (`u32`, little-endian). Spec §13.2.
+    /// Offset of `body_id` (`u32`, little-endian). Spec §12.2.
     pub(crate) const BODY_ID: usize = 20;
-    /// Offset of `name_count` (`u32`, little-endian). Spec §13.2.
+    /// Offset of `name_count` (`u32`, little-endian). Spec §12.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
 
 /// Byte offsets for the `parts_lite_body_name` record.
 ///
-/// Spec §13.2. Record length 80 B.
+/// Spec §12.2. Record length 80 B.
 pub(crate) mod parts_lite_body_name {
-    /// Record length in bytes. Spec §13.2.
+    /// Record length in bytes. Spec §12.2.
     pub(crate) const LEN: usize = 80;
-    /// Offset of `count` (`u32`, little-endian). Spec §13.2.
+    /// Offset of `count` (`u32`, little-endian). Spec §12.2.
     pub(crate) const COUNT: usize = 76;
 }

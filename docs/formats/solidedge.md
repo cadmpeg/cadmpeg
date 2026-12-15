@@ -781,7 +781,7 @@ references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry. The entry also holds a `u32` at offset 4,
 `u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
 
-### 9.5 Occurrence visibility
+### 9.12 Occurrence visibility
 
 The stream `IOT/Default` of an assembly states which occurrences are hidden.
 It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
@@ -800,108 +800,7 @@ occurrence has `m` `0`. Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
 
-## 10. Sheet metal
-
-### 10.1 Variable table
-
-The stream `CustomPropertyVariableInfo` lists the document variables that
-the software defines. It starts with a `u32` record count `n` and a `u32`
-version `1`. `n` records of 24 bytes follow:
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u32` key |
-| 4 | `u32` index |
-| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
-| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
-| 14 | `u16` zero |
-| 16 | `f64` value, equal to the value of the referenced object |
-
-The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
-other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
-document (`.psm`) lists indices 2 to 13. An assembly document lists no
-record. The indices are:
-
-| Index | Variable |
-| ---: | --- |
-| 2 | density |
-| 3 | accuracy |
-| 4 | material thickness |
-| 5 | bend radius |
-| 6 | relief width |
-| 7 | relief length |
-| 8 | neutral factor |
-| 9 | minimum arc length |
-| 10 | deviational tolerance |
-| 11 | bend deduction |
-| 12 | bend allowance |
-| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
-
-The referenced object of a variable also stores the variable name as
-UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
-surface from the inside of a bend, as a fraction of the thickness.
-
-The bend method selects the variable that sets the flat length of a bend:
-method `0` the neutral factor, method `1` the bend deduction and method `2`
-the bend allowance. The three variables keep their values under every
-method. The bend method and the three values do not depend on a flange angle
-or the material thickness. The referenced object of the bend method stores the
-UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
-
-A bend of inside radius `r` in material of thickness `t` and bend sweep
-angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
-The bend sweep angle is 180 degrees minus the flange angle, the angle between
-the flange and the tab. Let `a` and `b` be the lengths of the two faces that
-meet at the bend, each measured on the outer surface to the intersection of the
-two outer surfaces. The flat length `L` along the bend direction is
-`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
-
-| Method | `B` |
-| ---: | --- |
-| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
-| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
-| 2 | the bend allowance |
-
-### 10.2 Base tab
-
-A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
-profile at the §5.3 position, the identifier of the material-thickness
-variable object (§10.1) 100 bytes after the end of its function name, and a
-side `Double Value Object` 128 bytes after the end of its function name.
-The base tab is a flat sheet of the material thickness over the region of
-its profile. Side `2` puts the material along the profile normal `A`
-(§5.1) and side `1` against it.
-
-### 10.3 Flange variables
-
-A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores the
-identifiers of its own variable objects as `u32` values after the end of its
-function name (§4.2):
-
-| Bytes after the name | Variable |
-| ---: | --- |
-| 296 | bend radius |
-| 324 | neutral factor |
-| 832 | bend method |
-| 860 | bend deduction |
-| 888 | bend allowance |
-
-Each is a `Double Value Object` that holds the value of the flange. The
-bend-method object stores the same UTF-16 text as the document bend-method
-object (§10.1).
-
-A flange variable follows the document variable of the same name when an
-`Assoc subsystem Standard Relation implementation` object relates them. The
-relation object stores the identifier of the flange variable as the `u32` at
-object offset 99 and the identifier of the document variable as the `u32` at
-object offset 127. A followed flange variable holds the value of the document
-variable. A flange with its own bend method has no relation object for its
-bend-method variable and none for the variable of that method (neutral factor,
-bend deduction or bend allowance); the relation objects of its other variables
-remain. Its variable of the selected method holds the value of the flange, and
-the document variable keeps its own value.
-
-## 11. Kernel stream map
+## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
 has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
@@ -915,7 +814,7 @@ not. Each stream has its own transmit header and node-index space.
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
 including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
 
-## 12. Transmit envelope
+## 11. Transmit envelope
 
 A kernel stream starts with the Parasolid text header. Header lines end with
 LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
@@ -946,7 +845,7 @@ lists of a direct schema without established lists" in
 [`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
 charges `kernel.schema-fields-assumed`.
 
-## 13. Geometry
+## 12. Geometry
 
 Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
@@ -1020,7 +919,7 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-### 13.1 Body role
+### 12.1 Body role
 
 A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
 The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
@@ -1037,14 +936,14 @@ a closed construction body to a design body changes the role number from 96 to
 
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §13.2.
+the entry ordinal of §12.2.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
-### 13.2 Body entries of PartsLiteData
+### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
 bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
@@ -1073,7 +972,7 @@ the feature name, `32 + 2n`.
 
 The body name changes when the body is renamed; the feature name does not.
 
-The entry kind agrees with the role number of §13.1: kinds 1 and 15 for role
+The entry kind agrees with the role number of §12.1: kinds 1 and 15 for role
 number 86 and kind 2 for role number 96. A sheet-metal body is a design
 body. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
@@ -1086,7 +985,7 @@ features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
-### 13.3 Body records of CLSID_JMPartOwner
+### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
 offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
@@ -1124,17 +1023,118 @@ UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
 
 Bit `0x20` of the flags byte is set in the first record of a document with
 two or more design bodies. The display bit and bit `0x0800` of the flag word
-of the §13.2 entry with the same body identifier hold the same state. The
+of the §12.2 entry with the same body identifier hold the same state. The
 feature object is the object that created the body: of class
 `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
 document with `k` construction bodies holds `k` such objects. A sheet-metal
 body is a design body. The body ordinal of a named record equals the number
 in its default name.
 
-## 14. Document version declarations
+## 13. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §13.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
+
+The stream `CustomPropertyVariableInfo` lists the document variables that
+the software defines. It starts with a `u32` record count `n` and a `u32`
+version `1`. `n` records of 24 bytes follow:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` key |
+| 4 | `u32` index |
+| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
+| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
+| 14 | `u16` zero |
+| 16 | `f64` value, equal to the value of the referenced object |
+
+The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
+other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
+document (`.psm`) lists indices 2 to 13. An assembly document lists no
+record. The indices are:
+
+| Index | Variable |
+| ---: | --- |
+| 2 | density |
+| 3 | accuracy |
+| 4 | material thickness |
+| 5 | bend radius |
+| 6 | relief width |
+| 7 | relief length |
+| 8 | neutral factor |
+| 9 | minimum arc length |
+| 10 | deviational tolerance |
+| 11 | bend deduction |
+| 12 | bend allowance |
+| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+
+The referenced object of a variable also stores the variable name as
+UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
+surface from the inside of a bend, as a fraction of the thickness.
+
+The bend method selects the variable that sets the flat length of a bend:
+method `0` the neutral factor, method `1` the bend deduction and method `2`
+the bend allowance. The three variables keep their values under every
+method. The bend method and the three values do not depend on a flange angle
+or the material thickness. The referenced object of the bend method stores the
+UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
+
+A bend of inside radius `r` in material of thickness `t` and bend sweep
+angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
+The bend sweep angle is 180 degrees minus the flange angle, the angle between
+the flange and the tab. Let `a` and `b` be the lengths of the two faces that
+meet at the bend, each measured on the outer surface to the intersection of the
+two outer surfaces. The flat length `L` along the bend direction is
+`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
+
+| Method | `B` |
+| ---: | --- |
+| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
+| 2 | the bend allowance |
+
+### 15.2 Base tab
+
+A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
+profile at the §5.3 position, the identifier of the material-thickness
+variable object (§15.1) 100 bytes after the end of its function name, and a
+side `Double Value Object` 128 bytes after the end of its function name.
+The base tab is a flat sheet of the material thickness over the region of
+its profile. Side `2` puts the material along the profile normal `A`
+(§5.1) and side `1` against it.
+
+### 15.3 Flange variables
+
+A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores the
+identifiers of its own variable objects as `u32` values after the end of its
+function name (§4.2):
+
+| Bytes after the name | Variable |
+| ---: | --- |
+| 296 | bend radius |
+| 324 | neutral factor |
+| 832 | bend method |
+| 860 | bend deduction |
+| 888 | bend allowance |
+
+Each is a `Double Value Object` that holds the value of the flange. The
+bend-method object stores the same UTF-16 text as the document bend-method
+object (§15.1).
+
+A flange variable follows the document variable of the same name when an
+`Assoc subsystem Standard Relation implementation` object relates them. The
+relation object stores the identifier of the flange variable as the `u32` at
+object offset 99 and the identifier of the document variable as the `u32` at
+object offset 127. A followed flange variable holds the value of the document
+variable. A flange with its own bend method has no relation object for its
+bend-method variable and none for the variable of that method (neutral factor,
+bend deduction or bend allowance); the relation objects of its other variables
+remain. Its variable of the selected method holds the value of the flange, and
+the document variable keeps its own value.

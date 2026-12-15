@@ -282,7 +282,7 @@ fn bad_side_keeps_the_feature_unresolved() {
 
 #[test]
 fn keys_follow_the_low_group_only_for_indices_2_and_3() {
-    // §10.1: `(i - 1) << 24 | 2` for i = 2 or 3, `i << 24` otherwise.
+    // §15.1: `(i - 1) << 24 | 2` for i = 2 or 3, `i << 24` otherwise.
     assert_eq!(super::expected_key(0), None);
     assert_eq!(super::expected_key(1), Some(0x0100_0000));
     assert_eq!(super::expected_key(2), Some(0x0100_0002));

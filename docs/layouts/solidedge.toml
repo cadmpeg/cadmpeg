@@ -1385,7 +1385,7 @@ anchor = "| 28 | `u16` key value |"
 name = "variable_table_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
-section = "10.1"
+section = "15.1"
 anchor = "It starts with a `u32` record count `n` and a `u32`"
 size = 8
 
@@ -1408,7 +1408,7 @@ anchor = "version `1`. `n` records of 24 bytes follow:"
 name = "variable_record"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
-section = "10.1"
+section = "15.1"
 anchor = "version `1`. `n` records of 24 bytes follow:"
 size = 24
 
@@ -1459,7 +1459,7 @@ anchor = "| 16 | `f64` value, equal to the value of the referenced object |"
 name = "parts_lite_body_entry"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
-section = "13.2"
+section = "12.2"
 anchor = "A body entry has this layout."
 size = 32
 
@@ -1525,14 +1525,14 @@ anchor = "| 28 | `u32` feature name count `n` |"
 name = "parts_lite_body_name"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
-section = "13.2"
+section = "12.2"
 anchor = "Offsets below count from the end of"
 size = 80
 
 [[record.gap]]
 offset = 0
 size = 76
-note = "§13.2 states no field between the end of the feature name and the body name count."
+note = "§12.2 states no field between the end of the feature name and the body name count."
 
 [[record.field]]
 name = "count"
