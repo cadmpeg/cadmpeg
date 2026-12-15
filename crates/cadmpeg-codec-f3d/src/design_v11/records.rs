@@ -32,6 +32,7 @@ use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::timeline_group::DesignTimelineGroup;
+use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
@@ -161,6 +162,7 @@ declare_records! {
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
     design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
     design_edge_operands: DesignEdgeOperand, |record| &record.id;
+    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, |record| &record.id;
     design_fillet_radius_groups: DesignFilletRadiusGroup, |record| &record.id;
     design_surface_trim_operations: DesignSurfaceTrimOperation, |record| &record.id;
     design_placement_constructions: DesignPlacementConstruction, |record| &record.id;

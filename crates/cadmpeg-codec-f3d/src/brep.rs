@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
 
+pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
+    entry.rsplit('/').next()?.strip_prefix("BREP.")
+}
+
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
         *target.entry(kind).or_default() += count;
@@ -165,6 +169,8 @@ impl Brep {
             unknowns,
             annotation_records,
             unbounded_faces,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.asm.stats.mesh_surface_faces += asm.stats.mesh_surface_faces;
         self.asm.stats.nurbs_surfaces += asm.stats.nurbs_surfaces;

@@ -65,7 +65,9 @@ fn reference_rows_preserve_types_and_source_ordinals() {
             assert_eq!(r.neutron_data, "data");
         }
         assert_eq!(
-            crate::xref::root_occurrences(&parsed).unwrap().len(),
+            crate::xref_compose::root_occurrences(&parsed)
+                .unwrap()
+                .len(),
             expected_xrefs.len()
         );
     }

@@ -485,6 +485,11 @@ fn the_class_of_a_revolved_cut_states_its_operation() {
         revolution_operation_of(&record, &[], None),
         Some(Stated::Cut)
     );
+    record.input_class = Some("moRevCutThin_c".into());
+    assert_eq!(
+        revolution_operation_of(&record, &[], None),
+        Some(Stated::Cut)
+    );
     record.input_class = Some("moRevolution_c".into());
     assert_eq!(revolution_operation_of(&record, &[], None), None);
 }

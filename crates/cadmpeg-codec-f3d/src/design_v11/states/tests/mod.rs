@@ -32,7 +32,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
-use crate::decode::geometry_admission::Note;
+use crate::geometry_admission::Note;
 use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -1965,3 +1965,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 }
 
 mod current_body;
+mod geometric_relationship;

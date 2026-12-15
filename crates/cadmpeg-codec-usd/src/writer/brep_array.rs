@@ -104,6 +104,8 @@ struct Job<'ir> {
         bool,
     )>,
     meshes: Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
+    base_depth: usize,
+    has_wires: bool,
 }
 
 /// Geometry and losses in body order. Naming, placement and material paths
@@ -152,7 +154,17 @@ impl<'ir> Prepared<'ir> {
                     }
                 }
                 meshes = std::mem::take(&mut exported.meshes);
-                if let Some(packed) = result.packed(units, body, exported, holding) {
+                let brep_depth = if holding {
+                    0
+                } else {
+                    job.base_depth
+                        + if body.transform.is_none() && !job.has_wires {
+                            1
+                        } else {
+                            2
+                        }
+                };
+                if let Some(packed) = result.packed(units, body, exported, holding, brep_depth) {
                     result.prims.push(Geometry::Brep(packed));
                 }
             }
@@ -174,13 +186,38 @@ impl<'ir> Prepared<'ir> {
                 result.unmeshed = unmeshed;
                 if let Some((mesh, faces)) = mesh {
                     result.tessellated = !exact;
-                    let properties = super::Emitter::properties(holding, |out| {
-                        super::mesh_properties(out, units, &mesh);
-                    })
-                    .map(Box::new);
-                    result
-                        .prims
-                        .push(Geometry::Meshed(Box::new(mesh), faces, properties));
+                    let prim_count = result.prims.len() + 1 + usize::from(job.has_wires);
+                    let target_depth = if holding {
+                        0
+                    } else {
+                        job.base_depth
+                            + if body.transform.is_none() && prim_count == 1 {
+                                1
+                            } else {
+                                2
+                            }
+                    };
+                    let properties =
+                        super::Emitter::properties_at_depth(target_depth, holding, |out| {
+                            super::mesh_properties(out, units, &mesh);
+                        })
+                        .map(Box::new);
+                    let can_drop_mesh = properties.is_some()
+                        && mesh.colors().is_none()
+                        && mesh.texture_coordinates().is_empty()
+                        && mesh.channels().is_empty()
+                        && mesh.texture_assignments().is_empty()
+                        && mesh.triangle_groups().is_empty()
+                        && matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Body { .. })
+                        && mesh.state.is_none();
+                    let tessellation_id = mesh.id.clone();
+                    let kept_mesh = (!can_drop_mesh).then(|| Box::new(mesh));
+                    result.prims.push(Geometry::Meshed(
+                        kept_mesh,
+                        tessellation_id,
+                        faces,
+                        properties,
+                    ));
                 }
             }
         } else {
@@ -210,6 +247,7 @@ impl<'ir> Prepared<'ir> {
         body: &Body,
         exported: records::Exported,
         holding: bool,
+        target_depth: usize,
     ) -> Option<Box<BrepPrim>> {
         let name = body.name.clone().unwrap_or_else(|| body.id.to_string());
         if exported.unwritten.faces > 0 || exported.unwritten.edges > 0 {
@@ -241,8 +279,10 @@ impl<'ir> Prepared<'ir> {
         Some(Box::new(BrepPrim {
             bounds: packed.bounds(),
             trimmed: packed.trim_curves.is_some(),
-            properties: super::Emitter::properties(holding, |out| brep_properties(out, &packed))
-                .ok_or_else(|| Box::new(packed)),
+            properties: super::Emitter::properties_at_depth(target_depth, holding, |out| {
+                brep_properties(out, &packed);
+            })
+            .ok_or_else(|| Box::new(packed)),
             faces: exported.faces,
         }))
     }
@@ -252,12 +292,23 @@ impl<'ir> Writer<'ir> {
     /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[&'ir Body], target: usize) -> usize {
         // Every body of a batch may run at once, a large one beside others.
-        const IN_FLIGHT: u64 = 1 << 30;
+        const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
+        let base_depth = self.out.current_depth();
         let mut jobs = Vec::new();
         let mut face_count = 0;
         for &body in bodies {
             let meshes = self.tessellations(&body.id);
+            let has_wires = {
+                let lists = self.index.child_lists();
+                lists.stated_body_regions(&body.id).iter().any(|region| {
+                    region.stated_shells().any(|shell_id| {
+                        self.index
+                            .shells(shell_id.as_str(), cadmpeg_ir::index::StandardIndex)
+                            .is_some_and(|shell| shell.wire_edges().next().is_some())
+                    })
+                })
+            };
             let faces: Vec<_> = self
                 .body_faces(body)
                 .into_iter()
@@ -281,6 +332,8 @@ impl<'ir> Writer<'ir> {
                 display: self.mesh_options(body),
                 faces,
                 meshes,
+                base_depth,
+                has_wires,
             });
             if face_count >= target {
                 break;

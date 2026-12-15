@@ -293,7 +293,7 @@ fn generator_rebinds_a_resolved_column_and_uses_the_written_parameter_name() {
     let width = &native.design_parameters[0];
     assert_eq!(width.record_index, 700);
     assert_eq!(width.name(), "RenamedWidth");
-    let width = crate::ids::neutral_parameter_id(width);
+    let width = crate::record_ids::neutral_parameter_id(width);
     assert_eq!(
         wire::parameter_cell(&back, ENTRY, "b", &width).0,
         "7 mm",
@@ -535,8 +535,12 @@ fn generator_grows_a_column_for_a_parameter_that_exists_only_in_the_destination(
         .find(|record| record.name() == "Height")
         .unwrap();
     assert_eq!(height.expression(), "3 mm");
-    let (expression, cache) =
-        wire::parameter_cell(&back, ENTRY, "b", &crate::ids::neutral_parameter_id(height));
+    let (expression, cache) = wire::parameter_cell(
+        &back,
+        ENTRY,
+        "b",
+        &crate::record_ids::neutral_parameter_id(height),
+    );
     assert_eq!(expression, "12 mm", "{losses:#?}");
     assert!((cache - 1.2).abs() < 1e-9, "{cache}");
 }
@@ -549,7 +553,7 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
 
     let mut ir = seed(false);
     let record = native_length("Height", 701, 0.3, "3 mm");
-    let height_source = crate::ids::neutral_parameter_id(&record);
+    let height_source = crate::record_ids::neutral_parameter_id(&record);
     update_f3d_native(&mut ir, |native| {
         native.design_parameters.push(record);
         let table = &mut native.design_configurations[0];
@@ -593,8 +597,12 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
         .iter()
         .find(|record| record.name() == "Height")
         .unwrap();
-    let (expression, cache) =
-        wire::parameter_cell(&back, ENTRY, "b", &crate::ids::neutral_parameter_id(height));
+    let (expression, cache) = wire::parameter_cell(
+        &back,
+        ENTRY,
+        "b",
+        &crate::record_ids::neutral_parameter_id(height),
+    );
     assert_eq!(expression, "_Width", "{losses:#?}");
     assert!((cache - 0.7).abs() < 1e-9, "{cache}");
 }
@@ -634,7 +642,7 @@ fn generator_writes_a_new_record_that_a_column_names() {
         .unwrap();
     assert_ne!(added.record_index, 700);
     assert!(added.source_ordinal > stored.source_ordinal);
-    let depth = crate::ids::neutral_parameter_id(added);
+    let depth = crate::record_ids::neutral_parameter_id(added);
     assert_eq!(wire::parameter_cell(&back, ENTRY, "b", &depth).0, "11 mm");
     assert_eq!(
         wire::parameter_cell(&back, ENTRY, "b", &width).0,
@@ -790,7 +798,7 @@ fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
         .iter()
         .find(|scope| u64::from(scope.record_index) == index)
         .unwrap();
-    let id = crate::ids::neutral_feature_id(scope);
+    let id = crate::record_ids::neutral_feature_id(scope);
     assert!(scope.output_bodies.is_empty());
     assert_eq!(
         scope.stored_suppression().or(scope.configured_suppression),
@@ -821,7 +829,7 @@ fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
     let scope = native
         .design_parameter_scopes
         .iter()
-        .find(|scope| crate::ids::neutral_feature_id(scope) == id)
+        .find(|scope| crate::record_ids::neutral_feature_id(scope) == id)
         .unwrap();
     assert_eq!(
         scope.stored_suppression().or(scope.configured_suppression),

@@ -7,7 +7,7 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
 
     for kind in [DesignFeatureKind::MotionLink, DesignFeatureKind::Extrude] {
         let source = scope(STREAM, kind, 10);
-        let id = crate::ids::neutral_feature_id(&source);
+        let id = crate::record_ids::neutral_feature_id(&source);
         let (mut documents, _) = documents(
             std::slice::from_ref(&source),
             &[timeline(STREAM, 0, &[10])],
@@ -102,7 +102,7 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     let [link, extrude, ground] = projected.features.as_slice() else {
         panic!("three features")
     };
-    assert_eq!(link.id, crate::ids::neutral_feature_id(&scopes[1]));
+    assert_eq!(link.id, crate::record_ids::neutral_feature_id(&scopes[1]));
     assert_eq!(link.name.as_deref(), Some("Link"));
     assert_eq!(link.suppressed, Some(Dimension::Literal(false)));
     assert!(matches!(
@@ -369,6 +369,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
             value: std::num::NonZeroU32::new(10).unwrap(),
             offset: 0,
         })),
+        class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
         designation_offset: 0,
         designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
         nominal_size: DesignThreadNominalSize::try_from("3.0".to_owned()).unwrap(),

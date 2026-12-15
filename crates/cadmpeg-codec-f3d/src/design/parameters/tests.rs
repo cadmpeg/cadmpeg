@@ -46,7 +46,7 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
         let parameter = stated.iter().find(|parameter| parameter.name == name);
         parameter.unwrap().dependencies.clone()
     };
-    let width = crate::ids::neutral_parameter_id(&parameters[0]);
+    let width = crate::record_ids::neutral_parameter_id(&parameters[0]);
     assert_eq!(dependencies("Half"), [width]);
     assert_eq!(dependencies("Depth"), []);
 }
@@ -114,7 +114,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     };
     assert_eq!(
         read(&inputs, &mut vec![]).unwrap()[0].owner,
-        super::Owner::Feature(crate::ids::neutral_feature_id(&scopes[1]))
+        super::Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[1]))
     );
 
     let unlisted = Inputs {
@@ -139,12 +139,12 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     let thread = |record: u32, owner: u32| {
         let mut construction: DesignThreadConstruction =
             cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "designation_offset": 100,
+                "form": "standard_extended", "class": "6H", "designation_offset": 100,
                 "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
                 "profile": "ISO Metric profile", "major_diameter": 0.4,
                 "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
                 "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"class": "6H", "external": false, "right_handed": true}
+                "extended": {"external": false, "right_handed": true}
             }))
             .unwrap();
         construction.form = DesignThreadForm::CompactExtended(Located {
@@ -206,7 +206,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             parameter.and_then(|parameter| parameter.hole.clone())
         })
     };
-    let hole_feature = Some(crate::ids::neutral_feature_id(&hole));
+    let hole_feature = Some(crate::record_ids::neutral_feature_id(&hole));
     let one = [
         hole.clone(),
         extrude.clone(),

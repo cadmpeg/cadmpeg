@@ -23,6 +23,7 @@ use serde::Serialize;
 use super::HistoryArgs;
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
+use crate::design_projection::{select_configuration, select_evaluation, select_scope};
 
 /// The state `measure` reports under `measure.state`.
 #[derive(Debug, Serialize)]
@@ -30,18 +31,41 @@ pub(super) struct MeasuredState {
     kind: StateKind,
     id: String,
     scope: String,
+    /// The timeline position of an evaluated state, as `query history`
+    /// prints it; `None` for a configuration and for a tool evaluation.
+    position: Option<String>,
     status: StateStatus,
+    /// The body counts of the document as loaded and of the installed
+    /// state, where the state holds fewer bodies.
+    #[serde(skip)]
+    dropped: Option<(usize, usize)>,
 }
 
 impl MeasuredState {
     /// The text line for this state.
     pub(super) fn line(&self) -> String {
+        let at = self
+            .position
+            .as_ref()
+            .map_or_else(String::new, |position| format!(" at {position}"));
         format!(
-            "state: {} {} ({})",
+            "state: {} {}{at} ({})",
             self.kind.as_str(),
             self.id,
             self.status.as_str()
         )
+    }
+
+    /// The note that the selected state holds fewer bodies than the
+    /// document as loaded.
+    pub(super) fn note(&self) -> Option<String> {
+        let (document, state) = self.dropped?;
+        Some(format!(
+            "note: {} {} holds {state} of the {document} bodies of the document; the \
+             measurement covers only that state",
+            self.kind.as_str(),
+            self.id
+        ))
     }
 
     /// The warning for a state that is not current.
@@ -111,11 +135,6 @@ impl Serialize for StateStatus {
     }
 }
 
-struct Labeled {
-    id: String,
-    name: Option<String>,
-}
-
 /// Select the measured state and install its geometry.
 ///
 /// `None` measures the document as loaded. `--reject-stale` with no selector
@@ -148,25 +167,50 @@ pub(super) fn select(
     Ok(state)
 }
 
+/// The warning for a document measured as loaded whose current state is
+/// not current: an edit left the stored geometry behind its design.
+pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
+    ir.design.scopes.iter().find_map(|scope| {
+        let current = scope
+            .current
+            .iter()
+            .find(|current| current.status != EvaluationStatus::Current)?;
+        Some(format!(
+            "warning: the current state of {} has status {}; the measured geometry may not \
+             reflect the design; pass --reject-stale to refuse it",
+            scope.definition,
+            StateStatus::from_evaluation(current.status).as_str()
+        ))
+    })
+}
+
 fn evaluation_state(
     loaded: &mut LoadedDocument,
     request: &str,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
-    let (id, scope, configuration, status) = {
-        let chosen = resolve_evaluation(&loaded.ir, request)?;
+    let (id, scope, configuration, status, position) = {
+        let chosen =
+            select_evaluation(&loaded.ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
+        let position = match &chosen.of {
+            Evaluated::State(at) => Some(position_text(at)),
+            Evaluated::Tool(_) => None,
+        };
         (
             chosen.id.clone(),
             chosen.scope.clone(),
             chosen.configuration.clone(),
             StateStatus::from_evaluation(chosen.status),
+            position,
         )
     };
     let resolved = loaded
         .ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
+    let document_bodies = loaded.ir.geometry.bodies.len();
     install_state(&mut loaded.ir, &resolved);
+    let state_bodies = loaded.ir.geometry.bodies.len();
     if let Some(config) = &configuration {
         materialize_occurrences(&mut loaded.ir, &scope, config)?;
         apply_poses(&mut loaded.ir, resolved.poses());
@@ -176,8 +220,18 @@ fn evaluation_state(
         kind: StateKind::Evaluation,
         id: id.as_str().to_owned(),
         scope: scope.as_str().to_owned(),
+        position,
         status,
+        dropped: (state_bodies < document_bodies).then_some((document_bodies, state_bodies)),
     })
+}
+
+fn position_text(position: &Position) -> String {
+    match position {
+        Position::Start(id) => format!("start:{}", id.as_str()),
+        Position::After(Member::Feature(id)) => format!("after:{}", id.as_str()),
+        Position::After(Member::Container(id)) => format!("after:{}", id.as_str()),
+    }
 }
 
 struct ScopeView {
@@ -197,7 +251,8 @@ fn configuration_state(
     scope_request: Option<&str>,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
-    let (scope, config) = resolve_configuration(&loaded.ir, request, scope_request)?;
+    let (scope, config) =
+        resolve_configuration(&loaded.ir, request, scope_request).map_err(anyhow::Error::msg)?;
     let view = scope_view(&loaded.ir, &scope, &config)?;
     let mut no_match_at_current = false;
     if !view.already_active {
@@ -232,6 +287,20 @@ fn configuration_state(
         None => aggregate(&current_statuses(&loaded.ir, &scope)?),
     };
     Ok(measured_configuration(&config, &scope, status))
+}
+
+/// The configuration `--config` names, of the scope `--scope` names where
+/// it names one, and the scope that holds it.
+fn resolve_configuration(
+    ir: &CadIr,
+    request: &str,
+    scope: Option<&str>,
+) -> Result<(ProductDefinitionId, ConfigurationId), String> {
+    let scope = scope
+        .map(|request| select_scope(ir, "--scope", request))
+        .transpose()?;
+    let config = select_configuration(ir, "--config", request, scope.as_ref())?;
+    Ok((config.scope.clone(), config.id.clone()))
 }
 
 fn scope_view(
@@ -409,7 +478,7 @@ fn configured_terminal_position(
             continue;
         };
         let state = states.get(&entry.feature);
-        let suppressed = state.is_some_and(|state| state.suppressed);
+        let suppressed = state.is_some_and(|state| state.suppressed == Some(true));
         let operation = state
             .and_then(|state| state.definition.as_ref())
             .map_or(&feature.definition.operation, |def| &def.operation);
@@ -593,7 +662,9 @@ fn measured_configuration(
         kind: StateKind::Configuration,
         id: config.as_str().to_owned(),
         scope: scope.as_str().to_owned(),
+        position: None,
         status,
+        dropped: None,
     }
 }
 
@@ -998,143 +1069,5 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
                 representation: None,
             });
         }
-    }
-}
-
-fn resolve_evaluation<'a>(
-    ir: &'a CadIr,
-    request: &str,
-) -> Result<&'a cadmpeg_ir::design::evaluation::Evaluation, ApplicationError> {
-    let items: Vec<Labeled> = ir
-        .design
-        .evaluations
-        .iter()
-        .map(|evaluation| Labeled {
-            id: evaluation.id.as_str().to_owned(),
-            name: None,
-        })
-        .collect();
-    let index = resolve_index("evaluation", request, &items)?;
-    Ok(&ir.design.evaluations[index])
-}
-
-fn resolve_configuration(
-    ir: &CadIr,
-    request: &str,
-    scope: Option<&str>,
-) -> Result<(ProductDefinitionId, ConfigurationId), ApplicationError> {
-    let scope = scope
-        .map(|request| resolve_scope(ir, request))
-        .transpose()?;
-    let records: Vec<_> = ir
-        .design
-        .configurations
-        .iter()
-        .filter(|record| scope.as_ref().is_none_or(|scope| &record.scope == scope))
-        .collect();
-    let items: Vec<Labeled> = records
-        .iter()
-        .map(|record| Labeled {
-            id: record.id.as_str().to_owned(),
-            name: record.name.as_ref().map(|name| name.as_str().to_owned()),
-        })
-        .collect();
-    let index = resolve_index("configuration", request, &items)?;
-    Ok((records[index].scope.clone(), records[index].id.clone()))
-}
-
-fn resolve_scope(ir: &CadIr, request: &str) -> Result<ProductDefinitionId, ApplicationError> {
-    let items: Vec<Labeled> = ir
-        .design
-        .scopes
-        .iter()
-        .map(|scope| Labeled {
-            id: scope.definition.as_str().to_owned(),
-            name: definition_label(ir, &scope.definition),
-        })
-        .collect();
-    let index = resolve_index("scope", request, &items)?;
-    Ok(ir.design.scopes[index].definition.clone())
-}
-
-fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
-    let definition = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| &definition.id == id)?;
-    definition
-        .label
-        .clone()
-        .or_else(|| definition.source_name.clone())
-        .filter(|name| !name.is_empty())
-}
-
-fn resolve_index(kind: &str, request: &str, items: &[Labeled]) -> Result<usize, ApplicationError> {
-    if request.is_empty() {
-        return Err(miss(kind, request, items));
-    }
-    if let Some(index) = items.iter().position(|item| item.id == request) {
-        return Ok(index);
-    }
-    let names = indexes(items, |item| item.name.as_deref() == Some(request));
-    if names.len() == 1 {
-        return Ok(names[0]);
-    }
-    if names.len() > 1 {
-        return Err(ambiguous(kind, request, items, &names));
-    }
-    let suffixes = indexes(items, |item| item.id.ends_with(request));
-    if suffixes.len() == 1 {
-        return Ok(suffixes[0]);
-    }
-    if suffixes.len() > 1 {
-        return Err(ambiguous(kind, request, items, &suffixes));
-    }
-    Err(miss(kind, request, items))
-}
-
-fn indexes(items: &[Labeled], keep: impl Fn(&Labeled) -> bool) -> Vec<usize> {
-    items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| keep(item))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-fn miss(kind: &str, request: &str, items: &[Labeled]) -> ApplicationError {
-    anyhow!(
-        "no {kind} matches \"{request}\"; candidates: {}",
-        describe(items, None)
-    )
-    .into()
-}
-
-fn ambiguous(kind: &str, request: &str, items: &[Labeled], indexes: &[usize]) -> ApplicationError {
-    anyhow!(
-        "ambiguous {kind} \"{request}\"; candidates: {}",
-        describe(items, Some(indexes))
-    )
-    .into()
-}
-
-fn describe(items: &[Labeled], indexes: Option<&[usize]>) -> String {
-    let text = |item: &Labeled| match &item.name {
-        Some(name) if !name.is_empty() => format!("{} ({name})", item.id),
-        _ => item.id.clone(),
-    };
-    let parts: Vec<String> = match indexes {
-        Some(indexes) => indexes
-            .iter()
-            .filter_map(|index| items.get(*index))
-            .map(text)
-            .collect(),
-        None => items.iter().map(text).collect(),
-    };
-    if parts.is_empty() {
-        "(none)".to_owned()
-    } else {
-        parts.join(", ")
     }
 }

@@ -16,6 +16,7 @@ use cadmpeg_registry::{ForcedInput, InputCatalog};
 
 use super::document::CadirDocument;
 use super::item::{emit_values, ArenaTarget};
+use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
 use crate::application::refusal::ApplicationError;
 
@@ -76,7 +77,7 @@ pub(crate) struct JoinArgs {
     output: OutputArgs,
     /// Native decode selection for the left file, and the limits for both files.
     #[command(flatten)]
-    decode: super::load::QueryDecodeArgs,
+    decode: QueryDecodeArgs,
 }
 
 struct JoinSpec<'a> {
@@ -99,7 +100,10 @@ thread_local! {
 /// Runs `query join` against one or two CADIR documents or native CAD files.
 pub(super) fn run(inputs: &InputCatalog, args: &JoinArgs) -> Result<(), ApplicationError> {
     let left_doc = CadirDocument::open(inputs, &args.file, &args.decode, "join")?;
-    let right_decode = args.decode.with_format(args.input_format_right);
+    let right_decode = QueryDecodeArgs {
+        input_format: args.input_format_right,
+        ..args.decode
+    };
     let right_doc = args
         .right_file
         .as_ref()

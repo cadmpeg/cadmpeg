@@ -1404,3 +1404,51 @@ fn homogeneous_ruled_carrier_aligns_relative_parameter_partitions() {
         assert!(actual.distance(expected) <= EPS_RATIONAL_RULED);
     }
 }
+
+#[test]
+fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let mut entities = Vec::with_capacity(70);
+    for i in 0..70 {
+        let z = f64::from(i);
+        entities.push(OwnedTestEntity {
+            entity_type: 128,
+            form: 0,
+            label: format!("S{i}"),
+            status: "00000000",
+            parameters: format!(
+                "128,1,1,1,1,0,0,1,0,0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0,1.0,\
+                 0.0,0.0,{z},1.0,0.0,{z},0.0,1.0,{z},1.0,1.0,{z},0.0,1.0,0.0,1.0;"
+            ),
+        });
+    }
+    let bytes = owned_test_file(&entities);
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.surfaces.len(), 70);
+    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 70);
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+
+    // Directory parse charges 70 entities; each Type 128 surface charges 2 entities.
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = 70 + 25 * 2 + 1;
+    let err = IgesCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::Entities
+                    && limit.operation == "iges_geometry_surfaces"
+                    && limit.additional == 1
+        ),
+        "{err:?}"
+    );
+}

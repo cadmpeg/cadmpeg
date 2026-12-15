@@ -280,7 +280,8 @@ fn unresolved_transfer_target<'a>(
         .entries
         .iter()
         .filter_map(TransferRecord::target)
-        .collect::<std::collections::HashSet<_>>();
+        .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>(
+    );
     let records = ir
         .native
         .namespace("iges")
@@ -728,13 +729,36 @@ fn decode_with_limits(
         &mut projection.losses,
         ctx,
     );
+    entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
+    let admission_losses = parse.admission_losses();
+    let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);
+    let parameter_notes = parameter::summary_notes(&parse.parameters);
+    let graph_notes = graph::summary_notes(&parse.references);
+    let PhysicalParse {
+        scan,
+        global,
+        global_losses,
+        directory,
+        quarantined_directory,
+        parameters,
+        trailing,
+        quarantined_parameters,
+        framing_recoveries,
+        references,
+    } = parse;
+    drop(parameters);
+    drop(trailing);
+    drop(references);
+    drop(scan);
+    drop(framing_recoveries);
+    drop(global_losses);
     // The transfer ledger is verified before DecodeResult construction, so its
     // identity checks require the same canonical arena order as the result.
     ir.finalize();
     let geometry_transferred = !projection.decoded.is_empty();
     // The source image is the only home of a geometry entry that no typed
     // record carries.
-    let untyped_geometry = parse.directory.iter().any(|entry| {
+    let untyped_geometry = directory.iter().any(|entry| {
         (matches!(
             entry.entity_type,
             100 | 102 | 104 | 108 | 110 | 112 | 114 | 116 | 118 | 120 | 122 | 126 | 128 | 130 | 140
@@ -750,7 +774,7 @@ fn decode_with_limits(
             [cadmpeg_core::decode::ArenaClass::Model],
         )?;
     }
-    let mut losses = parse.admission_losses();
+    let mut losses = admission_losses;
     losses.extend(attribute_losses);
     if invalid_resolution
         && !losses.iter().any(|loss| {
@@ -771,8 +795,6 @@ fn decode_with_limits(
     }
 
     losses.extend(std::mem::take(&mut projection.losses));
-    entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
-    let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);
 
     losses.extend(graph_losses);
     losses.extend(record_losses);
@@ -782,7 +804,7 @@ fn decode_with_limits(
             IgesLossCode::OccurrenceExpansionOutputTruncated,
             format_args!("IGES product occurrence expansion reached its configured output limit"),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     if let Some(source_sequence) = product_occurrence_expansion.depth_truncated_at {
@@ -793,7 +815,7 @@ fn decode_with_limits(
                 "IGES product occurrence expansion reached its configured nesting-depth limit"
             ),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     for source_sequence in product_occurrence_expansion.malformed_definition_sequences {
@@ -801,7 +823,7 @@ fn decode_with_limits(
             IgesLossCode::OccurrenceRootInferenceBlocked,
             format_args!("IGES product occurrence root inference was suppressed because a definition member list is malformed"),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     for source_sequence in product_occurrence_expansion.malformed_placement_sequences {
@@ -809,7 +831,7 @@ fn decode_with_limits(
             IgesLossCode::OccurrencePlacementMalformed,
             format_args!("IGES product occurrence expansion omitted an instance or member with malformed placement data"),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     for native::AmbiguousParameterBoundary {
@@ -828,7 +850,7 @@ fn decode_with_limits(
                 "IGES Parameter Data has {candidate_count} {kind} trailing pointer-group boundaries; primary parameters and pointer ownership were not guessed"
             ),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     for (source_sequence, crate::parameter::OverdeclaredCount { declared, present }) in
@@ -843,7 +865,7 @@ fn decode_with_limits(
                  so the list was not read"
             ),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
     for (source_sequence, refusal) in unstatable_attribute_tables {
@@ -855,10 +877,10 @@ fn decode_with_limits(
                 refusal.reason()
             ),
             source_sequence,
-            &parse.directory,
+            &directory,
         );
     }
-    let global_table = match &parse.global {
+    let global_table = match &global {
         global::GlobalRecord::Resolved(global) => Some(global.global_table()),
         global::GlobalRecord::Unfinished => None,
     };
@@ -868,7 +890,7 @@ fn decode_with_limits(
             attributed_before_generic.extend(&given_up);
             append_generic_losses(
                 &mut losses,
-                &parse.directory,
+                &directory,
                 &projection,
                 &attributed_before_generic,
                 table,
@@ -884,12 +906,11 @@ fn decode_with_limits(
         attributed
     };
     let mut transfer_ledger = TransferLedger::default();
+    transfer_ledger
+        .entries
+        .reserve(directory.len() + quarantined_directory.len() + quarantined_parameters.len());
     let native_arenas = native::delivers_native_arenas(ctx);
-    for entry in parse
-        .directory
-        .iter()
-        .filter(|entry| entry.entity_type != 0)
-    {
+    for entry in directory.iter().filter(|entry| entry.entity_type != 0) {
         let attributed_loss = attributed.contains(&entry.sequence);
         let projected = if ctx.container_only() {
             "semantic projection was not requested"
@@ -927,7 +948,7 @@ fn decode_with_limits(
         };
         transfer_ledger.record(source, outcome);
     }
-    for record in &parse.quarantined_directory {
+    for record in &quarantined_directory {
         let source = format!("D{}", record.sequence);
         record_retained_transfer(
             &mut transfer_ledger,
@@ -939,7 +960,7 @@ fn decode_with_limits(
             "quarantined directory record given up; its part keeps the cards",
         );
     }
-    for record in &parse.quarantined_parameters {
+    for record in &quarantined_parameters {
         let source = format!("D{}:parameter", record.sequence);
         record_retained_transfer(
             &mut transfer_ledger,
@@ -958,9 +979,9 @@ fn decode_with_limits(
             entry.target().unwrap_or_default()
         )));
     }
-    let mut notes = directory::summary_notes(&parse.directory);
-    notes.extend(parameter::summary_notes(&parse.parameters));
-    notes.extend(graph::summary_notes(&parse.references));
+    let mut notes = directory::summary_notes(&directory);
+    notes.extend(parameter_notes);
+    notes.extend(graph_notes);
     let mut body = DecodeBody::new(if ctx.container_only() {
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
     } else {

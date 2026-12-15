@@ -666,7 +666,7 @@ mod tests {
             .iter()
             .map(|scope| Stored {
                 scope,
-                id: crate::ids::neutral_feature_id(scope),
+                id: crate::record_ids::neutral_feature_id(scope),
                 ordinal: 0,
                 name: "Base Feature".to_owned(),
                 suppressed: false,

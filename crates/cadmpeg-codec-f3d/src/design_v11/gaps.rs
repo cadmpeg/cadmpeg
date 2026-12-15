@@ -167,7 +167,7 @@ mod tests {
         );
         let stored = [&scope, &missing].map(|scope| Feature {
             scope,
-            id: crate::ids::neutral_feature_id(scope),
+            id: crate::record_ids::neutral_feature_id(scope),
             ordinal: u64::from(scope.record_index),
             name: "Extrude".into(),
             suppressed: false,

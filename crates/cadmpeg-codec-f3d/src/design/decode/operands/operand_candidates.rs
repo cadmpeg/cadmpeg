@@ -3,10 +3,10 @@
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
-use crate::design::decode::sketch::{indexed_record_header_at, next_indexed_record_offset};
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
+use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_links::PersistentSubentityTag;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
