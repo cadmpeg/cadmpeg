@@ -132,7 +132,7 @@ impl<'a> RefGraph<'a> {
             }
             Ok(read)
         };
-        let workers = cadmpeg_core::parallelism();
+        let workers = cadmpeg_core::parallelism().min(4);
         let mut read_blocks = if workers > 1 && blocks.len() > 1 {
             ctx.fork_prefix(workers, &blocks, |ctx, block| read(ctx, block).ok())
         } else {
