@@ -1572,4 +1572,140 @@ mod tests {
             [Token::SubtypeOpen, Token::Ident(name), Token::SubtypeClose] if name == "real_def"));
         }
     }
+
+    #[test]
+    fn sparse_reference_reach_matches_dense_tarjan_on_cycles_and_large_tables() {
+        fn ref_def(refs: &[i64]) -> (std::sync::Arc<[Token]>, usize) {
+            let mut toks = vec![Token::SubtypeOpen, ident("holder")];
+            for &r in refs {
+                toks.push(Token::SubtypeOpen);
+                toks.push(ident("ref"));
+                toks.push(Token::Long(r));
+                toks.push(Token::SubtypeClose);
+            }
+            toks.push(Token::SubtypeClose);
+            (toks.into(), 0)
+        }
+
+        // Exact eager dense Tarjan oracle across every entry 0..n.
+        fn dense_tarjan_reach(table: &super::SubtypeTable) -> Vec<usize> {
+            let n = table.defs.len();
+            let mut edges = vec![Vec::new(); n];
+            let mut has_scope = vec![false; n];
+            for i in 0..n {
+                if let Some(scope) = table.span(i) {
+                    has_scope[i] = true;
+                    edges[i] = super::subtype_refs(scope.tokens())
+                        .filter(|&t| t < n)
+                        .collect();
+                }
+            }
+            let mut order = vec![usize::MAX; n];
+            let mut low = vec![0usize; n];
+            let mut on_stack = vec![false; n];
+            let mut comp = vec![usize::MAX; n];
+            let mut comp_reach = Vec::new();
+            let mut next_order = 0usize;
+            let mut stack = Vec::new();
+            for start in 0..n {
+                if order[start] != usize::MAX {
+                    continue;
+                }
+                order[start] = next_order;
+                low[start] = next_order;
+                next_order += 1;
+                stack.push(start);
+                on_stack[start] = true;
+                let mut frames = vec![(start, 0usize)];
+                while let Some(&mut (u, ref mut pos)) = frames.last_mut() {
+                    if let Some(&v) = edges[u].get(*pos) {
+                        *pos += 1;
+                        if order[v] == usize::MAX {
+                            order[v] = next_order;
+                            low[v] = next_order;
+                            next_order += 1;
+                            stack.push(v);
+                            on_stack[v] = true;
+                            frames.push((v, 0));
+                        } else if on_stack[v] {
+                            low[u] = low[u].min(order[v]);
+                        }
+                        continue;
+                    }
+                    frames.pop();
+                    if let Some(&(parent, _)) = frames.last() {
+                        low[parent] = low[parent].min(low[u]);
+                    }
+                    if low[u] == order[u] {
+                        let c = comp_reach.len();
+                        let mut members = Vec::new();
+                        while let Some(m) = stack.pop() {
+                            on_stack[m] = false;
+                            comp[m] = c;
+                            members.push(m);
+                            if m == u {
+                                break;
+                            }
+                        }
+                        let mut below = 0usize;
+                        let mut followed = 0usize;
+                        for &m in &members {
+                            followed += usize::from(has_scope[m]);
+                            for &t in &edges[m] {
+                                let other = comp[t];
+                                if other != usize::MAX && other != c {
+                                    below = below.max(comp_reach[other]);
+                                }
+                            }
+                        }
+                        comp_reach.push(followed + below);
+                    }
+                }
+            }
+            (0..n).map(|i| comp_reach[comp[i]]).collect()
+        }
+
+        // Build a large table (2048 defs) with chains, diamonds, self-cycle, 3-cycle, and orphans.
+        let count = 2048_usize;
+        let mut defs = Vec::with_capacity(count);
+        for idx in 0..count {
+            let refs: Vec<i64> = match idx {
+                0 => vec![1, 2],
+                1 => vec![3],
+                2 => vec![3],
+                3 => vec![],
+                4 => vec![4],    // self cycle
+                5 => vec![6, 3], // cycle + tail
+                6 => vec![7],    // 3-cycle: 5 -> 6 -> 7 -> 5
+                7 => vec![5],
+                8 => vec![5, 4, 9999], // links into cycle + self-cycle + OOB ref
+                _ if idx < 1200 => vec![],
+                _ if idx + 1 < count && idx % 17 == 0 => vec![i64::try_from(idx + 1).expect("idx")],
+                _ => vec![],
+            };
+            defs.push(ref_def(&refs));
+        }
+
+        let table = super::SubtypeTable::from_definitions(defs);
+        let want = dense_tarjan_reach(&table);
+        let mut sparse = super::ReferenceReach::new(&table);
+        assert!(
+            sparse.global.is_empty(),
+            "lazy reach must allocate nothing before queries"
+        );
+
+        // Zero-{ref} fast check: querying out-of-range allocates nothing.
+        assert_eq!(sparse.of(&table, 9999), 0);
+        assert!(sparse.global.is_empty());
+
+        for probe in [0, 1, 2, 3, 4, 5, 6, 7, 8, 1190, 1207, 1224, 2047] {
+            assert_eq!(
+                sparse.of(&table, probe),
+                want[probe],
+                "mismatch at definition index {probe}"
+            );
+        }
+        // Only the reachable neighborhood of probed entries was interned (`<< 2048`).
+        assert!(sparse.global.len() < 32);
+    }
 }

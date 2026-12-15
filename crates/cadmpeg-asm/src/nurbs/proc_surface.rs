@@ -5226,3 +5226,123 @@ mod ellipse_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_curve_toks() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    fn minimal_surface_toks() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    #[test]
+    fn single_pass_dispatch_matches_priority_on_multi_subtype_and_blends() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+        let table = SubtypeTable::from_records(&[]);
+
+        // Compact `pipe_spl_sur` falls through full_rb_blend_spl_sur to compact_rb_blend_spl_sur.
+        let mut compact_rb = vec![Token::SubtypeOpen, Token::Ident("pipe_spl_sur".into())];
+        compact_rb.extend(minimal_curve_toks());
+        compact_rb.extend([Token::Double(1.0), Token::Double(1.0), Token::Enum(-1)]);
+        compact_rb.extend(minimal_surface_toks());
+        compact_rb.push(Token::SubtypeClose);
+
+        let decoded = procedural_surface_resolving_refs(&ctx, &compact_rb, &table)
+            .expect("compact rolling ball candidate")
+            .expect("compact rolling ball decodes");
+        assert!(matches!(
+            decoded.definition(),
+            DecodedProceduralSurfaceDefinition::Blend { .. }
+        ));
+
+        // Multi-subtype: higher-priority invalid defm_spl_sur + valid `rule_sur` fallback.
+        let mut multi = vec![
+            Token::SubtypeOpen,
+            Token::Ident("defm_spl_sur".into()),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            Token::Ident("rule_sur".into()),
+        ];
+        multi.extend(minimal_curve_toks());
+        multi.extend(minimal_curve_toks());
+        multi.push(Token::SubtypeClose);
+        let multi_decoded = procedural_surface_resolving_refs(&ctx, &multi, &table)
+            .expect("multi-subtype candidate")
+            .expect("multi-subtype decodes ruled");
+        assert!(matches!(
+            multi_decoded.definition(),
+            DecodedProceduralSurfaceDefinition::Ruled { .. }
+        ));
+
+        // Unbalanced stream must return None while leaving nesting headroom intact.
+        let before_headroom = ctx.nesting_headroom();
+        let unbalanced = vec![Token::SubtypeClose];
+        assert!(procedural_surface_resolving_refs(&ctx, &unbalanced, &table).is_none());
+        assert_eq!(ctx.nesting_headroom(), before_headroom);
+
+        // Zero-headroom refuses cleanly via enter_nested BEFORE OwnedDefs check.
+        policy.limits.max_recursion_depth = 0;
+        let zero_arena = cadmpeg_core::decode::DecodeArena::new();
+        let (zero_ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &zero_arena, &policy)
+                .expect("zero ctx");
+        assert!(
+            procedural_surface_resolving_refs(&zero_ctx, &unbalanced, &table)
+                .expect("refusal")
+                .is_err()
+        );
+    }
+}

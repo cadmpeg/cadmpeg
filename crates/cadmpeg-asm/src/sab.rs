@@ -2604,4 +2604,58 @@ mod tests {
             assert_eq!(records[0].tokens, record.tokens);
         }
     }
+
+    #[test]
+    fn hoisted_frame_and_high_watermark_depth_match_refusals_and_usage() {
+        for ref_width in [RefWidth::Four, RefWidth::Eight] {
+            let mut bytes = Vec::new();
+            let push_int = |buf: &mut Vec<u8>, tag: u8, val: i64| {
+                buf.push(tag);
+                let le = val.to_le_bytes();
+                buf.extend_from_slice(&le[..ref_width.bytes()]);
+            };
+
+            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
+            // that triggers the hoisted buffer capacity shrink path.
+            bytes.extend_from_slice(b"\x0d\x04face");
+            bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
+            bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
+            for i in 0..4200_i64 {
+                push_int(&mut bytes, 0x04, i);
+            }
+            bytes.push(0x11);
+
+            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
+            bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
+            bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
+            bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+            bytes.extend_from_slice(&super::UNTAGGED_NAMING_CLASS_ID);
+            bytes.push(0x11);
+
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_recursion_depth = 3;
+            let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+                .expect("stream fits service limits");
+            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+                .expect("depth 3 fits limit 3");
+            assert_eq!(framed.len(), 2);
+            assert_eq!(framed[0].name, "face");
+            assert_eq!(framed[1].name, "custom-attrib");
+            assert!(framed[0].tokens.len() > 4200);
+
+            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
+            let mut tight = *ctx.policy();
+            tight.limits.max_recursion_depth = 2;
+            let tight_arena = DecodeArena::new();
+            let (tight_ctx, _) = DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight)
+                .expect("stream fits input limit");
+            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width, None)
+                .expect_err("depth 3 must refuse under limit 2");
+            let StreamFailure::Resource(limit) = refused else {
+                panic!("expected resource limit refusal, got {refused:?}");
+            };
+            assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+        }
+    }
 }

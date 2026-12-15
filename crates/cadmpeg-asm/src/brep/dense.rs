@@ -736,3 +736,94 @@ pub(super) struct DenseEmit<'a> {
     pub(super) visited: &'a mut VisitedMarks,
     pub(super) id_cache: &'a mut IdCache,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_rec(index: usize, name: &str, tokens: Vec<Token>) -> Record {
+        Record {
+            index,
+            name: name.to_owned(),
+            tokens: tokens.into(),
+            offset: 0,
+            len: 0,
+        }
+    }
+
+    #[test]
+    fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
+        // Dense + duplicate index + payload-ident slow path vs O(1) fast path.
+        let dense_records = vec![
+            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            mk_rec(
+                1,
+                "edge",
+                vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
+            ),
+            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+        ];
+        let view = RecordTableView::new(None, &dense_records).expect("dense view builds");
+        assert!(matches!(view.lookup, RecordLookup::Dense(_)));
+        assert!(view.has_duplicates);
+        assert!(!view.is_sorted_by_index);
+
+        let mut expected = FastMap::default();
+        for (pos, rec) in dense_records.iter().enumerate() {
+            expected.insert(
+                i64::try_from(rec.index).expect("index fits i64"),
+                (pos, rec),
+            );
+        }
+        assert_eq!(view.canon_pos(0), 2);
+        assert_eq!(view.canon_pos(1), 1);
+        assert_eq!(view.canon_pos(2), 2);
+        for (&idx, &(exp_pos, exp_rec)) in &expected {
+            assert_eq!(view.pos_of(idx), Some(exp_pos));
+            assert_eq!(view.canon_pos(exp_pos), exp_pos);
+            assert_eq!(view.chunk(exp_pos, exp_rec, 0), exp_rec.chunk(0));
+            assert_eq!(view.ref_at(exp_pos, exp_rec, 0), exp_rec.ref_at(0));
+            assert_eq!(view.chunk(exp_pos, exp_rec, 1), exp_rec.chunk(1));
+        }
+
+        // Fast-path vs slow-path equivalence on a non-ident record.
+        assert_eq!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
+        assert_ne!(view.flags[1] & FLAG_HAS_PAYLOAD_IDENT, 0);
+        assert_eq!(view.ref_at(0, &dense_records[0], 0), Some(1));
+        assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
+        assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
+
+        // Sparse index space (> 4 * len and > 1024).
+        let sparse_records = vec![
+            mk_rec(0, "body", vec![Token::Ref(100_000)]),
+            mk_rec(100_000, "lump", vec![Token::Ref(0)]),
+        ];
+        let sparse_view = RecordTableView::new(None, &sparse_records).expect("sparse view builds");
+        assert!(matches!(sparse_view.lookup, RecordLookup::Sparse(_)));
+        assert!(!sparse_view.has_duplicates);
+        assert!(sparse_view.is_sorted_by_index);
+        assert_eq!(sparse_view.pos_of(0), Some(0));
+        assert_eq!(sparse_view.pos_of(100_000), Some(1));
+        assert_eq!(sparse_view.pos_of(999), None);
+    }
+
+    #[test]
+    fn id_cache_shares_arc_ptr_and_matches_brep_id() {
+        let format = crate::asm_format!("f3d");
+        let records = vec![mk_rec(10, "face", vec![]), mk_rec(20, "edge", vec![])];
+        let view = RecordTableView::new(None, &records).expect("view builds");
+        let mut cache = IdCache::new(format, &view);
+
+        let a = cache.for_pos(0, 10);
+        let b = cache.for_index(&view.lookup, 10);
+        let c = cache.for_raw_index(999);
+        let d = cache.for_index(&view.lookup, 999);
+
+        let expected_10 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
+        let expected_999 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 999);
+        assert_eq!(a.as_str(), expected_10.as_str());
+        assert_eq!(a.as_str().as_ptr(), b.as_str().as_ptr());
+        assert_eq!(c.as_str(), expected_999.as_str());
+        assert_eq!(c.as_str().as_ptr(), d.as_str().as_ptr());
+    }
+}

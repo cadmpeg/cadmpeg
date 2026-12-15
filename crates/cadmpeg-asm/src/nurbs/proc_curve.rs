@@ -4521,3 +4521,64 @@ mod cache_form_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn curve_nubs_tokens() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    #[test]
+    fn single_pass_dispatch_matches_all_constructions() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+
+        // Legacy alias `exactcur` with owned `nubs` cache inside its scope + `ref 1` delegation.
+        let mut exact_scope = vec![Token::SubtypeOpen, Token::Ident("exactcur".into())];
+        exact_scope.extend(curve_nubs_tokens());
+        exact_scope.push(Token::Double(0.01));
+        exact_scope.push(Token::SubtypeClose);
+        let ref_wrapper = vec![
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ];
+        let table = SubtypeTable::from_definitions(vec![(exact_scope.clone().into(), 0)]);
+
+        for toks in [&exact_scope, &ref_wrapper] {
+            let decoded = procedural_curve_resolving_refs(&ctx, toks, &table)
+                .expect("curve candidate")
+                .expect("curve decodes");
+            assert!(matches!(
+                decoded.construction,
+                ProceduralCurveConstruction::Exact
+            ));
+        }
+
+        // Unbalanced tokens return None while restoring headroom.
+        let before = ctx.nesting_headroom();
+        assert!(procedural_curve_resolving_refs(&ctx, &[Token::SubtypeClose], &table).is_none());
+        assert_eq!(ctx.nesting_headroom(), before);
+    }
+}
