@@ -884,7 +884,7 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 #[cfg(test)]
 mod tests {
 
-    use std::io::{Cursor, Write};
+    use std::io::{Cursor, Read, Write};
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1914,9 +1914,16 @@ mod tests {
         ]);
         mark_entry_method_unsupported(&mut protein, "payload.bin");
 
-        // The control: the patched member really is one `by_index` refuses.
+        // The control: the name resolves, and reading the patched member refuses.
+        // Since zip 9.2, `by_name` succeeds for an unsupported method and the
+        // decompressor is what returns the error.
         let mut archive = zip::ZipArchive::new(Cursor::new(protein.as_slice())).expect("archive");
-        assert!(archive.by_name("payload.bin").is_err());
+        let mut member = archive
+            .by_name("payload.bin")
+            .expect("the name is readable without decoding the member");
+        let mut body = Vec::new();
+        assert!(member.read_to_end(&mut body).is_err());
+        drop(member);
         drop(archive);
 
         assert!(super::has_schemas(&protein));
