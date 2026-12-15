@@ -283,6 +283,18 @@ impl Selections {
         }
     }
 
+    /// The face that the face record `record` names, where no later feature
+    /// split it.
+    fn whole(&self, record: u32) -> Option<&Named> {
+        if self.split.contains_key(&record) {
+            return None;
+        }
+        self.named.get(&[record][..])
+    }
+
+    /// The faces that the face record `record` can name: the face itself, or
+    /// every piece of a face that a later feature split. Empty when the body
+    /// does not carry every piece.
     fn candidates(&self, record: u32) -> Vec<&Named> {
         let candidates: Vec<_> = self
             .named
