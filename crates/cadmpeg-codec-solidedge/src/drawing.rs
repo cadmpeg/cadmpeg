@@ -630,7 +630,6 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The `(member, target)` pairs of a member list whose form byte is at
 /// `form_at`.
@@ -1552,6 +1551,7 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                 *knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)?,
             )
         }
+        DrawingCurveGeometry::Polyline { .. } => return None,
     };
     let mut start = first;
     let mut curves = Vec::new();
