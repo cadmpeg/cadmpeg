@@ -326,3 +326,25 @@ fn pattern_without_the_parameter_guid_is_unread() {
     assert!(unresolved(&result));
     assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
+
+#[test]
+fn circular_over_one_turn_keeps_the_sense_note() {
+    let result = circular(3, 5.0 * FRAC_PI_6, [0.020, 0.015]);
+    assert!(matches!(
+        pattern(&result).layout,
+        PatternLayout::Circular(_)
+    ));
+    assert_eq!(
+        codes(&result)
+            .iter()
+            .filter(|code| code.as_str() == "feature.pattern-sense-unread")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn circular_two_full_turns_has_no_sense_note() {
+    let result = circular(12, FRAC_PI_3, [0.020, 0.015]);
+    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+}
