@@ -13,7 +13,7 @@
 //! `assembly.reference-unread`. The occurrence structure list (§9.4) states
 //! each occurrence's display state and suppression: an occurrence it does not
 //! list is suppressed, and a listed occurrence is hidden where its flags say
-//! so. Without the list, `IOT/Default` (§9.5) can state visibility. A document
+//! so. Without the list, `IOT/Default` (§9.12) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
 //! occurrence is grounded, so it states no suppression; the relations of the
@@ -63,13 +63,13 @@ const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;
 /// The word that follows a moniker path (§9.3).
 const PATH_END: u16 = 0xFFFF;
-/// The stream that lists the hidden occurrences (§9.5).
+/// The stream that lists the hidden occurrences (§9.12).
 const VISIBILITY_STREAM: &str = "IOT/Default";
-/// Offset of the record count of the visibility table, after its header (§9.5).
+/// Offset of the record count of the visibility table, after its header (§9.12).
 const VISIBILITY_COUNT_AT: usize = 104;
-/// Length of one hidden-occurrence record (§9.5).
+/// Length of one hidden-occurrence record (§9.12).
 const VISIBILITY_RECORD_LEN: usize = 12;
-/// Offset of the occurrence identifier within a record (§9.5).
+/// Offset of the occurrence identifier within a record (§9.12).
 const VISIBILITY_ID_AT: usize = 8;
 
 /// The word that follows `PATH_END` and precedes the Unicode extension (§9.3).

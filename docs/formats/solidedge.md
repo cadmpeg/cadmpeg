@@ -794,25 +794,6 @@ references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry. The entry also holds a `u32` at offset 4,
 `u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
 
-### 9.5 Occurrence visibility
-
-The stream `IOT/Default` of an assembly states which occurrences are hidden.
-It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
-first 104 bytes are a header that states no visibility. The `u32` `m` is at
-offset 104. `m` records of 12 bytes follow, from offset 108:
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u32` `0x40000002` |
-| 4 | `u32` `0` |
-| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
-
-An occurrence is hidden if and only if a record names its object. The records
-are in the order of the occurrence list (§9.1). An assembly with no hidden
-occurrence has `m` `0`. Hiding an occurrence leaves its
-`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
-unchanged. The stream `JVisibleData` states no visibility.
-
 ### 9.5 Relation list
 
 The cluster-0 object of class `Constraints Collection Object` lists the
@@ -1007,6 +988,25 @@ Occurrence references name `CLSID_JAsmReference` objects. Pick identifiers
 name `CLSID_JMembassy` objects.
 The `u32` at offset 40 holds the relation state. A change of only the
 suppression state changes bytes 0, 1 and 3 of this word.
+
+### 9.12 Occurrence visibility
+
+The stream `IOT/Default` of an assembly states which occurrences are hidden.
+It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
+first 104 bytes are a header that states no visibility. The `u32` `m` is at
+offset 104. `m` records of 12 bytes follow, from offset 108:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` `0x40000002` |
+| 4 | `u32` `0` |
+| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
+
+An occurrence is hidden if and only if a record names its object. The records
+are in the order of the occurrence list (§9.1). An assembly with no hidden
+occurrence has `m` `0`. Hiding an occurrence leaves its
+`CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
+unchanged. The stream `JVisibleData` states no visibility.
 
 ## 10. Kernel stream map
 
