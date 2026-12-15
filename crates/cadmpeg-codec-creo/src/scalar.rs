@@ -104,12 +104,23 @@ pub(crate) fn decode_compact_plane_rotation(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<Result<FiniteVector<12>, &'static str>> {
+    decode_compact_plane_rotation_impl(body, cache, true)
+        .map(|result| result.map(|(values, _)| values))
+}
+
+fn decode_compact_plane_rotation_impl(
+    body: &[u8],
+    cache: &ScalarCache,
+    require_full: bool,
+) -> Option<Result<(FiniteVector<12>, usize), &'static str>> {
     if let Some(frame) = revolution_frames::prefix(body, cache) {
         return Some(frame.and_then(|(values, end)| {
-            if end != body.len() {
+            if require_full && end != body.len() {
                 return Err(COMPACT_PLANE_ORIGIN_REFUSAL);
             }
-            revolution_frames::supports(values).ok_or(COMPACT_PLANE_ORIGIN_REFUSAL)
+            let supports =
+                revolution_frames::supports(values).ok_or(COMPACT_PLANE_ORIGIN_REFUSAL)?;
+            Ok((supports, end))
         }));
     }
     let mut values = [0.0; 12];
@@ -128,7 +139,8 @@ pub(crate) fn decode_compact_plane_rotation(
                 (count > 0).then_some(())?;
                 let previous = *values.get(slot.checked_sub(1)?)?;
                 let next = slot.checked_add(count)?;
-                (previous == 0.0 && next == values.len() && end == body.len()).then_some(())?;
+                (previous == 0.0 && next == values.len() && (!require_full || end == body.len()))
+                    .then_some(())?;
                 values.get_mut(slot..next)?.fill(previous);
                 slot = next;
                 view.seek(end)?;
@@ -179,16 +191,20 @@ pub(crate) fn decode_compact_plane_rotation(
             view.seek(end)?;
             slot = next;
         }
-        view.is_empty().then_some(())?;
+        (!require_full || view.is_empty()).then_some(())?;
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             [values[9], values[10], values[11]].into(),
             normal.into(),
             u.into(),
         )
         .ok()?;
-        FiniteVector::new([
-            u[0], u[1], u[2], 0.0, 0.0, 0.0, v[0], v[1], v[2], values[9], values[10], values[11],
-        ])
+        Some((
+            FiniteVector::new([
+                u[0], u[1], u[2], 0.0, 0.0, 0.0, v[0], v[1], v[2], values[9], values[10],
+                values[11],
+            ])?,
+            view.read_len(),
+        ))
     })();
     Some(origin.ok_or(COMPACT_PLANE_ORIGIN_REFUSAL))
 }
@@ -2094,12 +2110,8 @@ pub(crate) fn axis_unit_matrix_body(body: &[u8], cache: &ScalarCache) -> bool {
     decode_compact_plane_rotation(body.strip_suffix(&[0xe1]).unwrap_or(body), cache).is_some()
 }
 
-pub(crate) fn axis_unit_matrix_slots(body: &[u8], cache: &ScalarCache) -> Option<FiniteVector<12>> {
-    let slots = match decode_compact_plane_rotation(body, cache) {
-        Some(Ok(values)) => values,
-        _ => decode_compact_plane_rotation(body.strip_suffix(&[0xe1])?, cache)?.ok()?,
-    }
-    .get();
+fn support_slots_to_local_system(slots: FiniteVector<12>) -> Option<FiniteVector<12>> {
+    let slots = slots.get();
     let u = [slots[0], slots[1], slots[2]];
     let v = [slots[6], slots[7], slots[8]];
     let n = <[f64; 3]>::from(
@@ -2108,6 +2120,24 @@ pub(crate) fn axis_unit_matrix_slots(body: &[u8], cache: &ScalarCache) -> Option
     FiniteVector::new([
         u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], slots[9], slots[10], slots[11],
     ])
+}
+
+pub(crate) fn axis_unit_matrix_slots(body: &[u8], cache: &ScalarCache) -> Option<FiniteVector<12>> {
+    let slots = match decode_compact_plane_rotation(body, cache) {
+        Some(Ok(values)) => values,
+        _ => decode_compact_plane_rotation(body.strip_suffix(&[0xe1])?, cache)?.ok()?,
+    };
+    support_slots_to_local_system(slots)
+}
+
+/// Expand a leading compact unit-axis frame and origin into a column-major
+/// twelve-slot local system, returning the byte count consumed.
+pub(crate) fn axis_unit_matrix_slots_prefix(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<(FiniteVector<12>, usize)> {
+    let (slots, end) = decode_compact_plane_rotation_impl(body, cache, false)?.ok()?;
+    Some((support_slots_to_local_system(slots)?, end))
 }
 
 fn orthogonal_plane_columns(values: &[f64; 12]) -> Option<[[f64; 3]; 3]> {

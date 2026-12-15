@@ -25,7 +25,7 @@ pub(super) mod query;
 
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContainerOrder {
+pub(crate) enum ContainerOrder {
     /// Members build one cumulative state in the given order.
     Ordered,
     /// Each member has its own result.

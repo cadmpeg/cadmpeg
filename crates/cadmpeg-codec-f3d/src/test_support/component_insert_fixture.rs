@@ -136,3 +136,66 @@ fn target_reference(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
     bytes.push(0);
 }
+
+/// Type of the relation record of [`unbound_matrix_insert`].
+const INSERT_RELATION_TYPE: &str = "5E1A7C3D-0B2F-4A61-9D8E-7C6B5A4F3E2D";
+/// Type of the `Component Insert` feature family.
+const COMPONENT_INSERT_TYPE: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
+
+/// A 57-byte relation followed by a 399-byte `Component Insert` scope whose
+/// relation names `carrier`. The scope stores the dynamic / 259 prologue, the
+/// occurrence identity, its marked relation reference at offset 37, the
+/// insertion matrix at offset 50 and the null component GUID at offset 178.
+/// The scope is `relation + 2`; its 87-byte fixed tail stores the feature
+/// ordinal and the preceding history-state identity at tail offset 31.
+/// The relation and scope have class tags 257 and 258, the type-table
+/// positions after one carrier type. Returns the bytes and the
+/// `(type GUID, record index, offset)` of the relation and the scope.
+pub(crate) fn unbound_matrix_insert(
+    carrier: u32,
+    relation: u32,
+    translation_cm: [f64; 3],
+) -> (Vec<u8>, [(&'static str, u64, u64); 2]) {
+    const FRAME: usize = 399;
+    const TAIL: usize = 87;
+    let scope = relation + 2;
+    let mut bytes = Vec::new();
+    header(&mut bytes, b"257", relation);
+    bytes.extend_from_slice(&[0; 10]);
+    marked(&mut bytes, carrier, 8);
+    marked(&mut bytes, relation + 1, 7);
+    marked(&mut bytes, scope, 6);
+    assert_eq!(bytes.len(), RELATION_FRAME);
+
+    let scope_at = bytes.len();
+    header(&mut bytes, b"258", scope);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&OCCURRENCE_IDENTITY.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    marked(&mut bytes, relation, 6);
+    bytes.extend_from_slice(&[1, 0]);
+    push_rigid_transform(&mut bytes, translation_cm);
+    lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    marked(&mut bytes, relation, 6);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    lp_utf16(&mut bytes, "Component Insert");
+    let tail_at = bytes.len();
+    assert_eq!(tail_at - scope_at, FRAME - TAIL);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.resize(tail_at + PREVIOUS_HISTORY_STATE_AT, 0);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.resize(scope_at + FRAME, 0);
+    header(&mut bytes, b"259", scope);
+    let records = [
+        (INSERT_RELATION_TYPE, u64::from(relation), 0),
+        (
+            COMPONENT_INSERT_TYPE,
+            u64::from(scope),
+            u64::try_from(scope_at).unwrap(),
+        ),
+    ];
+    (bytes, records)
+}

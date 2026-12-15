@@ -547,28 +547,22 @@ fn a_body_recipe_design_link_shared_by_two_bodies_or_by_none_selects_no_body() {
 }
 
 #[test]
-fn a_body_recipe_whose_face_clauses_partly_reach_the_state_ignores_its_design_link() {
+fn body_recipes_with_equal_face_clauses_select_the_bodies_their_design_links_name() {
     let links = [(7, 5), (8, 6)];
-    assert_eq!(
-        design_linked_clauses_case("308", 6, &links, &[true, true]),
-        Some(8)
-    );
-    assert_eq!(
-        design_linked_clauses_case("308", 6, &links, &[false, false]),
-        Some(8)
-    );
-    assert_eq!(
-        design_linked_clauses_case("308", 6, &links, &[true, false]),
-        None
-    );
-    assert_eq!(
-        design_linked_clauses_case("308", 6, &links, &[false, true]),
-        None
-    );
+    for clauses in [[true, false], [false, true]] {
+        assert_eq!(
+            design_linked_clauses_case("308", 5, &links, &clauses),
+            Some(7)
+        );
+        assert_eq!(
+            design_linked_clauses_case("308", 6, &links, &clauses),
+            Some(8)
+        );
+    }
 }
 
 #[test]
-fn a_body_recipe_ignores_its_design_link_when_the_state_has_an_unreadable_body_closure() {
+fn a_body_recipe_selects_its_design_linked_body_in_a_state_with_an_unreadable_body_closure() {
     let links = [(7, 5), (8, 6)];
     for clauses in [
         [clause_faces(true), clause_faces(false)],
@@ -578,7 +572,7 @@ fn a_body_recipe_ignores_its_design_link_when_the_state_has_an_unreadable_body_c
             design_linked_topology_case("308", 6, &links, &clauses, |topology| {
                 topology.body_regions.retain(|row| row.owner_ref != 7);
             }),
-            None
+            Some(8)
         );
     }
 }
@@ -592,21 +586,20 @@ fn a_body_recipe_whose_faces_were_renumbered_selects_its_design_linked_body() {
 }
 
 #[test]
-fn a_body_recipe_whose_face_clauses_have_no_candidate_faces_ignores_its_design_link() {
+fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_linked_body() {
     let links = [(7, 5), (8, 6)];
     assert_eq!(
         design_linked_topology_case("308", 6, &links, &[&[], &[]], |_| {}),
-        None
+        Some(8)
     );
-}
-
-#[test]
-fn a_body_recipe_whose_faces_are_in_no_body_of_the_state_ignores_its_design_link() {
-    let links = [(7, 5), (8, 6)];
     assert_eq!(
         design_linked_topology_case("308", 6, &links, &[&["f3d:brep:entity#90"]], |topology| {
             topology.faces.push(90);
         }),
+        Some(8)
+    );
+    assert_eq!(
+        design_linked_topology_case("308", 6, &[(7, 6), (8, 6)], &[&[], &[]], |_| {}),
         None
     );
 }

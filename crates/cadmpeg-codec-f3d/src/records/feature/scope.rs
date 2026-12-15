@@ -1267,6 +1267,9 @@ pub(crate) struct DesignParameterScope {
     /// The regions that each sketch profile operand selects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
+    /// Resolved profile selections for construction operand groups (e.g. Loft sections).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
     /// Family-specific construction records.
@@ -1409,6 +1412,8 @@ struct DesignParameterScopeSerde {
     configured_suppression: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -3109,6 +3114,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
+        let group_profiles = std::mem::take(&mut wire.group_profiles);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3310,6 +3316,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.profile_regions = profile_regions;
+        admitted.group_profiles = group_profiles;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3354,6 +3361,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             profile_regions: scope.profile_regions,
+            group_profiles: scope.group_profiles,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -4003,6 +4011,7 @@ impl DesignParameterScope {
             product_owner: None,
             configured_suppression: None,
             profile_regions: Vec::new(),
+            group_profiles: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,

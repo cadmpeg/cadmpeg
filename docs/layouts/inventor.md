@@ -734,7 +734,7 @@ Spec §13 · layout: byte offsets · size: 18 B
 | 5 | 1 | `form` | `u8` | little | spec | The fixed selector prefix after the content header contains |
 | 6 | 4 | `body_reference` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
-| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. |
+| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word. |
 
 ## `meta_segment_pair`
 
@@ -1020,7 +1020,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 90 B
 
-Prefix of the segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-28, segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1046,7 +1046,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 86 B
 
-Prefix of the segment-major-20 and segment-major-23 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`

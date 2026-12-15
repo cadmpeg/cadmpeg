@@ -77,6 +77,7 @@ impl GeometryDiff {
         right: &LoadedDocument,
         options: &DecodeOptions,
         args: &GeometryArgs,
+        paths: [&Path; 2],
     ) -> Result<Self, ApplicationError> {
         let session = Session {
             options,
@@ -84,15 +85,16 @@ impl GeometryDiff {
             density: None,
             reject_empty: false,
         };
-        let measured = |loaded: &LoadedDocument| -> Result<MeasureReport, ApplicationError> {
-            require_geometry(loaded)?;
-            let transferred = loaded
-                .decode_report()
-                .is_none_or(DecodeReport::geometry_transferred);
-            run(session, loaded, &Selection::default(), transferred)
-        };
-        let a = measured(left)?;
-        let b = measured(right)?;
+        let measured =
+            |loaded: &LoadedDocument, path: &Path| -> Result<MeasureReport, ApplicationError> {
+                require_geometry(loaded, path)?;
+                let transferred = loaded
+                    .decode_report()
+                    .is_none_or(DecodeReport::geometry_transferred);
+                run(session, loaded, &Selection::default(), transferred)
+            };
+        let a = measured(left, paths[0])?;
+        let b = measured(right, paths[1])?;
         let mut comparison = compare(
             &left.ir,
             &a,
@@ -166,20 +168,28 @@ impl GeometryDiff {
         }
     }
 
-    pub(crate) fn print(&self, args: &GeometryArgs, paths: [&Path; 2]) -> io::Result<()> {
+    /// Write the comparison to standard output. The last text line starts
+    /// with `label`: `verdict`, or `geometry verdict` beside a design
+    /// comparison.
+    pub(crate) fn print(
+        &self,
+        args: &GeometryArgs,
+        paths: [&Path; 2],
+        label: &str,
+    ) -> io::Result<()> {
         let mut stdout = io::stdout().lock();
         if args.tsv {
             let mut out = io::BufWriter::new(stdout);
             self.tsv(&mut out)?;
             out.flush()
         } else {
-            self.text(&mut stdout, paths)
+            self.text(&mut stdout, paths, label)
         }
     }
 
     /// Human-readable blocks: inputs, pairs, unpaired bodies, document rows
     /// and the verdict.
-    fn text(&self, out: &mut impl Write, paths: [&Path; 2]) -> io::Result<()> {
+    fn text(&self, out: &mut impl Write, paths: [&Path; 2], label: &str) -> io::Result<()> {
         let comparison = &self.comparison;
         let count = |report: &MeasureReport| match report.bodies().len() {
             1 => "1 body".to_owned(),
@@ -218,7 +228,11 @@ impl GeometryDiff {
                     out,
                     "    surface {} {} face {} {}: {}",
                     diagnostic.side,
-                    diagnostic.body,
+                    if diagnostic.side == "a" {
+                        &diagnostic.a
+                    } else {
+                        &diagnostic.b
+                    },
                     diagnostic.face,
                     diagnostic.status,
                     diagnostic.reason,
@@ -253,11 +267,11 @@ impl GeometryDiff {
             .map(|cause| cause.code())
             .collect();
         if causes.is_empty() {
-            writeln!(out, "verdict: {}", name(&comparison.verdict()))
+            writeln!(out, "{label}: {}", name(&comparison.verdict()))
         } else {
             writeln!(
                 out,
-                "verdict: {} ({})",
+                "{label}: {} ({})",
                 name(&comparison.verdict()),
                 causes.join(", ")
             )

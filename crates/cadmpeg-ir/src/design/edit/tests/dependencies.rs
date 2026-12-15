@@ -3,10 +3,9 @@
 
 use super::*;
 use crate::design::edit::{
-    ContainerOrder, DependencyEdge, DependencyEdgeKind::*, DependencyImpact, DependencyNode,
-    HistoryEntry,
+    DependencyEdge, DependencyEdgeKind::*, DependencyImpact, DependencyNode, HistoryEntry,
 };
-use crate::design::ids::ContainerId;
+use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::ops::sketch::{
     EntityDefinition, Operand, PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchPlane,
     SketchRelation, SketchSolve,
@@ -31,12 +30,8 @@ fn member(key: u32) -> Member {
     Member::Feature(feature(key))
 }
 
-fn edge(
-    from: DependencyNode,
-    to: DependencyNode,
-    kind: crate::design::edit::DependencyEdgeKind,
-) -> DependencyEdge {
-    DependencyEdge { from, to, kind }
+fn edge(to: DependencyNode, kind: crate::design::edit::DependencyEdgeKind) -> DependencyEdge {
+    DependencyEdge { to, kind }
 }
 
 #[test]
@@ -52,8 +47,8 @@ fn expression_chain_reaches_the_feature_and_its_states() {
     assert_eq!(index.dependents([p(1), p(1)]), expected);
     expected.current_states.clear();
     assert_eq!(index.upstream([f(2)]), expected);
-    assert_eq!(index.direct_edges(&p(2)), [edge(p(2), p(1), ExpressionRef)]);
-    assert_eq!(index.direct_edges(&f(2)), [edge(f(2), p(2), FeatureRef)]);
+    assert_eq!(index.direct_edges(&p(2)), [edge(p(1), ExpressionRef)]);
+    assert_eq!(index.direct_edges(&f(2)), [edge(p(2), FeatureRef)]);
     assert!(index.direct_edges(&p(1)).is_empty());
 }
 
@@ -99,7 +94,7 @@ fn pinned_input_and_current_reads_follow_different_history_prefixes() {
         assert_eq!(
             index.direct_edges(&p(key)),
             (1..=last)
-                .map(|target| edge(p(key), f(target), StateRead))
+                .map(|target| edge(f(target), StateRead))
                 .collect::<Vec<_>>()
         );
         let upstream = index.upstream([p(key)]);
@@ -150,7 +145,7 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
         let index = document.design_dependencies().unwrap();
         assert_eq!(
             index.direct_edges(&f(3)),
-            [edge(f(3), f(1), StateRead), edge(f(3), f(2), StateRead)]
+            [edge(f(1), StateRead), edge(f(2), StateRead)]
         );
     }
 }
@@ -165,6 +160,7 @@ fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let selection = NativeOption::OrderedSelection(Selection {
         at: Anchor::Pinned(after(2)),
@@ -184,10 +180,10 @@ fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
     assert_eq!(
         index.direct_edges(&f(3)),
         [
-            edge(f(3), f(1), StateRead),
-            edge(f(3), f(2), FeatureRef),
-            edge(f(3), f(2), StateRead),
-            edge(f(3), p(1), FeatureRef),
+            edge(f(1), StateRead),
+            edge(f(2), FeatureRef),
+            edge(f(2), StateRead),
+            edge(p(1), FeatureRef),
         ]
     );
     assert_eq!(
@@ -238,15 +234,15 @@ fn overrides_keep_their_source_even_when_the_base_reads_the_same_parameter() {
     assert_eq!(
         index.direct_edges(&p(2)),
         [
-            edge(p(2), p(1), ExpressionRef),
-            edge(p(2), p(1), OverrideRef),
-            edge(p(2), p(4), OverrideRef),
-            edge(p(2), p(5), OverrideRef),
+            edge(p(1), ExpressionRef),
+            edge(p(1), OverrideRef),
+            edge(p(4), OverrideRef),
+            edge(p(5), OverrideRef),
         ]
     );
     assert_eq!(
         index.direct_edges(&f(2)),
-        [edge(f(2), p(2), FeatureRef), edge(f(2), p(3), OverrideRef),]
+        [edge(p(2), FeatureRef), edge(p(3), OverrideRef),]
     );
     assert_eq!(
         index.upstream([f(2)]).parameters,
@@ -279,7 +275,7 @@ fn assigned_parameter_reads_its_program() {
     let index = document.design_dependencies().unwrap();
     assert_eq!(
         index.direct_edges(&p(2)),
-        [edge(p(2), f(1), StateRead), edge(p(2), p(1), ProgramRef),]
+        [edge(f(1), StateRead), edge(p(1), ProgramRef),]
     );
     assert!(index.dependents([p(1)]).features.contains(&feature(2)));
     assert!(index.upstream([f(2)]).features.contains(&feature(1)));
@@ -363,6 +359,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         document.design.features[2] = operation(
             3,
@@ -380,14 +377,14 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
             },
         );
         let index = document.design_dependencies().unwrap();
-        assert_eq!(index.direct_edges(&f(1)), [edge(f(1), p(2), FeatureRef)]);
+        assert_eq!(index.direct_edges(&f(1)), [edge(p(2), FeatureRef)]);
         assert_eq!(
             index.direct_edges(&f(2)),
             (1..=3)
-                .map(|key| edge(f(2), p(key), FeatureRef))
+                .map(|key| edge(p(key), FeatureRef))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(index.direct_edges(&f(3)), [edge(f(3), f(2), FeatureRef)]);
+        assert_eq!(index.direct_edges(&f(3)), [edge(f(2), FeatureRef)]);
         assert_eq!(
             index.dependents([p(3)]).features,
             BTreeSet::from([feature(2), feature(3)])
@@ -436,6 +433,19 @@ fn delta_bases_propagate_in_each_direction_without_changing_editor_staleness() {
         downstream.evaluations,
         [2, 4, 5, 6, 7].map(|key| id("evaluation", key)).into()
     );
+    let of = |key: u32| {
+        let wanted: EvaluationId = id("evaluation", key);
+        document
+            .design
+            .evaluations
+            .iter()
+            .find(|evaluation| evaluation.id == wanted)
+            .map(|evaluation| evaluation.of.clone())
+            .unwrap()
+    };
+    assert!(!index.invalidates(&downstream.features, &of(5)));
+    assert!(index.invalidates(&downstream.features, &of(6)));
+    assert!(index.invalidates(&downstream.features, &of(7)));
     let upstream = index.upstream([f(3)]);
     assert_eq!(upstream.features, BTreeSet::from([feature(3)]));
     assert_eq!(
@@ -541,7 +551,6 @@ fn pinned_container_reads_reach_the_rollback_state_and_its_delta_base() {
 
 #[test]
 fn nested_timelines_follow_scope_root_and_member_order_and_inherit_rollbacks() {
-    use ContainerOrder::{Ordered, Unordered, Unstated};
     let mut document = timeline();
     let nested = |key| Member::Container(container(key));
     document.design.features = (1..=10).rev().map(unresolved).collect();
@@ -579,38 +588,33 @@ fn nested_timelines_follow_scope_root_and_member_order_and_inherit_rollbacks() {
     other.roots = vec![container(6)];
     document.design.scopes.push(other.clone());
     let index = document.design_dependencies().unwrap();
-    let entry = |key, parent, order, ordinal, rolled_back| HistoryEntry {
-        scope: definition(),
+    let entry = |key, parent, ordinal, rolled_back| HistoryEntry {
         container: container(parent),
-        order,
         ordinal,
         feature: feature(key),
         rolled_back,
     };
-    let mut expected = vec![
-        entry(1, 1, Ordered, 0, false),
-        entry(3, 2, Ordered, 0, false),
-        entry(2, 2, Ordered, 1, true),
-        entry(4, 3, Unordered, 0, true),
-        entry(5, 3, Unordered, 1, true),
-        entry(6, 1, Ordered, 3, true),
-        entry(9, 5, Ordered, 0, false),
-        entry(7, 4, Ordered, 0, true),
-        entry(8, 4, Ordered, 1, true),
+    let expected = vec![
+        entry(1, 1, 0, false),
+        entry(3, 2, 0, false),
+        entry(2, 2, 1, true),
+        entry(4, 3, 0, true),
+        entry(5, 3, 1, true),
+        entry(6, 1, 3, true),
+        entry(9, 5, 0, false),
+        entry(7, 4, 0, true),
+        entry(8, 4, 1, true),
     ];
     assert_eq!(index.scope_timeline(&definition()), expected);
-    let last = HistoryEntry {
-        scope: other.definition.clone(),
-        ..entry(10, 6, Unstated, 0, false)
-    };
-    expected.push(last.clone());
-    assert_eq!(index.scope_timeline(&other.definition), [last]);
-    assert_eq!(index.timeline(), expected);
-    for member in [nested(1), nested(3), member(5)] {
-        assert_eq!(index.scope_of(&member), Some(&definition()));
+    assert_eq!(
+        index.scope_timeline(&other.definition),
+        [entry(10, 6, 0, false)]
+    );
+    for key in [1, 5, 9] {
+        assert_eq!(index.scope_of(&feature(key)), Some(&definition()));
     }
-    assert_eq!(index.scope_of(&member(10)), Some(&other.definition));
-    assert_eq!(index.scope_of(&member(11)), None);
+    assert_eq!(index.scope_of(&feature(10)), Some(&other.definition));
+    assert_eq!(index.scope_of(&feature(11)), None);
     assert!(index
         .scope_timeline(&id("product-definition", 3))
         .is_empty());
@@ -645,7 +649,7 @@ fn input_and_pinned_reads_at_the_start_of_a_nested_container_include_earlier_out
         .push(evaluation(4, Evaluated::State(start), None, None));
     let index = document.design_dependencies().unwrap();
     for key in 3..=4 {
-        assert_eq!(index.direct_edges(&p(key)), [edge(p(key), f(1), StateRead)]);
+        assert_eq!(index.direct_edges(&p(key)), [edge(f(1), StateRead)]);
         assert_eq!(
             index.upstream([p(key)]).evaluations,
             BTreeSet::from([id("evaluation", 4)])
@@ -653,7 +657,7 @@ fn input_and_pinned_reads_at_the_start_of_a_nested_container_include_earlier_out
     }
     assert_eq!(
         index.direct_edges(&p(5)),
-        [edge(p(5), f(1), StateRead), edge(p(5), f(2), StateRead)]
+        [edge(f(1), StateRead), edge(f(2), StateRead)]
     );
     assert_eq!(
         index.dependents([f(1)]).parameters,
@@ -670,7 +674,7 @@ fn empty_design_and_unknown_seeds_preserve_only_the_seeds() {
     let index = CadIr::empty().design_dependencies().unwrap();
     assert_eq!(index.dependents([]), DependencyImpact::default());
     assert_eq!(index.upstream([]), DependencyImpact::default());
-    assert!(index.timeline().is_empty());
+    assert!(index.scope_timeline(&definition()).is_empty());
     assert!(index.direct_edges(&f(1)).is_empty());
     let expected = DependencyImpact {
         features: BTreeSet::from([feature(1)]),

@@ -496,6 +496,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) scale_tails: Vec<ScaleTail>,
+    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
+    pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -596,6 +598,7 @@ pub(crate) struct Snapshot {
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
     scale_tails: usize,
+    macro_meshes: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
@@ -645,6 +648,7 @@ impl<'b> Reader<'b> {
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
             scale_tails: Vec::new(),
+            macro_meshes: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
@@ -707,6 +711,7 @@ impl<'b> Reader<'b> {
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
             scale_tails: self.scale_tails.len(),
+            macro_meshes: self.macro_meshes.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -750,6 +755,7 @@ impl<'b> Reader<'b> {
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
         self.scale_tails.truncate(snapshot.scale_tails);
+        self.macro_meshes.truncate(snapshot.macro_meshes);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);

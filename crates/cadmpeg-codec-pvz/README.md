@@ -1,6 +1,6 @@
 # cadmpeg-codec-pvz
 
-Read-only decoder for PTC Creo View (ProductView) `.pvz` packages into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-pvz` decodes PTC Creo View (ProductView) `.pvz` packages into [`cadmpeg-ir`][ir] (read-only).
 
 A `.pvz` package is a ZIP archive containing one `.pvs` assembly/structure member (binary or XML) and `.ol` geometry members.
 
@@ -52,7 +52,7 @@ The codec classifies package dialect from the `.pvs` generation (its binary sign
 | A `.pvs` member appears elsewhere in the ZIP | Medium |
 | Any other ZIP archive | Low |
 
-Decode reads the `.pvs` structure into product definitions and an expanded occurrence tree, and decodes each referenced `.ol` member into a body carrying neutral exact B-rep geometry, display tessellations, and appearances. Lengths convert from metres to millimetres.
+Decode reads the `.pvs` structure into product definitions and an expanded occurrence tree, and decodes each referenced `.ol` member into a body containing neutral exact B-rep geometry, display tessellations, and appearances. Lengths convert from metres to millimetres.
 
 When an `.ol` member's exact B-rep stream fails to decode, its tessellation still transfers and the exact stream reports `record.unreadable` or `record.undecoded`. Other unsupported records report `pvz/*` losses.
 
