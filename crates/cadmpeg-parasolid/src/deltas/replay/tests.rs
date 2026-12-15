@@ -822,3 +822,46 @@ fn a_written_state_frames_the_transmit_of_the_state() {
         }
     });
 }
+
+#[test]
+fn replay_partition_layouts_prepopulated_and_reframe_identical() {
+    let partition_bytes = partition(&current());
+    with_decode_context(|_ctx| {
+        let stream = descending_order();
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut replay = line.replay(&partition).unwrap();
+        replay.step().unwrap().unwrap();
+        let written = replay.write().unwrap();
+        assert!(
+            written
+                .expected
+                .iter()
+                .any(|node| node.layout.get().is_some()),
+            "partition nodes should carry pre-populated field layouts before records()"
+        );
+        let baseline = PrimaryRecords::read(&written.bytes).unwrap().unwrap();
+        let baseline_nodes: Vec<Image> = baseline.nodes().map(|node| image(&node)).collect();
+        let baseline_source = baseline.source().to_vec();
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(8);
+            for _ in 0..8 {
+                let written = &written;
+                let barrier = &barrier;
+                handles.push(scope.spawn(move || {
+                    barrier.wait();
+                    let framed = written.records().unwrap();
+                    let nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
+                    (nodes, framed.source().to_vec())
+                }));
+            }
+            for handle in handles {
+                let (nodes, source) = handle.join().unwrap();
+                assert_eq!(nodes, baseline_nodes);
+                assert_eq!(source, baseline_source);
+            }
+        });
+    });
+}

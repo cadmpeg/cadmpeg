@@ -210,6 +210,25 @@ fn push_constant_finding(
     });
 }
 
+/// Report an operand whose stored frame conforms to its format but whose
+/// members the decoder does not type. The document keeps the operand native,
+/// so the finding does not refuse it.
+fn push_unread_operand_finding(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    message: &'static str,
+    entity: Option<String>,
+) {
+    findings.push(Finding {
+        related: Vec::new(),
+        check,
+        rule: cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+        severity: Severity::Warning,
+        message: message.into(),
+        entity,
+    });
+}
+
 impl<'a, 'd> Ctx<'a, 'd> {
     /// Build every shared index over `native` up front. All builds are pure and
     /// emit no findings, so their eager construction does not affect the

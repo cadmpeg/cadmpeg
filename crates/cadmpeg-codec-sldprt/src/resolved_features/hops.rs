@@ -54,6 +54,24 @@ pub(crate) struct SelectionHops<'c> {
     pub(crate) classes: HashMap<u16, &'c str>,
 }
 
+/// `FACE_ID_2001` list words for one `*IdRep_c` hop (`[code, fid, ts, 0, own...]`).
+pub(crate) fn face_id_list(
+    class: &str,
+    producer: u32,
+    timestamp: u32,
+    own: &[u8],
+) -> Option<Vec<u32>> {
+    let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
+    if own.len() != words.checked_mul(4)? {
+        return None;
+    }
+    let mut list = vec![code, producer, timestamp, 0];
+    for index in 0..words {
+        list.push(View::u32_le_at(own, index.checked_mul(4)?)?);
+    }
+    Some(list)
+}
+
 /// The hops of each edge selection of `lane` and the first hop of each surface
 /// selection, by the offset of the vector's marker, each hop as the
 /// `FACE_ID_2001` list of the face it names. The first hop of a face's vector
@@ -63,12 +81,22 @@ pub(crate) struct SelectionHops<'c> {
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
+#[cfg(test)]
 pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
 ) -> SelectionHops<'a> {
-    let Some(vectors) = Vectors::new(lane) else {
+    selection_hops_with(lane, declared, faces, &[])
+}
+
+pub(crate) fn selection_hops_with<'a>(
+    lane: &'a FeatureInputLane,
+    declared: impl Iterator<Item = &'a str>,
+    faces: impl Iterator<Item = &'a [u32]>,
+    extra_surface_offsets: &[u64],
+) -> SelectionHops<'a> {
+    let Some(vectors) = Vectors::new_with(lane, extra_surface_offsets) else {
         return SelectionHops::default();
     };
     let (mut classes, contradicted) = vectors.classes(declared, faces);
@@ -76,12 +104,17 @@ pub(crate) fn selection_hops<'a>(
         let marker = usize::try_from(edge.offset).ok()?;
         Some((edge.offset, vectors.lists(marker, &classes)?))
     });
-    let faces = lane.surface_selections.iter().filter_map(|face| {
-        let marker = usize::try_from(face.offset).ok()?;
-        vectors.count(marker)?;
-        let (list, _) = vectors.list(entries(marker)?, &classes)?;
-        Some((face.offset, vec![list]))
-    });
+    let faces = lane
+        .surface_selections
+        .iter()
+        .map(|face| face.offset)
+        .chain(extra_surface_offsets.iter().copied())
+        .filter_map(|offset| {
+            let marker = usize::try_from(offset).ok()?;
+            vectors.count(marker)?;
+            let (list, _) = vectors.list(entries(marker)?, &classes)?;
+            Some((offset, vec![list]))
+        });
     let hops = edges.chain(faces).collect();
     classes.retain(|tag, _| !contradicted.contains(tag));
     SelectionHops {
@@ -140,7 +173,7 @@ struct Vectors<'a> {
 impl<'a> Vectors<'a> {
     /// `None` where the first hops of the lane's vectors give `moFR_c` no one
     /// tag.
-    fn new(lane: &'a FeatureInputLane) -> Option<Self> {
+    fn new_with(lane: &'a FeatureInputLane, extra_offsets: &[u64]) -> Option<Self> {
         let declarations = lane
             .classes
             .iter()
@@ -161,16 +194,22 @@ impl<'a> Vectors<'a> {
             record: 0,
         };
         let records = offsets(lane)
+            .chain(extra_offsets.iter().copied())
             .filter_map(|offset| {
                 let entry = entries(usize::try_from(offset).ok()?)?;
                 let (_, body) = vectors.opening(entry)?;
                 vectors.u16_at(body.checked_add(body::RECORD_TAG)?)
             })
-            .filter(|&tag| is_class_token(tag))
+            .filter(|&tag| tag != 0xffff && is_class_token(tag))
             .collect::<BTreeSet<_>>();
         let mut records = records.into_iter();
-        vectors.record = records.next()?;
-        records.next().is_none().then_some(vectors)
+        if let Some(record) = records.next() {
+            if records.next().is_some() {
+                return None;
+            }
+            vectors.record = record;
+        }
+        Some(vectors)
     }
 
     fn u16_at(&self, at: usize) -> Option<u16> {
@@ -191,19 +230,37 @@ impl<'a> Vectors<'a> {
     }
 
     /// The hop at `at`, where its `moFR_c` object refers to a document
-    /// written before it.
+    /// written before it or declares `moFR_c` inline.
     fn hop(&self, at: usize) -> Option<Hop<'a>> {
+        const INLINE_FR_DECLARATION: [u8; 12] = [
+            0xff, 0xff, 0x01, 0x00, 0x06, 0x00, b'm', b'o', b'F', b'R', b'_', b'c',
+        ];
         let (class, start) = self.opening(at)?;
-        let document = self.u16_at(start.checked_add(body::DOCUMENT)?)?;
-        (self.u16_at(start.checked_add(body::ZERO)?)? == body::ZERO_VALUE
-            && self.u16_at(start.checked_add(body::RECORD_TAG)?)? == self.record
-            && document & 0x8000 == 0)
-            .then_some(())?;
+        if self.u16_at(start.checked_add(body::ZERO)?)? != body::ZERO_VALUE {
+            return None;
+        }
+        let tag_at = start.checked_add(body::RECORD_TAG)?;
+        let shift = if self
+            .lane
+            .native_payload
+            .get(tag_at..tag_at + INLINE_FR_DECLARATION.len())
+            == Some(INLINE_FR_DECLARATION.as_slice())
+        {
+            INLINE_FR_DECLARATION.len() - 2
+        } else if self.record != 0 && self.u16_at(tag_at)? == self.record {
+            0
+        } else {
+            return None;
+        };
+        let document = self.u16_at(start.checked_add(body::DOCUMENT + shift)?)?;
+        if document & 0x8000 != 0 {
+            return None;
+        }
         Some(Hop {
             class,
-            producer: self.u32_at(start.checked_add(body::PRODUCER)?)?,
-            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP)?)?,
-            own: start.checked_add(body::LEN)?,
+            producer: self.u32_at(start.checked_add(body::PRODUCER + shift)?)?,
+            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP + shift)?)?,
+            own: start.checked_add(body::LEN + shift)?,
         })
     }
 

@@ -4130,7 +4130,7 @@
       ]
     },
     "BlockInstance": {
-      "description": "A block definition placed at its `Insertion` point.",
+      "description": "A block definition placed in host-sketch coordinates.",
       "type": "object",
       "properties": {
         "block": {
@@ -4144,6 +4144,10 @@
         "scale": {
           "description": "The scale.",
           "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+        },
+        "placement": {
+          "description": "The resolved planar placement in host-sketch coordinates.",
+          "$ref": "#/$defs/Transform2"
         }
       },
       "additionalProperties": false,
@@ -4570,6 +4574,10 @@
         "fragment": {
           "description": "The fragment of the entity that the boundary uses.",
           "$ref": "#/$defs/Fragment"
+        },
+        "reversed": {
+          "description": "Whether the ring runs the use against the entity's parameter\ndirection. `None` means not stated.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -21158,6 +21166,15 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "ends": {
+          "description": "The start and the end of the fragment, in sketch coordinates, in the\ncurve's parameter direction. `None` means not stated.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint2"
+          },
+          "minItems": 2,
+          "maxItems": 2
         }
       },
       "additionalProperties": false,
@@ -38514,6 +38531,51 @@
           "additionalProperties": false
         },
         {
+          "description": "One region of a sketch, by the loops of the sketch's loop inventory\nthat bound it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sketch_loop_region"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "sketch": {
+                  "description": "The sketch.",
+                  "$ref": "#/$defs/SketchId"
+                },
+                "outer": {
+                  "description": "The index in the sketch's `loops` of the outer boundary.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "holes": {
+                  "description": "The index in the sketch's `loops` of the boundary of each hole, in\nsource order.",
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "sketch",
+                "outer",
+                "holes"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A sketch's plane, axes, normal, or origin.",
           "type": "object",
           "properties": {
@@ -54367,6 +54429,13 @@
           "description": "The solve state and the status of the solved values.",
           "$ref": "#/$defs/SketchSolve"
         },
+        "loops": {
+          "description": "The source's profile loops of the sketch, in source order, including\nthe loops that no operation selects. A loop's index in the list is\nits identity, which a `SketchLoopRegion` pick names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SketchLoop"
+          }
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -54398,6 +54467,7 @@
         "owner",
         "plane",
         "solve",
+        "loops",
         "native_options",
         "source_settings"
       ]
@@ -54413,6 +54483,46 @@
     "SketchId": {
       "description": "Identifies a neutral planar sketch.",
       "$ref": "#/$defs/Identity"
+    },
+    "SketchLoop": {
+      "description": "One profile loop of a sketch's loop inventory.",
+      "oneOf": [
+        {
+          "description": "The source holds the loop, and the decoder did not read its boundary.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The boundary uses of the loop, in the order they join.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "boundary"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BoundaryUse"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "SketchPlane": {
       "description": "The placement of a planar sketch.",

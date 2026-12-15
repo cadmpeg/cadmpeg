@@ -31,12 +31,14 @@ use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use crate::records::feature::timeline_group::DesignTimelineGroup;
+use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
-    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+    SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
@@ -146,6 +148,7 @@ macro_rules! declare_records {
 declare_records! {
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
     design_new_components: DesignNewComponent, |record| &record.id;
+    design_timeline_groups: DesignTimelineGroup, |record| &record.id;
     design_types: SegmentType, |record| record.id();
     design_parameter_owners: DesignParameterOwner, |record| record.id();
     design_parameters: DesignParameter, |record| &record.id;
@@ -159,6 +162,7 @@ declare_records! {
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
     design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
     design_edge_operands: DesignEdgeOperand, |record| &record.id;
+    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, |record| &record.id;
     design_fillet_radius_groups: DesignFilletRadiusGroup, |record| &record.id;
     design_surface_trim_operations: DesignSurfaceTrimOperation, |record| &record.id;
     design_placement_constructions: DesignPlacementConstruction, |record| &record.id;
@@ -168,6 +172,7 @@ declare_records! {
     sketch_texts: SketchText, |record| &record.id;
     sketch_surfaces: SketchSurface, |record| &record.id;
     sketch_relations: SketchRelation, |record| &record.id;
+    sketch_derivations: SketchDerivation, |record| &record.id;
     design_parameter_companions: DesignParameterCompanion, |record| record.id();
     design_dimension_locus_groups: DesignDimensionLocusGroup, |record| &record.id;
     design_dimension_recipe_records: DesignDimensionRecipeRecord, |record| &record.id;

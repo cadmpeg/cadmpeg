@@ -168,6 +168,7 @@ fn extrude() -> Extrude {
 /// The sketch `sketch_pick` picks, owned by the extrude.
 fn profile_sketch() -> Sketch {
     Sketch {
+        loops: Vec::new(),
         id: sketch_id("profile"),
         owner: feature("extrude"),
         name: None,
@@ -1337,10 +1338,10 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
 fn a_profile_region_has_boundaries_of_curves() {
     let mut ir = sketched();
     let region = crate::design::selection::SketchRegion {
-        outer: vec![crate::design::selection::BoundaryUse {
-            entity: id("sketch-entity", "start"),
-            fragment: None,
-        }],
+        outer: vec![crate::design::selection::BoundaryUse::whole(id(
+            "sketch-entity",
+            "start",
+        ))],
         holes: vec![Vec::new()],
     };
     let mut picking = extrude();
@@ -1640,7 +1641,9 @@ mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_blocks;
 mod sketch_curves;
+mod sketch_loops;
 mod sketch_names;
 mod spine_limits;
 mod split_tools;

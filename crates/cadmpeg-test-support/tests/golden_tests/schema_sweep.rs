@@ -273,6 +273,62 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "sketch loop inventory with directed fragment uses",
+            design_document(
+                "sketches",
+                json!({
+                    "id": "test:sweep:sketch#0",
+                    "owner": "test:sweep:feature#0",
+                    "plane": {"kind": "block"},
+                    "solve": {"status": "current"},
+                    "loops": [
+                        {"kind": "unread"},
+                        {"kind": "boundary", "value": [
+                            {
+                                "entity": "test:sweep:sketch-entity#0",
+                                "fragment": {
+                                    "index": 0,
+                                    "count": 2,
+                                    "ends": [{"u": 0.0, "v": 0.0}, {"u": 1.0, "v": 0.0}],
+                                },
+                                "reversed": true,
+                            },
+                            {"entity": "test:sweep:sketch-entity#1", "reversed": false},
+                        ]},
+                    ],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
+            "sketch block instance with resolved placement",
+            design_document(
+                "sketch_entities",
+                json!({
+                    "id": "test:sweep:sketch-entity#0",
+                    "sketch": "test:sweep:sketch#0",
+                    "definition": {
+                        "kind": "defined",
+                        "value": {
+                            "form": {
+                                "kind": "block_instance",
+                                "value": {
+                                    "block": "test:sweep:sketch#1",
+                                    "angle": {"kind": "literal", "value": 0.5},
+                                    "scale": {"kind": "literal", "value": 2.0},
+                                    "placement": [[1.0, 0.0, 3.0], [0.0, 1.0, 4.0]],
+                                },
+                            },
+                        },
+                    },
+                    "roles": [],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
             "current state with poses",
             design_document(
                 "scopes",

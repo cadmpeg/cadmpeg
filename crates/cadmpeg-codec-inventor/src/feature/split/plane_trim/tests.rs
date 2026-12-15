@@ -43,6 +43,7 @@ fn read(
                 .find(|p| p.identity.record_ordinal + 1 == index)
         },
         |ordinal| (ordinal == PLANE).then(plane_id),
+        |_| None,
     )
 }
 
@@ -150,6 +151,7 @@ fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
         },
+        |_| None,
         |_| None,
     );
     assert!(unresolved.is_err());

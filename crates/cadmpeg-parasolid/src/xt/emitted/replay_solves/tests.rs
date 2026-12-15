@@ -90,7 +90,7 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let budget = Budget::default();
-    let memo = Mutex::new(Memo::default());
+    let memo = RwLock::new(Memo::default());
     let calls = Cell::new(0);
     let solve = || {
         budget.solve(
@@ -193,7 +193,7 @@ fn a_memoized_key_is_charged_for_its_words_only() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let budget = Budget::default();
-    let memo = Mutex::new(Memo::default());
+    let memo = RwLock::new(Memo::default());
     let mut key = InputKey(Vec::with_capacity(64));
     key.add([1, 2, 3].into_iter()).unwrap();
     budget
@@ -326,8 +326,8 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
     let reused = ReplaySolves::fit_sections(Some(&replay), &ctx, &inputs(&split))
         .unwrap()
         .expect("a quarter cylinder");
-    assert_eq!(lock(&replay.shared.sections).entries.len(), 2);
-    assert_eq!(lock(&replay.shared.stretches).entries.len(), 1);
+    assert_eq!(read_lock(&replay.shared.sections).entries.len(), 2);
+    assert_eq!(read_lock(&replay.shared.stretches).entries.len(), 1);
     assert_eq!(reused.cache.surface, expected.cache.surface);
     assert_eq!(
         reused.cache.fit_tolerance.to_bits(),
@@ -343,7 +343,7 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
 #[test]
 fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
     let budget = Budget::default();
-    let memo = Mutex::new(Memo::default());
+    let memo = RwLock::new(Memo::default());
     let calls = std::sync::atomic::AtomicUsize::new(0);
     let (started, running) = std::sync::mpsc::channel();
     let (finish, finishing) = std::sync::mpsc::channel::<()>();
@@ -372,7 +372,7 @@ fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
         let first = scope.spawn(|| solve(Some((&started, finishing))));
         running.recv().unwrap();
         let second = scope.spawn(|| solve(None));
-        while lock(&memo)
+        while read_lock(&memo)
             .running
             .values()
             .all(|flight| Arc::strong_count(flight) < 3)

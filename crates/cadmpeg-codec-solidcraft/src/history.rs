@@ -437,6 +437,7 @@ impl Walk<'_, '_> {
             "solidcraft sketch",
         )?;
         self.ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
             id: sketch_id.clone(),
             owner: make::feature_id(key),
             // The owning feature has the name.
@@ -1384,7 +1385,10 @@ fn primitive(
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let positive = |key: &str| length(key).and_then(make::positive);
+    let positive = |key: &str| {
+        let value = length(key)?;
+        bind::length_link(scope, record.get(key)?, value).or_else(|| make::positive(value))
+    };
     let radius = |key: &str| positive(key).map(RadialDimension::Radius);
     let full = || make::angle(TAU);
     let upright =
@@ -1399,20 +1403,20 @@ fn primitive(
         "box" => {
             let (l, w, h) = (length("length")?, length("width")?, length("height")?);
             let mut corner = sketch::point(record.get("corner"), scope)?;
-            if record.get("centred").and_then(Value::as_bool) == Some(true) {
+            let size = if record.get("centred").and_then(Value::as_bool) == Some(true) {
                 corner = [
                     corner[0] - l / 2.0,
                     corner[1] - w / 2.0,
                     corner[2] - h / 2.0,
                 ];
-            }
+                // A size link would not move the corner frame of a centred box.
+                [make::positive(l)?, make::positive(w)?, make::positive(h)?]
+            } else {
+                [positive("length")?, positive("width")?, positive("height")?]
+            };
             (
                 PrimitiveShape::Box {
-                    size: [
-                        Some(make::positive(l)?),
-                        Some(make::positive(w)?),
-                        Some(make::positive(h)?),
-                    ],
+                    size: size.map(Some),
                 },
                 make::frame_of(corner, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])?,
             )

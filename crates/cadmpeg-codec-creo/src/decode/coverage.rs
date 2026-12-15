@@ -462,6 +462,7 @@ pub(super) fn surface_transfer_coverage(
             matches!(
                 procedural.definition(),
                 ProceduralSurfaceDefinition::Extrusion(_)
+                    | ProceduralSurfaceDefinition::Ruled { .. }
             )
         })
         .map(|procedural| &procedural.id)
@@ -492,13 +493,14 @@ pub(super) fn surface_transfer_coverage(
         else {
             continue;
         };
-        let Some(kind) = surface_kind_for_geometry(&surface.geometry) else {
-            continue;
-        };
+        let solved_kind = surface_kind_for_geometry(&surface.geometry);
         let extra = extrusion_surfaces.contains(&surface.id).then_some(
             crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
         );
-        transferred.push((id, [Some(kind), extra]));
+        if solved_kind.is_none() && extra.is_none() {
+            continue;
+        }
+        transferred.push((id, [solved_kind, extra]));
     }
     let mut unknown_ids = BTreeSet::new();
     for id in surfaces
@@ -533,10 +535,11 @@ pub(super) fn surface_transfer_coverage(
         coverage.record_source_row(row.kind);
         if transferred.iter().any(|(id, kinds)| {
             *id == row.id
-                && kinds
-                    .iter()
-                    .flatten()
-                    .any(|kind| kind.same_family(row.kind))
+                && kinds.iter().flatten().any(|kind| {
+                    kind.same_family(row.kind)
+                        || (row.kind == crate::surface::SurfaceKind::Fillet
+                            && *kind == crate::surface::SurfaceKind::Spline)
+                })
         }) {
             coverage.record_transferred_row(row.kind);
         }

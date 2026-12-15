@@ -13,11 +13,11 @@ use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ops::sketch::TextAlign;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, SketchConstraint,
-    SketchEntity, SketchPatternDirection, SketchPatternLayout, SketchPlane, SketchRelation,
-    SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
+    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
+    SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
+    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
 };
-use crate::design::selection::{PickTarget, PrincipalEntity};
+use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
@@ -364,6 +364,7 @@ pub(super) fn check_sketches(
         &crate::design::ids::SketchId,
         &crate::design::selection::SketchRegion,
     )],
+    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
     findings: &mut Vec<Finding>,
 ) {
     let sketches = Sketches::new(index);
@@ -391,7 +392,11 @@ pub(super) fn check_sketches(
     check_space::<Planar>(index, &sketches, findings);
     check_space::<Spatial>(index, &sketches, findings);
     check_block_cycles(index, findings);
+    for sketch in &index.ir.design.sketches {
+        check_loops(index, sketch, findings);
+    }
     check_regions(index, sketch_regions, findings);
+    check_loop_regions(index, loop_regions, findings);
 }
 
 /// Each sketch's owner exists and owns it by its operation, its overrides,
@@ -765,7 +770,17 @@ fn check_entity<S: Space>(
                         ));
                     }
                 }
-                EntityForm::BlockInstance(_) | EntityForm::Native(_) => {}
+                EntityForm::BlockInstance(block) => {
+                    if let Some(placement) = block.placement {
+                        if placement.orientation().is_none() {
+                            refuse(crate::rule!(
+                                "design.blockinstance-placement-linear-part-singular",
+                                "a BlockInstance's placement linear part is singular"
+                            ));
+                        }
+                    }
+                }
+                EntityForm::Native(_) => {}
             }
         }
     }
@@ -1750,9 +1765,6 @@ pub(super) fn check_regions(
     )],
     findings: &mut Vec<Finding>,
 ) {
-    if sketch_regions.is_empty() {
-        return;
-    }
     for &(sketch, region) in sketch_regions {
         let at = sketch.as_str();
         if region.outer.is_empty() {
@@ -1776,24 +1788,14 @@ pub(super) fn check_regions(
             );
         }
         for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
-            let entity = index.sketch_entities.get(boundary.entity.as_str()).copied();
-            let curve = entity.is_some_and(|entity| {
-                &entity.sketch == sketch
-                    && entity.construction != Some(true)
-                    && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
-            });
-            if !curve {
+            if !names_region_curve(index, sketch, boundary) {
                 error(
                     findings,
                     at,
                     crate::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
                 );
             }
-            if boundary
-                .fragment
-                .as_ref()
-                .is_some_and(|f| f.index >= f.count)
-            {
+            if !fragment_below_count(boundary) {
                 error(
                     findings,
                     at,
@@ -1805,4 +1807,112 @@ pub(super) fn check_regions(
             }
         }
     }
+}
+
+/// Every loop of a sketch's loop inventory: a stated boundary is nonempty,
+/// names non-construction curves of the sketch, and has fragments below
+/// their counts.
+fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Finding>) {
+    let at = sketch.id.as_str();
+    for (position, profile) in sketch.loops.iter().enumerate() {
+        let SketchLoop::Boundary(uses) = profile else {
+            continue;
+        };
+        if uses.is_empty() {
+            error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.sketch-loop-boundary-empty",
+                    "loop {} of the sketch's loop inventory states an empty boundary",
+                    position
+                ),
+            );
+        }
+        for boundary in uses {
+            if !names_region_curve(index, &sketch.id, boundary) {
+                error(
+                    findings,
+                    at,
+                    crate::rule!("design.sketch-loop-boundary-use-names-no-non", "a boundary use of loop {} of the sketch's loop inventory names {}, which is no non-construction curve of the sketch", position, boundary.entity.as_str()),
+                );
+            }
+            if !fragment_below_count(boundary) {
+                error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.sketch-loop-boundary-fragment-index-not-below",
+                        "a boundary fragment of loop {} of the sketch's loop inventory has an index that is not below its count",
+                        position
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Every `SketchLoopRegion` pick of an existing sketch: each index names a
+/// loop of the sketch's loop inventory, and no loop is named twice.
+fn check_loop_regions(
+    index: &DesignRecords<'_>,
+    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
+    findings: &mut Vec<Finding>,
+) {
+    for &(sketch, outer, holes) in loop_regions {
+        let Some(record) = index.sketches.get(sketch.as_str()) else {
+            continue;
+        };
+        let at = sketch.as_str();
+        let mut named = BTreeSet::new();
+        for &loop_index in std::iter::once(&outer).chain(holes) {
+            if usize::try_from(loop_index).map_or(true, |i| i >= record.loops.len()) {
+                error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.sketchloopregion-names-no-loop",
+                        "a SketchLoopRegion names loop {}, which the sketch's loop inventory does not hold",
+                        loop_index
+                    ),
+                );
+            }
+            if !named.insert(loop_index) {
+                error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.sketchloopregion-names-loop-twice",
+                        "a SketchLoopRegion names loop {} twice",
+                        loop_index
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Whether a boundary use names a non-construction curve of `sketch`.
+fn names_region_curve(
+    index: &DesignRecords<'_>,
+    sketch: &crate::design::ids::SketchId,
+    boundary: &BoundaryUse,
+) -> bool {
+    index
+        .sketch_entities
+        .get(boundary.entity.as_str())
+        .is_some_and(|entity| {
+            &entity.sketch == sketch
+                && entity.construction != Some(true)
+                && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
+        })
+}
+
+/// Whether a boundary use's fragment, where it states one, has an index
+/// below its count.
+fn fragment_below_count(boundary: &BoundaryUse) -> bool {
+    boundary
+        .fragment
+        .as_ref()
+        .is_none_or(|fragment| fragment.index < fragment.count)
 }
