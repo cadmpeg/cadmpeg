@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::{Face, LoopBoundaryRole, Sense};
 
 use super::{Builder, FastMap};
 use crate::geometry;
-use crate::writer::{refs, Ref};
+use crate::writer::{push_ref, push_refs, Ref, StepEmit};
 
 /// What a face's implicit outer boundary needs in STEP.
 enum ImplicitOuter<'a> {
@@ -64,10 +64,11 @@ impl<'a> Builder<'a> {
     pub(super) fn implicit_outer_bounds(
         &self,
     ) -> Result<FastMap<&'a str, OuterBound>, ResourceLimit> {
-        let mut bounds = FastMap::default();
-        for (id, face) in &self.faces {
+        let mut bounds =
+            FastMap::with_capacity_and_hasher(0, cadmpeg_ir::index::FastBuildHasher::default());
+        for (id, face) in self.faces.iter() {
             if let Some(bound) = self.whole_closed_bound(face)? {
-                bounds.insert(*id, OuterBound::Closed(Box::new(bound)));
+                bounds.insert(id, OuterBound::Closed(Box::new(bound)));
                 continue;
             }
             let bound = match self.implicit_outer(face) {
@@ -78,7 +79,7 @@ impl<'a> Builder<'a> {
                 },
                 ImplicitOuter::Unwritable(reason) => OuterBound::Unwritable(reason),
             };
-            bounds.insert(*id, bound);
+            bounds.insert(id, bound);
         }
         Ok(bounds)
     }
@@ -219,78 +220,97 @@ impl<'a> Builder<'a> {
             counterclockwise: matches!(face.sense, Sense::Forward) != nurbs.normal_reversed(),
         }))
     }
+}
 
-    /// Write the rectangle as a `FACE_OUTER_BOUND` on `surface`.
-    pub(super) fn emit_parameter_rectangle(
-        &mut self,
-        rectangle: ParameterRectangle,
-        surface: Ref,
-        bound_flag: &str,
-    ) -> Option<Ref> {
-        let ParameterRectangle {
-            corners,
-            domain: [[u0, u1], [v0, v1]],
-            sides,
-            counterclockwise,
-        } = rectangle;
-        let vertices = corners.map(|corner| {
-            let point = geometry::point(&mut self.emitter, corner);
-            self.emitter.emit("VERTEX_POINT", &format!("'',{point}"))
+/// Write the rectangle as a `FACE_OUTER_BOUND` on `surface`.
+pub(super) fn emit_parameter_rectangle(
+    e: &mut impl StepEmit,
+    rectangle: &ParameterRectangle,
+    surface: Ref,
+    bound_flag: &str,
+) -> Option<Ref> {
+    let ParameterRectangle {
+        corners,
+        domain: [[u0, u1], [v0, v1]],
+        sides,
+        counterclockwise,
+    } = rectangle;
+    let vertices = corners.map(|corner| {
+        let point = geometry::point(e, corner);
+        e.emit_entity("VERTEX_POINT", |out| {
+            out.push_str("'',");
+            push_ref(out, point);
+        })
+    });
+    let traces = [
+        ([0.0, *v0], [1.0, 0.0]),
+        ([*u1, 0.0], [0.0, 1.0]),
+        ([0.0, *v1], [1.0, 0.0]),
+        ([*u0, 0.0], [0.0, 1.0]),
+    ];
+    let context = e.pcurve_context();
+    let mut edges = Vec::with_capacity(sides.len());
+    for ((side, [start, end]), ([ou, ov], [du, dv])) in sides.iter().zip(SIDE_CORNERS).zip(traces) {
+        let curve = geometry::curve(e, &SolvedCurveGeometry::Nurbs(side.clone()))?;
+        let trace = LinePcurve::try_new(Point2::new(ou, ov), Point2::new(du, dv)).ok()?;
+        let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
+        let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
+            out.push_str("'',(");
+            push_ref(out, trace);
+            out.push_str("),");
+            push_ref(out, context);
         });
-        let traces = [
-            ([0.0, v0], [1.0, 0.0]),
-            ([u1, 0.0], [0.0, 1.0]),
-            ([0.0, v1], [1.0, 0.0]),
-            ([u0, 0.0], [0.0, 1.0]),
-        ];
-        let context = self.pcurve_context();
-        let mut edges = Vec::with_capacity(sides.len());
-        for ((side, [start, end]), ([ou, ov], [du, dv])) in
-            sides.into_iter().zip(SIDE_CORNERS).zip(traces)
-        {
-            let curve = geometry::curve(&mut self.emitter, &SolvedCurveGeometry::Nurbs(side))?;
-            let trace = LinePcurve::try_new(Point2::new(ou, ov), Point2::new(du, dv)).ok()?;
-            let trace = geometry::pcurve(&mut self.emitter, &PcurveGeometry::Line(trace))?;
-            let representation = self.emitter.emit(
-                "DEFINITIONAL_REPRESENTATION",
-                &format!("'',({trace}),{context}"),
-            );
-            let pcurve = self
-                .emitter
-                .emit("PCURVE", &format!("'',{surface},{representation}"));
-            let surface_curve = self.emitter.emit(
-                "SURFACE_CURVE",
-                &format!("'',{curve},({pcurve}),.CURVE_3D."),
-            );
-            edges.push(self.emitter.emit(
-                "EDGE_CURVE",
-                &format!(
-                    "'',{},{},{surface_curve},.T.",
-                    vertices[start], vertices[end]
-                ),
-            ));
-        }
-        let order: [(usize, bool); 4] = if counterclockwise {
-            [(0, true), (1, true), (2, false), (3, false)]
-        } else {
-            [(3, true), (2, true), (1, false), (0, false)]
-        };
-        let oriented = order
-            .into_iter()
-            .map(|(side, forward)| {
-                let flag = if forward { ".T." } else { ".F." };
-                self.emitter
-                    .emit("ORIENTED_EDGE", &format!("'',*,*,{},{flag}", edges[side]))
-            })
-            .collect::<Vec<_>>();
-        let edge_loop = self
-            .emitter
-            .emit("EDGE_LOOP", &format!("'',{}", refs(&oriented)));
-        Some(
-            self.emitter
-                .emit("FACE_OUTER_BOUND", &format!("'',{edge_loop},{bound_flag}")),
-        )
+        let pcurve = e.emit_entity("PCURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, surface);
+            out.push(',');
+            push_ref(out, representation);
+        });
+        let surface_curve = e.emit_entity("SURFACE_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, curve);
+            out.push_str(",(");
+            push_ref(out, pcurve);
+            out.push_str("),.CURVE_3D.");
+        });
+        edges.push(e.emit_entity("EDGE_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, vertices[start]);
+            out.push(',');
+            push_ref(out, vertices[end]);
+            out.push(',');
+            push_ref(out, surface_curve);
+            out.push_str(",.T.");
+        }));
     }
+    let order: [(usize, bool); 4] = if *counterclockwise {
+        [(0, true), (1, true), (2, false), (3, false)]
+    } else {
+        [(3, true), (2, true), (1, false), (0, false)]
+    };
+    let oriented = order
+        .into_iter()
+        .map(|(side, forward)| {
+            let flag = if forward { ".T." } else { ".F." };
+            let edge_ref = edges[side];
+            e.emit_entity("ORIENTED_EDGE", |out| {
+                out.push_str("'',*,*,");
+                push_ref(out, edge_ref);
+                out.push(',');
+                out.push_str(flag);
+            })
+        })
+        .collect::<Vec<_>>();
+    let edge_loop = e.emit_entity("EDGE_LOOP", |out| {
+        out.push_str("'',");
+        push_refs(out, &oriented);
+    });
+    Some(e.emit_entity("FACE_OUTER_BOUND", |out| {
+        out.push_str("'',");
+        push_ref(out, edge_loop);
+        out.push(',');
+        out.push_str(bound_flag);
+    }))
 }
 
 /// The parameter interval `[knots[degree], knots[count]]` of a B-spline axis.

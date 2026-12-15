@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, ForkOptions, ResourceLimit};
 use cadmpeg_ir::topology::{Body, Face};
 
 use crate::body::closure;
@@ -19,6 +19,9 @@ use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
 /// A decision taken over item results in item order.
 pub(super) trait Cut<I, T> {
+    /// Whether this decision always reads every item in the slice.
+    const ALWAYS_FULL: bool = false;
+
     /// What the decision reads of one item's result.
     type Mark: Copy + Send;
 
@@ -37,6 +40,8 @@ pub(super) trait Cut<I, T> {
 pub(super) struct Every;
 
 impl<I, T> Cut<I, T> for Every {
+    const ALWAYS_FULL: bool = true;
+
     type Mark = ();
 
     fn mark(&self, _: &I, _: &T) {}
@@ -62,6 +67,21 @@ impl<I, T> Cut<I, T> for Every {
 /// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
 /// committed ones are measured in order on this thread until it ends. No
 /// item after the end reaches the pass or the context.
+/// Parallel scheduling policy for [`measured_until_weighted`].
+#[derive(Clone, Copy)]
+pub(super) enum Dispatch<'a> {
+    InOrder(usize),
+    Weighted { workers: usize, weights: &'a [u64] },
+}
+
+impl Dispatch<'_> {
+    const fn workers(self) -> usize {
+        match self {
+            Self::InOrder(workers) | Self::Weighted { workers, .. } => workers,
+        }
+    }
+}
+
 pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send + Sync>(
     ctx: &DecodeContext<'_>,
     pass: &PassAllowance,
@@ -69,8 +89,31 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
     workers: usize,
     items: &'i [I],
     measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+    cut: C,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    measured_until_weighted(
+        ctx,
+        pass,
+        kind,
+        Dispatch::InOrder(workers),
+        items,
+        measure,
+        cut,
+    )
+}
+
+/// [`measured_until`] with optional static scheduling weights; when [`Dispatch::Weighted`] is
+/// used, full-pass parallel items launch heaviest-first while still committing in input order.
+pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send + Sync>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    kind: ItemKind,
+    dispatch: Dispatch<'_>,
+    items: &'i [I],
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
     mut cut: C,
 ) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let workers = dispatch.workers();
     let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
         let slice = pass.item_slice(kind);
         let result = measure(ctx, &slice, item)?;
@@ -82,44 +125,136 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
         .checked_sub(pass.limit(kind))
         .filter(|_| items.len() >= MIN_PARALLEL_ITEMS && !cut.ended())
     {
+        const EDGE_BATCH: usize = 32;
+        const MIN_EDGE_BATCH_ITEMS: usize = 256;
+
         let used = AtomicUsize::new(0);
         let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
-        let ahead = Ahead::new(items, cut.clone());
-        let positioned: Vec<(usize, &'i I)> = items.iter().enumerate().collect();
-        let marker = &cut;
-        let forks = ctx.fork_each(workers, &positioned, |ctx, &(position, item)| {
-            if ahead.past_end(position) {
-                return None;
-            }
-            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit)
-                .wanted_up_to(position, Arc::clone(&ahead.last));
-            let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
-            if ahead.past_end(position) {
-                return None;
-            }
-            let item_used = local_pass.used();
-            let mut total = used.load(Ordering::Relaxed);
-            loop {
-                let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
-                match used.compare_exchange_weak(total, next, Ordering::Relaxed, Ordering::Relaxed)
-                {
-                    Ok(_) => break,
-                    Err(actual) => total = actual,
+        if C::ALWAYS_FULL
+            && matches!(kind, ItemKind::Edge)
+            && items.len() >= MIN_EDGE_BATCH_ITEMS
+            && spare >= EDGE_BATCH * edge_limit
+        {
+            let chunks: Vec<&'i [I]> = items.chunks(EDGE_BATCH).collect();
+            let forks = ctx.fork_each(workers, &chunks, |ctx, &chunk| {
+                let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+                let mut batch = Vec::with_capacity(chunk.len());
+                for item in chunk {
+                    batch.push(in_slice(ctx, &local_pass, item).ok()?);
                 }
+                let chunk_used = local_pass.used();
+                let mut total = used.load(Ordering::Relaxed);
+                loop {
+                    let next = total
+                        .checked_add(chunk_used)
+                        .filter(|next| *next <= spare)?;
+                    match used.compare_exchange_weak(
+                        total,
+                        next,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => break,
+                        Err(actual) => total = actual,
+                    }
+                }
+                Some((batch, chunk_used))
+            });
+            for forked in forks {
+                if !ctx.commit_fork(&forked) {
+                    break;
+                }
+                let (batch, chunk_used) = forked.value;
+                // discarded-value: the forks left at least a full slice of the pass.
+                let _ = pass.charge_committed(chunk_used);
+                measured.extend(batch);
             }
-            ahead.finish(position, marker.mark(item, &result));
-            Some((result, slice_exhausted, item_used))
-        });
-        for forked in forks {
-            if cut.ended() || !ctx.commit_fork(&forked) {
-                break;
+        } else if C::ALWAYS_FULL {
+            let run_fork = |ctx: &DecodeContext<'_>, item: &'i I| {
+                let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+                let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+                let item_used = local_pass.used();
+                let mut total = used.load(Ordering::Relaxed);
+                loop {
+                    let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
+                    match used.compare_exchange_weak(
+                        total,
+                        next,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => break,
+                        Err(actual) => total = actual,
+                    }
+                }
+                Some((result, slice_exhausted, item_used))
+            };
+            let forks = if let Dispatch::Weighted { weights, .. } = dispatch {
+                debug_assert_eq!(weights.len(), items.len());
+                let positioned: Vec<(usize, &'i I)> = items.iter().enumerate().collect();
+                ctx.fork_each_with(
+                    ForkOptions {
+                        workers,
+                        max_inflight_weight: None,
+                    },
+                    &positioned,
+                    |&(position, _)| weights.get(position).copied().unwrap_or(0),
+                    |ctx, &(_, item)| run_fork(ctx, item),
+                )
+            } else {
+                ctx.fork_each(workers, items, run_fork)
+            };
+            for forked in forks {
+                if !ctx.commit_fork(&forked) {
+                    break;
+                }
+                let (result, slice_exhausted, item_used) = forked.value;
+                // discarded-value: the forks left at least a full slice of the pass.
+                let _ = pass.charge_committed(item_used);
+                measured.push((result, slice_exhausted));
             }
-            let (result, slice_exhausted, item_used) = forked.value;
-            // discarded-value: the forks left at least a full slice of the pass.
-            let _ = pass.charge_committed(item_used);
-            let position = measured.len();
-            cut.read(cut.mark(&items[position], &result));
-            measured.push((result, slice_exhausted));
+        } else {
+            let ahead = Ahead::new(items, cut.clone());
+            let positioned: Vec<(usize, &'i I)> = items.iter().enumerate().collect();
+            let marker = &cut;
+            let forks = ctx.fork_each(workers, &positioned, |ctx, &(position, item)| {
+                if ahead.past_end(position) {
+                    return None;
+                }
+                let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit)
+                    .wanted_up_to(position, Arc::clone(&ahead.last));
+                let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+                if ahead.past_end(position) {
+                    return None;
+                }
+                let item_used = local_pass.used();
+                let mut total = used.load(Ordering::Relaxed);
+                loop {
+                    let next = total.checked_add(item_used).filter(|next| *next <= spare)?;
+                    match used.compare_exchange_weak(
+                        total,
+                        next,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => break,
+                        Err(actual) => total = actual,
+                    }
+                }
+                ahead.finish(position, marker.mark(item, &result));
+                Some((result, slice_exhausted, item_used))
+            });
+            for forked in forks {
+                if cut.ended() || !ctx.commit_fork(&forked) {
+                    break;
+                }
+                let (result, slice_exhausted, item_used) = forked.value;
+                // discarded-value: the forks left at least a full slice of the pass.
+                let _ = pass.charge_committed(item_used);
+                let position = measured.len();
+                cut.read(cut.mark(&items[position], &result));
+                measured.push((result, slice_exhausted));
+            }
         }
     }
     while let Some(item) = items.get(measured.len()).filter(|_| !cut.ended()) {
@@ -575,5 +710,91 @@ mod tests {
         .unwrap();
         assert_eq!(measured.len(), 1);
         assert!(charged.load(Ordering::Relaxed) < pass.face_limit());
+    }
+
+    #[test]
+    fn measured_until_every_edge_batch_deterministic_refusal() {
+        use super::Every;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+
+        let items: Vec<usize> = (0..320).collect();
+
+        // 1. Normal completion: 4 workers vs 1 worker must match bit-for-bit.
+        let run_normal = |workers: usize| {
+            let ctx = service_context();
+            let pass = PassAllowance::new(1 << 30);
+            let out = measured_until(
+                &ctx,
+                &pass,
+                ItemKind::Edge,
+                workers,
+                &items,
+                |_, slice, &item| {
+                    assert!(slice.charge((item % 7) + 1).is_ok());
+                    Ok(item * 3 + 1)
+                },
+                Every,
+            )
+            .expect("normal completion");
+            (out, pass.used())
+        };
+        let (parallel_out, parallel_used) = run_normal(4);
+        let (serial_out, serial_used) = run_normal(1);
+        assert_eq!(parallel_out, serial_out);
+        assert_eq!(parallel_used, serial_used);
+
+        // 2. Per-edge work exhaustion: passes small edge_limit and verifies bit-identical exhaustion flags.
+        let run_exhausted = |workers: usize| {
+            let ctx = service_context();
+            let pass = PassAllowance::with_limits(1 << 30, 1 << 26, 5);
+            let out = measured_until(
+                &ctx,
+                &pass,
+                ItemKind::Edge,
+                workers,
+                &items,
+                |_, slice, &item| {
+                    let _exhausted = slice.charge((item % 8) + 1).is_err();
+                    Ok(item)
+                },
+                Every,
+            )
+            .expect("exhaustion completion");
+            (out, pass.used())
+        };
+        let (parallel_ex, parallel_ex_used) = run_exhausted(4);
+        let (serial_ex, serial_ex_used) = run_exhausted(1);
+        assert_eq!(parallel_ex, serial_ex);
+        assert_eq!(parallel_ex_used, serial_ex_used);
+
+        // 3. ResourceLimit mid-batch refusal (at item 300 inside chunk [288..320]).
+        let run_refusal = |workers: usize| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_entities = 300;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("ctx");
+            let pass = PassAllowance::with_limits(1 << 30, 1 << 26, 1 << 20);
+            measured_until(
+                &ctx,
+                &pass,
+                ItemKind::Edge,
+                workers,
+                &items,
+                |ctx, slice, &item| {
+                    assert!(slice.charge(1).is_ok());
+                    ctx.charge_entities(1, "edge batch refusal")
+                        .map_err(|err| match err {
+                            cadmpeg_core::CodecError::ResourceLimit(limit) => limit,
+                            other => panic!("unexpected error: {other:?}"),
+                        })?;
+                    Ok(item)
+                },
+                Every,
+            )
+        };
+        let par_err = run_refusal(4).expect_err("refusal");
+        let ser_err = run_refusal(1).expect_err("refusal");
+        assert_eq!(par_err.dimension, ResourceDimension::Entities);
+        assert_eq!(par_err, ser_err);
     }
 }

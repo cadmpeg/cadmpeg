@@ -75,7 +75,7 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -102,7 +102,7 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -110,7 +110,36 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
             output.to_str().unwrap(),
         ])
         .assert()
-        .code(2);
+        .code(2)
+        .stderr(predicate::str::contains("pass --force to overwrite"));
+    assert_eq!(fs::read(&output).unwrap(), before);
+
+    let replaced = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "repro",
+            "--report",
+            report.to_str().unwrap(),
+            "--finding",
+            "0",
+            "-o",
+            output.to_str().unwrap(),
+            "--force",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        replaced.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replaced.stderr)
+    );
+    let envelope: serde_json::Value = json::from_slice(&replaced.stdout).unwrap();
+    assert_eq!(envelope["command"], "repro");
+    assert_eq!(envelope["status"], "ok");
+    assert_eq!(envelope["bundle"], output.to_str().unwrap());
+    assert!(envelope["incomplete_reason"].is_null());
+    assert!(envelope["shrink"].is_null());
     assert_eq!(fs::read(&output).unwrap(), before);
 }
 
@@ -124,7 +153,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -141,7 +170,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -184,20 +213,21 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
         summary_field(&text, "shrunk_bytes").parse::<u64>().unwrap(),
         u64::try_from(shrunk_bytes.len()).unwrap()
     );
-    assert_eq!(
-        summary_field(&text, "records_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(original_records).unwrap() - i64::try_from(shrunk_records).unwrap()
-    );
-    assert_eq!(
-        summary_field(&text, "bytes_removed")
-            .parse::<i64>()
-            .unwrap(),
-        i64::try_from(plain_bytes.len()).unwrap() - i64::try_from(shrunk_bytes.len()).unwrap()
-    );
     assert_eq!(summary_field(&text, "reproduced"), "yes");
+    assert_eq!(
+        summary_field(&text, "finding_entity"),
+        "synthetic:cube:edge#0"
+    );
+    assert!(
+        summary_field(&text, "reproduced_entity").contains(":edge#"),
+        "{text}"
+    );
+    assert!(
+        summary_field(&text, "new_findings").parse::<u64>().is_ok(),
+        "{text}"
+    );
     assert_eq!(summary_field(&text, "budget_seconds"), "10");
+    assert_eq!(summary_field(&text, "budget_exhausted"), "no");
     assert!(reproduces(&shrunk_bytes));
 }
 
@@ -210,7 +240,7 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             report.to_str().unwrap(),
             "--finding",
             "0",
@@ -236,8 +266,8 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     let bytes = fs::read(&output).unwrap();
     assert_eq!(summary["reproduced"], true);
     assert_eq!(summary["budget_seconds"].as_f64(), Some(1e-9));
-    assert_eq!(summary["records_removed"].as_i64(), Some(0));
-    assert_eq!(summary["bytes_removed"].as_i64(), Some(0));
+    assert_eq!(summary["budget_exhausted"], true);
+    assert_eq!(summary["new_findings"], cadmpeg_core::json!([]));
     assert_eq!(
         summary["shrunk_bytes"].as_u64(),
         Some(u64::try_from(bytes.len()).unwrap())
@@ -258,7 +288,7 @@ fn repro_shrink_budget_without_shrink_exits_2() {
         .unwrap()
         .args([
             "repro",
-            "--from",
+            "--report",
             "report.json",
             "--finding",
             "0",
@@ -279,7 +309,7 @@ fn repro_shrink_budget_rejects_invalid_values() {
             .unwrap()
             .args([
                 "repro",
-                "--from",
+                "--report",
                 "report.json",
                 "--finding",
                 "0",
@@ -308,4 +338,54 @@ fn repro_shrink_help_states_the_signature_limit() {
     assert!(help.contains("not guaranteed to be minimal"));
     assert!(help.contains("does not make the fragment anonymous"));
     assert!(help.contains("10"));
+}
+
+/// An `sldprt` design keeps source role codes as `codec:code` generation
+/// roles; the redacted fragment of each declared-measure finding must still
+/// read as CADIR.
+#[cfg(feature = "sldprt")]
+#[test]
+fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
+    let dir = tempdir().unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT");
+    let report = dir.path().join("report.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["check", source.to_str().unwrap(), "--report"])
+        .arg(&report)
+        .assert()
+        .success();
+    let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let findings: Vec<usize> = value["check_report"]["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| {
+            finding["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("measure/declared."))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(findings.len(), 2);
+    for index in findings {
+        let bundle = dir.path().join(format!("bundle{index}.json"));
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(["repro", "--report", report.to_str().unwrap(), "--finding"])
+            .arg(index.to_string())
+            .arg("-o")
+            .arg(&bundle)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "finding {index}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bundle: Bundle = json::from_slice(&fs::read(&bundle).unwrap()).unwrap();
+        assert!(bundle.document.fragment);
+    }
 }

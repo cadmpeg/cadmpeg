@@ -393,6 +393,10 @@ pub(super) fn read(
     let operand = |lane: usize| DesignGeometricOperand {
         locator: locators[lane],
         table: tables[lane],
+        occurrence_path: reader
+            .open_frame(tables[lane])
+            .and_then(crate::xref::operation_pose::path_record_indices)
+            .unwrap_or_default(),
         pose: reader.pose(tables[lane], scope.record_index),
     };
     let relationship = DesignGeometricRelationship {

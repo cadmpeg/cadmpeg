@@ -1102,3 +1102,73 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
         }
     }
 }
+
+#[test]
+fn sorted_rows_equal_matches_linear_filter_and_exact_work_charge() {
+    use crate::history_records::AsmHistoricalPoint;
+    let left = vec![
+        AsmHistoricalPoint {
+            point: 1,
+            position: [0.0, 0.0, 0.0].into(),
+        },
+        AsmHistoricalPoint {
+            point: 3,
+            position: [1.0, 0.0, 0.0].into(),
+        },
+        AsmHistoricalPoint {
+            point: 5,
+            position: [2.0, 0.0, 0.0].into(),
+        },
+    ];
+    let right_diff = vec![
+        AsmHistoricalPoint {
+            point: 1,
+            position: [0.0, 0.0, 0.0].into(),
+        },
+        AsmHistoricalPoint {
+            point: 3,
+            position: [9.0, 0.0, 0.0].into(),
+        },
+        AsmHistoricalPoint {
+            point: 5,
+            position: [2.0, 0.0, 0.0].into(),
+        },
+    ];
+    let slots = [1, 5];
+    let w_fast_eq = WorkBudget::new(100);
+    let w_lin_eq = WorkBudget::new(100);
+    assert!(super::sorted_rows_equal(
+        &left,
+        &left,
+        &slots,
+        |row| row.point,
+        &w_fast_eq,
+    ));
+    let eq_linear = !left
+        .iter()
+        .filter(|row| w_lin_eq.charge_by(1) && slots.binary_search(&row.point).is_ok())
+        .ne(left
+            .iter()
+            .filter(|row| w_lin_eq.charge_by(1) && slots.binary_search(&row.point).is_ok()));
+    assert!(eq_linear);
+    assert_eq!(w_fast_eq.remaining(), w_lin_eq.remaining());
+
+    let slots_diff = [1, 3, 5];
+    let w_fast_ne = WorkBudget::new(100);
+    let w_lin_ne = WorkBudget::new(100);
+    assert!(!super::sorted_rows_equal(
+        &left,
+        &right_diff,
+        &slots_diff,
+        |row| row.point,
+        &w_fast_ne,
+    ));
+    let ne_linear = left
+        .iter()
+        .filter(|row| w_lin_ne.charge_by(1) && slots_diff.binary_search(&row.point).is_ok())
+        .ne(right_diff
+            .iter()
+            .filter(|row| w_lin_ne.charge_by(1) && slots_diff.binary_search(&row.point).is_ok()));
+    assert!(ne_linear);
+    assert_eq!(w_fast_ne.remaining(), w_lin_ne.remaining());
+}

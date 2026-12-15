@@ -11,6 +11,7 @@
 )]
 
 mod archive;
+mod component_insert;
 mod fidelity;
 mod layers;
 mod recovery;
