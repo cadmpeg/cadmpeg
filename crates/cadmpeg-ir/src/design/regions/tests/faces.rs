@@ -82,6 +82,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

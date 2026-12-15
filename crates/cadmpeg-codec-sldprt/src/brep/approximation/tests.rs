@@ -90,3 +90,67 @@ fn a_chart_seam_crossing_charges_the_seam_crossing_assumption() {
         note.message
     );
 }
+
+use cadmpeg_ir::math::Point3;
+
+fn test_curve() -> cadmpeg_ir::geometry::CurveGeometry {
+    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
+    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            },
+            false,
+        )
+        .unwrap(),
+    ))
+}
+
+#[test]
+fn chart_support_projection_measures_deviation_without_moving_the_surface() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.01),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let original = plane.clone();
+    let curve = test_curve();
+    let measured = support_deviation(&curve, &plane).unwrap();
+    assert!(measured.complete);
+    assert!((measured.maximum - 0.01).abs() < 1.0e-9);
+    assert_eq!(plane, original);
+}
+
+#[test]
+fn rational_patch_support_projection_measures_normal_offset() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let poles = (0..4)
+        .map(|u| {
+            (0..3)
+                .map(|v| Point3::new(f64::from(u) / 3.0, f64::from(v) / 2.0, 0.01))
+                .collect()
+        })
+        .collect();
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+            NurbsPoleGrid::from_lanes(poles, Some(vec![vec![1.0; 3]; 4])).unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let curve = test_curve();
+    let measured = support_deviation(&curve, &surface).unwrap();
+    assert!(measured.complete);
+    assert!((measured.maximum - 0.01).abs() < 1.0e-9);
+}

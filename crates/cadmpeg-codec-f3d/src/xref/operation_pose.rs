@@ -112,7 +112,24 @@ pub(crate) fn direct_table_targets<'a>(
         .collect()
 }
 
-fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
+struct TableHeader {
+    path_record_indices: Vec<u64>,
+    path_ordinal: Option<u32>,
+    source_root_record_index: u64,
+    outer_record_index: Option<u64>,
+    target: u64,
+    next_offset: usize,
+}
+
+pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
+    parse_header(body, TableForm::PathOrdinals)?
+        .path_record_indices
+        .into_iter()
+        .map(|index| u32::try_from(index).ok())
+        .collect()
+}
+
+fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     let prefix = form.zero_run();
     class_tag(body)?;
     let (name, mut at) = lp_ascii_strict(body, header::LEN, 0..=body.len())?;
@@ -173,6 +190,25 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     {
         return None;
     }
+    Some(TableHeader {
+        path_record_indices,
+        path_ordinal,
+        source_root_record_index,
+        outer_record_index,
+        target,
+        next_offset: at,
+    })
+}
+
+fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
+    let TableHeader {
+        path_record_indices,
+        path_ordinal,
+        source_root_record_index,
+        outer_record_index,
+        target,
+        next_offset: mut at,
+    } = parse_header(body, form)?;
     let cursor = View::u32_le_at(body, at)?;
     let count = View::u32_le_at(body, at + 4)?;
     if count == 0 || cursor != count - 1 {

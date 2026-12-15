@@ -70,7 +70,7 @@ pub(super) fn whole_count(value: f64) -> Option<i64> {
 /// stored amount that is not the parameter (a doubled symmetric total, an
 /// absolute value of a negative parameter) stays a literal, so a later
 /// direction flag is not combined with a second sign.
-pub(super) fn length_link(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
+pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Length || (bare.value - stored).abs() > BIND_TOLERANCE {
         return None;
@@ -400,7 +400,7 @@ mod tests {
     fn a_negative_length_parameter_stays_literal() {
         let params = json!([{"name": "depth", "expr": "-4 mm", "unit": "mm"}]);
         let scope = scope(&params);
-        assert!(length_link(&scope, &json!("depth"), 4.0).is_none());
+        assert!(length_link::<Length>(&scope, &json!("depth"), 4.0).is_none());
         assert!(matches!(
             signed_length(&scope, &json!("-depth")).unwrap(),
             Dimension::Negated(_)

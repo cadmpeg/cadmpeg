@@ -1910,3 +1910,55 @@ fn reciprocal_hole_envelopes_that_differ_only_in_their_flags_keep_the_later() {
         }
     }
 }
+
+#[test]
+fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::zip_fixture::with_scan;
+    use std::io::{Cursor, Write};
+    let mut bytes = Vec::new();
+    for index in 0..72u32 {
+        let mut frame =
+            marked_named_scope("Combine", &format!("Combine{index:02}"), &[], None, None);
+        let rec = (100 + index).to_le_bytes();
+        frame[7..11].copy_from_slice(&rec);
+        let tail = frame.len() - 4;
+        frame[tail..].copy_from_slice(&rec);
+        bytes.extend_from_slice(&frame);
+    }
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
+        .unwrap();
+    zip.write_all(&bytes).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    with_scan(&archive, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let sources = super::ParameterScopeSources::default();
+        let parallel = super::decode_parameter_scopes_with_mode(
+            &ctx,
+            scan,
+            &sources,
+            super::PrereqMode::FullDesign,
+        )
+        .unwrap();
+        let entry = scan
+            .entries
+            .iter()
+            .find(|entry| entry.name == "FusionAssetName[Active]/Design1/BulkStream.dat")
+            .unwrap();
+        let mut serial = super::read_streams(
+            &ctx,
+            scan,
+            &sources,
+            super::PrereqMode::FullDesign,
+            &[entry],
+        )
+        .unwrap();
+        serial.scopes.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(parallel.scopes.len(), 72);
+        assert_eq!(parallel.scopes, serial.scopes);
+        assert_eq!(parallel.losses, serial.losses);
+    });
+}

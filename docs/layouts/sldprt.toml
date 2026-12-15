@@ -15142,6 +15142,7 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "Anchor +8 is a little-endian u32 Boolean word"
+note = "In a cut, `1` removes the material outside the profile and `0` the material inside it."
 
 [[record.field]]
 name = "reversal"

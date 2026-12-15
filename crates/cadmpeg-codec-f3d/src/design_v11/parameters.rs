@@ -325,7 +325,7 @@ fn record(
     }
 }
 
-fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
+pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
     let Node::Number { ref unit, .. } =
         cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
     else {

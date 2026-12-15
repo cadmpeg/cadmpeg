@@ -42,7 +42,8 @@ pub(super) fn type_record(
     prims: &[Prim],
     scale: f64,
     save_format: u32,
-) -> Result<Option<Vec<Token>>, TypedRecordFailure> {
+    out: &mut Vec<Token>,
+) -> Result<bool, TypedRecordFailure> {
     let shapes: &[&[Slot]] = match head {
         "body" | "lump" | "loop" => &[&[R, R, R]],
         "wire" => &[&[R, R, R, R, B]],
@@ -83,7 +84,7 @@ pub(super) fn type_record(
         "spline" => &[&[Sense, Sub]],
         "intcurve" => &[&[Sense, Sub]],
         "pcurve" => &[&[L, R, D, D], &[L, Sense, Sub, D, D]],
-        _ => return Ok(None),
+        _ => return Ok(false),
     };
     for slots in shapes {
         let mut cur = Cur {
@@ -95,26 +96,26 @@ pub(super) fn type_record(
             resource: None,
             ctx,
         };
-        let mut out = Vec::new();
+        out.clear();
         let matched = (|| {
-            take_slot(&mut cur, R, &mut out)?;
+            take_slot(&mut cur, R, out)?;
             // No entity id or pattern reference exists in these layouts.
             // Null markers keep the downstream field positions uniform.
-            cur.push_token(&mut out, Token::Long(-1));
+            cur.push_token(out, Token::Long(-1));
             if head != "transform" {
-                cur.push_token(&mut out, Token::Ref(-1));
+                cur.push_token(out, Token::Ref(-1));
             }
             for (index, slot) in slots.iter().enumerate() {
                 if head == "cone" && index == 4 && save_format < 106 {
-                    cur.push_token(&mut out, Token::False);
-                    cur.push_token(&mut out, Token::False);
+                    cur.push_token(out, Token::False);
+                    cur.push_token(out, Token::False);
                     continue;
                 }
                 if head == "cone" && index == 5 && save_format < 106 {
                     continue;
                 }
                 if head == "cone" && save_format < 103 && index == slots.len() - 1 {
-                    cur.push_token(&mut out, Token::False);
+                    cur.push_token(out, Token::False);
                     continue;
                 }
                 if head == "cone" && save_format < 400 && matches!(slot, DLen) {
@@ -125,10 +126,7 @@ pub(super) fn type_record(
                         Token::Vector3(vector) => Some(*vector),
                         _ => None,
                     })?;
-                    cur.push_token(
-                        &mut out,
-                        Token::Double(major[0].hypot(major[1]).hypot(major[2])),
-                    );
+                    cur.push_token(out, Token::Double(major[0].hypot(major[1]).hypot(major[2])));
                     continue;
                 }
                 if matches!(head, "coedge" | "tcoedge")
@@ -137,7 +135,7 @@ pub(super) fn type_record(
                 {
                     let flag = cur.long()?;
                     cur.push_token(
-                        &mut out,
+                        out,
                         match flag {
                             0 => Token::False,
                             1 => Token::True,
@@ -149,21 +147,21 @@ pub(super) fn type_record(
                     && matches!(cur.peek(), Some(Prim::Word(_)))
                 {
                     let text = cur.word()?;
-                    cur.push_text_token(&mut out, text, true);
+                    cur.push_text_token(out, text, true);
                 } else {
-                    take_slot(&mut cur, *slot, &mut out)?;
+                    take_slot(&mut cur, *slot, out)?;
                 }
                 if matches!(head, "edge" | "tedge") && save_format < 500 && index < 2 {
                     // These saves carry no endpoint parameters. An absent
                     // marker is not a numeric parameter estimate.
-                    cur.push_token(&mut out, Token::False);
+                    cur.push_token(out, Token::False);
                 }
                 if head == "shell" && save_format < 107 && index == 2 {
-                    cur.push_token(&mut out, Token::Ref(-1));
+                    cur.push_token(out, Token::Ref(-1));
                 }
             }
             if head == "face" && save_format < 105 {
-                cur.push_token(&mut out, Token::False);
+                cur.push_token(out, Token::False);
             }
             if head == "plane" && save_format < 103 {
                 // The plane stores no chart axis. Select a perpendicular
@@ -179,13 +177,13 @@ pub(super) fn type_record(
                 } else {
                     [y, -x, 0.0]
                 };
-                cur.push_token(&mut out, Token::Vector3(reference));
-                cur.push_token(&mut out, Token::False);
+                cur.push_token(out, Token::Vector3(reference));
+                cur.push_token(out, Token::False);
             }
             if head == "sphere" && save_format < 103 {
-                cur.push_token(&mut out, Token::Vector3([1.0, 0.0, 0.0]));
-                cur.push_token(&mut out, Token::Vector3([0.0, 0.0, 1.0]));
-                cur.push_token(&mut out, Token::False);
+                cur.push_token(out, Token::Vector3([1.0, 0.0, 0.0]));
+                cur.push_token(out, Token::Vector3([0.0, 0.0, 1.0]));
+                cur.push_token(out, Token::False);
             }
             let bounds = match head {
                 "straight" | "ellipse" | "intcurve" => 2,
@@ -194,9 +192,9 @@ pub(super) fn type_record(
             };
             for _ in 0..bounds {
                 if save_format < 106 {
-                    cur.push_token(&mut out, Token::False);
+                    cur.push_token(out, Token::False);
                 } else {
-                    cur.opt_bound(&mut out)?;
+                    cur.opt_bound(out)?;
                 }
             }
             cur.done().then_some(())
@@ -205,11 +203,11 @@ pub(super) fn type_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(Some(out)),
+            _ if matched => return Ok(true),
             _ => {}
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Read the ACIS base extension separately from the shared entity fields.
@@ -220,11 +218,12 @@ pub(super) fn type_extended_record(
     prims: &[Prim],
     scale: f64,
     save_format: u32,
-) -> Result<Option<Vec<Token>>, TypedRecordFailure> {
+    out: &mut Vec<Token>,
+) -> Result<bool, TypedRecordFailure> {
     if !matches!(prims.get(2), Some(Prim::Integer(_)))
         || !matches!(prims.get(3), Some(Prim::Ref(_)))
     {
-        return Ok(None);
+        return Ok(false);
     }
     for slots in super::head_shapes(head) {
         let mut cur = Cur {
@@ -236,12 +235,12 @@ pub(super) fn type_extended_record(
             resource: None,
             ctx,
         };
-        let mut out = Vec::new();
+        out.clear();
         let matched = (|| {
-            take_slot(&mut cur, R, &mut out)?;
-            take_slot(&mut cur, L, &mut out)?;
+            take_slot(&mut cur, R, out)?;
+            take_slot(&mut cur, L, out)?;
             cur.long()?;
-            take_slot(&mut cur, R, &mut out)?;
+            take_slot(&mut cur, R, out)?;
             if head == "body" && matches!(cur.peek(), Some(Prim::Integer(_))) {
                 cur.long()?;
             }
@@ -251,13 +250,13 @@ pub(super) fn type_extended_record(
                     && matches!(cur.peek(), Some(Prim::Word(_)))
                 {
                     let text = cur.word()?;
-                    cur.push_text_token(&mut out, text, true);
+                    cur.push_text_token(out, text, true);
                 } else {
-                    take_slot(&mut cur, *slot, &mut out)?;
+                    take_slot(&mut cur, *slot, out)?;
                 }
             }
             while let Some(prim) = cur.bump() {
-                cur.push_lexical_token(&mut out, prim);
+                cur.push_lexical_token(out, prim);
             }
             Some(())
         })()
@@ -265,11 +264,11 @@ pub(super) fn type_extended_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(Some(out)),
+            _ if matched => return Ok(true),
             _ => {}
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 #[cfg(test)]

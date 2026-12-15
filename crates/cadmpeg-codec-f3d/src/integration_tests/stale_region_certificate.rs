@@ -489,7 +489,10 @@ fn bind_cut_selection(
         )
     })
     .unwrap();
-    assert_eq!(extrusion.inferred, !losses.is_empty());
+    let certified = losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
+    assert_eq!(extrusion.inferred, certified);
     let profile = extrusion.profile;
     (profile, losses, entities)
 }
@@ -536,7 +539,18 @@ fn assert_native(profile: ProfileRef, losses: &[LossNote]) {
         selections.as_slice(),
         &["f3d:Design/BulkStream.dat:scope#10".to_string()]
     );
-    assert!(losses.is_empty());
+    let [loss] = losses else {
+        panic!("expected one loss, got {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileRegionUnresolved.kind()
+    );
+    assert!(
+        loss.message.contains("name the curve identities"),
+        "{}",
+        loss.message
+    );
 }
 
 #[test]

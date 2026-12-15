@@ -516,7 +516,8 @@ name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
 station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
-edge, and at its end when the vertex is the end point.
+edge, and at its end when the vertex is the end point. The stored vertex
+order does not follow the direction of the edge.
 
 ### 7.4 Chamfers
 
@@ -1150,13 +1151,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items but states no feature charges
-`feature.storage-unread`. Unknown body role numbers retain design geometry
-and charge `body.role-assumed` with the number. A present empty or unreadable
-`PartsLiteData` stream charges `body.display-unread`. The decoder states the body name
-of §12.2 as the name of the body with the same identifier and charges
-`body.name-assumed`: the body name and the display name agree in every
-document read, so the entry does not separate them.
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
 
 ## 14. Drawings
 

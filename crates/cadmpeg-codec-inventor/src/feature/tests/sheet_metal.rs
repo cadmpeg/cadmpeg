@@ -69,7 +69,11 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
             enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 0),
             Some(PlateSide::Forward),
         ),
-        (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1), None),
+        (
+            enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1),
+            Some(PlateSide::Reverse),
+        ),
+        (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 2), None),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),
         (enumeration(PmDcFeatureEnumFamily::Auxiliary, 2, 0), None),
     ] {
