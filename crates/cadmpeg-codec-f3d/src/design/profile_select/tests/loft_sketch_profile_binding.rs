@@ -6,7 +6,7 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
-use crate::ids::neutral_sketch_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;

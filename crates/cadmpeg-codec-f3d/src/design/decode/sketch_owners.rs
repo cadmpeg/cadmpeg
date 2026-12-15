@@ -227,7 +227,7 @@ pub(crate) fn read(
                 .streams
                 .get(&stream)
                 .and_then(|stream| stream.roots.get(&owner))
-                .map(|owner| crate::ids::neutral_component_id(&owner.context_uuid));
+                .map(|owner| crate::record_ids::neutral_component_id(&owner.context_uuid));
             collection_owners.insert(frame.entity_id, definition.clone());
             for member in collection.members {
                 match entities.entry(member) {
@@ -245,7 +245,7 @@ pub(crate) fn read(
             .iter()
             .filter(|placement| crate::ids::native_stream(&placement.id) == Some(stream.as_str()))
         {
-            let id = crate::ids::neutral_sketch_id(placement);
+            let id = crate::record_ids::neutral_sketch_id(placement);
             let owner = placement_owner(
                 placement.visibility,
                 placement.entity_id.suffix(),

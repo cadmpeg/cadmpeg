@@ -51,6 +51,7 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
     let option = |stated: &Stated, name: &str| {
         let FeatureOperation::Native {
             kind,
+            marker: Some(TimelineMarker::ReferenceImage),
             native_options,
             ..
         } = &stated.operation

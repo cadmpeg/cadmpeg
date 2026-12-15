@@ -1888,6 +1888,10 @@ const PLATE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 const CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x3f, 0x71, 0x00, 0xf9, 0xd2, 0x11, 0x8b, 0x6f, 0x60, 0x00, 0xf0, 0xa8, 0x9d, 0xcc, 0xef, 0xb0,
 ]));
+/// Sheet-metal corner chamfer: the chamfer record layout.
+pub(crate) const CORNER_CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
+    0x85, 0x98, 0xcc, 0x98, 0xd3, 0x11, 0xeb, 0xa8, 0x60, 0x00, 0xf4, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
+]));
 const HOLE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x1a, 0x7d, 0x75, 0x1f, 0xd2, 0x11, 0x9c, 0x54, 0xa0, 0x00, 0x20, 0x80, 0x36, 0x03, 0xc8, 0xc9,
 ]));
@@ -2102,7 +2106,7 @@ impl FeatureFamily {
             Self::Extrusion => &[EXTRUSION_CLASS_ID, sheet_cut::CLASS_ID],
             Self::SurfaceExtrusion => &[SURFACE_EXTRUSION_CLASS_ID],
             Self::Fillet => &[FILLET_CLASS_ID, CORNER_ROUND_CLASS_ID],
-            Self::Chamfer => &[CHAMFER_CLASS_ID],
+            Self::Chamfer => &[CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID],
             Self::Hole => &[HOLE_CLASS_ID],
             Self::Plate => &[PLATE_CLASS_ID],
             Self::Bend => &[sheet_metal::BEND_CLASS],
@@ -2760,7 +2764,10 @@ pub(crate) fn project(
                             edge_treatment_losses.push(note);
                         }
                     }
-                    if label.class_id() == CHAMFER_CLASS_ID {
+                    if label.class_id() == CHAMFER_CLASS_ID
+                        || label.class_id() == CORNER_CHAMFER_CLASS_ID
+                    {
+                        let corner = label.class_id() == CORNER_CHAMFER_CLASS_ID;
                         let reason = chamfer::operands(
                             feature,
                             property,
@@ -2769,7 +2776,7 @@ pub(crate) fn project(
                         )
                         .err()
                         .unwrap_or(chamfer::NativeReason::Result);
-                        if reason != chamfer::NativeReason::EmptyItems {
+                        if corner || reason != chamfer::NativeReason::EmptyItems {
                             edge_treatment_losses.push(reason.note());
                         }
                     }
@@ -3496,6 +3503,7 @@ fn project_extrusion(
         None
     };
     let extrusion::Operands {
+        profile_normal,
         op,
         direction,
         origin,
@@ -3518,6 +3526,7 @@ fn project_extrusion(
         None => native_profile?,
     };
     let operation = Operation::Extrude {
+        profile_normal,
         profile,
         direction,
         origin,
@@ -3587,12 +3596,14 @@ fn project_surface_extrusion(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let profile = surface_extrusion_profile(source, label, index)?;
     let extrusion::Operands {
+        profile_normal,
         op,
         direction,
         origin,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
     let operation = Operation::Extrude {
+        profile_normal,
         profile,
         direction,
         origin,
@@ -3883,6 +3894,11 @@ fn plate_side(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<Plate
             type_value: 2,
             value: 0,
         } => PlateSide::Forward,
+        PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::PlateSide,
+            type_value: 2,
+            value: 1,
+        } => PlateSide::Reverse,
         _ => return None,
     })
 }
@@ -5098,6 +5114,17 @@ pub(crate) mod tests {
         assert!(super::FeatureFamily::Fillet
             .class_ids()
             .contains(&super::CORNER_ROUND_CLASS_ID));
+    }
+
+    #[test]
+    fn a_sheet_metal_corner_chamfer_uses_the_chamfer_family() {
+        assert!(matches!(
+            super::FeatureFamily::from_class_id(super::CORNER_CHAMFER_CLASS_ID),
+            Some(super::FeatureFamily::Chamfer)
+        ));
+        assert!(super::FeatureFamily::Chamfer
+            .class_ids()
+            .contains(&super::CORNER_CHAMFER_CLASS_ID));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
-use super::history_states::{
+use crate::history_records::states::{
     bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
     unique_history_state_pair,
 };
@@ -156,7 +156,7 @@ pub(super) fn profile_face_group_cardinality_candidates(
     changed_faces: &HashSet<i64>,
     member_count: usize,
 ) -> Option<Vec<i64>> {
-    let preceding_faces = super::selection::FamilySlots::new(&topology.faces);
+    let preceding_faces = crate::history_records::FamilySlots::new(&topology.faces);
     let mut faces_by_carrier = HashMap::<i64, Vec<i64>>::new();
     for face in changed_faces
         .iter()

@@ -337,6 +337,7 @@ fn decode_scan(
     };
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
+    append_mesh_body_losses(&ir, &native, &mut report);
     if skipped_deltas {
         report.omit(Product::StoredStates);
     }
@@ -386,6 +387,125 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
                  face references."
             )),
         );
+    }
+}
+
+/// Reports native `SolidWorks` graphics-body or mesh-body feature records whose
+/// geometry did not transfer through Parasolid B-rep or Parasolid `MESH` records.
+fn append_mesh_body_losses(
+    ir: &CadIr,
+    native: &crate::native::SldprtNative,
+    report: &mut DecodeBody,
+) {
+    const GRAPHICS_FOLDER_CLASS: &str = "moFeatGraphicsBodyFolder_c";
+    const MESH_CLASSES: &[&str] = &[
+        "moMeshBodyFeatureFolder_c",
+        "moMeshFeatureContainer_c",
+        "moMeshBodyFeature_c",
+        "moCompMeshFeatureFacetVertex_c",
+    ];
+    let has_graphics_folder = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| class.name == GRAPHICS_FOLDER_CLASS)
+    }) || native.feature_histories.iter().any(|history| {
+        history
+            .features
+            .iter()
+            .any(|feature| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+    });
+    let lane_mesh_body_count = native
+        .feature_input_lanes
+        .iter()
+        .flat_map(|lane| &lane.classes)
+        .filter(|class| class.name == "moMeshBodyFeature_c")
+        .count();
+    let history_mesh_body_count = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() == Some("moMeshBodyFeature_c"))
+        .count();
+    let mesh_body_count = lane_mesh_body_count.max(history_mesh_body_count);
+    let has_mesh_feature_class = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| MESH_CLASSES.contains(&class.name.as_str()))
+    }) || native.feature_histories.iter().any(|history| {
+        history.features.iter().any(|feature| {
+            feature
+                .input_class
+                .as_deref()
+                .is_some_and(|class| MESH_CLASSES.contains(&class))
+        })
+    });
+    if !has_graphics_folder && mesh_body_count == 0 && !has_mesh_feature_class {
+        return;
+    }
+
+    let has_polygonal = ir.geometry.surfaces.iter().any(|surface| {
+        matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_))
+        )
+    });
+    if has_polygonal && !has_graphics_folder {
+        return;
+    }
+    if report
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::GeometryMeshBodyNotTransferred.kind())
+    {
+        return;
+    }
+
+    let has_brep_bodies = !ir.geometry.bodies.is_empty();
+    let display_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter(|mesh| {
+            matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Unresolved
+                    | cadmpeg_ir::tessellation::Meshed::Display { .. }
+            )
+        })
+        .count();
+
+    if has_graphics_folder {
+        let message = if display_meshes > 0 && !has_brep_bodies {
+            format!(
+                "SolidWorks graphics body feature(s) do not transfer as B-rep geometry; \
+                 {display_meshes} DisplayLists tessellation mesh(es) remain as display geometry"
+            )
+        } else {
+            "SolidWorks graphics body feature(s) do not transfer as B-rep geometry".to_owned()
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+        return;
+    }
+
+    if !has_polygonal && !has_brep_bodies && (mesh_body_count > 0 || has_mesh_feature_class) {
+        let reported_count = mesh_body_count.max(1);
+        let message = if display_meshes > 0 {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry; {display_meshes} DisplayLists tessellation mesh(es) \
+                 remain as display geometry"
+            )
+        } else {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry"
+            )
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
     }
 }
 
@@ -1821,7 +1941,7 @@ fn merge_virtual_component_bodies(
             .iter()
             .filter(|stream| stream.site_key() == site)
             .map(|stream| {
-                (
+                crate::brep::xt_host::BodyStream::new(
                     stream.payload,
                     stream.header,
                     section
@@ -1829,6 +1949,7 @@ fn merge_virtual_component_bodies(
                         .clone()
                         .with_suffix(format_args!("/{}", stream.part_stream().as_str())),
                 )
+                .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
         match decode_bodies(ctx, &bodies, section.source_stream()) {
@@ -1925,6 +2046,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .procedural_curves
         .append(&mut source.procedural_curves);
     target.pcurves.append(&mut source.pcurves);
+    target.tessellations.append(&mut source.tessellations);
     target.attributes.append(&mut source.attributes);
     target.unknowns.append(&mut source.unknowns);
     target.face_colors.append(&mut source.face_colors);
@@ -2094,8 +2216,26 @@ fn collect_display_sections<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'s>,
 ) -> Result<CollectedDisplaySections<'s>, CodecError> {
-    let mut display_sections = Vec::new();
-    for section in scan.sections() {
+    collect_display_sections_with_workers(ctx, scan, cadmpeg_core::parallelism())
+}
+
+fn collect_display_sections_with_workers<'s>(
+    ctx: &DecodeContext<'_>,
+    scan: &'s ContainerScan<'s>,
+    max_workers: usize,
+) -> Result<CollectedDisplaySections<'s>, CodecError> {
+    let sections: Vec<_> = scan.sections().collect();
+    let workers = max_workers.min(sections.len());
+    let mut display_sections = if workers > 1 && sections.len() >= 4 {
+        ctx.fork_prefix(workers, &sections, |fork_ctx, &section| {
+            crate::tessellation::section_display_faces(fork_ctx, section)
+                .ok()
+                .map(|faces| (section, faces))
+        })
+    } else {
+        Vec::new()
+    };
+    for &section in &sections[display_sections.len()..] {
         let faces = crate::tessellation::section_display_faces(ctx, section)?;
         display_sections.push((section, faces));
     }
@@ -2193,6 +2333,13 @@ fn unresolved_binding_channels(
     channels
 }
 
+struct DisplayMeshTarget<'a> {
+    ir: &'a mut CadIr,
+    annotations: &'a mut Annotations,
+    unknowns: &'a mut Vec<UnknownRecord>,
+    eligible_features: &'a BTreeSet<FeatureSourceId>,
+}
+
 fn push_display_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -2205,6 +2352,36 @@ fn push_display_meshes(
     unknowns: &mut Vec<UnknownRecord>,
     eligible_features: &BTreeSet<FeatureSourceId>,
 ) -> Result<DisplayPush, CodecError> {
+    push_display_meshes_with_schedule(
+        ctx,
+        scan,
+        display_sections,
+        DisplayMeshTarget {
+            ir,
+            annotations,
+            unknowns,
+            eligible_features,
+        },
+        cadmpeg_core::parallelism::Schedule::default(),
+    )
+}
+
+fn push_display_meshes_with_schedule(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    display_sections: Vec<(
+        crate::container::Section<'_>,
+        Vec<crate::tessellation::DisplayFace>,
+    )>,
+    target: DisplayMeshTarget<'_>,
+    schedule: cadmpeg_core::parallelism::Schedule,
+) -> Result<DisplayPush, CodecError> {
+    let DisplayMeshTarget {
+        ir,
+        annotations,
+        unknowns,
+        eligible_features,
+    } = target;
     let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
     let feature_appearance_sources = crate::appearance::feature_assignments(scan)
         .into_iter()
@@ -2262,40 +2439,173 @@ fn push_display_meshes(
         }
         unresolved.extend(resolved.unresolved);
         let mut display_links = Vec::new();
-        let face_keys = (0..display_faces.len())
-            .map(|index| {
-                crate::tessellation::display_face_key(display.payload(), &display_faces, index)
-            })
-            .collect::<Vec<_>>();
-        let join_verdicts: Vec<crate::tessellation::PersistentJoinVerdict> = if display_faces
+        let has_refs = display_faces
             .iter()
-            .any(|face| !face.surface_references.is_empty())
-        {
-            let classes = crate::tessellation::class_intervals(display.payload());
-            let face_intervals = crate::tessellation::FaceTessIntervals::from_classes(&classes);
-            display_faces
-                .iter()
-                .enumerate()
-                .map(|(index, _)| {
-                    crate::tessellation::persistent_join_verdict_indexed(
+            .any(|face| !face.surface_references.is_empty());
+        let parallel_faces = display_faces.len() >= 64 && !schedule.runs_serially();
+        let (face_keys, join_verdicts) = if parallel_faces {
+            let classes = has_refs.then(|| crate::tessellation::class_intervals(display.payload()));
+            let face_intervals = classes
+                .as_deref()
+                .map(crate::tessellation::FaceTessIntervals::from_classes);
+            let ordered = schedule.ordered(
+                display_faces.len(),
+                |index| {
+                    let key = crate::tessellation::display_face_key(
                         display.payload(),
                         &display_faces,
                         index,
-                        &face_intervals,
-                    )
+                    );
+                    let verdict = face_intervals.as_ref().map(|intervals| {
+                        crate::tessellation::persistent_join_verdict_indexed(
+                            display.payload(),
+                            &display_faces,
+                            index,
+                            intervals,
+                        )
+                    });
+                    (key, verdict)
+                },
+                || Some(()),
+                |(), index| {
+                    let key = crate::tessellation::display_face_key(
+                        display.payload(),
+                        &display_faces,
+                        index,
+                    );
+                    let verdict = face_intervals.as_ref().map(|intervals| {
+                        crate::tessellation::persistent_join_verdict_indexed(
+                            display.payload(),
+                            &display_faces,
+                            index,
+                            intervals,
+                        )
+                    });
+                    (key, verdict)
+                },
+            );
+            let mut face_keys = Vec::with_capacity(display_faces.len());
+            let mut join_verdicts =
+                Vec::with_capacity(if has_refs { display_faces.len() } else { 0 });
+            for (key, verdict) in ordered.serial.into_iter().chain(ordered.parallel) {
+                face_keys.push(key);
+                if let Some(verdict) = verdict {
+                    join_verdicts.push(verdict);
+                }
+            }
+            (face_keys, join_verdicts)
+        } else {
+            let face_keys = (0..display_faces.len())
+                .map(|index| {
+                    crate::tessellation::display_face_key(display.payload(), &display_faces, index)
+                })
+                .collect::<Vec<_>>();
+            let join_verdicts: Vec<crate::tessellation::PersistentJoinVerdict> = if has_refs {
+                let classes = crate::tessellation::class_intervals(display.payload());
+                let face_intervals = crate::tessellation::FaceTessIntervals::from_classes(&classes);
+                display_faces
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| {
+                        crate::tessellation::persistent_join_verdict_indexed(
+                            display.payload(),
+                            &display_faces,
+                            index,
+                            &face_intervals,
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (face_keys, join_verdicts)
+        };
+        let built_meshes = if parallel_faces {
+            type BuiltDisplayMesh = (
+                usize,
+                String,
+                Result<
+                    (
+                        cadmpeg_ir::tessellation::TessellationId,
+                        cadmpeg_ir::tessellation::Tessellation,
+                    ),
+                    CodecError,
+                >,
+            );
+            let ordinal = display.ordinal();
+            let mut slots: Vec<Option<(usize, crate::tessellation::DisplayFace)>> =
+                display_faces.into_iter().enumerate().map(Some).collect();
+            let workers = schedule.workers.min(slots.len().div_ceil(32)).max(1);
+            let chunk_size = slots.len().div_ceil(workers).max(1);
+            let mut outputs: Vec<Option<BuiltDisplayMesh>> =
+                std::iter::repeat_with(|| None).take(slots.len()).collect();
+            std::thread::scope(|scope| {
+                for (slot_chunk, out_chunk) in slots
+                    .chunks_mut(chunk_size)
+                    .zip(outputs.chunks_mut(chunk_size))
+                {
+                    scope.spawn(move || {
+                        for (slot, out) in slot_chunk.iter_mut().zip(out_chunk.iter_mut()) {
+                            let Some((table_index, display_face)) = slot.take() else {
+                                continue;
+                            };
+                            let table_start = display_face.table.start();
+                            let id = format!("sldprt:displaylist:record#{ordinal}:{table_index}");
+                            let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+                                .map_err(|error| {
+                                    CodecError::malformed(format_args!(
+                                        "invalid display tessellation: {error}"
+                                    ))
+                                })
+                                .and_then(|tessellation_id| {
+                                    let tessellation = display_face
+                                        .mesh
+                                        .into_tessellation(tessellation_id.clone())
+                                        .map_err(|error| {
+                                            CodecError::malformed(format_args!(
+                                                "invalid display tessellation: {error}"
+                                            ))
+                                        })?;
+                                    Ok((tessellation_id, tessellation))
+                                });
+                            *out = Some((table_start, id, built));
+                        }
+                    });
+                }
+            });
+            outputs.into_iter().flatten().collect::<Vec<_>>()
+        } else {
+            let ordinal = display.ordinal();
+            display_faces
+                .into_iter()
+                .enumerate()
+                .map(|(table_index, display_face)| {
+                    let table_start = display_face.table.start();
+                    let id = format!("sldprt:displaylist:record#{ordinal}:{table_index}");
+                    let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+                        .map_err(|error| {
+                            CodecError::malformed(format_args!(
+                                "invalid display tessellation: {error}"
+                            ))
+                        })
+                        .and_then(|tessellation_id| {
+                            let tessellation = display_face
+                                .mesh
+                                .into_tessellation(tessellation_id.clone())
+                                .map_err(|error| {
+                                    CodecError::malformed(format_args!(
+                                        "invalid display tessellation: {error}"
+                                    ))
+                                })?;
+                            Ok((tessellation_id, tessellation))
+                        });
+                    (table_start, id, built)
                 })
                 .collect()
-        } else {
-            Vec::new()
         };
-        for ((table_index, display_face), face_key) in
-            display_faces.into_iter().enumerate().zip(face_keys)
+        for ((table_index, (table_start, id, built)), face_key) in
+            built_meshes.into_iter().enumerate().zip(face_keys)
         {
-            let id = format!(
-                "sldprt:displaylist:record#{}:{}",
-                display.ordinal(),
-                table_index
-            );
             if let Some(key) = face_key {
                 face_key_bindings.push(crate::tessellation::FaceKeyBinding {
                     tessellation: id.clone(),
@@ -2312,7 +2622,7 @@ fn push_display_meshes(
                 Some(crate::tessellation::PersistentJoinVerdict::Withhold(
                     crate::tessellation::PersistentJoinWithhold::AmbiguousReusedTag,
                 )) => {
-                    withheld_reused_tags.push(display_face.table.start());
+                    withheld_reused_tags.push(table_start);
                 }
                 Some(crate::tessellation::PersistentJoinVerdict::Withhold(_)) | None => {}
             }
@@ -2320,15 +2630,12 @@ fn push_display_meshes(
                 annotations,
                 crate::annotations::native_key(&id)?,
                 display_stream,
-                u64_from_index(display_face.table.start()),
+                u64_from_index(table_start),
                 "displaylist_tessellation",
                 Exactness::ByteExact,
             )?;
-            display_links.push(id.clone());
-            let tessellation_id =
-                cadmpeg_ir::tessellation::TessellationId::mint(id).map_err(|error| {
-                    CodecError::malformed(format_args!("invalid display tessellation: {error}"))
-                })?;
+            display_links.push(id);
+            let (tessellation_id, tessellation) = built?;
             if let Some(resolved_definition) = resolved.by_face.get(&table_index) {
                 let definition = &resolved_definition.definition;
                 let source_entity_id =
@@ -2348,7 +2655,7 @@ fn push_display_meshes(
                             .then(display.ordinal())
                             .colon(table_index),
                     ),
-                    target: AppearanceTarget::Tessellation(tessellation_id.clone()).into(),
+                    target: AppearanceTarget::Tessellation(tessellation_id).into(),
                     appearance,
                     precedence: None,
                     source_entity_id: Some(source_entity_id),
@@ -2357,13 +2664,8 @@ fn push_display_meshes(
                     native_ref: None,
                 });
             }
-            let mesh = display_face.mesh;
             mesh_count += 1;
-            ir.model
-                .tessellations
-                .push(mesh.into_tessellation(tessellation_id).map_err(|error| {
-                    CodecError::malformed(format_args!("invalid display tessellation: {error}"))
-                })?);
+            ir.model.tessellations.push(tessellation);
         }
         let display_id = UnknownId::compose(
             &cadmpeg_ir::identity_namespace!("sldprt", "displaylist", "record"),
@@ -2898,6 +3200,7 @@ fn build_ir(
         .procedural_curves
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
+    ir.model.tessellations.append(&mut brep.tessellations);
     *admitted_entities = brep_entities;
     if let Some(lane_cache) = &lane_cache {
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
@@ -3617,25 +3920,29 @@ fn has_profile_input(
             let Ok(model) = ctx.run_part(|| {
                 decode_bodies(
                     ctx,
-                    &[(
+                    &[crate::brep::xt_host::BodyStream::new(
                         stream.payload.as_slice(),
                         &stream.header,
                         source
                             .clone()
                             .with_suffix(format_args!("@{}", stream.offset)),
-                    )],
+                    )
+                    .with_mesh_file(crate::parasolid::following_mesh_file(
+                        section.ps_streams(),
+                        stream.offset,
+                    ))],
                     source,
                 )
             })?
             else {
                 continue;
             };
-            if stream.header.description.starts_with(": TRANSMIT FILE")
-                && !model.stats.synthetic_body_grouping
-                && model
-                    .bodies
-                    .iter()
-                    .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+            if crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+                &stream.header,
+                &model.bodies,
+                model.stats.synthetic_body_grouping,
+            )
+            .is_some()
             {
                 continue;
             }

@@ -15,8 +15,8 @@
 //! `Frame(Origin)` and no entity (§6.1). A native relation states each
 //! operand its record holds. A dimension that binds no parameter of its scope states the value
 //! that its parameter record stores, and a reference dimension binds a
-//! `Driven` parameter minted for it. An entity with no curve states its
-//! native kind; a loss names each.
+//! `Driven` parameter minted for it. Text states its frame, path, or anchor.
+//! An unrepresentable entity states its native kind; a loss names each.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -64,6 +64,7 @@ use crate::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
 mod points;
 mod relations;
 mod spatial;
+mod text;
 
 /// The restated sketches of a design.
 #[derive(Default)]
@@ -726,6 +727,7 @@ fn restate(
 ) -> Result<(), ResourceLimit> {
     let record = held.sketch;
     let mut derived = DerivedEntities::default();
+    let mut layouts = text::Layouts::new(held);
     let mut points = Points::new(
         scope.ctx,
         &held.entities,
@@ -737,9 +739,9 @@ fn restate(
         if points.is_origin(entity.id()) {
             continue;
         }
-        let definition = match &entity.geometry {
+        let (definition, native_options) = match &entity.geometry {
             sketches::SketchGeometry::Curve(curve) => {
-                match scope
+                let definition = match scope
                     .incidence
                     .derivation(entity.native_ref.as_deref(), &anchor)
                 {
@@ -751,19 +753,21 @@ fn restate(
                         }
                     }
                     None => EntityDefinition::Free(curve.clone()),
-                }
+                };
+                (
+                    definition,
+                    scope.incidence.point_options(entity.native_ref.as_deref()),
+                )
             }
-            sketches::SketchGeometry::Text(_) => {
-                losses.push(F3dLossCode::DesignSketchEntityNative.note(format!(
-                    "sketch entity {} has no planar curve; it states its native kind",
-                    entity.id()
-                )));
-                EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
-                        "f3d:text"
-                    ))),
-                    solved: None,
-                }
+            sketches::SketchGeometry::Text(stored) => {
+                let (form, options) = layouts.project(entity, stored, scope, &points, out, losses);
+                (
+                    EntityDefinition::Defined {
+                        form: Box::new(form),
+                        solved: None,
+                    },
+                    options,
+                )
             }
         };
         out.entities.push(SketchEntity {
@@ -778,7 +782,7 @@ fn restate(
             },
             centerline: None,
             native: None,
-            native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
+            native_options,
             source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
@@ -788,7 +792,42 @@ fn restate(
         points.locate(scope.ctx, &relations::operands(&constraint.definition).1)?;
     }
     out.entities.extend(points.minted(&record.id));
+    let reserved: HashSet<_> = held.constraints.iter().map(|c| &c.id).collect();
     for constraint in &held.constraints {
+        if layouts.consumed(&constraint.id) {
+            continue;
+        }
+        if let Some(pairs) = relations::coincidences(&constraint.definition, &points) {
+            if pairs.is_empty() {
+                losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
+                    "sketch relation {} names one point for all operands; the point states the coincidence",
+                    constraint.id
+                )));
+                continue;
+            }
+            let ids = (1..pairs.len())
+                .map(|index| {
+                    SketchConstraintId::from(Identity::from(constraint.id.clone()).with_key_tail(
+                        &IdentityKeyTail::percent_encode(&format!("/coincident/{index}")),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            if !ids.iter().any(|id| reserved.contains(id)) {
+                let ids = std::iter::once(constraint.id.clone()).chain(ids);
+                out.constraints
+                    .extend(ids.zip(pairs).map(|(id, relation)| SketchConstraint {
+                        id,
+                        sketch: record.id.clone(),
+                        relation,
+                        name: None,
+                        active: None,
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                        native_ref: constraint.native_ref.clone().and_then(native_record_id),
+                    }));
+                continue;
+            }
+        }
         let (relation, unbound) = relation(constraint, owner, scope, &points, &anchor, out);
         if let SketchRelation::Coincident {
             a: Operand::Entity(a),

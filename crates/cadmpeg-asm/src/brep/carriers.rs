@@ -12,8 +12,6 @@
 //! with the outputs and the charges of its own decode.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
@@ -222,43 +220,26 @@ impl CarrierDecodes<'_> {
     }
 }
 
-/// One record and selector, with the record compared by the buffer that
-/// holds its tokens. An entry holds the buffer, so no other record takes its
-/// address while the entry lives.
-struct Record {
-    tokens: Arc<[Token]>,
-    selector: i64,
-}
-
-impl PartialEq for Record {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.tokens, &other.tokens) && self.selector == other.selector
-    }
-}
-
-impl Eq for Record {}
-
-impl Hash for Record {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.tokens).cast::<Token>().addr().hash(state);
-        self.selector.hash(state);
-    }
-}
+/// Keyed by `(tokens.as_ptr().cast::<Token>().addr(), selector)`.
+/// Kept entries hold `_keep_alive: Arc<[Token]>` so the buffer address cannot
+/// be reused while cached, avoiding `Arc::clone` / `Arc::drop` on cache hits.
+type CarrierKey = (usize, i64);
 
 /// What one decode gave, the resource operations it made, and the last
 /// record table that decoded or took it.
 struct Kept<T> {
+    _keep_alive: Arc<[Token]>,
     value: Option<T>,
     trace: DecodeTrace,
     table: u64,
 }
 
 /// The decodes of one kind of carrier, by record and selector.
-struct Decoded<T>(RefCell<HashMap<Record, Kept<T>>>);
+struct Decoded<T>(RefCell<super::FastMap<CarrierKey, Kept<T>>>);
 
 impl<T> Default for Decoded<T> {
     fn default() -> Self {
-        Self(RefCell::new(HashMap::new()))
+        Self(RefCell::new(super::FastMap::default()))
     }
 }
 
@@ -282,10 +263,7 @@ fn decode<T: Clone>(
     let Some((decoded, table)) = shared else {
         return run();
     };
-    let key = Record {
-        tokens: Arc::clone(tokens),
-        selector,
-    };
+    let key = (Arc::as_ptr(tokens).cast::<Token>().addr(), selector);
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
         ctx.accept_trace(&kept.trace).then(|| kept.value.clone())
@@ -305,6 +283,7 @@ fn decode<T: Clone>(
         decoded.0.borrow_mut().insert(
             key,
             Kept {
+                _keep_alive: Arc::clone(tokens),
                 value: value.clone(),
                 trace,
                 table,
