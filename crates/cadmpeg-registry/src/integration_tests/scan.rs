@@ -2,6 +2,24 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::scan::{ManualClock, ScanLimits, StopReason};
 
+#[cfg(feature = "alibre")]
+#[test]
+fn scan_design_as_selects_alibre_without_a_scanner() {
+    let forced = crate::forced_input("alibre").expect("registry loads");
+    let crate::ForcedInput::Codec(alibre) = forced.expect("alibre name") else {
+        panic!("alibre is a native reader");
+    };
+    let scan = crate::scan_design_as(
+        View::over_retained(b"unrecognized source"),
+        ScanLimits::default(),
+        &ManualClock::default(),
+        alibre,
+    );
+    assert_eq!(scan.format.as_deref(), Some("alibre"));
+    assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
+    assert!(scan.census.is_none());
+}
+
 #[test]
 fn scan_registry_unrecognized_input_keeps_census_unstarted() {
     let scan = crate::scan_design(

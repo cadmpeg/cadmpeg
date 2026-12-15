@@ -14,6 +14,7 @@ type ScanConstructor = fn(
 ) -> cadmpeg_core::scan::DesignScan;
 
 #[cfg(any(
+    feature = "alibre",
     feature = "fcstd",
     feature = "f3d",
     feature = "inventor",
@@ -43,6 +44,7 @@ macro_rules! scan_backend {
 }
 
 #[cfg(any(
+    feature = "alibre",
     feature = "fcstd",
     feature = "f3d",
     feature = "inventor",
