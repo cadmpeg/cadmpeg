@@ -1480,9 +1480,13 @@ fn corpus_pair_constraints_use_documented_operand_classes() {
                     (kind, classes.as_slice()),
                     (2, ["REFERENCECIRCLEUV", "REFERENCEPOINTUV"])
                         | (4, ["REFERENCEAXISUV", "REFERENCEAXISUV"])
-                        | (6, ["REFERENCEAXISUV", "REFERENCEPOINTUV"])
-                        | (6, ["REFERENCECIRCLEUV", "REFERENCEPOINTUV"])
-                        | (6, ["REFERENCEPOINTUV", "REFERENCEPOINTUV"])
+                        | (
+                            6,
+                            [
+                                "REFERENCEAXISUV" | "REFERENCECIRCLEUV" | "REFERENCEPOINTUV",
+                                "REFERENCEPOINTUV"
+                            ]
+                        )
                 ),
                 "{}: {kind} {classes:?}",
                 path.display()
@@ -1497,9 +1501,8 @@ fn corpus_pair_constraints_use_documented_operand_classes() {
                     .iter()
                     .find_map(|id| part.of(*id, "REFERENCEPOINTUV"))
                     .unwrap();
-                let dependents = |record: &crate::part21::Instance| {
-                    record.arg(3).and_then(Value::refs).unwrap()
-                };
+                let dependents =
+                    |record: &crate::part21::Instance| record.arg(3).and_then(Value::refs).unwrap();
                 let circle_owners = dependents(circle)
                     .into_iter()
                     .map(|id| {
