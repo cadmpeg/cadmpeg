@@ -208,6 +208,12 @@ have exactly one owner, with zero views named by two sheet lists.
 Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
 1 and 3 for one-sheet groups.
 
+The unshifted sheet rotation is a little-endian double at body offset 365
+in radians. The decoder transfers it to the sheet placement. Shifted angle
+fields are not established. Model document text occurs in
+`CLSID_JModelOccurrence`, but a text match does not establish a persistent
+view-to-model reference. The principal-view code remains unresolved.
+
 **Need.** Keep the model and placement controls fixed. Record the orientation
 control, view vector, local x vector and rotation for each view. Export a table
 of every companion record reachable from each view, with source scope, source
@@ -217,8 +223,8 @@ definition and view table classes, reference streams and unresolved references.
 Give each reference its candidate count. Include an unchanged save to separate
 save changes from control changes. Compare the principal, oblique, projected
 and rotated views in the same table. Read candidate vectors at every byte
-alignment and test both matrix orders and both signs. Test the rotation as an
-angle and as matrix components. Compare the projection-angle control
+alignment and test both matrix orders and both signs. Test shifted rotation fields and separate the sheet angle from the
+model-axis frame. Compare the projection-angle control
 separately. Record parent and model references separately.
 
 **Note.** A complete view-body candidate scan covers 10 views. The oblique
@@ -230,4 +236,3 @@ one-, two- and four-byte unsigned little-endian readings. The numeric prefix ide
 diagonal remains unchanged. These results leave the frame encoding and its
 record owner unresolved. The IR drawing view has direction and x direction
 fields; it has no named principal-view field.
-
