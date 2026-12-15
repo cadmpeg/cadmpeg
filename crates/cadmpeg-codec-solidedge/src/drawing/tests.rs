@@ -1305,7 +1305,7 @@ fn segmented_line_keeps_both_display_states_and_following_record() {
 fn segmented_polynomial_keeps_exact_quadratic_halves() {
     let mut raw = vec![0; sp::LEN];
     raw[0] = 0x7f;
-    raw[sp::COUNT..sp::COUNT + 4].copy_from_slice(&3u32.to_le_bytes());
+    raw[sp::COUNT..][..4].copy_from_slice(&3u32.to_le_bytes());
     for [x, y] in [[0.0f64, 0.0], [0.02, 0.02], [0.04, 0.0]] {
         raw.extend_from_slice(&x.to_le_bytes());
         raw.extend_from_slice(&y.to_le_bytes());
