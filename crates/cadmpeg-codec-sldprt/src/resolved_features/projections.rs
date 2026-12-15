@@ -973,6 +973,7 @@ pub(crate) fn operand_selections<'a>(
 /// the radius.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RadiusStation {
+    pub(crate) vertex: Option<Vec<crate::records::FeatureInputComponentPathEntry>>,
     pub(crate) position: f64,
     pub(crate) dimension: String,
     pub(crate) radius: PositiveLength,
@@ -1323,17 +1324,38 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     Some(
         groups
             .into_iter()
-            .map(|(ends, selections)| RadiusSelectionGroup {
-                stations: ends
-                    .into_iter()
-                    .zip([0.0, 1.0])
-                    .map(|((radius, dimension), position)| RadiusStation {
-                        position,
-                        dimension: dimension.clone(),
-                        radius: *radius,
+            .map(|(ends, selections)| {
+                let vertices = selections
+                    .iter()
+                    .find(|selection| {
+                        selection
+                            .references
+                            .iter()
+                            .flatten()
+                            .any(|component| component.instance == Some(0x8083))
                     })
-                    .collect(),
-                selections,
+                    .into_iter()
+                    .flat_map(|selection| &selection.references)
+                    .filter(|reference| {
+                        reference
+                            .iter()
+                            .any(|component| component.instance == Some(0x8083))
+                    })
+                    .collect::<Vec<_>>();
+                RadiusSelectionGroup {
+                    stations: ends
+                        .into_iter()
+                        .zip([0.0, 1.0])
+                        .enumerate()
+                        .map(|(index, ((radius, dimension), position))| RadiusStation {
+                            vertex: vertices.get(index).map(|reference| (*reference).clone()),
+                            position,
+                            dimension: dimension.clone(),
+                            radius: *radius,
+                        })
+                        .collect(),
+                    selections,
+                }
             })
             .collect(),
     )
@@ -1350,6 +1372,7 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
         .enumerate()
         .map(|(position, (_, dimension, radius))| {
             Some(RadiusStation {
+                vertex: None,
                 position: f64_from_index(position)?,
                 dimension,
                 radius,

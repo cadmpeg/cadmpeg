@@ -155,6 +155,14 @@ fn variable_fillet_radii_join_control_vertices_to_edge_endpoints() {
         None,
     )
     .expect("vertex join");
+    assert_eq!(
+        groups[0].stations[0].vertex,
+        Some(selection.references[0].clone())
+    );
+    assert_eq!(
+        groups[0].stations[1].vertex,
+        Some(selection.references[1].clone())
+    );
     assert!(matches!(
         groups.as_slice(),
         [super::RadiusSelectionGroup { stations, selections }]
@@ -164,6 +172,20 @@ fn variable_fillet_radii_join_control_vertices_to_edge_endpoints() {
             && first.radius.get() == 2.0
             && second.radius.get() == 3.0) && selections.len() == 1
     ));
+    let mut reversed = selection.clone();
+    reversed.references.reverse();
+    let reversed_groups = variable_fillet_radius_groups(
+        "variable",
+        &VariableFilletObjects::new(std::slice::from_ref(&history), std::slice::from_ref(&lane)),
+        &[&reversed],
+        None,
+    )
+    .expect("reversed vertex join");
+    assert_eq!(reversed_groups[0].stations[0].radius.get(), 3.0);
+    assert_eq!(
+        reversed_groups[0].stations[0].vertex,
+        Some(selection.references[1].clone())
+    );
 }
 
 #[test]
