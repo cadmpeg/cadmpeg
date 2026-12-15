@@ -312,3 +312,54 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
         assert!(off <= stated, "{t}: {off}");
     }
 }
+
+#[test]
+fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
+    use cadmpeg_ir::geometry::pcurve::LinePcurve;
+    use cadmpeg_ir::math::Point2;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = floor_face_on_quarter_circle();
+    let span = std::f64::consts::FRAC_PI_2 * RADIUS;
+    // Chord LinePcurve from (RADIUS, 0) to (0, RADIUS) over [0, FRAC_PI_2 * RADIUS],
+    // stating REFINED_CHORD_TOLERANCE_MM even though its midpoint chord sag exceeds 2 mm.
+    brep.pcurves[0].geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(
+            Point2::new(RADIUS, 0.0),
+            Point2::new(-RADIUS / span, RADIUS / span),
+        )
+        .unwrap(),
+    );
+    brep.pcurves[0].metadata = PcurveMetadata::general(
+        None,
+        cadmpeg_ir::units::FiniteVector::new([0.0, span]),
+        Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
+    );
+
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+    assert_eq!(refined.len(), 1);
+    let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
+        .into_iter()
+        .collect();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+
+    let pcurve = &brep.pcurves[0];
+    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+        panic!("expected refined line pcurve to become a B-spline polyline");
+    };
+    let poles = nurbs.knots().as_slice().len() - 2;
+    assert!(poles > 9, "{poles}");
+    let stated = pcurve.metadata.fit_tolerance().unwrap().get();
+    assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
+    for sample in 0..=100 {
+        let t = span * f64::from(sample) / 100.0;
+        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+            .unwrap()
+            .unwrap()
+            .get();
+        let off = (uv.u.hypot(uv.v) - RADIUS).abs();
+        assert!(off <= stated, "{t}: {off}");
+    }
+}

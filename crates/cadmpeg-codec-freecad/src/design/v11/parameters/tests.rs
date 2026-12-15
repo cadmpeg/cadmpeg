@@ -320,6 +320,37 @@ fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Optio
 }
 
 #[test]
+fn pattern_count_is_a_unitless_integer_literal() {
+    let ir = decode(CORE_OPERATIONS);
+    let count = parameter(&ir, "fcstd:design:parameter#LinearPattern:Occurrences");
+    assert_eq!(count.kind, Some(ValueKind::Integer));
+    assert_eq!(neutral(count), ("4".to_owned(), Vec::new()));
+}
+
+#[test]
+fn integer_properties_require_an_exact_unambiguous_literal() {
+    let integer = Some("App::PropertyInteger");
+    let constrained = Some("App::PropertyIntegerConstraint");
+    let four = StoredValue::Integer(4);
+    assert_eq!(
+        literal_text(" +04 ", &four, constrained).as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        literal_text("-5", &StoredValue::Integer(-5), integer).as_deref(),
+        Some("-5")
+    );
+    for text in ["", "5", "4.0", "4.1", "2 + 2", "4 mm", "Sheet.count"] {
+        assert_eq!(literal_text(text, &four, integer), None, "{text}");
+    }
+    for carrier in [None, Some("App::PropertyEnumeration")] {
+        assert_eq!(literal_text("4", &four, carrier), None);
+    }
+    let inexact = StoredValue::Integer(9_007_199_254_740_993);
+    assert_eq!(literal_text("9007199254740993", &inexact, integer), None);
+}
+
+#[test]
 fn a_literal_takes_its_carriers_unit_not_the_one_its_number_agrees_in() {
     let half_turn = StoredValue::Angle(Angle::new(std::f64::consts::PI).unwrap());
     assert_eq!(

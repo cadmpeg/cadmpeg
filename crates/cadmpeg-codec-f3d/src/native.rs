@@ -28,16 +28,17 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
-use crate::decode::design_intent::DesignIntentFailure;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmHistoricalTransition, AsmHistory,
 };
 use crate::records::{
     act::{ActComponentLink, ActEntity, ActGuid, ActRegistryChannel, ActTableReference},
     bodies::{BodyVisibility, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
+    cam::{ManufacturingOperation, ManufacturingSetup, ManufacturingTool},
     canvas::DesignCanvasImage,
     configuration::DesignConfiguration,
     decal::{DesignDecalImage, DesignRecordHeader},
+    design_intent::DesignIntentFailure,
     dimension_locus_arenas::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs},
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup,
@@ -2011,11 +2012,11 @@ const F3D_CATALOGUE: Catalogue<'static, F3dNative, (), cadmpeg_ir::NativeNamespa
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct F3dNative {
     #[serde(default)]
-    pub(crate) cam_setups: Vec<crate::cam::records::ManufacturingSetup>,
+    pub(crate) cam_setups: Vec<ManufacturingSetup>,
     #[serde(default)]
-    pub(crate) cam_operations: Vec<crate::cam::records::ManufacturingOperation>,
+    pub(crate) cam_operations: Vec<ManufacturingOperation>,
     #[serde(default)]
-    pub(crate) cam_tools: Vec<crate::cam::records::ManufacturingTool>,
+    pub(crate) cam_tools: Vec<ManufacturingTool>,
     #[serde(default)]
     pub(crate) cam_parameters: Vec<serde_json::Value>,
     #[serde(default)]
@@ -2162,7 +2163,7 @@ pub(crate) struct F3dNative {
     /// their stream.
     #[serde(default)]
     pub(crate) design_hidden_occurrences:
-        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
+        Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
     /// MetaStream-bounded common sheet-metal settings frames.
     #[serde(default)]
     pub(crate) design_sheet_metal_settings:
@@ -2282,7 +2283,7 @@ pub(crate) struct F3dNative {
     #[serde(default)]
     pub(crate) derived_references: Vec<DerivedReference>,
     #[serde(default)]
-    pub(crate) display_poses: Vec<crate::scene::DisplayPose>,
+    pub(crate) display_poses: Vec<crate::records::scene::DisplayPose>,
     /// Container outgoing XREF placements
     /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
     #[serde(default)]
@@ -2532,7 +2533,13 @@ impl F3dNative {
         for (history, states) in native.asm_histories.iter_mut().zip(states_by_history) {
             *history.states_mut() = states;
         }
-        if let Err(error) = crate::records::feature::path_features::pipe::admit_native(&native) {
+        if let Err(error) = crate::records::feature::path_features::pipe::admit_scopes(
+            &native.design_parameter_scopes,
+            &native.design_types,
+            &native.design_record_headers,
+            &native.design_parameter_owners,
+            &native.design_construction_operand_groups,
+        ) {
             match skipped {
                 Some(skipped) => skipped.push(format!("pipe stream admission: {error}")),
                 None => return Err(error),
@@ -2748,6 +2755,7 @@ impl F3dNative {
         namespace: &mut cadmpeg_ir::NativeNamespace,
         archive: bool,
         assembly: bool,
+        reads_arena: impl Fn(&str) -> bool,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         use cadmpeg_core::decode::Product;
         for row in F3D_FAMILIES {
@@ -2774,10 +2782,7 @@ impl F3dNative {
                     ctx.wants(Product::ModelingHistory)
                         || (archive && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design)
                 }
-                _ => {
-                    ctx.wants(Product::ModelingHistory)
-                        && crate::design_v11::records::Records::reads(row.arena)
-                }
+                _ => ctx.wants(Product::ModelingHistory) && reads_arena(row.arena),
             };
             if needed {
                 (row.emit)(ctx, self, row, namespace)?;

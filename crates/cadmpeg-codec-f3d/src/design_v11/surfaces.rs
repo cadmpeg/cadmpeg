@@ -569,6 +569,7 @@ pub(super) fn reverse_normal(
     }
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+        marker: None,
         native_options: NativeOptions::from([(
             cadmpeg_ir::codec_name!("f3d:bodies"),
             NativeOption::Selection(bodies),

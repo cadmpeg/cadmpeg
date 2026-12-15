@@ -2,7 +2,7 @@
 //! Decode the boundary-settings record a `SurfacePatch` scope references once
 //! per boundary component.
 
-use super::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::surface_ops::{
     DesignPatchContinuity, DesignSurfacePatchBoundary, DesignSurfacePatchSelection,
 };

@@ -51,7 +51,7 @@ Records `root_instance_empty_path_frame`, `root_instance_empty_path_separated_fr
 Records `assembly_wide_operand_path_identity_locator`, `assembly_wide_operand_path_matrix_locator`: Offsets are relative to the locator indexed header.
 Records `ordinary_rigid_group_tail_76`, `ordinary_rigid_group_tail_88`: Offsets are relative to the end of the LP-UTF16 kind.
 Records `legacy_attributed_external_placement_identity_tail`, `legacy_attributed_external_placement_matrix_tail`: Offsets are relative to the byte after the identity flag.
-Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`: Offsets are relative to the construction marker plus 38.
+Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`, `thread_standard_typed_owners_trailer`: Offsets are relative to the construction marker plus 38.
 Records `marked_reference_box_prefix`, `prefixed_marked_reference_box_prefix`, `extended_prefixed_marked_reference_box_prefix`: Scope-relative prefix through the ordered reference count.
 
 ## Composite types
@@ -12479,6 +12479,21 @@ Parsed by:
 | 1 | 11 | `length_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
 | 12 | 11 | `offset_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
 | 23 | 1 | `right_handed` | `u8` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
+
+## `thread_standard_typed_owners_trailer`
+
+Spec §3.1 · layout: byte offsets · size: 108 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero_flag` | `u8` | little | spec | stores a zero byte, a 51-byte typed local reference to the length owner · value `0` |
+| 1 | 51 | `length_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the length owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
+| 52 | 51 | `offset_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the offset owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
+| 103 | 1 | `flag` | `u8` | little | spec | byte `1`, a positive u32 face-group count · value `1` |
+| 104 | 4 | `group_count` | `u32` | little | spec | a positive u32 face-group count, and that many 51-byte typed local references to the face-selection groups |
 
 ## `thread_extended_compact_trailer`
 

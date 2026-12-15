@@ -695,7 +695,7 @@ fn a_large_untouched_body_has_a_complete_interval() {
 fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let history = three_state_history(true);
     let histories = std::slice::from_ref(&history);
-    let states = super::super::history_states::history_state_index(&history);
+    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::new();
     let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
@@ -784,7 +784,7 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
 fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
     let histories = std::slice::from_ref(&history);
-    let states = super::super::history_states::history_state_index(&history);
+    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::new();
     let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
@@ -896,7 +896,7 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
     };
     history.check_transitions().unwrap();
     history.cache_record_archive(crate::history_records::CachedRecordArchive {
-        archive: crate::history::HistoricalRecordArchive::from([
+        archive: crate::history_records::archive::HistoricalRecordArchive::from([
             (200, record(149, 0, -1, 3, -1, 4)),
             (201, record(5, key, pattern, lump, wire, transform)),
         ]),
@@ -951,7 +951,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
         (2, true, false, 1),
     ] {
         let source = three_state_history(false);
-        let mut archive = crate::history::HistoricalRecordArchive::new();
+        let mut archive = crate::history_records::archive::HistoricalRecordArchive::new();
         let states = source
             .states()
             .iter()
@@ -1091,12 +1091,12 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = super::records::compact(archive.clone().into_iter().collect());
+        let compact = crate::history_records::tail::compact(archive.clone().into_iter().collect());
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(
                     compact[left].same_content(&compact[right]),
-                    crate::history::binding::transition_geometry::same_content(a, b),
+                    crate::history_records::tail::same_content(a, b),
                 );
             }
         }

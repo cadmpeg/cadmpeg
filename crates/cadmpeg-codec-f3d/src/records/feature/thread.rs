@@ -64,6 +64,7 @@ pub(crate) enum DesignThreadForm {
     StandardCompact,
     /// Extended standard prefix with offset and length owner references.
     StandardExtended,
+    StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     /// Compact Hole companion with two owners before its face-selection pairs.
@@ -120,6 +121,7 @@ impl DesignThreadForm {
         count.is_multiple_of(2)
             && match self {
                 Self::StandardExtended
+                | Self::StandardOwnersLeading
                 | Self::CompactOwnersLeading
                 | Self::CompactOwnersTrailing => count >= 4,
                 Self::CompactExtended(_) => count >= 4,
@@ -140,7 +142,9 @@ impl DesignThreadForm {
         let count = scope.reference_members().len();
         match self {
             Self::CompactOwnersTrailing => Some((count.checked_sub(2)?, count.checked_sub(1)?)),
-            Self::CompactExtended(_) | Self::CompactOwnersLeading => Some((0, 1)),
+            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
+                Some((0, 1))
+            }
             Self::Standard | Self::StandardExtended => {
                 let ordinal_of = |local_ordinal: u32| {
                     let mut ordinals = (0..count).filter(|ordinal| {
@@ -164,6 +168,7 @@ impl DesignThreadForm {
         if !matches!(
             self,
             Self::StandardExtended
+                | Self::StandardOwnersLeading
                 | Self::CompactOwnersTrailing
                 | Self::CompactExtended(_)
                 | Self::CompactOwnersLeading
@@ -180,7 +185,12 @@ impl DesignThreadForm {
             (Some(offset), Some(length)) => {
                 let offset_value = offset.evaluated_value().get();
                 offset.local_ordinal() == 0
-                    && if matches!(self, Self::StandardExtended | Self::CompactExtended(_)) {
+                    && if matches!(
+                        self,
+                        Self::StandardExtended
+                            | Self::StandardOwnersLeading
+                            | Self::CompactExtended(_)
+                    ) {
                         offset_value >= 0.0
                     } else {
                         offset_value == 0.0
@@ -234,7 +244,9 @@ impl DesignThreadForm {
 
     pub(crate) const fn face_reference_start(self) -> usize {
         match self {
-            Self::CompactExtended(_) | Self::CompactOwnersLeading => 2,
+            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
+                2
+            }
             _ => 0,
         }
     }
@@ -250,7 +262,8 @@ impl DesignThreadForm {
             | Self::CompactLegacy
             | Self::CompactOwnersLeading
             | Self::CompactOwnersTrailing
-            | Self::StandardExtended => false,
+            | Self::StandardExtended
+            | Self::StandardOwnersLeading => false,
         }
     }
 
@@ -463,6 +476,9 @@ impl Serialize for DesignThreadConstruction {
             DesignThreadForm::CompactLegacy => (DesignThreadFormWire::CompactLegacy, None),
             DesignThreadForm::StandardCompact => (DesignThreadFormWire::StandardCompact, None),
             DesignThreadForm::StandardExtended => (DesignThreadFormWire::StandardExtended, None),
+            DesignThreadForm::StandardOwnersLeading => {
+                (DesignThreadFormWire::StandardOwnersLeading, None)
+            }
             DesignThreadForm::CompactOwnersLeading => {
                 (DesignThreadFormWire::CompactOwnersLeading, None)
             }
@@ -514,6 +530,7 @@ enum DesignThreadFormWire {
     /// Standard prefix with the compact construction marker.
     StandardCompact,
     StandardExtended,
+    StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     CompactExtended,
@@ -611,6 +628,9 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             (DesignThreadFormWire::CompactLegacy, None) => DesignThreadForm::CompactLegacy,
             (DesignThreadFormWire::StandardCompact, None) => DesignThreadForm::StandardCompact,
             (DesignThreadFormWire::StandardExtended, None) => DesignThreadForm::StandardExtended,
+            (DesignThreadFormWire::StandardOwnersLeading, None) => {
+                DesignThreadForm::StandardOwnersLeading
+            }
             (DesignThreadFormWire::CompactOwnersLeading, None) => {
                 DesignThreadForm::CompactOwnersLeading
             }

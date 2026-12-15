@@ -45,8 +45,8 @@ pub(crate) fn project_sketch_design(
 /// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
-) -> crate::design::decode::sketch::IndexedRecordOffsets {
-    crate::design::decode::sketch::IndexedRecordOffsets::build(bytes)
+) -> crate::metastream::IndexedRecordOffsets {
+    crate::metastream::IndexedRecordOffsets::build(bytes)
 }
 
 pub(crate) fn legacy_symmetric_extrude_scope(
@@ -301,7 +301,7 @@ pub(crate) fn placed_sketch(
         paired_class_tag: "260".to_owned().try_into().unwrap(),
     };
     let sketch = crate::design::sketches::Sketch {
-        id: crate::ids::neutral_sketch_id(&placement),
+        id: crate::record_ids::neutral_sketch_id(&placement),
         name: None,
         visible: None,
         frame: sketch_frame(),

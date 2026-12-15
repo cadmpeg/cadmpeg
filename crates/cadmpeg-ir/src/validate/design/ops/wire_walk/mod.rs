@@ -840,6 +840,7 @@ impl WireWalk for FeatureOperation {
                 source_settings,
                 native_options,
                 kind: _,
+                marker: _,
             } => {
                 out.record_native_options(owner, native_options, source_settings);
                 source_settings.walk_wire(owner, out);
