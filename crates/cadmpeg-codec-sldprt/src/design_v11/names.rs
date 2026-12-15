@@ -9,13 +9,14 @@
 //! made the face, and a wrapping class is followed by the hop it wraps
 //! (`docs/formats/sldprt.md` §5). The partition reader keeps lists of four to
 //! seven values, which are single hops, so a face of a pattern, mirror, copy
-//! or shell, whose list wraps a hop, has no name entry; nor has a face of
-//! merged faces whose lists disagree. A face whose producer is a feature of
-//! the timeline is named by that feature, its role and index read from the
-//! class: a side swept from a sketch entity, a start or end cap with its
-//! region as index, a fillet or chamfer face with its ordinal as index, a
-//! feature-scoped set that names no role; every other class is a role whose
-//! meaning is not established, `Other("sldprt:<class>")`. The producer id and
+//! or shell, whose list wraps a hop, has no name entry. A face of merged faces
+//! carries one list for each face it merged: its native name is all its lists
+//! end to end, in stored order, and it has no structured name. A face whose
+//! producer is a feature of the timeline is named by that feature, its role
+//! and index read from the class: a side swept from a sketch entity, a start
+//! or end cap with its region as index, a fillet or chamfer face with its
+//! ordinal as index, a feature-scoped set that names no role; every other
+//! class is a role whose meaning is not established, `Other("sldprt:<class>")`. The producer id and
 //! time stamp are allocations and stay in the native name. The sketch-entity
 //! id supplies the side index when no sketch generator resolves, as stored.
 //! Class 83 faces with equal local identifiers and different remaining fields
@@ -65,7 +66,7 @@ mod class {
 /// bodies.
 #[derive(Clone, Copy)]
 pub(crate) struct Persistent<'a> {
-    /// Each face's whole `FACE_ID_2001` list.
+    /// Each face's whole `FACE_ID_2001` lists, one entry for each list.
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
     /// Each body's whole `ATOM_ID_2001` list.
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
@@ -74,14 +75,21 @@ pub(crate) struct Persistent<'a> {
 /// Persistent id values by record id.
 type IdValues<'a> = HashMap<&'a str, &'a [u32]>;
 
+/// The persistent id lists of each face, in stored order, by record id.
+type FaceLists<'a> = HashMap<&'a str, Vec<&'a [u32]>>;
+
 impl<'a> Persistent<'a> {
     /// The persistent ids of the faces and of the bodies, by record id.
-    fn maps(self) -> (IdValues<'a>, IdValues<'a>) {
+    fn maps(self) -> (FaceLists<'a>, IdValues<'a>) {
+        let mut faces = FaceLists::new();
+        for identity in self.faces {
+            faces
+                .entry(identity.target.as_str())
+                .or_default()
+                .push(identity.values.as_slice());
+        }
         (
-            self.faces
-                .iter()
-                .map(|identity| (identity.target.as_str(), identity.values.as_slice()))
-                .collect(),
+            faces,
             self.bodies
                 .iter()
                 .map(|identity| (identity.target.as_str(), identity.values.as_slice()))
@@ -104,7 +112,7 @@ enum Producer {
 /// The persistent ids of a part's entities and the timeline features their
 /// producers join.
 pub(super) struct Names<'a> {
-    faces: IdValues<'a>,
+    faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
     /// The sketch entity that generates a side face, by the producer's source
@@ -225,7 +233,7 @@ impl<'a> Names<'a> {
 
     fn table(
         &self,
-        faces: &IdValues<'_>,
+        faces: &FaceLists<'_>,
         persistent_bodies: &IdValues<'_>,
         topology: &Topology,
         bodies: &[BodyId],
@@ -244,19 +252,18 @@ impl<'a> Names<'a> {
             }
         }
         for face in faces_of(topology, bodies) {
-            let Some(values) = faces.get(face.as_str()) else {
-                continue;
-            };
-            if !matches!(values, [_, _, _, 0, ..]) {
-                continue;
-            }
-            table.insert(
-                EntityRef::Face(face.clone()),
-                NameEntry {
+            let entry = match faces.get(face.as_str()).map(Vec::as_slice) {
+                Some([values @ [_, _, _, 0, ..]]) => NameEntry {
                     name: self.face(values, &depends),
                     native: Some(native(values)),
                 },
-            );
+                Some(lists @ [_, _, ..]) => NameEntry {
+                    name: None,
+                    native: Some(native(&lists.concat())),
+                },
+                _ => continue,
+            };
+            table.insert(EntityRef::Face(face.clone()), entry);
         }
         table
     }
@@ -379,7 +386,10 @@ mod tests {
 
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
-            faces: faces.into_iter().collect(),
+            faces: faces
+                .into_iter()
+                .map(|(face, values)| (face, vec![values]))
+                .collect(),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
             generators: HashMap::new(),
@@ -441,8 +451,8 @@ mod tests {
         let b = [74, 45, 0, 0, 6];
         let names = Names {
             faces: HashMap::from([
-                (ir.geometry.faces[0].id.as_str(), a.as_slice()),
-                (ir.geometry.faces[1].id.as_str(), b.as_slice()),
+                (ir.geometry.faces[0].id.as_str(), vec![a.as_slice()]),
+                (ir.geometry.faces[1].id.as_str(), vec![b.as_slice()]),
             ]),
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature))]),

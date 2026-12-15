@@ -254,17 +254,7 @@ fn identity_payloads(
         let Some(values) = records.payload(instance, fields) else {
             continue;
         };
-        let valid = if family == FACE_ID {
-            NATIVE_FACE_ID_WIDTHS.contains(&values.len())
-                && values.get(FACE_ID_GUARD) == Some(&0)
-                && (values.len() != 4 || values[0] == 36)
-                && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
-                && values[2] != 0
-                && values[2] != u32::MAX
-        } else {
-            values.len() == 1 && values[0] != 0 && values[0] != u32::MAX
-        };
-        if valid {
+        if values.len() == 1 && values[0] != 0 && values[0] != u32::MAX {
             consistent_insert(&mut found, owner, values.to_vec());
         }
     }
@@ -276,8 +266,34 @@ fn identity_payloads(
     out
 }
 
+/// Whether `values` is a `FACE_ID_2001` list: one identity hop.
+fn face_identity(values: &[u32]) -> bool {
+    NATIVE_FACE_ID_WIDTHS.contains(&values.len())
+        && values.get(FACE_ID_GUARD) == Some(&0)
+        && (values.len() != 4 || values[0] == 36)
+        && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
+        && values[2] != 0
+        && values[2] != u32::MAX
+}
+
+/// The `FACE_ID_2001` lists of the faces, by face, in stream order. A face of
+/// merged faces carries one list for each of them.
 pub(super) fn face_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
-    identity_payloads(records, FACE_ID, FACE_FIELDS)
+    let supported = supported_definitions(records);
+    let mut out = Vec::new();
+    for instance in records.instances_of(&supported, FACE_ID) {
+        let owner = instance.owner;
+        if owner <= 1 {
+            continue;
+        }
+        if let Some(values) = records
+            .payload(instance, FACE_FIELDS)
+            .filter(|values| face_identity(values))
+        {
+            out.push((owner, values.to_vec()));
+        }
+    }
+    distinct_payloads(out)
 }
 
 pub(super) fn body_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
@@ -286,6 +302,17 @@ pub(super) fn body_payloads(records: &Records) -> Vec<(u32, Vec<u32>)> {
 
 pub(super) fn face_keys(records: &Records) -> Vec<(u32, Vec<u32>)> {
     identity_payloads(records, FACE_KEY, FACE_KEY_FIELDS)
+}
+
+/// Each distinct payload of each owner, by owner, in the order first seen.
+pub(super) fn distinct_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u32>)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<_> = payloads
+        .into_iter()
+        .filter(|payload| seen.insert(payload.clone()))
+        .collect();
+    out.sort_by_key(|(owner, _)| *owner);
+    out
 }
 
 pub(super) fn unique_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u32>)> {
