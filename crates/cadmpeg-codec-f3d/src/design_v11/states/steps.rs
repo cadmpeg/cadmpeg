@@ -17,7 +17,9 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
-use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
+use crate::history::stored_states::{
+    CompactStep, Revisions, Sink, Slots, StateRecords, StepCompactor as WalkStepCompactor, Want,
+};
 
 /// What the evaluations use of one state of a history.
 #[derive(Default)]
@@ -43,13 +45,7 @@ pub(crate) struct Source {
     pub(super) helix_axes_assumed: usize,
 }
 
-/// A pre-computed step between two consecutive states in a parallel segment,
-/// produced inside the segment worker so prior topologies can be dropped immediately.
-pub(crate) struct CompactStep {
-    pub(crate) outcome: Result<(Box<StateDelta>, Target, usize), String>,
-    pub(crate) sequence: u64,
-    pub(crate) records: Option<Box<StateRecords>>,
-}
+pub(crate) type CompactStepPayload = (Box<StateDelta>, Target, usize);
 
 /// Immutable context shared across segment workers to compact consecutive state
 /// deltas in parallel.
@@ -61,12 +57,12 @@ pub(crate) struct StepCompactor<'a> {
     compactable: HashSet<(&'a Want, &'a Want)>,
 }
 
-impl StepCompactor<'_> {
-    pub(crate) fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
+impl WalkStepCompactor for StepCompactor<'_> {
+    fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
         self.compactable.contains(&(prev, curr))
     }
 
-    pub(crate) fn compact_step(
+    fn compact_step(
         &self,
         restored_prev: Option<&StateRecords>,
         prev_sequence: u64,
@@ -122,7 +118,9 @@ impl StepCompactor<'_> {
                     helix_axes_assumed: curr.helix_axes_assumed,
                 };
                 let target = target_from(self.names, &curr.records, Some(source));
-                Ok((Box::new(delta), target, revision_charge))
+                let payload: CompactStepPayload = (Box::new(delta), target, revision_charge);
+                let boxed: Box<dyn std::any::Any + Send> = Box::new(payload);
+                Ok(boxed)
             }
             Err(reason) => Err(reason),
         };
@@ -322,7 +320,10 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
-    fn step_compactor<'a>(&'a self, walk_wants: &[&'a Want]) -> Option<StepCompactor<'a>> {
+    fn step_compactor<'a>(
+        &'a self,
+        walk_wants: &[&'a Want],
+    ) -> Option<Box<dyn WalkStepCompactor + 'a>> {
         if self.stopped() || self.targets.is_empty() {
             return None;
         }
@@ -351,13 +352,13 @@ impl Sink for Stepper<'_, '_> {
                 }
             }
         }
-        Some(StepCompactor {
+        Some(Box::new(StepCompactor {
             head_records: &self.head_records,
             current_records: self.current.records,
             versions: &self.versions,
             names: self.names,
             compactable,
-        })
+        }))
     }
 
     fn commit_compact_step(&mut self, want: &Want, step: CompactStep) {
@@ -377,30 +378,36 @@ impl Sink for Stepper<'_, '_> {
             return;
         }
         let change = match step.outcome {
-            Ok((delta, target, revision_charge)) => {
-                if self.revision_work.charge_by(revision_charge) {
-                    if let Some(uses) = self.uses.get_mut(want) {
-                        if let Some(left) = uses.checked_sub(1) {
-                            *uses = left;
+            Ok(payload) => match payload.downcast::<CompactStepPayload>() {
+                Ok(boxed) => {
+                    let (delta, target, revision_charge) = *boxed;
+                    if self.revision_work.charge_by(revision_charge) {
+                        if let Some(uses) = self.uses.get_mut(want) {
+                            if let Some(left) = uses.checked_sub(1) {
+                                *uses = left;
+                            }
                         }
-                    }
-                    if let (
-                        Stopping::Checked(stop),
-                        Target {
-                            source: Some(source),
-                            ..
-                        },
-                    ) = (&mut self.stop, &target)
-                    {
-                        if stop.stops(&delta, source) {
-                            self.stop = Stopping::Stopped;
+                        if let (
+                            Stopping::Checked(stop),
+                            Target {
+                                source: Some(source),
+                                ..
+                            },
+                        ) = (&mut self.stop, &target)
+                        {
+                            if stop.stops(&delta, source) {
+                                self.stop = Stopping::Stopped;
+                            }
                         }
+                        Change::Stepped(delta, target)
+                    } else {
+                        Change::Failed(
+                            "the state revision comparison work bound is reached".to_owned(),
+                        )
                     }
-                    Change::Stepped(delta, target)
-                } else {
-                    Change::Failed("the state revision comparison work bound is reached".to_owned())
                 }
-            }
+                Err(_) => Change::Failed("unexpected compact step payload type".to_owned()),
+            },
             Err(reason) => Change::Failed(reason),
         };
         let failed = matches!(change, Change::Failed(_));

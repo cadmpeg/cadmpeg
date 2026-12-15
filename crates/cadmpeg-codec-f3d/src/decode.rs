@@ -6262,41 +6262,6 @@ fn apply_appearance_base_colors(ir: &mut CadIr) {
     }
 }
 
-pub(crate) fn is_default_body_name(name: &str) -> bool {
-    name == "Body"
-        || name
-            .strip_prefix("Body")
-            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
-}
-
-pub(crate) fn collect_body_presentation_names(
-    stream: &str,
-    presentations: &[crate::design::decode::presentation::BodyPresentation],
-    stream_entity_names: &mut std::collections::BTreeMap<(String, u64), Option<String>>,
-) {
-    for presentation in presentations {
-        let Some(name) = presentation.name.as_deref() else {
-            continue;
-        };
-        if name.trim().is_empty()
-            || name.chars().any(char::is_control)
-            || is_default_body_name(name)
-        {
-            continue;
-        }
-        match stream_entity_names.entry((stream.to_owned(), presentation.entity_suffix)) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.to_string()));
-            }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if o.get().as_deref() != Some(name) {
-                    o.insert(None);
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn apply_body_presentation_names(
     ir: &mut CadIr,
@@ -6322,7 +6287,11 @@ pub(crate) fn apply_body_presentation_names(
             bytes,
             &metadata,
         )?;
-        collect_body_presentation_names(&entry.name, &presentations, &mut stream_entity_names);
+        crate::design::decode::presentation::collect_body_presentation_names(
+            &entry.name,
+            &presentations,
+            &mut stream_entity_names,
+        );
     }
     Ok(apply_body_presentation_names_map(
         ir,

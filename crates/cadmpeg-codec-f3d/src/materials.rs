@@ -1119,7 +1119,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     )?;
     let mut body_presentation_names = BTreeMap::<(String, u64), Option<String>>::new();
     for stream in &bulkstreams {
-        crate::decode::collect_body_presentation_names(
+        crate::design::decode::presentation::collect_body_presentation_names(
             &stream.stream,
             &stream.presentations,
             &mut body_presentation_names,

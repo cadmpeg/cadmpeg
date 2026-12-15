@@ -187,6 +187,28 @@ impl Slots {
     }
 }
 
+/// Result of compacting one state step inside a parallel segment worker.
+pub(crate) struct CompactStep {
+    pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
+    pub(crate) sequence: u64,
+    pub(crate) records: Option<Box<StateRecords>>,
+}
+
+/// Optional worker-local compactor used during parallel state walks.
+pub(crate) trait StepCompactor: Sync {
+    fn can_compact(&self, prev: &Want, curr: &Want) -> bool;
+
+    fn compact_step(
+        &self,
+        restored_prev: Option<&StateRecords>,
+        prev_sequence: u64,
+        curr: &mut StateRecords,
+        before_revs: Option<&Revisions>,
+        after_revs: Option<&Revisions>,
+        head_revs: Option<&Revisions>,
+    ) -> CompactStep;
+}
+
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
@@ -214,16 +236,11 @@ pub(crate) trait Sink {
     fn step_compactor<'a>(
         &'a self,
         _walk_wants: &[&'a Want],
-    ) -> Option<crate::design_v11::states::steps::StepCompactor<'a>> {
+    ) -> Option<Box<dyn StepCompactor + 'a>> {
         None
     }
     /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
-    fn commit_compact_step(
-        &mut self,
-        _want: &Want,
-        _step: crate::design_v11::states::steps::CompactStep,
-    ) {
-    }
+    fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
 /// The bodies of the head of a history that a read keeps.
@@ -524,7 +541,7 @@ impl StateReader {
         }
         enum SegmentItemOutcome {
             Full(Result<Box<StateRecords>, String>),
-            Compact(crate::design_v11::states::steps::CompactStep),
+            Compact(CompactStep),
         }
         struct SegmentOutput {
             items: Vec<SegmentItemOutcome>,
@@ -826,9 +843,7 @@ impl StateReader {
         let tolerances = &self.tolerances;
         let run_segment = |local_ctx: &DecodeContext<'_>,
                            seg: &PlannedSegment,
-                           compactor: Option<
-            &crate::design_v11::states::steps::StepCompactor<'_>,
-        >|
+                           compactor: Option<&dyn StepCompactor>|
          -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = StateDecoder {
@@ -949,7 +964,7 @@ impl StateReader {
                 }
                 let compactor = sink.step_compactor(&walk_wants);
                 let forks = ctx.fork_each(wave_width, wave, |local, seg| {
-                    run_segment(local, seg, compactor.as_ref())
+                    run_segment(local, seg, compactor.as_deref())
                 });
                 drop(compactor);
                 let forks_len = forks.len();
