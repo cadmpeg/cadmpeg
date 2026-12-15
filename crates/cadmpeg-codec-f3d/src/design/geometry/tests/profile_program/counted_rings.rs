@@ -450,3 +450,138 @@ fn counted_ring_omits_a_curve_that_the_selection_predates() {
         .iter()
         .any(|use_| use_.entity == *entities[1].id()));
 }
+
+fn circle_entity(sketch: &SketchId, name: &str, center: (f64, f64), radius: f64) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+        sketch.clone(),
+        SketchGeometry::circle(
+            Point2::new(center.0, center.1),
+            Length::new(radius).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+fn arc_entity(
+    sketch: &SketchId,
+    name: &str,
+    center: (f64, f64),
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+        sketch.clone(),
+        SketchGeometry::arc(
+            Point2::new(center.0, center.1),
+            Length::new(radius).unwrap(),
+            Angle::new(start_angle).unwrap(),
+            Angle::new(end_angle).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn counted_coincident_unequal_lines_resolve() {
+    // A rectangle (-2..2, 0..3) whose bottom edge overlaps a longer line
+    // (-4..4, y=0) and a medium line (-3..3, y=0), with a small circle centered
+    // at (0, 1) radius 2 intersecting y=0 at (-sqrt(3), 0) and (+sqrt(3), 0).
+    let id = SketchId::mint("synthetic:test:id#coincident-lines").unwrap();
+    let entities = vec![
+        line_entity(&id, "long", (-4.0, 0.0), (4.0, 0.0)),
+        line_entity(&id, "med", (-3.0, 0.0), (3.0, 0.0)),
+        line_entity(&id, "left", (-2.0, 0.0), (-2.0, 3.0)),
+        line_entity(&id, "top", (-2.0, 3.0), (2.0, 3.0)),
+        line_entity(&id, "right", (2.0, 3.0), (2.0, 0.0)),
+        circle_entity(&id, "hole", (0.0, 1.0), 2.0),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    // Wait: select the top pocket above y=0 excluding the disc of radius 2:
+    // long: cuts at -3, -2, -sqrt(3), +sqrt(3), +2, +3 -> 7 pieces (piece 2 and 6? no: -3..-2=2, -2..-sqrt3=3, -sqrt3..+sqrt3=4, +sqrt3..+2=5, +2..+3=6).
+    // Even simpler: without the middle circle intersecting y=0, let left/right be (-2,0)->(-2,3) and (2,0)->(2,3).
+    let id2 = SketchId::mint("synthetic:test:id#coincident-lines-simple").unwrap();
+    let simple = vec![
+        line_entity(&id2, "long", (-4.0, 0.0), (4.0, 0.0)),
+        line_entity(&id2, "med", (-3.0, 0.0), (3.0, 0.0)),
+        line_entity(&id2, "left", (-2.0, 0.0), (-2.0, 3.0)),
+        line_entity(&id2, "top", (-2.0, 3.0), (2.0, 3.0)),
+        line_entity(&id2, "right", (2.0, 3.0), (2.0, 0.0)),
+    ];
+    let sk2 = sketch_with_loops(id2, &[]);
+    // long cuts: -3, -2, 2, 3 => 5 pieces; middle piece is 3 of 5.
+    // med cuts: -2, 2 => 3 pieces; middle piece is 2 of 3.
+    let ring = vec![
+        (&simple[0], false, [3, 5]),
+        (&simple[1], false, [2, 3]),
+        (&simple[4], true, [1, 1]),
+        (&simple[3], true, [1, 1]),
+        (&simple[2], true, [1, 1]),
+    ];
+    let selected = counted_selection(&sk2, &simple, &[ring]).expect("coincident lines resolve");
+    assert_eq!(selected.regions.len(), 1);
+    drop(entities);
+    drop(sketch);
+}
+
+#[test]
+fn counted_coincident_arc_and_circle_resolve() {
+    // A U-bracket meeting a circle of radius 5 centered at (0, 4) at (-3, 0) and (3, 0).
+    // Top arc runs from atan2(-4, 3) around top (0) to atan2(-4, -3), coinciding
+    // with the full circle across two fragments if a centerline cuts at pi/2 or without.
+    let id = SketchId::mint("synthetic:test:id#coincident-arc-circle").unwrap();
+    let a0 = (-4.0f64).atan2(3.0);
+    let a1 = std::f64::consts::TAU + (-4.0f64).atan2(-3.0);
+    let entities = vec![
+        circle_entity(&id, "circle", (0.0, 4.0), 5.0),
+        arc_entity(&id, "arc", (0.0, 4.0), 5.0, a0, a1),
+        line_entity(&id, "l_right", (3.0, 0.0), (8.0, 0.0)),
+        line_entity(&id, "l_vright", (8.0, 0.0), (8.0, 12.0)),
+        line_entity(&id, "l_top", (8.0, 12.0), (-8.0, 12.0)),
+        line_entity(&id, "l_vleft", (-8.0, 12.0), (-8.0, 0.0)),
+        line_entity(&id, "l_left", (-8.0, 0.0), (-3.0, 0.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    // circle cut at (3, 0) & (-3, 0) => 2 pieces: piece 1 wraps 0 (top), piece 2 is bottom.
+    // arc coincides with top, split by circle seam at (5, 4) => [1, 2] and [2, 2].
+    let ring = vec![
+        (&entities[0], true, [1, 2]),
+        (&entities[1], true, [1, 2]),
+        (&entities[1], true, [2, 2]),
+        (&entities[2], false, [1, 1]),
+        (&entities[3], false, [1, 1]),
+        (&entities[4], false, [1, 1]),
+        (&entities[5], false, [1, 1]),
+        (&entities[6], false, [1, 1]),
+    ];
+    let selected =
+        counted_selection(&sketch, &entities, &[ring]).expect("coincident arc & circle resolve");
+    assert_eq!(selected.regions.len(), 1);
+}
+
+#[test]
+fn counted_coincident_mixed_direction_member_resolves() {
+    let id = SketchId::mint("synthetic:test:id#coincident-mixed-dir").unwrap();
+    let entities = vec![
+        line_entity(&id, "long", (-5.0, 0.0), (15.0, 0.0)),
+        line_entity(&id, "bottom", (10.0, 0.0), (0.0, 0.0)),
+        line_entity(&id, "right", (10.0, 0.0), (10.0, 5.0)),
+        line_entity(&id, "top", (10.0, 5.0), (0.0, 5.0)),
+        line_entity(&id, "left", (0.0, 5.0), (0.0, 0.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    // Coincident fragment `long(false)` + `bottom(true)`: supply `long` matching its
+    // fragment direction and `bottom` with opposite flag (covered via `names_entity`).
+    let ring = vec![
+        (&entities[0], false, [2, 3]),
+        (&entities[1], false, [1, 1]),
+        (&entities[2], false, [1, 1]),
+        (&entities[3], false, [1, 1]),
+        (&entities[4], false, [1, 1]),
+    ];
+    let selected = counted_selection(&sketch, &entities, &[ring])
+        .expect("mixed-direction coincident member resolves via names_entity");
+    assert_eq!(selected.regions.len(), 1);
+}

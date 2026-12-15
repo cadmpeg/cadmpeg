@@ -19417,7 +19417,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An operation whose meaning is not established.",
+          "description": "An operation whose complete meaning is not established.",
           "type": "object",
           "properties": {
             "kind": {
@@ -19430,6 +19430,10 @@
                 "kind": {
                   "description": "The operation's kind, written `codec:kind`.",
                   "$ref": "#/$defs/CodecName"
+                },
+                "marker": {
+                  "description": "The known effect of a non-modeling timeline item, if established.",
+                  "$ref": "#/$defs/TimelineMarker"
                 },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
@@ -38397,6 +38401,51 @@
         }
       ]
     },
+    "PickResolution": {
+      "description": "How a pick resolved in its anchored state, where it is not a standalone\nunique resolution.",
+      "oneOf": [
+        {
+          "description": "Another pick in the same selection resolved to the same entity, making\nthis pick a proven alias of that selection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "alias"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The pick failed to resolve uniquely in its anchored state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unresolved"
+            },
+            "reason": {
+              "description": "The cause of the unresolved outcome.",
+              "$ref": "#/$defs/UnresolvedPickReason"
+            },
+            "candidates": {
+              "description": "Candidate entities in the anchored state matched by the pick's evidence,\nwhere candidates exist but do not identify a unique target.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EntityRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
     "PickTarget": {
       "description": "What a pick picks.",
       "oneOf": [
@@ -38830,6 +38879,11 @@
             "$ref": "#/$defs/EntityRef"
           },
           "default": null
+        },
+        "resolution": {
+          "description": "How the pick resolved in its anchored state, where it is an alias or\nremained unresolved.",
+          "default": null,
+          "$ref": "#/$defs/PickResolution"
         }
       },
       "additionalProperties": false,
@@ -64708,6 +64762,31 @@
       },
       "additionalProperties": false
     },
+    "TimelineMarker": {
+      "description": "The effect of a timeline item that does not construct or change bodies.\nThis does not identify an occurrence or resolve any native operands.",
+      "oneOf": [
+        {
+          "description": "Displays an image as a modeling reference.",
+          "type": "string",
+          "const": "reference_image"
+        },
+        {
+          "description": "Records creation of an assembly component without a resolved placement.",
+          "type": "string",
+          "const": "component_creation"
+        },
+        {
+          "description": "Records fixing an occurrence in place.",
+          "type": "string",
+          "const": "grounding"
+        },
+        {
+          "description": "Records a snapshot of occurrence positions.",
+          "type": "string",
+          "const": "position_capture"
+        }
+      ]
+    },
     "TitleBlockField": {
       "description": "One editable title-block field.",
       "type": "object",
@@ -67895,6 +67974,31 @@
       "required": [
         "at",
         "picks"
+      ]
+    },
+    "UnresolvedPickReason": {
+      "description": "The reason a pick failed to resolve uniquely against its anchored state.",
+      "oneOf": [
+        {
+          "description": "No entity in the anchored state matched the pick's operand or identity.",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "Two naming sources for the pick resolved to different entities.",
+          "type": "string",
+          "const": "conflicting_identities"
+        },
+        {
+          "description": "Multiple candidate entities in the anchored state matched the pick.",
+          "type": "string",
+          "const": "multiple_candidates"
+        },
+        {
+          "description": "The pick's operand identity resolved in a different evaluation than its\nanchored state.",
+          "type": "string",
+          "const": "different_evaluation"
+        }
       ]
     },
     "Unsew": {

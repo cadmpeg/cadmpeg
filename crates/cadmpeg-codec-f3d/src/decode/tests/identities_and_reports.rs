@@ -22,12 +22,12 @@ fn annotation_placement() -> crate::records::sketch_placement::DesignSketchPlace
 fn sketch_annotation_ids_preserve_identity_text() {
     let placement = annotation_placement();
     assert_eq!(
-        crate::ids::neutral_sketch_id(&placement),
-        crate::ids::neutral_sketch_id(&placement)
+        crate::record_ids::neutral_sketch_id(&placement),
+        crate::record_ids::neutral_sketch_id(&placement)
     );
     assert_eq!(
-        crate::ids::neutral_spatial_sketch_id(&placement),
-        crate::ids::neutral_spatial_sketch_id(&placement)
+        crate::record_ids::neutral_spatial_sketch_id(&placement),
+        crate::record_ids::neutral_spatial_sketch_id(&placement)
     );
     assert_eq!(
         crate::ids::neutral_sketch_constraint_id(&placement.id, 4),
@@ -153,8 +153,8 @@ fn container_only_neutral_parameter_id_matches_identity_shape() {
     let native = dimension_native();
     let parameter = native.design_parameters.first().unwrap();
     assert_eq!(
-        crate::ids::neutral_parameter_id(parameter),
-        crate::ids::neutral_parameter_id(parameter),
+        crate::record_ids::neutral_parameter_id(parameter),
+        crate::record_ids::neutral_parameter_id(parameter),
     );
 }
 

@@ -12,7 +12,7 @@ use crate::design::sketches::SketchGeometry;
 use crate::design::sketches::SketchLocus;
 use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
-use crate::ids::neutral_sketch_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use crate::records::dimensions::DesignDimensionAnnotationOperand;
 use crate::records::dimensions::DesignDimensionLocus;
