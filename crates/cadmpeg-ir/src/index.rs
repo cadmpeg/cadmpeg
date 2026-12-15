@@ -66,9 +66,16 @@ struct BorrowedIdentityIndex<'ir, V> {
 }
 
 impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
+    #[cfg(test)]
     fn new() -> Self {
         Self {
             slots: HashMap::default(),
+        }
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            slots: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
         }
     }
 
@@ -324,6 +331,11 @@ macro_rules! define_model_index {
 
             fn procedural(&self) -> &ProceduralLookups<'a> {
                 self.procedural.get_or_init(|| ProceduralLookups::build(self.ir))
+            }
+
+            /// Builds the procedural construction index ahead of parallel queries.
+            pub fn warm_procedural(&self) {
+                self.procedural();
             }
 
             /// Parameter hull of the edges and coedge uses on this carrier.
@@ -583,13 +595,17 @@ struct ProceduralLookups<'a> {
 
 impl<'a> ProceduralLookups<'a> {
     fn build(ir: &'a CadIr) -> Self {
-        let mut surface_by_surface = BorrowedIdentityIndex::new();
-        let mut curves_by_curve = BorrowedIdentityIndex::new();
-        let mut surfaces_by_id = BorrowedIdentityIndex::new();
+        let mut surface_by_surface =
+            BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
+        let mut curves_by_curve =
+            BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
+        let mut surfaces_by_id =
+            BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
         for procedural in &ir.geometry.procedural_surfaces {
             surfaces_by_id.entry(procedural.id.as_str(), || procedural);
         }
-        let mut curves_by_id = BorrowedIdentityIndex::new();
+        let mut curves_by_id =
+            BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
         for procedural in &ir.geometry.procedural_curves {
             curves_by_id.entry(procedural.id.as_str(), || procedural);
         }

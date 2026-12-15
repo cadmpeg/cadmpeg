@@ -87,11 +87,12 @@ pub(crate) enum SolidcraftLossCode {
     PendingChangeUnread,
     /// A split piece named a side that was read from its saved witness point.
     SplitSideInferred,
-    /// A feature could not be written, so the writer replaced a timeline
-    /// prefix with a STEP import and kept the features after that prefix.
+    /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
     /// A text parameter has no numeric value, so the writer omits it.
     WriterTextParameterOmitted,
+    /// The sheet's parameters remain editable without the sheet layout.
+    WriterSpreadsheetLayoutOmitted,
     /// No constraint, role or feature uses the omitted sketch text.
     WriterSketchTextOmitted,
     /// A presentation feature has no geometric effect, so the writer omits it.
@@ -140,6 +141,7 @@ impl SolidcraftLossCode {
         Self::SplitSideInferred,
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
+        Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterSketchTextOmitted,
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
@@ -184,6 +186,7 @@ impl SolidcraftLossCode {
             Self::SplitSideInferred => "history.split-side-inferred",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
+            Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
@@ -201,6 +204,7 @@ impl SolidcraftLossCode {
             | Self::BlendReduced
             | Self::SweepReduced
             | Self::SplitSideInferred
+            | Self::WriterSpreadsheetLayoutOmitted
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
@@ -275,7 +279,9 @@ impl SolidcraftLossCode {
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::WriterSketchTextOmitted => LossTaxonomy::MetadataNotTransferred,
+            Self::WriterSketchTextOmitted | Self::WriterSpreadsheetLayoutOmitted => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -365,6 +371,7 @@ mod tests {
                 "history.split-side-inferred",
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
+                "writer.spreadsheet-layout-omitted",
                 "writer.sketch-text-omitted",
                 "writer.presentation-feature-omitted",
                 "writer.assembly-marker-omitted",

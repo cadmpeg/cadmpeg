@@ -2748,7 +2748,10 @@ impl<'a> F3dDecodeSession<'a> {
                         .assets
                         .iter()
                         .any(|asset| asset.native_ref.is_some()),
-                crate::design_v11::records::Records::reads,
+                |arena| {
+                    crate::design_v11::records::Records::reads(arena)
+                        || (arena == DELTA_STATES && ctx.wants(Product::StoredStates))
+                },
             )?;
             if geometry.is_none() {
                 self.unknowns.clear();
@@ -4820,6 +4823,8 @@ fn appearance_annotations(
     Ok(annotations)
 }
 
+const DELTA_STATES: &str = "asm_delta_states";
+
 pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr) {
     if ctx.wants_native("f3d") {
         return;
@@ -4835,6 +4840,7 @@ pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr)
         .chain(ir.design.features.iter().map(|row| &row.native_ref))
         .chain(ir.design.parameters.iter().map(|row| &row.native_ref))
         .chain(ir.design.configurations.iter().map(|row| &row.native_ref))
+        .chain(ir.design.evaluations.iter().map(|row| &row.native_ref))
         .flatten()
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<std::collections::HashSet<_>>();
@@ -4843,7 +4849,7 @@ pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr)
         return;
     };
     namespace.arenas_mut().retain(|name, records| {
-        if name.as_str() != "unknowns" && !history {
+        if name.as_str() == DELTA_STATES || (!history && name.as_str() != "unknowns") {
             records.retain(|record| linked.contains(record.id()));
         }
         !records.is_empty()

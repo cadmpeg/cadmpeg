@@ -461,6 +461,7 @@ pub(super) fn project(
                 Err(Untyped::Unjoined(why)) => (
                     FeatureOperation::Native {
                         kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
+                        marker: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },

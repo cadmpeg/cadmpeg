@@ -101,8 +101,8 @@ fn a_line_with_stored_end_points_and_an_arc_with_a_stored_center_name_those_poin
     assert!(roles("stray").is_empty());
     assert_eq!(
         out.entities.len(),
-        7,
-        "no point is minted: {:#?}",
+        8,
+        "only the text anchor is minted: {:#?}",
         out.entities
     );
     let named = |key: &str| {
@@ -162,8 +162,8 @@ fn a_point_that_names_no_curve_holds_the_end_no_point_names() {
     );
     assert_eq!(
         out.entities.len(),
-        7,
-        "no point is minted: {:#?}",
+        8,
+        "only the text anchor is minted: {:#?}",
         out.entities
     );
     assert!(!losses
