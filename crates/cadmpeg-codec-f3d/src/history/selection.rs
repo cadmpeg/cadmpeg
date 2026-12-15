@@ -2349,9 +2349,7 @@ pub(crate) fn bind_edge_identity_history(
         };
         if let Some((kind, entity_ref, states)) = scoped_identities
             .selection_identity_kind(operand.local_id)
-            .filter(|(_, _, states)| {
-                !lineage_scopes.contains(&scope.id) && states.contains(&previous_state_id)
-            })
+            .filter(|_| !lineage_scopes.contains(&scope.id))
         {
             operand.historical = Some(crate::records::topology::fillet::HistoricalBinding {
                 kind,

@@ -24,8 +24,8 @@ use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
-    Witness,
+    PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
+    SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -66,7 +66,8 @@ use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
+    DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
+    DesignUnresolvedMemberReason,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
@@ -986,7 +987,8 @@ impl<'a> Read<'a> {
         group
             .members()
             .iter()
-            .flat_map(|member| {
+            .enumerate()
+            .flat_map(|(ordinal, member)| {
                 let tails = body_tails
                     .iter()
                     .filter(|tail| {
@@ -996,6 +998,17 @@ impl<'a> Read<'a> {
                     .collect::<Vec<_>>();
                 let [tail] = tails.as_slice() else {
                     let mut pick = self.pick(scope, member.value);
+                    if let Some(DesignMemberEvidence::Unresolved(unresolved)) = group
+                        .selected
+                        .as_ref()
+                        .and_then(|selected| selected.member_evidence.get(ordinal))
+                        .and_then(Option::as_ref)
+                    {
+                        pick.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
+                            reason: unresolved_reason(unresolved.reason),
+                            candidates: None,
+                        }));
+                    }
                     if matches!(
                         group.extrude_face_role(),
                         Some(
@@ -1378,6 +1391,7 @@ impl<'a> Read<'a> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 
@@ -2013,6 +2027,21 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
+}
+
+fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
+    match reason {
+        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
+        DesignUnresolvedMemberReason::ConflictingIdentities => {
+            UnresolvedPickReason::ConflictingIdentities
+        }
+        DesignUnresolvedMemberReason::MultipleCandidates => {
+            UnresolvedPickReason::MultipleCandidates
+        }
+        DesignUnresolvedMemberReason::DifferentEvaluation => {
+            UnresolvedPickReason::DifferentEvaluation
+        }
+    }
 }
 
 /// The principal entity of the origin `entity`.
