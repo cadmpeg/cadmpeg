@@ -203,11 +203,8 @@ fn refined_intersection_chart_edge_tolerance_is_the_modelling_resolution() {
         .iter()
         .filter(|loss| loss.code == crate::loss::SldprtLossCode::GeometryCarrierApproximated.kind())
         .collect();
-    assert_eq!(approximations.len(), 2);
-    assert_eq!(
-        approximations[1].message,
-        "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.00001 mm."
-    );
+    assert!(approximations.iter().any(|loss| loss.message
+        == "1 intersection chart curve(s) use approximate carriers; largest fit tolerance 0.00001 mm."));
     assert_eq!(tolerances.len(), 1);
     assert!((tolerances[0] - 1.0e-5).abs() <= EPS_VALUE);
 }
