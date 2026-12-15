@@ -178,7 +178,11 @@ pub(crate) fn decode_written_with_solves(
         };
         drop(written);
         match prefix {
-            Ok(prefix) => decode_site_suffix(ctx, stream, Some(solves), prefix).map(Ok),
+            Ok(prefix) => match decode_site_suffix(ctx, stream, Some(solves), prefix) {
+                Ok(brep) => Ok(Ok(brep)),
+                Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                Err(error) => Ok(Err(error.to_string())),
+            },
             Err(refused) => Ok(Ok(refused)),
         }
     })
