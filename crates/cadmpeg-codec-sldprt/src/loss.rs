@@ -279,6 +279,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
     FeatureInputSolidBodyRetained,
+    /// A support-face sheet transmit remains in its native feature-input section.
+    FeatureInputSupportFaceRetained,
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
@@ -957,6 +959,7 @@ impl SldprtLossCode {
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
@@ -1342,6 +1345,7 @@ impl SldprtLossCode {
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
+            | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
@@ -1816,6 +1820,7 @@ impl SldprtLossCode {
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
+            | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
@@ -2109,6 +2114,7 @@ mod tests {
                 "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
+                "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
