@@ -22,7 +22,12 @@ pub(super) fn output_blob_history_pair<'a>(
             super::face_resolution::historical_brep_source(&history.id) == Some(source)
         })
         .filter_map(|history| {
-            super::history_states::history_state_pair(history, state_id, previous_state_id, false)
+            crate::history_records::states::history_state_pair(
+                history,
+                state_id,
+                previous_state_id,
+                false,
+            )
         });
     matching.next().filter(|_| matching.next().is_none())
 }

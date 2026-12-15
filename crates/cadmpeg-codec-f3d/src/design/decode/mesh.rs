@@ -18,7 +18,7 @@ use crate::design::decode::meta::{
     DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
-use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::paramesh_body_wrapper as body_wrapper;
@@ -814,7 +814,7 @@ fn parse_variable_mesh_body_at(
         let (first_guid, after_first) = lp_utf16_bounded(record, guid_at, 36..=36)?;
         crate::bytes::is_guid_hyphenated(&first_guid).then_some(())?;
         let (library, after_library) = lp_utf16_bounded(record, after_first, 36..=36)?;
-        (library.eq_ignore_ascii_case(crate::design::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
+        (library.eq_ignore_ascii_case(crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
             && View::u32_le_at(record, after_library) == Some(0))
         .then_some(())?;
         let (_, after_preset) =

@@ -51,6 +51,7 @@ mod history_scale;
 mod inconsistent_records;
 mod measured_geometry;
 mod modeling_history_slice;
+mod module_layering;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;

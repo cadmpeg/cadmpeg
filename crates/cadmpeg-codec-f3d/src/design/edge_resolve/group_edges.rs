@@ -315,7 +315,7 @@ pub(crate) fn resolve<'a>(
                         sources.groups,
                         sources.operands,
                         sources.identities,
-                        crate::history::history_states::effective_scope_previous_history_state_id(
+                        crate::history_records::states::effective_scope_previous_history_state_id(
                             scope, histories,
                         ),
                         ctx,
@@ -351,7 +351,7 @@ fn treatment<'a>(
 ) -> Result<Option<Treatment<'a>>, CodecError> {
     let ScopeRecords { index, scope } = *records;
     let sources = index.sources;
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
     let (fillet, sets) = match scope.payload() {
         DesignScopePayload::Fillet(stored) => {

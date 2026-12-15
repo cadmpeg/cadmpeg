@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relations and the dimensions of a planar sketch (§6.1).
 
+use std::collections::HashSet;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -10,9 +12,9 @@ use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPattern,
-    SketchPatternAxis, SketchPatternDirection, SketchPatternInstance, SketchPatternLayout,
-    SketchPolygon, SketchRelation, SketchSpace,
+    AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchOffset,
+    SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
+    SketchPatternLayout, SketchPolygon, SketchRelation, SketchSpace,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
@@ -247,6 +249,52 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
             ..
         } => (native_kind.as_str(), entities(ids)),
     }
+}
+
+/// A point group forms a chain. In a mixed group the first point lies on
+/// every curve. A curve-only group has no distinguished point of incidence.
+pub(super) fn coincidences(
+    kind: &Kind,
+    points: &Points<'_>,
+) -> Option<Vec<SketchRelation<Planar>>> {
+    match kind {
+        Kind::Coincident { entities } if entities.len() > 2 => {}
+        Kind::CoincidentLoci { loci } if loci.len() > 2 => {}
+        _ => return None,
+    }
+    let mut members = Vec::new();
+    let mut seen = HashSet::new();
+    let mut anchor = None;
+    let mut all_points = true;
+    for (id, locus) in operands(kind).1 {
+        let curve = points.curve(id)?;
+        let operand = points.operand((id, locus))?;
+        let key = match &operand {
+            Operand::Entity(id) => Some(id.clone()),
+            Operand::Frame(_) => None,
+            Operand::Model(_) => return None,
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        if locus.is_some() || matches!(curve, PlanarCurve::Point(_)) {
+            anchor.get_or_insert(members.len());
+        } else {
+            all_points = false;
+        }
+        members.push(operand);
+    }
+    let anchor = anchor?;
+    let mut pairs = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        if index != anchor {
+            pairs.push(SketchRelation::Coincident {
+                a: members[if all_points { index - 1 } else { anchor }].clone(),
+                b: member.clone(),
+            });
+        }
+    }
+    Some(pairs)
 }
 
 /// The geometric relation that `kind` states, where its operands are entities
