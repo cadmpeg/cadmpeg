@@ -1128,6 +1128,37 @@ fn secondary_list_keeps_hidden_silhouette() {
 }
 
 #[test]
+fn secondary_circle_is_read_at_its_own_length() {
+    let mut body = vec![0; ct::LEN + 4 + cc::LEN + 2];
+    body[ct::LEN..ct::LEN + 4].copy_from_slice(&1u32.to_le_bytes());
+    let at = ct::LEN + 4;
+    body[at] = 0x73;
+    body[at + cc::RADIUS..at + cc::RADIUS + 8].copy_from_slice(&0.025f64.to_le_bytes());
+    body[at + cp::RATIO..at + cp::RATIO + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    let mut losses = Vec::new();
+    let entries = table_curves(&body, &mut losses);
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(
+        entries[0].geometry,
+        DrawingCurveGeometry::Circle { .. }
+    ));
+    assert_eq!(loss_count(&losses, "drawing.curve-unread"), 0);
+}
+
+#[test]
+fn truncated_secondary_list_keeps_its_readable_prefix() {
+    let mut body = vec![0; ct::LEN + 4 + cl::LEN + 2];
+    body[ct::LEN..ct::LEN + 4].copy_from_slice(&2u32.to_le_bytes());
+    let at = ct::LEN + 4;
+    body[at] = 0x67;
+    body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    body[at + cl::LENGTH..at + cl::LENGTH + 8].copy_from_slice(&0.012f64.to_le_bytes());
+    let mut losses = Vec::new();
+    assert_eq!(table_curves(&body, &mut losses).len(), 1);
+    assert_eq!(loss_count(&losses, "drawing.curve-unread"), 1);
+}
+
+#[test]
 fn invalid_scale_is_reported_and_position_is_kept() {
     for scale in [0.0, -1.0, f64::NAN] {
         let (ir, losses) = transfer_view(623, &[1], scale);

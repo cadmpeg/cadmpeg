@@ -964,39 +964,30 @@ fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
     }
     if let Some(n) = View::u32_le_at(body, at) {
         at += 4;
-        if bounded_len(
-            u64::from(n),
-            cl::LEN + 2,
-            body.get(at..).map_or(0, <[u8]>::len),
-        )
-        .is_some()
-        {
-            for _ in 0..n {
-                let Some((size, mut entries)) = curve_record(&body[at..]) else {
-                    losses.push(
-                        Loss::DrawingCurveUnread
-                            .note("secondary curve sequence stops at unread record"),
-                    );
-                    break;
-                };
-                let Some(_selectors) = body.get(at + size..at + size + 2) else {
-                    losses.push(
-                        Loss::DrawingCurveUnread.note("secondary curve selectors are truncated"),
-                    );
-                    break;
-                };
-                for entry in &mut entries {
-                    entry.source = None;
-                    entry.visibility = Some(if body.get(at + cl::FLAG) == Some(&2) {
-                        cadmpeg_ir::drawings::CurveVisibility::Hidden
-                    } else {
-                        cadmpeg_ir::drawings::CurveVisibility::Visible
-                    });
-                }
-                curves.extend(entries);
-                losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; trailing selector semantics are unresolved"));
-                at += size + 2;
+        for _ in 0..n {
+            let Some((size, mut entries)) = curve_record(&body[at..]) else {
+                losses.push(
+                    Loss::DrawingCurveUnread
+                        .note("secondary curve sequence stops at unread record"),
+                );
+                break;
+            };
+            let Some(_selectors) = body.get(at + size..at + size + 2) else {
+                losses
+                    .push(Loss::DrawingCurveUnread.note("secondary curve selectors are truncated"));
+                break;
+            };
+            for entry in &mut entries {
+                entry.source = None;
+                entry.visibility = Some(if body.get(at + cl::FLAG) == Some(&2) {
+                    cadmpeg_ir::drawings::CurveVisibility::Hidden
+                } else {
+                    cadmpeg_ir::drawings::CurveVisibility::Visible
+                });
             }
+            curves.extend(entries);
+            losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; trailing selector semantics are unresolved"));
+            at += size + 2;
         }
     }
     curves
@@ -1006,7 +997,6 @@ use crate::layout::{
     drawing_arc as ca, drawing_conic_header as cp, drawing_segment_header as cs,
     drawing_spline_header as sp, drawing_spline_tail as st,
 };
-use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::UnitVector2;
 
 /// The largest deviation from length 1 of a stored view direction.
