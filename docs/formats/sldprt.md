@@ -3581,6 +3581,13 @@ names. The identifiers are not in record order, they can start above 1, and
 each piece of a side face that a later feature cuts keeps its identifier. A
 line after a record whose u32 at +80 is nonzero is not named by the profile.
 
+When the extrusion's curves form a sketch list in an `sgSketch` object (§ *Sketch objects*), the join reads both current-head (`+64`) and legacy-head (`+56`) records across lines and arcs or circles:
+
+- In legacy 84-byte line records, every tail offset stands eight bytes earlier (`+72` state, `+76` next-side word, `+80` identity word).
+- In 112-byte current (or 104-byte legacy) arc and circle records (sense `1` or `-1` and four `i32` `-2` words), the active state is zero and the next-side and identity words stand at `+104` and `+108` (`+96` and `+100` legacy), joining each profile arc or circle to its cylindrical side face.
+- A terminal line before another curve list can end at `+90` current (`+82` legacy) with a 2-byte zero word in place of its identity word, followed immediately by the next list's 14-byte header (`u32 count` in `1..=4096`, `u16 0`, `u32 first_side`, `u32 first_id`). Where a list opens with that 14-byte header and `first_side` is a valid side identifier of the extrusion (including `1` when `first_id` is nonzero and not `u32::MAX`), `first_side` names the first curve in the list directly.
+- Curve records marked construction geometry or state `0` (`outside_profile` at `+29`) claim no side face, but pass their `next_side` word to the contiguous curve record immediately after them in stream order. A candidate identifier absent from the extrusion's side-class identities claims no face for that curve while leaving valid joins elsewhere in the sketch intact; one remaining side face is assigned to an unnamed boundary curve only when every active curve maps to one closed contour or single circle without ambiguity.
+
 An inline surface identity and a later one-cell identity with the same type
 prefix, feature source, local identifier and component signature bind that
 cell to the inline identity's declared class. When these joins leave one cell
