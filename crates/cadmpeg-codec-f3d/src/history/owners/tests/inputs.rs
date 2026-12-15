@@ -310,7 +310,7 @@ fn a_work_point_holds_the_sketch_whose_point_it_takes() {
             let placement = &document.native.design_sketch_placements[0];
             let mut point = SpatialSketchEntity::new(
                 "f3d:test:point#7".try_into().unwrap(),
-                crate::ids::neutral_spatial_sketch_id(placement),
+                crate::record_ids::neutral_spatial_sketch_id(placement),
                 SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap(),
             );
             point.native_ref = Some(format!("{STREAM}:sketch-point#7"));

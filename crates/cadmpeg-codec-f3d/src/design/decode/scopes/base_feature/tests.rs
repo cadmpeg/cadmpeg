@@ -343,7 +343,7 @@ fn owned_body_runs(
 #[test]
 fn timeline_object_names_its_scope_after_the_counted_references() {
     let (bytes, scope) = owned_frames(&[(71, 61), (72, 62)], 4);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
@@ -380,7 +380,7 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
         bytes.extend_from_slice(&[0; 2]);
     }
 
-    let body_type = crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
+    let body_type = crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
     let wide_parameter_body = u64::from(u32::MAX) + 72;
     let mut bytes = Vec::new();
     crate::test_support::indexed_header(&mut bytes, *b"300", 50);
@@ -405,7 +405,7 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
     let count_at = bytes.len();
     bytes.resize(count_at + 128, 0);
     let scope = owned_scope(start, count_at);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let owners = timeline_body_owners(
         &bytes,
         &records,
@@ -468,7 +468,7 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
 #[test]
 fn timeline_body_owners_admit_each_owner_type() {
     let (bytes, _) = owned_frames(&[(55, 65)], 2);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     for (guid, owned) in [
         (PASTE_OBJECT, true),
         (BODY_TO_COMPONENT_OBJECT, true),
@@ -483,7 +483,7 @@ fn timeline_body_owners_admit_each_owner_type() {
 #[test]
 fn owned_scope_requires_two_references_per_placed_body() {
     let (bytes, scope) = owned_frames(&[(71, 61), (72, 62)], 2);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     assert!(owned_body_runs(&bytes, &scope, owners[&51][0]).is_none());
@@ -497,7 +497,7 @@ fn timeline_object_admits_the_marked_count_prefix() {
         (&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9][..], false),
     ] {
         let (bytes, _) = owned_frames_with_prefix(&[(71, 61)], 2, prefix);
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let types = owner_types(BODY_TO_COMPONENT_OBJECT);
         let owners = timeline_body_owners(&bytes, &records, types.iter());
         assert_eq!(owners.contains_key(&51), owned, "{prefix:?}");
@@ -581,7 +581,7 @@ fn owned_construction(
     nodes: &PasteNodes,
 ) -> (Option<DesignBaseFeatureConstruction>, Vec<LossKind>) {
     let (bytes, scope) = owned_frames_with(&[(71, 61), (72, 62)], 4, &[0; 10], owner_tail, trailer);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = owner_types(owner_type);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     owned_with_losses(&bytes, &scope, &owners[&51], nodes)
@@ -679,7 +679,7 @@ fn a_timeline_object_without_its_paired_header_owns_its_scope_without_a_copy_for
         &removal_key(29, NULL_KEY),
         &two_source_pairs(),
     );
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     let (construction, losses) = owned_with_losses(&bytes, &scope, &owners[&51], &source_nodes());
@@ -701,7 +701,7 @@ fn a_timeline_object_without_its_paired_header_owns_its_scope_without_a_copy_for
 #[test]
 fn a_timeline_object_registered_twice_is_one_owner() {
     let (bytes, scope) = owned_frames(&[(71, 61), (72, 62)], 4);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = [crate::records::entity_header::SegmentType::try_new(
         "f3d:Design1/MetaStream.dat:design-type#0".to_owned(),
         crate::design::test_support::design_type(PASTE_OBJECT, None, 1, "Fusion", vec![50, 50]),
@@ -739,7 +739,7 @@ fn source_pairs_end_before_the_scope_reference_table() {
         &owner_tail,
         &two_source_pairs(),
     );
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let types = owner_types(PASTE_OBJECT);
     let owners = timeline_body_owners(&bytes, &records, types.iter());
     let pairs_end = scope.reference_count_offset();
@@ -1375,7 +1375,7 @@ fn a_scope_that_two_timeline_objects_name_belongs_to_the_lowest_readable_record(
         push_owner_reference(&mut bytes, target);
     }
     crate::test_support::indexed_header(&mut bytes, *b"260", 52);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let owner_type = |guid: &str, entity: u64| {
         crate::records::entity_header::SegmentType::try_new(
             "f3d:Design1/MetaStream.dat:design-type#0".to_owned(),
@@ -1531,7 +1531,7 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
             &owner_tail,
             &source_pairs(1, &[(SOURCE_B, NULL_KEY)]),
         );
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let types = owner_types(PASTE_OBJECT);
         let owners = timeline_body_owners(&bytes, &records, types.iter());
         let (construction, losses) = owned_with_losses(&bytes, &scope, &owners[&51], &nodes);

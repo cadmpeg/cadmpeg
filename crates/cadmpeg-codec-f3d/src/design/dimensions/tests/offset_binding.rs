@@ -4,7 +4,7 @@ use crate::design::dimensions::bind_offset_dimension_parameters;
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchNativeOperand, SketchOffsetPair,
 };
-use crate::ids::neutral_parameter_id;
+use crate::record_ids::neutral_parameter_id;
 use crate::records::parameters::DesignParameter;
 
 fn offset_binding_fixture() -> (Vec<SketchConstraint>, Vec<DesignParameter>) {

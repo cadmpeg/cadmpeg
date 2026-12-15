@@ -4,12 +4,11 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
-use super::{
-    apply_hidden_occurrences, decode_stream, record_contained, DesignHiddenOccurrence, HiddenPart,
-};
+use super::{apply_hidden_occurrences, decode_stream, record_contained};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
+use crate::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -523,7 +522,7 @@ fn a_root_instance_hides_its_existing_neutral_root_occurrence() {
     )]);
     let carriers = [carrier(30)];
     let mut root = occurrence("root", &carriers[0]);
-    root.id = crate::ids::neutral_root_occurrence_id(&context);
+    root.id = crate::record_ids::neutral_root_occurrence_id(&context);
     root.native_ref = None;
     let mut occurrences = vec![root, occurrence("child", &carriers[0])];
     assert_eq!(

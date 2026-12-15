@@ -1749,9 +1749,51 @@ pub(crate) fn nurbs_surface_partials_fast_in_domain_with_hint(
     surface: &NurbsSurface,
     u: f64,
     v: f64,
+    domain: [[f64; 2]; 2],
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+) -> Measure<Option<Partials>> {
+    nurbs_surface_partials_fast_in_domain_with_hint_inner(
+        eval,
+        surface,
+        [u, v],
+        domain,
+        placement,
+        span_hint,
+        true,
+    )
+}
+
+/// [`nurbs_surface_partials_fast_in_domain_with_hint`] without charging `eval`,
+/// used after point-only pre-check already charged full partials work for the same sample.
+pub(crate) fn nurbs_surface_partials_fast_in_domain_uncharged_with_hint(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    u: f64,
+    v: f64,
+    domain: [[f64; 2]; 2],
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+) -> Measure<Option<Partials>> {
+    nurbs_surface_partials_fast_in_domain_with_hint_inner(
+        eval,
+        surface,
+        [u, v],
+        domain,
+        placement,
+        span_hint,
+        false,
+    )
+}
+
+fn nurbs_surface_partials_fast_in_domain_with_hint_inner(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    [u, v]: [f64; 2],
     [[u0, u1], [v0, v1]]: [[f64; 2]; 2],
     placement: Placement,
     span_hint: &mut Option<(usize, usize)>,
+    charge: bool,
 ) -> Measure<Option<Partials>> {
     let (Some(u), Some(v)) = (in_domain(u, [u0, u1]), in_domain(v, [v0, v1])) else {
         return Ok(None);
@@ -1792,20 +1834,46 @@ pub(crate) fn nurbs_surface_partials_fast_in_domain_with_hint(
     };
     let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
     match (u_degree, v_degree, rational) {
-        (3, 3, false) => contract_surface_partials_fixed::<3, 3, 4, 4, false>(eval, surface, &at),
-        (3, 3, true) => contract_surface_partials_fixed::<3, 3, 4, 4, true>(eval, surface, &at),
-        (3, 2, false) => contract_surface_partials_fixed::<3, 2, 4, 3, false>(eval, surface, &at),
-        (3, 2, true) => contract_surface_partials_fixed::<3, 2, 4, 3, true>(eval, surface, &at),
-        (2, 3, false) => contract_surface_partials_fixed::<2, 3, 3, 4, false>(eval, surface, &at),
-        (2, 3, true) => contract_surface_partials_fixed::<2, 3, 3, 4, true>(eval, surface, &at),
-        (2, 2, false) => contract_surface_partials_fixed::<2, 2, 3, 3, false>(eval, surface, &at),
-        (2, 2, true) => contract_surface_partials_fixed::<2, 2, 3, 3, true>(eval, surface, &at),
-        (1, 3, false) => contract_surface_partials_fixed::<1, 3, 2, 4, false>(eval, surface, &at),
-        (1, 3, true) => contract_surface_partials_fixed::<1, 3, 2, 4, true>(eval, surface, &at),
-        (3, 1, false) => contract_surface_partials_fixed::<3, 1, 4, 2, false>(eval, surface, &at),
-        (3, 1, true) => contract_surface_partials_fixed::<3, 1, 4, 2, true>(eval, surface, &at),
-        _ if u_degree <= 3 && v_degree <= 3 => contract_surface_partials::<4>(eval, surface, &at),
-        _ => contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(eval, surface, &at),
+        (3, 3, false) => {
+            contract_surface_partials_fixed::<3, 3, 4, 4, false>(eval, surface, &at, charge)
+        }
+        (3, 3, true) => {
+            contract_surface_partials_fixed::<3, 3, 4, 4, true>(eval, surface, &at, charge)
+        }
+        (3, 2, false) => {
+            contract_surface_partials_fixed::<3, 2, 4, 3, false>(eval, surface, &at, charge)
+        }
+        (3, 2, true) => {
+            contract_surface_partials_fixed::<3, 2, 4, 3, true>(eval, surface, &at, charge)
+        }
+        (2, 3, false) => {
+            contract_surface_partials_fixed::<2, 3, 3, 4, false>(eval, surface, &at, charge)
+        }
+        (2, 3, true) => {
+            contract_surface_partials_fixed::<2, 3, 3, 4, true>(eval, surface, &at, charge)
+        }
+        (2, 2, false) => {
+            contract_surface_partials_fixed::<2, 2, 3, 3, false>(eval, surface, &at, charge)
+        }
+        (2, 2, true) => {
+            contract_surface_partials_fixed::<2, 2, 3, 3, true>(eval, surface, &at, charge)
+        }
+        (1, 3, false) => {
+            contract_surface_partials_fixed::<1, 3, 2, 4, false>(eval, surface, &at, charge)
+        }
+        (1, 3, true) => {
+            contract_surface_partials_fixed::<1, 3, 2, 4, true>(eval, surface, &at, charge)
+        }
+        (3, 1, false) => {
+            contract_surface_partials_fixed::<3, 1, 4, 2, false>(eval, surface, &at, charge)
+        }
+        (3, 1, true) => {
+            contract_surface_partials_fixed::<3, 1, 4, 2, true>(eval, surface, &at, charge)
+        }
+        _ if u_degree <= 3 && v_degree <= 3 => {
+            contract_surface_partials::<4>(eval, surface, &at, charge)
+        }
+        _ => contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(eval, surface, &at, charge),
     }
 }
 
@@ -1876,6 +1944,7 @@ fn contract_surface_partials_fixed<
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
+    charge: bool,
 ) -> Measure<Option<Partials>> {
     const {
         assert!(NU == PU + 1);
@@ -1900,8 +1969,10 @@ fn contract_surface_partials_fixed<
     {
         return Ok(None);
     }
-    let work = NU * NV + NU * (NU + 1) + NV * (NV + 1);
-    eval.charge(work)?;
+    if charge {
+        let work = NU * NV + NU * (NU + 1) + NV * (NV + 1);
+        eval.charge(work)?;
+    }
     let u_start = u_span - PU;
     let v_start = v_span - PV;
     let mut point = [0.0; 4];
@@ -1985,6 +2056,7 @@ fn contract_surface_partials<const N: usize>(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
+    charge: bool,
 ) -> Measure<Option<Partials>> {
     let &SurfaceEvalPoint {
         u_knots,
@@ -2006,10 +2078,12 @@ fn contract_surface_partials<const N: usize>(
     {
         return Ok(None);
     }
-    let work = (u_degree + 1) * (v_degree + 1)
-        + (u_degree + 1) * (u_degree + 2)
-        + (v_degree + 1) * (v_degree + 2);
-    eval.charge(work)?;
+    if charge {
+        let work = (u_degree + 1) * (v_degree + 1)
+            + (u_degree + 1) * (u_degree + 2)
+            + (v_degree + 1) * (v_degree + 2);
+        eval.charge(work)?;
+    }
     let mut point = [0.0; 4];
     let mut du_lanes = [0.0; 4];
     let mut dv_lanes = [0.0; 4];
@@ -2131,9 +2205,51 @@ pub(crate) fn nurbs_surface_point_fast_in_domain_with_hint(
     surface: &NurbsSurface,
     u: f64,
     v: f64,
+    domain: [[f64; 2]; 2],
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+) -> Measure<Option<Point3>> {
+    nurbs_surface_point_fast_in_domain_with_hint_inner(
+        eval,
+        surface,
+        [u, v],
+        domain,
+        placement,
+        span_hint,
+        false,
+    )
+}
+
+/// [`nurbs_surface_point_fast_in_domain_with_hint`] charging full partials work units for parity
+/// with callers that previously evaluated `partials`.
+pub(crate) fn nurbs_surface_point_fast_in_domain_charging_partials_with_hint(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    u: f64,
+    v: f64,
+    domain: [[f64; 2]; 2],
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+) -> Measure<Option<Point3>> {
+    nurbs_surface_point_fast_in_domain_with_hint_inner(
+        eval,
+        surface,
+        [u, v],
+        domain,
+        placement,
+        span_hint,
+        true,
+    )
+}
+
+fn nurbs_surface_point_fast_in_domain_with_hint_inner(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    [u, v]: [f64; 2],
     [[u0, u1], [v0, v1]]: [[f64; 2]; 2],
     placement: Placement,
     span_hint: &mut Option<(usize, usize)>,
+    charge_as_partials: bool,
 ) -> Measure<Option<Point3>> {
     let (Some(u), Some(v)) = (in_domain(u, [u0, u1]), in_domain(v, [v0, v1])) else {
         return Ok(None);
@@ -2173,20 +2289,69 @@ pub(crate) fn nurbs_surface_point_fast_in_domain_with_hint(
     };
     let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
     match (u_degree, v_degree, rational) {
-        (3, 3, false) => contract_surface_point_fixed::<3, 3, 4, 4, false>(eval, surface, &at),
-        (3, 3, true) => contract_surface_point_fixed::<3, 3, 4, 4, true>(eval, surface, &at),
-        (3, 2, false) => contract_surface_point_fixed::<3, 2, 4, 3, false>(eval, surface, &at),
-        (3, 2, true) => contract_surface_point_fixed::<3, 2, 4, 3, true>(eval, surface, &at),
-        (2, 3, false) => contract_surface_point_fixed::<2, 3, 3, 4, false>(eval, surface, &at),
-        (2, 3, true) => contract_surface_point_fixed::<2, 3, 3, 4, true>(eval, surface, &at),
-        (2, 2, false) => contract_surface_point_fixed::<2, 2, 3, 3, false>(eval, surface, &at),
-        (2, 2, true) => contract_surface_point_fixed::<2, 2, 3, 3, true>(eval, surface, &at),
-        (1, 3, false) => contract_surface_point_fixed::<1, 3, 2, 4, false>(eval, surface, &at),
-        (1, 3, true) => contract_surface_point_fixed::<1, 3, 2, 4, true>(eval, surface, &at),
-        (3, 1, false) => contract_surface_point_fixed::<3, 1, 4, 2, false>(eval, surface, &at),
-        (3, 1, true) => contract_surface_point_fixed::<3, 1, 4, 2, true>(eval, surface, &at),
-        _ if u_degree <= 3 && v_degree <= 3 => contract_surface_point::<4>(eval, surface, &at),
-        _ => contract_surface_point::<{ MAX_COLUMN_DEGREE + 1 }>(eval, surface, &at),
+        (3, 3, false) => contract_surface_point_fixed::<3, 3, 4, 4, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (3, 3, true) => {
+            contract_surface_point_fixed::<3, 3, 4, 4, true>(eval, surface, &at, charge_as_partials)
+        }
+        (3, 2, false) => contract_surface_point_fixed::<3, 2, 4, 3, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (3, 2, true) => {
+            contract_surface_point_fixed::<3, 2, 4, 3, true>(eval, surface, &at, charge_as_partials)
+        }
+        (2, 3, false) => contract_surface_point_fixed::<2, 3, 3, 4, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (2, 3, true) => {
+            contract_surface_point_fixed::<2, 3, 3, 4, true>(eval, surface, &at, charge_as_partials)
+        }
+        (2, 2, false) => contract_surface_point_fixed::<2, 2, 3, 3, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (2, 2, true) => {
+            contract_surface_point_fixed::<2, 2, 3, 3, true>(eval, surface, &at, charge_as_partials)
+        }
+        (1, 3, false) => contract_surface_point_fixed::<1, 3, 2, 4, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (1, 3, true) => {
+            contract_surface_point_fixed::<1, 3, 2, 4, true>(eval, surface, &at, charge_as_partials)
+        }
+        (3, 1, false) => contract_surface_point_fixed::<3, 1, 4, 2, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (3, 1, true) => {
+            contract_surface_point_fixed::<3, 1, 4, 2, true>(eval, surface, &at, charge_as_partials)
+        }
+        _ if u_degree <= 3 && v_degree <= 3 => {
+            contract_surface_point::<4>(eval, surface, &at, charge_as_partials)
+        }
+        _ => contract_surface_point::<{ MAX_COLUMN_DEGREE + 1 }>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
     }
 }
 
@@ -2200,6 +2365,7 @@ fn contract_surface_point_fixed<
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
+    charge_as_partials: bool,
 ) -> Measure<Option<Point3>> {
     const {
         assert!(NU == PU + 1);
@@ -2222,7 +2388,11 @@ fn contract_surface_point_fixed<
     {
         return Ok(None);
     }
-    let work = NU * NV + NU * NU + NV * NV;
+    let work = if charge_as_partials {
+        NU * NV + NU * (NU + 1) + NV * (NV + 1)
+    } else {
+        NU * NV + NU * NU + NV * NV
+    };
     eval.charge(work)?;
     let u_start = u_span - PU;
     let v_start = v_span - PV;
@@ -2293,6 +2463,7 @@ fn contract_surface_point<const N: usize>(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
+    charge_as_partials: bool,
 ) -> Measure<Option<Point3>> {
     let &SurfaceEvalPoint {
         u_knots,
@@ -2312,9 +2483,10 @@ fn contract_surface_point<const N: usize>(
     {
         return Ok(None);
     }
+    let extra = usize::from(charge_as_partials);
     let work = (u_degree + 1) * (v_degree + 1)
-        + (u_degree + 1) * (u_degree + 1)
-        + (v_degree + 1) * (v_degree + 1);
+        + (u_degree + 1) * (u_degree + 1 + extra)
+        + (v_degree + 1) * (v_degree + 1 + extra);
     eval.charge(work)?;
     let active_rows = u_span - u_degree..=u_span;
     let active_columns = v_span - v_degree..=v_span;
@@ -3685,6 +3857,7 @@ mod tests {
                     &eval,
                     surface,
                     &generic_at,
+                    true,
                 )
                 .expect("generic")
                 .expect("some");
@@ -3888,46 +4061,46 @@ mod tests {
                             placement,
                         };
                         let generic = contract_surface_partials::<{ MAX_COLUMN_DEGREE + 1 }>(
-                            &eval, &surface, &at,
+                            &eval, &surface, &at, true,
                         )
                         .unwrap()
                         .unwrap();
                         let fixed = match (pu, pv, rational) {
                             (3, 3, false) => contract_surface_partials_fixed::<3, 3, 4, 4, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (3, 3, true) => contract_surface_partials_fixed::<3, 3, 4, 4, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (3, 2, false) => contract_surface_partials_fixed::<3, 2, 4, 3, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (3, 2, true) => contract_surface_partials_fixed::<3, 2, 4, 3, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (2, 3, false) => contract_surface_partials_fixed::<2, 3, 3, 4, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (2, 3, true) => contract_surface_partials_fixed::<2, 3, 3, 4, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (2, 2, false) => contract_surface_partials_fixed::<2, 2, 3, 3, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (2, 2, true) => contract_surface_partials_fixed::<2, 2, 3, 3, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (1, 3, false) => contract_surface_partials_fixed::<1, 3, 2, 4, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (1, 3, true) => contract_surface_partials_fixed::<1, 3, 2, 4, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (3, 1, false) => contract_surface_partials_fixed::<3, 1, 4, 2, false>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             (3, 1, true) => contract_surface_partials_fixed::<3, 1, 4, 2, true>(
-                                &eval, &surface, &at,
+                                &eval, &surface, &at, true,
                             ),
                             _ => unreachable!(),
                         }

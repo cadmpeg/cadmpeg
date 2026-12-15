@@ -8,8 +8,9 @@ use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
-    PlanarCurve, RadialMeasure, SketchRelation,
+    PlanarCurve, RadialMeasure, SketchLoop, SketchRelation,
 };
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -257,6 +258,60 @@ fn annulus() -> f64 {
 }
 
 #[test]
+fn a_loop_index_selects_the_washer_without_the_inner_disc() {
+    let mut ir = concentric();
+    let ring = |key| SketchLoop::Boundary(vec![BoundaryUse::whole(design::entity_id(key))]);
+    ir.design.sketches[0].loops = vec![SketchLoop::Unread, ring("Sketch-1"), ring("Sketch-0")];
+    set_profile(
+        &mut ir,
+        "Extrude",
+        vec![PickTarget::SketchLoopRegion {
+            sketch: design::sketch_id("Sketch"),
+            outer: 2,
+            holes: vec![1],
+        }],
+    );
+    assert_eq!(
+        feature(&written(&ir), "Extrude")["profiles"],
+        json!({"type": "sided_curves", "loops": [[{"curve": "c1", "side": "inside"}]]})
+    );
+    design::extrude(&mut ir, "Extrude").loops = Some(LoopNesting::EveryLevel);
+    assert!(document(&ir, Encoding::Json, None).is_err());
+}
+
+#[test]
+fn every_level_revolves_the_full_disc_and_alternate_keeps_the_hole() {
+    let mut ir = read_back(&json!({
+        "format":"solidcraft/87", "name":"Torus", "units":"mm", "params":[],
+        "features":[
+            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
+             "sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},
+                                 {"id":"center","pos":[15,0],"fixed":true}],
+                       "curves":[{"id":"c1","type":"circle","c":1,"r":7},
+                                 {"id":"c2","type":"circle","c":1,"r":3.5}],
+                       "constraints":[]}},
+            {"id":2,"name":"Revolve","type":"revolve","sketch":1,
+             "profiles":{"type":"all"},"axis":{"type":"sketch_axis","axis":"y"},
+             "angle":"360 deg","operation":"new_body"}
+        ]
+    }));
+    let full = written(&ir);
+    assert_eq!(feature(&full, "Revolve")["profiles"]["type"], "all");
+    expect_volume("torus-all", &full, 30.0 * PI * PI * 49.0);
+    let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {
+        panic!("a revolution");
+    };
+    assert_eq!(revolve.loops, Some(LoopNesting::EveryLevel));
+    revolve.loops = Some(LoopNesting::Alternate);
+    let hollow = written(&ir);
+    assert_eq!(
+        feature(&hollow, "Revolve")["profiles"]["type"],
+        "sided_curves"
+    );
+    expect_volume("torus-alternate", &hollow, 30.0 * PI * PI * (49.0 - 12.25));
+}
+
+#[test]
 fn a_native_sketch_pick_keeps_the_washer_hole() {
     let neutral = written(&concentric());
     assert_eq!(
@@ -267,8 +322,22 @@ fn a_native_sketch_pick_keeps_the_washer_hole() {
 
     let mut solidcraft_all = neutral.clone();
     solidcraft_all["features"][1]["profiles"] = json!({"type": "all"});
-    let roundtrip = written(&read_back(&solidcraft_all));
+    let mut decoded = read_back(&solidcraft_all);
+    let FeatureOperation::Extrude(extrude) = &decoded.design.features[1].definition.operation
+    else {
+        panic!("an extrusion");
+    };
+    assert_eq!(extrude.loops, Some(LoopNesting::EveryLevel));
+    let mut neutral_with_source = concentric();
+    neutral_with_source.source = decoded.source.take();
+    design::extrude(&mut neutral_with_source, "Extrude").loops = Some(LoopNesting::Alternate);
+    assert_eq!(
+        feature(&written(&neutral_with_source), "Extrude")["profiles"],
+        feature(&neutral, "Extrude")["profiles"],
+    );
+    let roundtrip = written(&decoded);
     assert_eq!(feature(&roundtrip, "Extrude")["profiles"]["type"], "all");
+    expect_volume("washer-every-level", &roundtrip, PI * 49.0 * 2.0);
 
     let mut holed = concentric();
     stamp_native(&mut holed, "Extrude", 218);

@@ -142,6 +142,7 @@ fn native(feature: &Feature) -> FeatureOperation {
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }

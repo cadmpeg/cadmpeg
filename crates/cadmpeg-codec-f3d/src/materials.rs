@@ -33,13 +33,13 @@ use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
 
+use crate::bytes::zero_fill_to;
 use crate::bytes::{is_guid_prefix, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8};
 use crate::container::ContainerScan;
-use crate::design::presentation::{
+use crate::loss::F3dLossCode;
+use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS as APPEARANCE_LIBRARY_ID_PAIR,
 };
-use crate::loss::F3dLossCode;
-use crate::writer::primitives::zero_fill_to;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 /// The `AssetLibID` [`encode_protein`] writes for an appearance that names no
@@ -781,6 +781,18 @@ struct DecodedProteinEntry {
     given_up: Vec<GivenUpPart>,
 }
 
+pub(crate) fn protein_source<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+    name: &str,
+) -> Result<ProteinArchive<'a>, CodecError> {
+    let view = scan
+        .entry_view(name)
+        .ok_or_else(|| CodecError::malformed(format_args!("Protein ZIP entry {name} is absent")))?;
+    let reads = scan.cached_protein_slot::<ProteinReads>(name)?;
+    ProteinArchive::read(ctx, view, reads)
+}
+
 fn decode_protein_entry<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -789,7 +801,7 @@ fn decode_protein_entry<'a>(
     let mut given_up = Vec::new();
     let mut phys_defs = Vec::new();
     let mut untyped_distance_properties = 0usize;
-    let source = scan.protein_source(ctx, &entry.name);
+    let source = protein_source(ctx, scan, &entry.name);
     let (source, instance_name, record_frames) = match source.and_then(|source| {
         Ok(instance_records(ctx, &source)?.map(|(name, frames)| (source, name, frames)))
     }) {
@@ -839,7 +851,7 @@ fn decode_protein_entry<'a>(
             given_up.push(ctx.give_up_part(
                 part,
                 Cause::Undecoded,
-                crate::design::decode::record::give_up_error(
+                crate::loss::give_up_error(
                     Cause::Undecoded,
                     format_args!(
                         "Protein record {} rejected: {}",
@@ -1052,7 +1064,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
         if let Some(assignment) = appearance
             .visual_guid
             .as_deref()
-            .filter(|guid| crate::design::presentation::visual_token(guid).is_some())
+            .filter(|guid| crate::records::presentation::visual_token(guid).is_some())
             .and_then(|guid| first_assignments.get(&guid.to_ascii_lowercase()))
         {
             appearance.physical_token = (assignment

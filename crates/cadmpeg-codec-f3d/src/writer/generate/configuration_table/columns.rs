@@ -2,7 +2,7 @@
 //! The design parameters and features that the columns of a configuration
 //! table name through the stored records of the Design stream (f3d.md §1.2).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -19,11 +19,13 @@ use crate::design::configurations::{
 };
 use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
+use crate::design_v11::parameters::formula::Vocabulary;
 use crate::native::F3dNative;
 use crate::records::configuration::table::{ColumnTarget, ConfigurationColumn};
 use crate::records::configuration::DesignConfiguration;
 use crate::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 use crate::writer::generate::design::parameters::printed_expression;
+use crate::writer::generate::renames::Renames;
 use crate::writer::patch::parameters::Written;
 use crate::writer::primitives::Bases;
 
@@ -74,17 +76,21 @@ impl<'a> Columns<'a> {
         history: Vec<(FeatureId, Option<&str>, OwnFeature)>,
     ) -> Self {
         let parameters = linked(
-            records
-                .parameters
-                .iter()
-                .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
+            records.parameters.iter().map(|record| {
+                (
+                    record.id.as_str(),
+                    crate::record_ids::neutral_parameter_id(record),
+                )
+            }),
             own.iter().map(|(id, record, _)| (id, *record)),
         );
         let features = linked(
-            records
-                .scopes
-                .iter()
-                .map(|scope| (scope.id.as_str(), crate::ids::neutral_feature_id(scope))),
+            records.scopes.iter().map(|scope| {
+                (
+                    scope.id.as_str(),
+                    crate::record_ids::neutral_feature_id(scope),
+                )
+            }),
             history.iter().map(|(id, record, _)| (id, *record)),
         );
         Self {
@@ -101,22 +107,21 @@ impl<'a> Columns<'a> {
     /// expression printed with the names of the stored records.
     fn state(&mut self, design: &Design) {
         let mut stored = BTreeMap::new();
-        let mut vocabularies = BTreeMap::<Option<&str>, HashMap<&str, &ParameterId>>::new();
         for record in self.records.parameters {
             if let Some(id) = self.parameters.get(record.id.as_str()) {
                 stored.entry(id).or_insert(record);
-                vocabularies
-                    .entry(crate::ids::native_stream(&record.id))
-                    .or_default()
-                    .insert(record.name(), id);
             }
         }
+        let mut vocabulary = Vocabulary::default();
         let names = design
             .parameters
             .iter()
             .filter_map(|parameter| {
                 let name = match stored.get(&parameter.id) {
-                    Some(record) => record.name(),
+                    Some(record) => {
+                        vocabulary.insert(record.name(), parameter);
+                        record.name()
+                    }
                     None => parameter.name.as_ref()?.as_str(),
                 };
                 Some((&parameter.id, name))
@@ -133,18 +138,10 @@ impl<'a> Columns<'a> {
                 .get(&parameter.id)
                 .filter(|record| {
                     matches!(parameter.definition, ParameterDefinition::Driven)
-                        || vocabularies
-                            .get(&crate::ids::native_stream(&record.id))
-                            .is_some_and(|vocabulary| {
-                                parameter.definition
-                                    == ParameterDefinition::Expression(
-                                        crate::design_v11::parameters::expression(
-                                            record.expression(),
-                                            parameter.kind.as_ref(),
-                                            vocabulary,
-                                        ),
-                                    )
-                            })
+                        || parameter.definition
+                            == ParameterDefinition::Expression(
+                                vocabulary.expression(record.expression(), parameter),
+                            )
                 })
                 .map(|record| record.expression().to_owned());
             own.cell.expression = text
@@ -204,6 +201,16 @@ impl<'a> Columns<'a> {
     pub(super) fn parameter(&self, target: &ColumnTarget) -> Option<&ParameterId> {
         self.parameters
             .get(self.records.parameter(target)?.id.as_str())
+    }
+
+    pub(super) fn renames<'d>(
+        &'d self,
+        destinations: &'d DestinationParameters<'_>,
+    ) -> Renames<'d> {
+        Renames::new(self.records.parameters, |record| {
+            let id = self.parameters.get(record.id.as_str())?;
+            Some(destinations.get(id)?.name)
+        })
     }
 
     /// The stored record of the design parameter `id`.

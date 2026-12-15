@@ -7,8 +7,6 @@ use super::edge_operand_history::SideOneEdge;
 #[cfg(test)]
 use super::face_boundaries::face_boundary_contexts_for_slots;
 #[cfg(test)]
-use super::selection;
-#[cfg(test)]
 use crate::history::topology_cache::TopologyQueryCache;
 #[cfg(test)]
 use crate::history_records::AsmHistoricalTopology;
@@ -31,7 +29,7 @@ fn side_one_reference_face_edge<'a>(
         None,
         |ordinal| {
             let lane = super::recipe_index::reference_lane_faces(lanes.get(ordinal)?).faces;
-            let mut faces = selection::faces_in_topology(&lane, topology);
+            let mut faces = super::selection::faces_in_topology(&lane, topology);
             faces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
             faces.dedup();
             if faces.is_empty() {
@@ -117,7 +115,7 @@ fn fragment_boundaries<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<BTreeMap<i64, BTreeSet<i64>>> {
-    let live_edges = selection::FamilySlots::new(&topology.edges);
+    let live_edges = crate::history_records::FamilySlots::new(&topology.edges);
     let mut edges: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     for face in faces {
         let face = stable_ref(face.as_str())?;
