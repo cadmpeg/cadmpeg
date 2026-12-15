@@ -15,7 +15,6 @@ pub(crate) fn empty<K: ConstructionKind>() -> Construction<K> {
         solution: None,
         mode: None,
         resolved: None,
-        resolution: None,
         resolved_in: BTreeMap::new(),
     }
 }
