@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
@@ -250,8 +250,20 @@ pub(super) fn output(
     record: &Value,
     bodies: &std::collections::BTreeMap<String, u64>,
 ) -> SolidOutput {
+    let solid_extrude = record["type"] == "extrude"
+        && matches!(
+            record["operation"].as_str(),
+            Some("new_body" | "join" | "cut" | "intersect")
+        )
+        && matches!(
+            record["profiles"]["type"].as_str(),
+            Some("all" | "curves" | "sided_curves")
+        )
+        && record["thin"].is_null()
+        && record["extent"]["taper"].is_null()
+        && record["extent"]["taper2"].is_null();
     SolidOutput {
-        body: None,
+        body: solid_extrude.then_some(BodyForm::Solid),
         boolean: Some(
             boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
                 op,
@@ -332,4 +344,36 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> NativeOptions {
         }
     }
     options
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_core::json;
+    use cadmpeg_ir::design::options::BodyForm;
+
+    use super::output;
+
+    #[test]
+    fn solid_extrudes_require_a_known_operation_and_profile() {
+        let bodies = BTreeMap::new();
+        let record = json!({
+            "type":"extrude", "operation":"new_body", "profiles":{"type":"all"},
+            "extent":{"direction":"positive", "distance":"Depth"}
+        });
+        assert_eq!(output(&record, &bodies).body, Some(BodyForm::Solid));
+        for (key, value) in [
+            ("type", json!("revolve")),
+            ("operation", json!(null)),
+            ("operation", json!("other")),
+            ("profiles", json!({"type":"other"})),
+            ("thin", json!({"thickness":"1 mm"})),
+            ("extent", json!({"distance":"Depth", "taper":"1 deg"})),
+        ] {
+            let mut ambiguous = record.clone();
+            ambiguous[key] = value;
+            assert_eq!(output(&ambiguous, &bodies).body, None, "{ambiguous}");
+        }
+    }
 }

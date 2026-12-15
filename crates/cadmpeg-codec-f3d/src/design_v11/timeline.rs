@@ -22,7 +22,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
@@ -526,7 +526,7 @@ fn unprojected_item(
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
         definition: definition(types.guid(record).map_or_else(
-            || Family::Native("timeline-item".to_owned()),
+            || Family::Native("timeline-item".to_owned(), None),
             operation::type_family,
         )),
         placement: None,
@@ -540,7 +540,7 @@ fn definition(family: Family) -> FeatureDefinition {
     FeatureDefinition {
         operation: match family {
             Family::Typed(family) => FeatureOperation::unresolved(family),
-            Family::Native(kind) => native(&kind),
+            Family::Native(kind, marker) => native(&kind, marker),
         },
         assembly: None,
         refine: None,
@@ -549,7 +549,7 @@ fn definition(family: Family) -> FeatureDefinition {
 }
 
 /// A native operation of source kind `kind`, written `f3d:<kind>`.
-fn native(kind: &str) -> FeatureOperation {
+fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     let kind = CodecName::new(
         &cadmpeg_ir::codec_id!("f3d"),
         kind.strip_prefix("f3d:").unwrap_or(kind),
@@ -557,6 +557,7 @@ fn native(kind: &str) -> FeatureOperation {
     .unwrap_or_else(|| cadmpeg_ir::codec_name!("f3d:timeline-item"));
     FeatureOperation::Native {
         kind,
+        marker,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
@@ -724,12 +725,19 @@ mod tests {
             )
             .unwrap()
         });
-        for (member, expected) in [("first", "NewComponent"), ("second", "CopyPasteBodies")] {
+        for (member, expected, marker) in [
+            (
+                "first",
+                "NewComponent",
+                Some(TimelineMarker::ComponentCreation),
+            ),
+            ("second", "CopyPasteBodies", None),
+        ] {
             let stream = format!("f3d:{member}@Design/BulkStream.dat");
             let types = ItemTypes::new(&types, &stream);
             assert_eq!(
                 operation::type_family(types.guid(10).unwrap()),
-                Family::Native(expected.to_owned())
+                Family::Native(expected.to_owned(), marker)
             );
             assert!(types.guid(20).is_none());
         }

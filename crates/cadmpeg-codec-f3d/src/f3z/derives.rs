@@ -301,6 +301,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
             kind,
             native_options,
             source_settings,
+            ..
         } = &feature.definition.operation
         else {
             continue;
