@@ -29,7 +29,7 @@ use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
 
 use super::scopes::shared_frames::marked_record_reference;
-use super::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 
 /// A freedom entry of a free joint before its word: byte `1`, f64 `0`, and
 /// f64 π. The u32 word, `1` or `3`, and the u32 code follow; a word-`1` entry

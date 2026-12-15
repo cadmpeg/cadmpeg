@@ -11,10 +11,10 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityRole, Operand as DesignOperand, Planar, PlanarCurve,
-    SketchRelation,
+    SketchLoop, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
@@ -291,6 +291,18 @@ fn picked(target: PickTarget) -> Picked {
 /// them is not.
 #[test]
 fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
+    let mut single = cube_with_extrusion();
+    design::extrude(&mut single, "Boss").loops = Some(LoopNesting::EveryLevel);
+    assert_eq!(extrusions(&Plan::of(&single)).len(), 1);
+    single.design.sketch_entities.push(design::entity(
+        &sketch_id("Rectangle"),
+        "hole",
+        design::circle([5.0, 5.0], 1.0),
+    ));
+    assert_boss_left_out_because(
+        &single,
+        "the profile's loop nesting is not established as alternating",
+    );
     let disc = ["Arcs-0", "Arcs-1", "Arcs-2"];
     let arcs = |picks| {
         let mut ir = cube_with_sketches(10.0, 10.0);
@@ -301,6 +313,28 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     };
     let whole = arcs(vec![region("Arcs", &disc), region("Arcs", &["Arcs-3"])]);
     assert_eq!(extrusions(&Plan::of(&whole)).len(), 1);
+    let indexed = |outer| {
+        picked(PickTarget::SketchLoopRegion {
+            sketch: sketch_id("Arcs"),
+            outer,
+            holes: vec![],
+        })
+    };
+    let mut by_loop = arcs(vec![indexed(1), indexed(0)]);
+    let sketch = by_loop
+        .design
+        .sketches
+        .iter_mut()
+        .find(|s| s.id == sketch_id("Arcs"))
+        .unwrap();
+    sketch.loops = vec![
+        SketchLoop::Boundary(vec![BoundaryUse::whole(entity_id("Arcs-3"))]),
+        SketchLoop::Boundary(disc.map(|key| BoundaryUse::whole(entity_id(key))).into()),
+    ];
+    assert_eq!(extrusions(&Plan::of(&by_loop)).len(), 1);
+    design::extrude(&mut by_loop, "Boss").profile.picks =
+        Picks::Named(Members::new(vec![indexed(1)]).unwrap());
+    assert_boss_left_out_because(&by_loop, "it extrudes a part of its sketch's regions");
     assert_boss_left_out_because(
         &arcs(vec![region("Arcs", &disc)]),
         "it extrudes a part of its sketch's regions",
@@ -477,6 +511,7 @@ fn a_feature_with_no_native_form_is_left_out_alone() {
     design::feature(&mut ir, "Rectangle").definition.operation = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("fusion"), "component_insert")
             .expect("a codec name"),
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

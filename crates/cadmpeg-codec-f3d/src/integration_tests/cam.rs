@@ -83,7 +83,7 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
     assert_eq!(op.order, 0);
     assert_eq!(op.name.as_deref(), Some("Facing"));
     assert_eq!(op.strategy, "face");
-    assert_eq!(op.family, crate::cam::records::ManufacturingStrategy::Face);
+    assert_eq!(op.family, crate::records::cam::ManufacturingStrategy::Face);
     assert_eq!(op.tool.as_ref(), Some(&cam.tools[0].id));
     assert!(op.computed_path_present);
     assert_eq!(op.computed_path_valid, Some(true));
@@ -132,7 +132,7 @@ fn cam_object_structure_emits_assumption() {
     );
     assert_eq!(
         manufacturing.operations[0].family,
-        crate::cam::records::ManufacturingStrategy::Face
+        crate::records::cam::ManufacturingStrategy::Face
     );
     assert!(result
         .report()
@@ -303,13 +303,13 @@ fn cam_workspace_without_brep_keeps_definitions() {
     assert_eq!(manufacturing(result.ir()).operations.len(), 1);
 }
 
-fn manufacturing(ir: &cadmpeg_ir::CadIr) -> crate::cam::records::Manufacturing {
+fn manufacturing(ir: &cadmpeg_ir::CadIr) -> crate::records::cam::Manufacturing {
     crate::cam::project::retained(ir).unwrap()
 }
 
 #[test]
 fn cam_face_strategy_wire_round_trip() {
-    use crate::cam::records::ManufacturingStrategy;
+    use crate::records::cam::ManufacturingStrategy;
     let encoded = serde_json::to_string(&ManufacturingStrategy::Face).unwrap();
     assert_eq!(encoded, "\"face\"");
     assert_eq!(

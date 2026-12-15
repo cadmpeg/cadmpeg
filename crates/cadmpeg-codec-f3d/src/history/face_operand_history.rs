@@ -13,11 +13,11 @@ use super::face_resolution::{
     resolve_split_tool_face, resolve_thread_face_by_transition,
     select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
-use super::history_states::StateLookup;
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -67,6 +67,7 @@ enum RecipeReading {
     /// Its nodes bind several complete face boundaries, and one of them binds
     /// faces that carry every persistent name of their operands.
     EveryName,
+    StaleReference,
 }
 
 fn select_recipe_face(
@@ -78,6 +79,9 @@ fn select_recipe_face(
     operand.resolved_face_slots = vec![face];
     let loss = match reading {
         RecipeReading::Unique => return,
+        RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
+            "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
+        )),
         RecipeReading::PriorFeature => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
@@ -88,6 +92,41 @@ fn select_recipe_face(
         )),
     };
     withdrawals.losses.push(loss);
+}
+
+fn stale_reference_face(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+) -> Result<Option<i64>, cadmpeg_core::CodecError> {
+    if operand.recipe_references.is_empty()
+        || operand.recipe_references.iter().any(|reference| {
+            reference.design_reference < 0 || !reference.candidate_faces.is_empty()
+        })
+    {
+        return Ok(None);
+    }
+    let mut candidate = operand.clone();
+    for reference in &mut candidate.recipe_references {
+        for tag in &topology.persistent_subentity_tags {
+            if tag.entity_kind == AsmHistoricalEntityKind::Face
+                && tag.token == reference.token
+                && tag.token_integer == reference.token_integer
+            {
+                reference
+                    .candidate_faces
+                    .push(historical_face_id(tag.entity_ref)?);
+            }
+        }
+        reference
+            .candidate_faces
+            .sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        reference.candidate_faces.dedup();
+        if reference.candidate_faces.is_empty() {
+            return Ok(None);
+        }
+    }
+    Ok(index.resolve(&candidate))
 }
 
 /// Retain the complete face boundaries that the counted recipe of `operand`
@@ -248,7 +287,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .collect::<std::collections::HashMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut ids = super::binding::FastSet::default();
+    let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
@@ -401,7 +440,7 @@ fn bind_offset_face_motion(
                     cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0),
                     held.topology(history, state),
                 ) {
-                    operand.resolved_face_slots = crate::design_v11::offset_face_selection(
+                    operand.resolved_face_slots = super::face_motion::offset_face_selection(
                         distance,
                         history,
                         (state, previous),
@@ -518,6 +557,10 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         {
             recipe_face = recipe_index.resolve_prior_feature(operand);
             reading = RecipeReading::PriorFeature;
+        }
+        if recipe_face.is_none() && has_extrude_face_group {
+            recipe_face = stale_reference_face(operand, topology, recipe_index)?;
+            reading = RecipeReading::StaleReference;
         }
         if recipe_face.is_none() && has_extrude_face_group {
             recipe_face = recipe_index.resolve_every_name(operand);

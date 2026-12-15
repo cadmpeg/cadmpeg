@@ -6,8 +6,6 @@ use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::assembly::{typed_as_built_path_wrapper_gap, RigidGroupLocatorLayout};
-use crate::design::decode::sketch::next_indexed_record_offset;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -18,6 +16,8 @@ use crate::layout::assembly_wide_operand_path_locator as wide_locator;
 use crate::layout::assembly_wide_operand_path_matrix_locator as wide_matrix;
 use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
+use crate::metastream::next_indexed_record_offset;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::DesignAssemblyOperandPath;
 use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
@@ -46,7 +46,7 @@ pub(super) fn exact_assembly_operand_paths(
         let search_start = usize::try_from(scope.paired_byte_offset())
             .ok()?
             .checked_add(11)?;
-        let rigid = crate::design::assembly::RigidGroupLayout::for_scope(scope);
+        let rigid = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
         let v3 = super::assembly_v3::parse(bytes, scope, stream_types);
         let locator_offsets = v3
             .as_ref()
@@ -138,7 +138,7 @@ pub(super) fn exact_rigid_group_member_paths(
     leading: &[DesignAssemblyOperandPath; 2],
 ) -> Result<Option<Vec<DesignAssemblyOperandPath>>, CodecError> {
     (|| {
-        let layout = crate::design::assembly::RigidGroupLayout::for_scope(scope)?;
+        let layout = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope)?;
         let typed_references = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
         let search_start = usize::try_from(scope.paired_byte_offset())

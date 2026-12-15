@@ -368,7 +368,8 @@ enum Geometry<'ir> {
     /// The mesh of faces of a body with no tessellation, and the triangles
     /// of each face.
     Meshed(
-        Box<Tessellation>,
+        Option<Box<Tessellation>>,
+        cadmpeg_ir::tessellation::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -562,6 +563,12 @@ struct Writer<'ir> {
     exact_brep: bool,
     /// Whether materials get a `MaterialX` shader.
     pub(super) materialx: bool,
+}
+
+#[derive(Clone, Copy)]
+enum MeshTessellation<'a> {
+    Loaded(&'a Tessellation),
+    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
 }
 
 impl<'ir> Writer<'ir> {
@@ -1800,12 +1807,15 @@ impl<'ir> Writer<'ir> {
                 placement.properties.extend(collider.1.iter().cloned());
                 self.mesh(tessellation, name, Some(body), &placement, None, None);
             }
-            Geometry::Meshed(tessellation, faces, properties) => {
+            Geometry::Meshed(tessellation, tessellation_id, faces, properties) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(
-                    &tessellation,
+                self.mesh_with(
+                    match tessellation.as_deref() {
+                        Some(t) => MeshTessellation::Loaded(t),
+                        None => MeshTessellation::Consumed(&tessellation_id),
+                    },
                     name,
                     Some(body),
                     &placement,
@@ -1936,17 +1946,41 @@ impl<'ir> Writer<'ir> {
         derived: Option<(&[brep::FaceTriangles], Option<Box<text::Finished>>)>,
         instance: Option<OccurrencePath>,
     ) {
+        self.mesh_with(
+            MeshTessellation::Loaded(tessellation),
+            name,
+            body,
+            placement,
+            derived,
+            instance,
+        );
+    }
+
+    fn mesh_with(
+        &mut self,
+        source: MeshTessellation<'_>,
+        name: &str,
+        body: Option<&Body>,
+        placement: &Placement<'_>,
+        derived: Option<(&[brep::FaceTriangles], Option<Box<text::Finished>>)>,
+        instance: Option<OccurrencePath>,
+    ) {
+        let (tessellation, tessellation_id) = match source {
+            MeshTessellation::Loaded(t) => (Some(t), &t.id),
+            MeshTessellation::Consumed(id) => (None, id),
+        };
         let binding = self
-            .binding_path(&tessellation.id.to_string())
+            .binding_path(&tessellation_id.to_string())
             .or_else(|| body.and_then(|body| self.binding_path(&body.id.to_string())));
         self.geometry_head("Mesh", name, placement, binding.as_deref());
         let (faces, properties) = derived.unwrap_or_default();
         if let Some(properties) = properties {
             self.out.append(*properties);
-        } else {
+        } else if let Some(tessellation) = tessellation {
             mesh_properties(&mut self.out, self.millimetres_per_unit, tessellation);
         }
-        if let Some(colors) = tessellation.colors() {
+        let colors = tessellation.and_then(Tessellation::colors);
+        if let Some(colors) = colors {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
                 ColorAddressing::Corner => "faceVarying",
@@ -1976,59 +2010,65 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         } else {
             let mut target = cadmpeg_ir::references::InstanceTarget::new(
-                AppearanceTarget::Tessellation(tessellation.id.clone()),
+                AppearanceTarget::Tessellation(tessellation_id.clone()),
             );
-            target.state.clone_from(&tessellation.state);
+            if let Some(tessellation) = tessellation {
+                target.state.clone_from(&tessellation.state);
+            }
             target.path = instance;
             let effective = self.ir.effective_display_color(&target).ok().flatten();
-            let own = match &tessellation.of {
+            let own = tessellation.and_then(|tessellation| match &tessellation.of {
                 Meshed::Definition { color, .. } => *color,
                 _ => None,
-            };
+            });
             let body_color = body.and_then(|body| {
                 target.entity = AppearanceTarget::Body(body.id.clone());
                 self.ir.effective_display_color(&target).ok().flatten()
             });
             self.color_primvars(own.or(effective).or(body_color));
         }
-        for set in tessellation.texture_coordinates() {
-            let values: Vec<String> = set
-                .values
-                .iter()
-                .map(|value| {
-                    let point = value.get();
-                    floats(&[point.u, point.v])
-                })
-                .collect();
-            let interpolation = match set.addressing {
-                TextureCoordinateAddressing::Vertex => "vertex",
-                TextureCoordinateAddressing::Corner => "faceVarying",
-            };
-            self.out.array(
-                &format!(
-                    "texCoord2f[] primvars:{}",
-                    text::identifier(set.name.as_str())
-                ),
-                &values,
-                " (",
-            );
-            self.out
-                .line(&format!("    interpolation = {}", quoted(interpolation)));
-            self.out.line(")");
+        if let Some(tessellation) = tessellation {
+            for set in tessellation.texture_coordinates() {
+                let values: Vec<String> = set
+                    .values
+                    .iter()
+                    .map(|value| {
+                        let point = value.get();
+                        floats(&[point.u, point.v])
+                    })
+                    .collect();
+                let interpolation = match set.addressing {
+                    TextureCoordinateAddressing::Vertex => "vertex",
+                    TextureCoordinateAddressing::Corner => "faceVarying",
+                };
+                self.out.array(
+                    &format!(
+                        "texCoord2f[] primvars:{}",
+                        text::identifier(set.name.as_str())
+                    ),
+                    &values,
+                    " (",
+                );
+                self.out
+                    .line(&format!("    interpolation = {}", quoted(interpolation)));
+                self.out.line(")");
+            }
         }
         self.out.line("uniform token subdivisionScheme = \"none\"");
-        if !tessellation.channels().is_empty() || !tessellation.texture_assignments().is_empty() {
+        if tessellation.is_some_and(|tessellation| {
+            !tessellation.channels().is_empty() || !tessellation.texture_assignments().is_empty()
+        }) {
             self.unwritten.channels += 1;
         }
-        let tessellation_id = tessellation.id.to_string();
-        let bound: Vec<Option<String>> = tessellation
-            .triangle_groups()
+        let tessellation_id_str = tessellation_id.to_string();
+        let triangle_groups = tessellation.map_or(&[][..], Tessellation::triangle_groups);
+        let bound: Vec<Option<String>> = triangle_groups
             .iter()
             .map(|group| {
                 group
                     .source_id
                     .as_deref()
-                    .and_then(|id| self.group_binding_path(&tessellation_id, id))
+                    .and_then(|id| self.group_binding_path(&tessellation_id_str, id))
             })
             .collect();
         // The triangles of the faces that each material binds: the faces of a
@@ -2043,7 +2083,7 @@ impl<'ir> Writer<'ir> {
                     .extend(triangles.clone());
             }
         }
-        for (group, own) in tessellation.triangle_groups().iter().zip(&bound) {
+        for (group, own) in triangle_groups.iter().zip(&bound) {
             let Some(face) = group.face.as_ref().filter(|_| own.is_none()) else {
                 continue;
             };
@@ -2065,7 +2105,7 @@ impl<'ir> Writer<'ir> {
                 .line("uniform token subsetFamily:materialBind:familyType = \"nonOverlapping\"");
         }
         let mut subsets = Names::default();
-        for (group, binding) in tessellation.triangle_groups().iter().zip(bound) {
+        for (group, binding) in triangle_groups.iter().zip(bound) {
             if group.face.is_some() {
                 self.unwritten.group_faces += 1;
             }

@@ -206,7 +206,7 @@ impl Compact {
         let active_count = i64::try_from(records.len() - self.revisions.len())
             .map_err(|_| CodecError::malformed("active revision count exceeds i64"))?;
         Ok(Some(crate::history_records::CachedRecordArchive {
-            archive: super::HistoricalRecordArchive(records.into_iter().map(Some).collect()),
+            archive: crate::history_records::archive::HistoricalRecordArchive::from_rows(records),
             active_count,
             archived_ids: std::mem::take(&mut self.revisions),
             subtypes,
