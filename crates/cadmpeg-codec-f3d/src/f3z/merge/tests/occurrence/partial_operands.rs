@@ -1,11 +1,12 @@
 use super::standalone_joint_model;
-use crate::f3z::merge::{self, OccurrenceScope};
+use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
+use crate::f3z::merge::OccurrenceScope;
 use crate::records::feature::scope_joint::Operand;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 
 #[test]
 fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
-    for mode in [merge::JointRebind::CompleteScopes, merge::JointRebind::All] {
+    for mode in [JointRebind::CompleteScopes, JointRebind::All] {
         let (model, mut joints, _) = standalone_joint_model(Vec::new());
         for (ordinal, connector) in joints[0].connectors.iter_mut().enumerate() {
             connector.operand = Operand::external(
@@ -17,8 +18,8 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
         let decoded = joints.clone();
         let children = std::collections::BTreeMap::new();
         let mut losses = Vec::new();
-        merge::rebind_joints(
-            &mut merge::JointRows {
+        rebind_joints(
+            &mut JointRows {
                 occurrences: &model.occurrences,
                 joints: &mut joints,
             },

@@ -3,7 +3,8 @@
 //! in the order the profile records store them (f3d.md §3.1, "Side-face
 //! walk", "Walk of a loop of lines" and "Profile with circular holes").
 
-use cadmpeg_ir::design::options::ProfileRef;
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::regions::{Arrangement, FaceUse};
 
 use super::super::sketch::{CurveGeometry, Entity, PlannedSketch};
@@ -116,7 +117,7 @@ fn ring(
     })
 }
 
-/// The one region that the profile `selection` takes of
+/// The one region that the profile takes of
 /// `sketch`, whose curves are arranged in `arrangement`. The region is one
 /// face of the arrangement, its boundary whole curves, and no two of its
 /// loops meet. The exterior loop comes first, counterclockwise from the
@@ -127,11 +128,10 @@ fn ring(
 pub(in crate::writer::generate::design) fn profile(
     sketch: &PlannedSketch<'_>,
     arrangement: &Arrangement,
-    selection: &ProfileRef,
+    regions: &[BTreeSet<usize>],
 ) -> Result<ProfileRegion, &'static str> {
     let faces = arrangement.faces()?.faces();
-    let regions = arrangement.taken(selection)?;
-    let region = match regions.as_slice() {
+    let region = match regions {
         [] => return Err(NOT_CLOSED),
         [region] => region,
         _ => return Err(SEVERAL_REGIONS),

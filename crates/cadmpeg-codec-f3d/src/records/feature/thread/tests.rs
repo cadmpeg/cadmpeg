@@ -176,6 +176,33 @@ fn compact_owned_thread_forms_preserve_wire_identity_and_reference_shape() {
 }
 
 #[test]
+fn standard_owners_leading_form_preserves_wire_identity_and_reference_shape() {
+    use crate::records::feature::thread::DesignThreadForm;
+
+    let mut wire = thread_wire();
+    wire["form"] = cadmpeg_core::json!("standard_owners_leading");
+    wire["designation_offset"] = cadmpeg_core::json!(42);
+    let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+    assert_eq!(construction.form, DesignThreadForm::StandardOwnersLeading);
+    assert!(!construction.form.has_standard_reference_table());
+    assert_eq!(construction.form.face_reference_start(), 2);
+    assert!(construction.form.reference_count_holds(4));
+    assert!(!construction.form.reference_count_holds(2));
+    assert!(construction.form.designation_offset_holds(42, 0, "6g"));
+    assert!(construction.form.designation_offset_holds(38, 0, "6g"));
+    assert_eq!(
+        construction
+            .form
+            .face_groups(&[120, 123, 101, 102, 105, 106]),
+        [101, 105]
+    );
+    assert_eq!(json::to_value(&construction).unwrap(), wire);
+    wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
+    wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
+    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
+}
+
+#[test]
 fn every_form_states_its_thread_class() {
     for (form, class) in [
         ("standard", "6g"),

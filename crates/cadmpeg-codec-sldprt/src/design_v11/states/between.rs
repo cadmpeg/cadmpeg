@@ -71,6 +71,9 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) annotations: Annotations,
     /// The operations whose picks resolve in the state before them.
     pub(in crate::design_v11) resolved: Vec<Resolved>,
+    /// Generated-identity blend edge picks whose geometry is unavailable in
+    /// the resolved input state, by feature.
+    pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
 }
 
 pub(in crate::design_v11) struct Resolved {
@@ -79,6 +82,12 @@ pub(in crate::design_v11) struct Resolved {
     /// The state the picks resolve in.
     at: Evaluated,
     derived: Vec<FieldName>,
+}
+
+pub(in crate::design_v11) struct BlendUnavailable {
+    pub(in crate::design_v11) feature: FeatureId,
+    at: Evaluated,
+    pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
 impl Between {
@@ -95,6 +104,8 @@ impl Between {
             .collect::<HashSet<_>>();
         self.resolved
             .retain(|resolved| !elsewhere.contains(&resolved.at));
+        self.blend_unavailable
+            .retain(|entry| !elsewhere.contains(&entry.at));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
             for field in &resolved.derived {
@@ -103,6 +114,103 @@ impl Between {
         }
         self.annotations = annotations.build();
     }
+}
+
+/// Emit a named loss when any fillet or chamfer edge selected by generated
+/// identity still carries no source curve or midpoint geometry.
+pub(in crate::design_v11) fn blend_edge_geometry_losses(
+    features: &[Feature],
+    unavailable: &[BlendUnavailable],
+) -> Option<LossNote> {
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
+
+    fn missing_edges<O: MemberOrder>(picks: &Picks<O>) -> usize {
+        let Picks::Named(members) = picks else {
+            return 0;
+        };
+        members
+            .as_slice()
+            .iter()
+            .filter(|pick| {
+                matches!(pick.target, PickTarget::Entity(_))
+                    && !pick
+                        .witness
+                        .as_ref()
+                        .is_some_and(resolved::has_source_geometry)
+            })
+            .count()
+    }
+
+    let by_feature = unavailable
+        .iter()
+        .map(|entry| (&entry.feature, entry.reasons.as_slice()))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut total_edges = 0usize;
+    let mut entries = Vec::new();
+    for feature in features {
+        let missing: usize = match &feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => fillet
+                .sets
+                .iter()
+                .filter_map(|set| match set {
+                    FilletSet::Edges { edges, .. } => Some(missing_edges(&edges.picks)),
+                    _ => None,
+                })
+                .sum(),
+            FeatureOperation::Chamfer(chamfer) => chamfer
+                .sets
+                .iter()
+                .map(|set| missing_edges(&set.edges.picks))
+                .sum(),
+            _ => 0,
+        };
+        if missing == 0 {
+            continue;
+        }
+        total_edges += missing;
+        let mut reasons = Vec::new();
+        for &reason in by_feature.get(&feature.id).copied().unwrap_or(&[]) {
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        if reasons.is_empty() {
+            reasons.push("the input state before the feature is not stated");
+        }
+        let edge_word = if missing == 1 { "edge" } else { "edges" };
+        entries.push(format!(
+            "{} ({missing} {edge_word}: {})",
+            feature.id.as_str(),
+            reasons.join(", ")
+        ));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let shown = entries
+        .iter()
+        .take(crate::loss::NAMED_INSTANCES_PER_NOTE)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    let more = match entries
+        .len()
+        .checked_sub(crate::loss::NAMED_INSTANCES_PER_NOTE)
+    {
+        Some(rest) if rest > 0 => format!("; and {rest} more"),
+        _ => String::new(),
+    };
+    let edge_word = if total_edges == 1 { "edge" } else { "edges" };
+    let feature_word = if entries.len() == 1 {
+        "feature"
+    } else {
+        "features"
+    };
+    Some(SldprtLossCode::DesignBlendEdgeGeometryUnavailable.note(format!(
+        "{total_edges} blend {edge_word} selected by generated identity have no available source geometry across {} {feature_word}: {shown}{more}.",
+        entries.len()
+    )))
 }
 
 struct Active<'a> {
@@ -745,8 +853,9 @@ impl Reader<'_, '_> {
             };
 
             if let Some(chain) = &chain {
-                let resolved = self.resolved(end, &feature, chain.state());
+                let (resolved, unavailable) = self.resolve_state(end, &feature, chain.state())?;
                 output.between.resolved.extend(resolved);
+                output.between.blend_unavailable.extend(unavailable);
             }
             let mut held = HashSet::new();
             topology_ids(&content.delta.records, |record| {
@@ -776,34 +885,53 @@ impl Reader<'_, '_> {
 }
 
 impl Reader<'_, '_> {
+    #[cfg(test)]
+    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Vec<Resolved> {
+        self.resolve_state(end, feature, state).unwrap().0
+    }
+
     /// The features after `feature` up to and including the first that is not
     /// stateless (§5.4), each where it reads `state`, the active
     /// configuration's, and a pick of it resolves there. A stateless feature
     /// in between, a suppressed one among them, reads the same state.
-    fn resolved(&self, end: &End<'_>, feature: &FeatureId, state: &HeldState) -> Vec<Resolved> {
+    fn resolve_state(
+        &self,
+        end: &End<'_>,
+        feature: &FeatureId,
+        state: &HeldState,
+    ) -> Result<(Vec<Resolved>, Vec<BlendUnavailable>), CodecError> {
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Vec::new();
+            return Ok((Vec::new(), Vec::new()));
         }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
-            return Vec::new();
+            return Ok((Vec::new(), Vec::new()));
         };
         let mut found = Vec::new();
+        let mut unavailable = Vec::new();
+        let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         for next in self.features.iter().skip(index).skip(1) {
-            if let Some((operation, derived)) =
-                resolved::resolved(&next.definition.operation, state)
-            {
+            let resolution = resolved::resolve_operation(&next.definition.operation, state)
+                .map_err(CodecError::ResourceLimit)?;
+            if let Some((operation, derived)) = resolution.resolved {
                 found.push(Resolved {
                     feature: next.id.clone(),
                     operation,
-                    at: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                    at: at.clone(),
                     derived,
+                });
+            }
+            if !resolution.blend_unavailable.is_empty() {
+                unavailable.push(BlendUnavailable {
+                    feature: next.id.clone(),
+                    at: at.clone(),
+                    reasons: resolution.blend_unavailable,
                 });
             }
             if !super::stateless(next) {
                 break;
             }
         }
-        found
+        Ok((found, unavailable))
     }
 }
 

@@ -133,6 +133,23 @@ pub(crate) struct ClassMap {
     consistent: bool,
 }
 
+#[derive(Debug)]
+pub(crate) struct ClassIndexMap {
+    pub(crate) classes: std::collections::BTreeMap<u32, String>,
+    pub(crate) assumptions: Vec<String>,
+}
+
+impl ClassIndexMap {
+    /// A map from a reading that assumed nothing: the configuration grammar's
+    /// exact map, or a map that only matches the stream's count.
+    pub(crate) fn stated(classes: std::collections::BTreeMap<u32, String>) -> Self {
+        Self {
+            classes,
+            assumptions: Vec::new(),
+        }
+    }
+}
+
 impl ClassMap {
     /// Whether the map count equals `resolved_count`, the leading u32 of the
     /// configuration's `ResolvedFeatures` stream, and the map is consistent.
@@ -249,7 +266,9 @@ pub(crate) fn class_index_map(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
-    Ok(class_index_scan(payload, resolved_count, features, ctx)?.ok())
+    Ok(class_index_scan(payload, resolved_count, features, ctx)?
+        .ok()
+        .map(|map| map.classes))
 }
 
 /// [`class_index_map`], with the map counter the scan ended at when it does
@@ -260,16 +279,20 @@ pub(crate) fn class_index_scan(
     resolved_count: u32,
     features: &[u8],
     ctx: &DecodeContext<'_>,
-) -> Result<Result<std::collections::BTreeMap<u32, String>, i64>, CodecError> {
+) -> Result<Result<ClassIndexMap, i64>, CodecError> {
     let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
     if !walker.reaches(i64::from(resolved_count))? {
         return Ok(Err(walker.next));
     }
-    Ok(Ok(walker
+    let classes = walker
         .known
         .iter()
         .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
-        .collect()))
+        .collect();
+    Ok(Ok(ClassIndexMap {
+        classes,
+        assumptions: walker.assumptions,
+    }))
 }
 
 /// The class map of a configuration object stream whose walk reaches
@@ -304,6 +327,48 @@ fn walked<'p, 'a, 'c>(
     features: &'p [u8],
     ctx: &'c DecodeContext<'a>,
 ) -> Result<Walker<'p, 'a, 'c>, CodecError> {
+    let walker = walked_reading(
+        payload,
+        bound,
+        features,
+        ctx,
+        NestedTagReading::Unchecked,
+        false,
+    )?;
+    if let Some(count) = bound {
+        if !walker.reaches(count)? {
+            let mut ordered = Vec::new();
+            if walker.next == count {
+                ordered.push(NestedTagReading::Unchecked);
+            }
+            for reading in [NestedTagReading::Anchored, NestedTagReading::Held] {
+                let other = walked_reading(payload, bound, features, ctx, reading, false)?;
+                if other.reaches(count)? {
+                    return Ok(other);
+                }
+                if other.next == count {
+                    ordered.push(reading);
+                }
+            }
+            for reading in ordered {
+                let other = walked_reading(payload, bound, features, ctx, reading, true)?;
+                if other.reaches(count)? {
+                    return Ok(other);
+                }
+            }
+        }
+    }
+    Ok(walker)
+}
+
+fn walked_reading<'p, 'a, 'c>(
+    payload: &'p [u8],
+    bound: Option<i64>,
+    features: &'p [u8],
+    ctx: &'c DecodeContext<'a>,
+    nested_tags: NestedTagReading,
+    fit_order: bool,
+) -> Result<Walker<'p, 'a, 'c>, CodecError> {
     let (first, alternate) = match name_tag_first_index(payload) {
         Some(first) => (first, None),
         None => match declared_first_index(payload) {
@@ -312,10 +377,14 @@ fn walked<'p, 'a, 'c>(
         },
     };
     let mut walker = Walker::new(payload, features, bound, first, ctx)?;
+    walker.nested_tags = nested_tags;
+    walker.fit_order = fit_order;
     walker.run()?;
     if let (Some(alternate), Some(bound)) = (alternate, bound) {
         if !walker.reaches(bound)? {
             let mut other = Walker::new(payload, features, Some(bound), alternate, ctx)?;
+            other.nested_tags = nested_tags;
+            other.fit_order = fit_order;
             other.run()?;
             if other.reaches(bound)? {
                 walker = other;
@@ -396,7 +465,17 @@ struct Class {
     samples: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NestedTagReading {
+    Unchecked,
+    Anchored,
+    Held,
+}
+
 struct Walker<'p, 'a, 'c> {
+    nested_tags: NestedTagReading,
+    fit_order: bool,
+    assumptions: Vec<String>,
     payload: &'p [u8],
     /// The configuration's `ResolvedFeatures` stream.
     features: &'p [u8],
@@ -502,6 +581,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             }
         }
         Ok(Self {
+            nested_tags: NestedTagReading::Unchecked,
+            fit_order: false,
+            assumptions: Vec::new(),
             payload,
             features,
             ctx,
@@ -618,6 +700,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 confirmed = true;
                 let since = std::mem::take(&mut self.since);
                 self.move_classes(&since, shift, found.offset)?;
+                if self.fit_order {
+                    self.fit_preceding(&since, index, found.offset)?;
+                }
             }
         }
         self.known.insert(index, found.name);
@@ -658,7 +743,19 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return false;
         };
         let after = word_at(self.payload, at + 2);
-        let mut opens = after != Word::Data || class.opening == Word::Data;
+        if after == Word::Tag
+            && class.opening != Word::Data
+            && self.nested_tags == NestedTagReading::Held
+            && !self.event(at + 2)
+        {
+            return false;
+        }
+        let mut opens = class.opening == Word::Data
+            || match after {
+                Word::Data => false,
+                Word::Tag => self.nested_tags == NestedTagReading::Unchecked || self.event(at + 2),
+                _ => true,
+            };
         if opens && class.samples < ANCHOR_SAMPLES {
             let anchors = self.anchors(at + 2);
             if let Some(class) = self.classes.get_mut(name) {
@@ -819,6 +916,73 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn fit_preceding(
+        &mut self,
+        names: &[&'p str],
+        mut ceiling: i64,
+        at: usize,
+    ) -> Result<(), CodecError> {
+        self.charge(u64_from_index(names.len()))?;
+        let mut moves = Vec::new();
+        let mut seen = HashSet::new();
+        for &name in names.iter().rev() {
+            if !seen.insert(name) {
+                return Ok(());
+            }
+            let Some(class) = self.classes.get(name) else {
+                return Ok(());
+            };
+            let (old, body) = (class.index, class.body);
+            let target = sub(ceiling, DECLARATION_INDICES)?;
+            if old <= target {
+                ceiling = old;
+                continue;
+            }
+            if target < 0
+                || sub(old, target)? > LARGEST_MOVE_DOWN
+                || self.order.first() == Some(&name)
+                || name == NAME_CLASS
+            {
+                return Ok(());
+            }
+            let bytes = opening(self.payload, body);
+            if self.opening_counts.get(bytes) == Some(&1)
+                && distinct_bytes(bytes)
+                && self.recurrences(old, body, bytes)? > self.recurrences(target, body, bytes)?
+            {
+                return Ok(());
+            }
+            moves.push((name, old, target));
+            ceiling = target;
+        }
+        let old_indices = moves.iter().map(|&(_, old, _)| old).collect::<HashSet<_>>();
+        if moves.iter().any(|&(name, old, target)| {
+            self.known.get(&old) != Some(&name)
+                || (self.known.get(&target).is_some_and(|&held| held != name)
+                    && !old_indices.contains(&target))
+        }) {
+            return Ok(());
+        }
+        if moves.is_empty() {
+            return Ok(());
+        }
+        for &(_, old, _) in &moves {
+            self.known.remove(&old);
+            self.released.insert(old, at);
+        }
+        for (name, _, target) in moves {
+            self.known.insert(target, name);
+            if let Some(class) = self.classes.get_mut(name) {
+                class.index = target;
+            }
+        }
+        self.assumptions.push(
+            "class map: assume the nearest preceding class indices allowed by the confirmed declaration"
+                .to_owned(),
+        );
         Ok(())
     }
 
