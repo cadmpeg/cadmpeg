@@ -589,6 +589,21 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let Some(thread) = thread.as_mut() {
         thread.standard = standard.take();
     }
+    let targets = context
+        .read
+        .objects
+        .hole_bodies
+        .get(&reader.record.id)
+        .and_then(|ids| {
+            super::picks::named(ids.iter().map(|id| {
+                let mut picked =
+                    crate::design_v11::sketch::pick(PickTarget::Native { within: None });
+                picked.native = Some(context.names.body_native(*id)?);
+                Some(picked)
+            }))
+        })
+        .map(|picks| Targets::Selected(reader.selection(picks)))
+        .unwrap_or_else(|| Targets::unread(Anchor::Input));
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
@@ -597,7 +612,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         extent,
         standard,
         thread,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets),
         series: Vec::new(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

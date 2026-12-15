@@ -8037,6 +8037,15 @@ fn hole_body_ids_at(r: &Reader<'_>) -> Option<u32> {
         .map(|_| k)
 }
 
+pub(crate) fn hole_scope(reader: &mut Reader<'_>) -> Res<V> {
+    feature(reader, "moHoleWzd_c")?;
+    let head = bodyhead(reader, "moHoleWzd_c")?;
+    if hd_x_is_1(&head) {
+        units(reader)?;
+    }
+    hole_data::read_body_scope(reader)
+}
+
 /// `moHoleWzd_c`.
 pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     let count_ = feature(reader, "moHoleWzd_c")?;

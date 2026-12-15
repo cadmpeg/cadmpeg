@@ -261,6 +261,15 @@ impl<'a> Names<'a> {
         table
     }
 
+    pub(super) fn body_native(&self, identity: u32) -> Option<NativeName> {
+        if matches!(identity, 0 | u32::MAX) {
+            return None;
+        }
+        let mut matches = self.bodies.values().filter(|values| **values == [identity]);
+        let values = matches.next()?;
+        matches.next().is_none().then(|| native(values))
+    }
+
     /// The name of the face whose `FACE_ID_2001` list is `list`, where its
     /// producer is a feature that `depends` admits.
     pub(super) fn face(
@@ -384,6 +393,20 @@ mod tests {
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
             generators: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn body_native_requires_one_complete_persistent_identity() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let mut names = names(&feature, Vec::new());
+        names.bodies.insert("body-a", &[17]);
+        assert_eq!(names.body_native(17), Some(native(&[17])));
+        assert_eq!(names.body_native(18), None);
+        names.bodies.insert("body-b", &[17]);
+        assert_eq!(names.body_native(17), None);
+        names.bodies.remove("body-b");
+        names.bodies.insert("body-a", &[17, 18]);
+        assert_eq!(names.body_native(17), None);
     }
 
     #[test]
