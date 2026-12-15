@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::test_support::{cluster_and_map, drawing_group, drawing_sheet, type_table, Object};
+use crate::test_support::{
+    break_stream, cluster_and_map, document, drawing_group, drawing_sheet, type_table, Object,
+};
+use crate::SolidEdgeCodec;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 #[test]
 fn selectors_preserve_name_and_millimetres() {
@@ -895,4 +899,33 @@ fn view_rotation_requires_the_unshifted_numeric_base() {
     }
     assert!(view_rotation(&[], 0).is_none());
     assert!(view_rotation(&vec![0; orientation::LEN], numeric::X + 68).is_none());
+}
+
+#[test]
+fn unreadable_drawing_stream_keeps_the_decode() {
+    let (cluster, map) = cluster_and_map(&[drawing_sheet(1, 1, 0, "First"), drawing_group(&[1])]);
+    let file = document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            type_table(
+                &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
+                &[],
+            ),
+        ),
+    ]);
+    for name in ["0x00000000", "PSMcluster0"] {
+        let result = SolidEdgeCodec
+            .decode(
+                &mut std::io::Cursor::new(break_stream(file.clone(), name)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(result.ir().model.drawings.is_empty());
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "drawing.sheet-prefix-unread"
+                && loss.message.contains("could not be read")
+        }));
+    }
 }
