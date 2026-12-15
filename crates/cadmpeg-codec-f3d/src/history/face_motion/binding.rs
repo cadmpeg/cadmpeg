@@ -2,7 +2,7 @@
 //! Selected faces of a `MoveFace` or `OffsetFaces` feature, from the transitions
 //! that move them and from the bounded-face recipes of the group members.
 
-use crate::design_v11::move_faces::FaceMotion;
+use crate::history::face_motion::FaceMotion;
 use crate::history::{
     body_closures::stable_ref,
     face_resolution::effective_faces,
@@ -574,7 +574,7 @@ fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Optio
     }
 }
 
-pub(in crate::design_v11) fn selected(
+pub(crate) fn selected(
     members: &[u32],
     motion: &FaceMotion,
     histories: &[AsmHistory],
@@ -596,7 +596,7 @@ pub(in crate::design_v11) fn selected(
     )
 }
 
-pub(in crate::design_v11) fn selected_in_topologies(
+pub(crate) fn selected_in_topologies(
     members: &[u32],
     motion: &FaceMotion,
     histories: &[AsmHistory],

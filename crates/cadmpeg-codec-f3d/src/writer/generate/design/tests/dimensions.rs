@@ -1338,7 +1338,7 @@ fn a_driven_parameter_patch_retains_the_dimension_measurement() {
     let record = native
         .design_parameters
         .iter()
-        .find(|record| crate::ids::neutral_parameter_id(record) == id)
+        .find(|record| crate::record_ids::neutral_parameter_id(record) == id)
         .unwrap();
     assert_eq!(record.evaluated_value().get(), 2.1);
     let charges = loss(&report, "export/value.unwritable");

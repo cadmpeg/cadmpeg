@@ -987,3 +987,104 @@ fn parallel_region_shell_omission_losses_interleave_like_serial() {
         "unexpected loss order: {par_losses:?}"
     );
 }
+
+#[test]
+fn procedural_surface_and_pcurve_export_is_byte_identical_between_1t_and_16t() {
+    let mut ir = multi_region_shared_carriers_ir(4, true);
+    let shared_faces = ir.geometry.faces.len();
+    append_self_contained_cubes(&mut ir, 0, 14);
+
+    let pcurve_id = PcurveId::mint("test:model:pcurve#proc_16t").unwrap();
+    let nurbs_pcurve = PcurveNurbs::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        },
+        false,
+    )
+    .unwrap();
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: nurbs_pcurve,
+        },
+        metadata: PcurveMetadata::default(),
+    });
+
+    for idx in 0..4 {
+        let u_cid = CurveId::mint(format!("test:model:curve#sum_u_{idx}")).unwrap();
+        let v_cid = CurveId::mint(format!("test:model:curve#sum_v_{idx}")).unwrap();
+        for (cid, axis) in [
+            (&u_cid, Vector3::new(1.0, 0.0, 0.0)),
+            (&v_cid, Vector3::new(0.0, 1.0, 0.0)),
+        ] {
+            ir.geometry.curves.push(Curve {
+                id: cid.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(linear_nurbs_curve(
+                    axis, 4,
+                ))),
+                parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
+                source_object: None,
+            });
+        }
+        let sum_sid = SurfaceId::mint(format!("test:model:surface#sum_{idx}")).unwrap();
+        let sum_pid = ProceduralSurfaceId::mint(format!("test:model:proc_surf#sum_{idx}")).unwrap();
+        let sum_def = ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(u_cid, v_cid, Vector3::new(0.0, 0.0, 0.0), None)
+                .unwrap(),
+        );
+        ir.geometry.surfaces.push(Surface {
+            id: sum_sid.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: sum_pid.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry
+            .add_procedural_surface(&sum_sid, ProceduralSurface::new(sum_pid, sum_def, None))
+            .unwrap();
+        let face_idx = shared_faces + idx * 6;
+        ir.geometry.faces[face_idx].surface = sum_sid;
+        let loop_id = ir.geometry.faces[face_idx]
+            .loops
+            .stated()
+            .next()
+            .unwrap()
+            .clone();
+        let coedge_ids = ir
+            .geometry
+            .loops
+            .iter()
+            .find(|l| l.id == loop_id)
+            .unwrap()
+            .coedges()
+            .to_vec();
+        for coedge in ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .filter(|c| coedge_ids.contains(&c.id))
+        {
+            coedge.pcurves.push(PcurveUse {
+                pcurve: pcurve_id.clone(),
+                isoparametric: None,
+                parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            });
+        }
+    }
+
+    let ctx = write_context();
+    let (serial_bytes, serial_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 1, ctx).expect("1T");
+    let (par_bytes, par_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 16, ctx).expect("16T");
+    assert_eq!(par_bytes, serial_bytes);
+    assert_eq!(par_outcome.census, serial_outcome.census);
+    assert_eq!(par_outcome.losses.len(), serial_outcome.losses.len());
+    for (p, s) in par_outcome.losses.iter().zip(&serial_outcome.losses) {
+        assert_eq!(p.code, s.code);
+        assert_eq!(p.message, s.message);
+    }
+}

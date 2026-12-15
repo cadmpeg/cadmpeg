@@ -1023,11 +1023,8 @@ fn an_edit_survives_the_patch_writer() {
                     .expect("a finite position is a point"),
                 );
                 let mut projection_notes = Vec::new();
-                crate::decode::geometry_admission::project_line_endpoints(
-                    ir,
-                    &mut projection_notes,
-                )
-                .expect("the edited line endpoints are admitted");
+                crate::geometry_admission::project_line_endpoints(ir, &mut projection_notes)
+                    .expect("the edited line endpoints are admitted");
                 true
             },
             |outcome| match outcome {
@@ -1240,7 +1237,7 @@ fn a_point_only_patch_writes_dependent_line_parameters() {
                 let mut expected = edited.clone();
                 let mut projection_notes = Vec::new();
                 assert_eq!(
-                    crate::decode::geometry_admission::project_line_endpoints(
+                    crate::geometry_admission::project_line_endpoints(
                         &mut expected,
                         &mut projection_notes,
                     )

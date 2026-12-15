@@ -1712,12 +1712,19 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
                     .coedge_edge_occurrences
                     .insert(coedge.id.as_str(), occurrence);
                 if let Some((surface, face)) = tables.coedge_faces.get(coedge.id.as_str()) {
-                    pcurves.extend(coedge.pcurves.iter().map(|pcurve| super::PcurveUse {
-                        use_: pcurve,
-                        coedge: coedge.id.as_str(),
-                        surface,
-                        face,
-                    }));
+                    pcurves.extend(
+                        coedge
+                            .pcurves
+                            .iter()
+                            .enumerate()
+                            .map(|(use_index, pcurve)| super::PcurveUse {
+                                use_: pcurve,
+                                use_index,
+                                coedge: coedge.id.as_str(),
+                                surface,
+                                face,
+                            }),
+                    );
                 }
             }
             tables

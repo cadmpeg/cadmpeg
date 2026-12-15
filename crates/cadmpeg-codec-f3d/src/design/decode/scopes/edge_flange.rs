@@ -1,5 +1,4 @@
 use crate::bytes::{take_reference, Reference};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
 use crate::layout::edge_flange_reference_prologue as prologue;
@@ -7,6 +6,7 @@ use crate::layout::edge_flange_reference_side_short as short_side;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };

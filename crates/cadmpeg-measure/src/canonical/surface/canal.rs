@@ -129,8 +129,8 @@ struct Foot {
     point: Point3,
     /// The foot's parameters, which seed the next foot point.
     seed: [f64; 2],
-    /// Second partials at `seed` when already evaluated during polishing.
-    second: Option<SecondPartials>,
+    /// Second partials at `seed` when already evaluated during polishing, with their work charge.
+    second: Option<(SecondPartials, usize)>,
 }
 
 /// Spine evaluation and support second-partial caches carried from `frame` to `exact_rates`.
@@ -138,7 +138,8 @@ struct Foot {
 struct FrameCache {
     anchor: Point3,
     anchor_rate: Vector3,
-    foot_second: [Option<SecondPartials>; 2],
+    spine_units: usize,
+    foot_second: [Option<(SecondPartials, usize)>; 2],
 }
 
 /// The section circle at one spine parameter.
@@ -432,10 +433,14 @@ fn nearest_parameter(
         _ => t,
     };
     for _ in 0..MAX_CANAL_FOOT_STEPS {
-        let (curve_point, tangent) = curve.point_and_tangent(eval, t)?;
+        let (curve_point, tangent, fast_units) =
+            curve.point_and_tangent_with_fast_units(eval, t)?;
         let speed = tangent.dot(tangent);
         if !speed.is_finite() || speed <= 0.0 {
             break;
+        }
+        if fast_units > 0 {
+            eval.charge(fast_units)?;
         }
         let step = point.vector_from(curve_point).dot(tangent) / speed;
         let next = clamp(t + step);
@@ -684,11 +689,13 @@ impl<'ir> CanalChart<'ir> {
             [reach.dot(first.du), reach.dot(first.dv)]
         };
         let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
+        let before = eval.work.slice().consumed();
         let Some(second_partials) =
             unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
         else {
             return Ok(foot);
         };
+        let second_units = eval.consumed_since(before)?;
         let SecondPartials {
             first,
             second: [uu, uv, vv],
@@ -703,7 +710,7 @@ impl<'ir> CanalChart<'ir> {
         ];
         let det = j[0] * j[2] - j[1] * j[1];
         if size(residual) == 0.0 || !det.is_finite() || det <= 0.0 {
-            foot.second = Some(second_partials);
+            foot.second = Some((second_partials, second_units));
             return Ok(foot);
         }
         let seed = [
@@ -713,7 +720,7 @@ impl<'ir> CanalChart<'ir> {
         let next = match chart.partials(eval, seed[0], seed[1]) {
             Ok(next) => next,
             Err(failure) if skipped(&failure) => {
-                foot.second = Some(second_partials);
+                foot.second = Some((second_partials, second_units));
                 return Ok(foot);
             }
             Err(failure) => return Err(failure),
@@ -725,7 +732,7 @@ impl<'ir> CanalChart<'ir> {
                 second: None,
             }
         } else {
-            foot.second = Some(second_partials);
+            foot.second = Some((second_partials, second_units));
             foot
         })
     }
@@ -750,7 +757,12 @@ impl<'ir> CanalChart<'ir> {
         seeds: [Option<[f64; 2]>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let spine = self.spine()?;
-        let (anchor, anchor_rate) = spine.point_and_tangent(eval, t)?;
+        let before = eval.work.slice().consumed();
+        let (anchor, anchor_rate, fast_units) = spine.point_and_tangent_with_fast_units(eval, t)?;
+        let spine_units = eval.consumed_since(before)?;
+        if fast_units > 0 {
+            eval.charge(fast_units)?;
+        }
         let normal = anchor_rate
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
@@ -875,6 +887,7 @@ impl<'ir> CanalChart<'ir> {
             FrameCache {
                 anchor,
                 anchor_rate,
+                spine_units,
                 foot_second,
             },
         ))
@@ -1068,7 +1081,12 @@ impl<'ir> CanalChart<'ir> {
         cache: Option<&FrameCache>,
     ) -> Measure<Option<Rates>> {
         let (anchor, anchor_rate) = match cache {
-            Some(cache) => (cache.anchor, cache.anchor_rate),
+            Some(cache) => {
+                if cache.spine_units > 0 {
+                    eval.charge(cache.spine_units)?;
+                }
+                (cache.anchor, cache.anchor_rate)
+            }
             None => self.spine()?.point_and_tangent(eval, t)?,
         };
         let [Some(first), Some(second)] = frame.seeds else {
@@ -1129,7 +1147,7 @@ impl<'ir> CanalChart<'ir> {
         eval: &Eval<'_, '_>,
         centre: Point3,
         seeds: [[f64; 2]; 2],
-        cached_second: &[Option<SecondPartials>; 2],
+        cached_second: &[Option<(SecondPartials, usize)>; 2],
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
         let mut normals = [zero; 2];
@@ -1169,7 +1187,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         centre: Point3,
         seed: [f64; 2],
-        cached_second: Option<SecondPartials>,
+        cached_second: Option<(SecondPartials, usize)>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
@@ -1191,7 +1209,12 @@ impl<'ir> CanalChart<'ir> {
                     first,
                     second: [uu, uv, vv],
                 } = match cached_second {
-                    Some(second) => second,
+                    Some((second, units)) => {
+                        if units > 0 {
+                            eval.charge(units)?;
+                        }
+                        second
+                    }
                     None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
                         Some(second) => second,
                         None => return Ok(None),
@@ -1366,11 +1389,12 @@ fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
                     low + (high - low) * f64::from(index) / f64::from(counts[axis])
                 }
             });
-            let point = match chart.point_with_hint(eval, uv[0], uv[1], &mut span_hint) {
-                Ok(point) => Some(point),
-                Err(failure) if skipped(&failure) => None,
-                Err(failure) => return Err(failure),
-            };
+            let point =
+                match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
+                    Ok(point) => Some(point),
+                    Err(failure) if skipped(&failure) => None,
+                    Err(failure) => return Err(failure),
+                };
             grid.push((uv, point));
         }
     }
@@ -1488,9 +1512,12 @@ mod tests {
             work: &slice,
         };
 
-        // 1. foot_grid using point_with_hint matches chart.partials().point bit-for-bit.
+        // 1. foot_grid using point_charging_partials_with_hint matches chart.partials() bit-for-bit and work-for-work.
+        let before_grid = eval.work.slice().consumed();
         let got_grid = foot_grid(&eval, &floor_chart).unwrap();
+        let grid_work = eval.work.slice().consumed() - before_grid;
         assert_eq!(got_grid.len(), 81);
+        let before_partials_grid = eval.work.slice().consumed();
         for &(uv, point) in got_grid.iter() {
             let expected = floor_chart.partials(&eval, uv[0], uv[1]).unwrap().point;
             let got = point.unwrap();
@@ -1498,6 +1525,31 @@ mod tests {
             assert_eq!(got.y.to_bits(), expected.y.to_bits());
             assert_eq!(got.z.to_bits(), expected.z.to_bits());
         }
+        let expected_grid_work = eval.work.slice().consumed() - before_partials_grid;
+        assert_eq!(grid_work, expected_grid_work);
+
+        // 1b. invert_with_partials_charged matches invert + partials bit-for-bit and work-for-work.
+        let target_pt = floor_chart.partials(&eval, 0.37, 0.61).unwrap().point;
+        let before_charged = eval.work.slice().consumed();
+        let (inv_uv, inv_partials) = floor_chart
+            .invert_with_partials_charged(&eval, target_pt, None, 1.0e-6)
+            .unwrap()
+            .unwrap();
+        let charged_work = eval.work.slice().consumed() - before_charged;
+        let before_sep = eval.work.slice().consumed();
+        let sep_uv = floor_chart
+            .invert(&eval, target_pt, None, 1.0e-6)
+            .unwrap()
+            .unwrap();
+        let sep_partials = floor_chart.partials(&eval, sep_uv[0], sep_uv[1]).unwrap();
+        let sep_work = eval.work.slice().consumed() - before_sep;
+        assert_eq!(charged_work, sep_work);
+        assert_eq!(inv_uv[0].to_bits(), sep_uv[0].to_bits());
+        assert_eq!(inv_uv[1].to_bits(), sep_uv[1].to_bits());
+        assert_eq!(
+            inv_partials.unwrap().point.x.to_bits(),
+            sep_partials.point.x.to_bits()
+        );
 
         // 2. nearest_parameter fused point_and_tangent matches separate calls bit-for-bit.
         let spine_chart = canal.spine().unwrap();
@@ -1505,18 +1557,23 @@ mod tests {
         let t_near = nearest_parameter(&eval, &spine_chart, probe, None).unwrap();
         assert!(t_near.is_finite());
 
-        // 3. polished + FrameCache + follow vs uncached exact_rates / second_partials bit-for-bit.
+        // 3. polished + FrameCache + follow vs uncached exact_rates / second_partials bit-for-bit and work-for-work.
         let mut saw_cached = false;
         for t in [0.25, 0.5, 0.75] {
             let (frame_cached, cache) = canal.frame_with_cache(&eval, t, [None, None]).unwrap();
+            let before_cached_rates = eval.work.slice().consumed();
             let rates_cached = canal
                 .exact_rates(&eval, t, &frame_cached, Some(&cache))
                 .unwrap()
                 .expect("exact rates");
+            let cached_rates_work = eval.work.slice().consumed() - before_cached_rates;
+            let before_uncached_rates = eval.work.slice().consumed();
             let rates_uncached = canal
                 .exact_rates(&eval, t, &frame_cached, None)
                 .unwrap()
                 .expect("exact rates uncached");
+            let uncached_rates_work = eval.work.slice().consumed() - before_uncached_rates;
+            assert_eq!(cached_rates_work, uncached_rates_work);
             assert_eq!(
                 [
                     rates_cached.centre.x.to_bits(),
@@ -1555,14 +1612,19 @@ mod tests {
                 .unwrap();
             for foot in [polished, polished_twice] {
                 saw_cached |= foot.second.is_some();
+                let before_follow_cached = eval.work.slice().consumed();
                 let (fp_cached, rows_cached) = canal
                     .follow(&eval, 0, frame_cached.centre, foot.seed, foot.second)
                     .unwrap()
                     .unwrap();
+                let cached_follow_work = eval.work.slice().consumed() - before_follow_cached;
+                let before_follow_fresh = eval.work.slice().consumed();
                 let (fp_fresh, rows_fresh) = canal
                     .follow(&eval, 0, frame_cached.centre, foot.seed, None)
                     .unwrap()
                     .unwrap();
+                let fresh_follow_work = eval.work.slice().consumed() - before_follow_fresh;
+                assert_eq!(cached_follow_work, fresh_follow_work);
                 assert_eq!(fp_cached.x.to_bits(), fp_fresh.x.to_bits());
                 assert_eq!(fp_cached.y.to_bits(), fp_fresh.y.to_bits());
                 assert_eq!(fp_cached.z.to_bits(), fp_fresh.z.to_bits());

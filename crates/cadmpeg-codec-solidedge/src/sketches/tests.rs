@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::test_support::{profile_group, sketch_document, Member2d, ProfileFrame};
+use crate::test_support::{profile_body, profile_group, sketch_document, Member2d, ProfileFrame};
 use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre coordinate with the hand-computed one.
@@ -331,4 +331,21 @@ fn a_member_listed_twice_states_one_curve() {
     );
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     assert_eq!(messages(&result, "sketch.unread").len(), 1);
+}
+
+#[test]
+fn a_member_list_that_is_not_the_next_object_is_read() {
+    const LIST: u32 = 900;
+    let mut group = profile_group(SET, &XY, 1, 200, &[Member2d::Line([0.0, 0.0, 0.01, 0.0])]);
+    for object in &mut group {
+        if object.id == SET + 1 {
+            object.body = profile_body(&XY, LIST, 1);
+        } else if object.id == SET + 2 {
+            object.id = LIST;
+        }
+    }
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(result.ir().design.sketch_entities.len(), 1);
+    assert!(messages(&result, "sketch.unread").is_empty());
 }

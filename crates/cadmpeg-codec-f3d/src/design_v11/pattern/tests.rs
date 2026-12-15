@@ -137,7 +137,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     use cadmpeg_ir::scalar::FiniteReal;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
-    let feature = crate::ids::neutral_feature_id(&scope);
+    let feature = crate::record_ids::neutral_feature_id(&scope);
     let stream = crate::ids::native_stream(&scope.id).unwrap();
     let mut places = HashMap::new();
     let mut legacy = Vec::new();
@@ -172,6 +172,10 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         &BTreeSet::from([feature.as_str()]),
         &mut Vec::new(),
     );
+    places
+        .get_mut(parameters[0].native_ref.as_ref().unwrap().as_str())
+        .unwrap()
+        .ordinal = 4;
     let mut document = document(scope);
     let feature = pattern_feature(feature);
     type_counts(
@@ -199,6 +203,17 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
             count: Some(Dimension::Parameter(parameters[1].id.clone())),
             span: Some(Dimension::Negated(parameters[3].id.clone()))
         }
+    );
+    let dimension = json::to_value(&first.run.spacing).unwrap()["value"]["count"].clone();
+    let mut edited = cadmpeg_core::json!({"design": {"parameters": parameters}});
+    assert_eq!(
+        crate::test_support::design_facts::scalar(&edited, &dimension),
+        3.0
+    );
+    edited["design"]["parameters"][0]["value"]["value"] = cadmpeg_core::json!(5);
+    assert_eq!(
+        crate::test_support::design_facts::scalar(&edited, &dimension),
+        5.0
     );
     // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
@@ -289,7 +304,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
             evaluated: FiniteReal::new(3.0).unwrap(),
         },
     )]);
-    let mut parameters = super::super::parameters::project(
+    let parameters = super::super::parameters::project(
         &[row],
         &places,
         &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
@@ -297,14 +312,22 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &BTreeSet::from([feature_id.as_str()]),
         &mut Vec::new(),
     );
-    type_counts(
-        &[pattern_feature(feature_id)],
-        &[scope],
-        &mut parameters,
-        &places,
-    );
-    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
-    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+    for ordinal in [0, 2] {
+        let mut places = places.clone();
+        places
+            .get_mut(parameters[0].native_ref.as_ref().unwrap().as_str())
+            .unwrap()
+            .ordinal = ordinal;
+        let mut parameters = parameters.clone();
+        type_counts(
+            &[pattern_feature(feature_id.clone())],
+            &[scope.clone()],
+            &mut parameters,
+            &places,
+        );
+        assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
+        assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+    }
 }
 
 #[test]

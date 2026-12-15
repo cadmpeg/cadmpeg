@@ -204,6 +204,7 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
+    extrude.loops = None;
     extrude.profile.picks = Picks::Named(
         Members::new(vec![Picked {
             target: PickTarget::SketchRegion { sketch, region },
@@ -1038,6 +1039,7 @@ pub(crate) fn dependency_cut_ir() -> CadIr {
     ir.model.product_definitions[0].bodies = vec![body.clone()];
     ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
