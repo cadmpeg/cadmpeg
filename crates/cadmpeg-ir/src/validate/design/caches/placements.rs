@@ -58,6 +58,13 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         .iter()
         .map(|occurrence| (occurrence.id.as_str(), occurrence.transform))
         .collect();
+    let prototypes: BTreeMap<&str, &str> = index
+        .ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
+        .collect();
     for (holder, _, definition) in index.feature_definitions() {
         match &definition.operation {
             FeatureOperation::TransformBodies(transform) => {
@@ -70,7 +77,7 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 check_place(holder, place, &occurrences, within, findings);
             }
             FeatureOperation::MirrorComponents(mirror) => {
-                check_mirror(holder, mirror, &occurrences, within, findings);
+                check_mirror(holder, mirror, &occurrences, &prototypes, within, findings);
             }
             _ => {}
         }
@@ -208,11 +215,14 @@ fn check_place(
 /// A result with no orientation is its seed's placement reflected across the
 /// plane; a `SeedAxes` copy about the seed's origin is that reflection with
 /// the seed reversed along its axes. A seed is read where its pick names an
-/// occurrence of the scope's own definition.
+/// occurrence of the scope's own definition. An opposite-hand result that
+/// places another definition is not checked: that definition's geometry holds
+/// the reflection, so its placement is proper.
 fn check_mirror(
     holder: &str,
     mirror: &MirrorComponents,
     occurrences: &BTreeMap<&str, Option<Transform>>,
+    prototypes: &BTreeMap<&str, &str>,
     within: Within,
     findings: &mut Vec<Finding>,
 ) {
@@ -242,6 +252,12 @@ fn check_mirror(
         let StepRef::Occurrence(seed_occurrence) = &step.occurrence else {
             continue;
         };
+        if result.orientation.is_none()
+            && prototypes.get(seed_occurrence.as_str())
+                != prototypes.get(result.occurrence.as_str())
+        {
+            continue;
+        }
         let (Some(Some(seed_transform)), Some(Some(transform))) = (
             occurrences.get(seed_occurrence.as_str()),
             occurrences.get(result.occurrence.as_str()),

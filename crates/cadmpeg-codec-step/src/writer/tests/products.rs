@@ -61,7 +61,16 @@ fn scaled() -> Transform {
     .expect("finite scale")
 }
 
-/// The name parameter of every `keyword` record, in emission order.
+/// The id (first) parameter of every `keyword` record, in emission order.
+fn record_ids(step: &str, keyword: &str) -> Vec<String> {
+    let opening = format!(" = {keyword}('");
+    step.lines()
+        .filter_map(|line| line.split_once(&opening))
+        .filter_map(|(_, rest)| rest.split('\'').next().map(str::to_owned))
+        .collect()
+}
+
+/// The name (second) parameter of every `keyword` record, in emission order.
 fn record_names(step: &str, keyword: &str) -> Vec<String> {
     let opening = format!(" = {keyword}('");
     step.lines()
@@ -872,7 +881,15 @@ fn nested_override_rows_merge_the_fields_they_state() {
         .push(nested_override(None, None, Some(false)));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 1);
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+    let (_, decoded) = written_and_read(&ir);
+    assert!(decoded.model.occurrences.iter().any(|row| {
+        row.visible == Some(false)
+            && resolved_transform(&decoded, &row.id).is_some_and(|transform| {
+                let rows = transform.rows();
+                [rows[0][3], rows[1][3], rows[2][3]] == [5.0, 20.0, 0.0]
+            })
+    }));
 }
 
 #[test]
@@ -992,6 +1009,28 @@ fn a_suppressed_only_product_does_not_become_a_root() {
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0
     );
+}
+
+/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
+/// omitted metadata.
+#[test]
+fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
+    let mut ir = placed_subassembly();
+    for (state, reported) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let report = write_step(
+            &ir,
+            &mut Vec::new(),
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write a bill-of-materials exclusion");
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+            reported,
+            "{state:?}"
+        );
+    }
 }
 
 /// The path names the component below the other product, which owns no
@@ -1254,4 +1293,395 @@ fn writer_writes_a_definition_no_occurrence_places_as_a_top_level_product() {
         "{:?}",
         report.losses
     );
+}
+
+fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
+    Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+#[test]
+fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut external = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product-definition#external")
+            .expect("identity grammar"),
+        Storage::External(ExternalDocument::default()),
+    );
+    external.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &["test:model:occurrence#ext-hidden"],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        external,
+    ];
+    let mut ext_hidden = named_occurrence(
+        "test:model:occurrence#ext-hidden",
+        "test:model:product-definition#external",
+        "ExtHidden",
+    );
+    ext_hidden.visible = Some(false);
+    ir.model.occurrences = vec![ext_hidden];
+
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write hidden external occurrence");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+        1,
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn writer_supports_caller_file_description_and_is_byte_deterministic() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::ids::AppearanceId;
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let face_a = ir.geometry.faces[0].id.clone();
+    let face_b = ir.geometry.faces[1].id.clone();
+    let red = AppearanceId::mint("test:model:appearance#red").expect("identity grammar");
+    let blue = AppearanceId::mint("test:model:appearance#blue").expect("identity grammar");
+    ir.model.appearances.push(Appearance {
+        id: red.clone(),
+        name: Some("Red".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearances.push(Appearance {
+        id: blue.clone(),
+        name: Some("Blue".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-a"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_a).into(),
+        appearance: red,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-b"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_b).into(),
+        appearance: blue,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &[
+                "test:model:occurrence#first",
+                "test:model:occurrence#second",
+            ],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+    ];
+    let first = named_occurrence(
+        "test:model:occurrence#first",
+        "test:model:product-definition#part-0",
+        "First",
+    );
+    let mut second = named_occurrence(
+        "test:model:occurrence#second",
+        "test:model:product-definition#part-0",
+        "Second",
+    );
+    second.transform = Some(mirror_x_with_translation(15.0, 0.0, 0.0));
+    second.visible = Some(false);
+    ir.model.occurrences = vec![first, second];
+
+    let options = StepWriteOptions {
+        product_name: "Assembly".into(),
+        file_description: vec!["Exact B-Rep".into(), "PARTIAL_EXPORT".into()],
+        ..StepWriteOptions::default()
+    };
+    let mut run_a = Vec::new();
+    write_step(&ir, &mut run_a, StepSchema::Ap242Edition3, &options).expect("first write");
+    let mut run_b = Vec::new();
+    write_step(&ir, &mut run_b, StepSchema::Ap242Edition3, &options).expect("second write");
+    assert_eq!(run_a, run_b, "STEP export must be byte-deterministic");
+    let text = String::from_utf8(run_a).expect("UTF-8 STEP");
+    assert!(
+        text.contains("FILE_DESCRIPTION(('Exact B-Rep','PARTIAL_EXPORT'),'2;1');"),
+        "{text}"
+    );
+    assert!(text.starts_with("ISO-10303-21;\n"));
+    assert!(!text.contains("\r\n"));
+}
+
+#[test]
+fn writer_emits_neutral_product_ids_for_fusion_and_solidworks_ir() {
+    let mut fusion = unit_cube().expect("unit cube fixture is admitted");
+    let body = fusion.geometry.bodies[0].id.clone();
+    let mut housing = unnamed_definition("f3d:model:product-definition#comp-a", vec![body.clone()]);
+    housing.label = Some("Housing".into());
+    let mut cover = unnamed_definition("f3d:model:product-definition#comp-b", Vec::new());
+    cover.label = Some("Cover".into());
+    let f3d_root = root_definition(
+        "f3d:model:product-definition#root",
+        &["f3d:model:occurrence#occ-a", "f3d:model:occurrence#occ-b"],
+    );
+    fusion.model.product_definitions = vec![f3d_root, housing, cover];
+    fusion.model.occurrences = vec![
+        named_occurrence(
+            "f3d:model:occurrence#occ-a",
+            "f3d:model:product-definition#comp-a",
+            "Housing:1",
+        ),
+        named_occurrence(
+            "f3d:model:occurrence#occ-b",
+            "f3d:model:product-definition#comp-b",
+            "Cover:1",
+        ),
+    ];
+
+    let mut solidworks = unit_cube().expect("unit cube fixture is admitted");
+    let mut shaft = unnamed_definition("sldprt:model:product-definition#part-1", vec![body]);
+    shaft.source_name = Some("Shaft".into());
+    let sw_root = root_definition(
+        "sldprt:model:product-definition#root",
+        &["sldprt:model:occurrence#occ-1"],
+    );
+    solidworks.model.product_definitions = vec![sw_root, shaft];
+    solidworks.model.occurrences = vec![named_occurrence(
+        "sldprt:model:occurrence#occ-1",
+        "sldprt:model:product-definition#part-1",
+        "Shaft-1",
+    )];
+
+    for (ir, expected_ids, expected_names) in [
+        (
+            &fusion,
+            vec!["root", "Housing", "Cover"],
+            vec!["cadmpeg_model", "Housing", "Cover"],
+        ),
+        (
+            &solidworks,
+            vec!["root", "Shaft"],
+            vec!["cadmpeg_model", "Shaft"],
+        ),
+    ] {
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        write_step(
+            ir,
+            &mut first,
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write STEP");
+        write_step(
+            ir,
+            &mut second,
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("repeat STEP write");
+        assert_eq!(first, second, "STEP output must be deterministic");
+        let step = String::from_utf8(first).expect("UTF-8 STEP");
+        let ids = record_ids(&step, "PRODUCT");
+        assert_eq!(ids, expected_ids);
+        for id in &ids {
+            assert!(!id.contains("f3d:"), "{id}");
+            assert!(!id.contains("sldprt:"), "{id}");
+            assert!(!id.contains('#'), "{id}");
+            assert!(!id.contains(':'), "{id}");
+        }
+        assert_eq!(record_names(&step, "PRODUCT"), expected_names);
+    }
+}
+
+#[test]
+fn writer_disambiguates_colliding_unnamed_and_special_char_product_ids() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+
+    let mut non_root_named_root =
+        unnamed_definition("f3d:model:product-definition#named-root", vec![body]);
+    non_root_named_root.source_name = Some("root".into());
+
+    let mut bracket_one = unnamed_definition("f3d:model:product-definition#b1", Vec::new());
+    bracket_one.label = Some("Bracket".into());
+
+    let mut bracket_two = unnamed_definition("f3d:model:product-definition#b2", Vec::new());
+    bracket_two.label = Some("Bracket".into());
+
+    let unnamed = unnamed_definition("sldprt:model:product-definition#unnamed", Vec::new());
+
+    let mut prefixed = unnamed_definition("f3d:model:product-definition#prefixed", Vec::new());
+    prefixed.label = Some("f3d:model:component#leak".into());
+
+    let mut special = unnamed_definition("sldprt:model:product-definition#special", Vec::new());
+    special.label = Some("Pin #3 Rev: A".into());
+
+    let mut punctuation_only = unnamed_definition("f3d:model:product-definition#punct", Vec::new());
+    punctuation_only.source_name = Some("###".into());
+
+    let root = root_definition("f3d:model:product-definition#root", &[]);
+
+    ir.model.product_definitions = vec![
+        non_root_named_root,
+        bracket_one,
+        bracket_two,
+        unnamed,
+        prefixed,
+        special,
+        punctuation_only,
+        root,
+    ];
+
+    let mut out_a = Vec::new();
+    let mut out_b = Vec::new();
+    write_step(
+        &ir,
+        &mut out_a,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write STEP");
+    write_step(
+        &ir,
+        &mut out_b,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("repeat STEP write");
+    assert_eq!(out_a, out_b);
+
+    let step = String::from_utf8(out_a).expect("UTF-8 STEP");
+    let ids = record_ids(&step, "PRODUCT");
+    assert_eq!(
+        ids,
+        [
+            "root-2",
+            "Bracket",
+            "Bracket-2",
+            "product-1",
+            "product-2",
+            "Pin 3 Rev A",
+            "product-3",
+            "root",
+        ]
+    );
+    let unique: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(unique.len(), ids.len(), "PRODUCT ids must be unique");
+    for id in &ids {
+        assert!(!id.is_empty());
+        assert!(!id.contains("f3d:"), "{id}");
+        assert!(!id.contains("sldprt:"), "{id}");
+        assert!(!id.contains('#'), "{id}");
+        assert!(!id.contains(':'), "{id}");
+    }
+    assert_eq!(
+        record_names(&step, "PRODUCT"),
+        [
+            "root",
+            "Bracket",
+            "Bracket",
+            "unnamed",
+            "f3d:model:component#leak",
+            "Pin #3 Rev: A",
+            "###",
+            "cadmpeg_model",
+        ]
+    );
+}
+
+#[test]
+fn writer_preserves_source_product_ids_when_explicitly_enabled() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let part = unnamed_definition("sldprt:model:product-definition#part-0", vec![body]);
+    let root = root_definition(
+        "f3d:model:product-definition#root",
+        &["f3d:model:occurrence#occ-0"],
+    );
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![unnamed_occurrence(
+        "f3d:model:occurrence#occ-0",
+        "sldprt:model:product-definition#part-0",
+    )];
+
+    let options = StepWriteOptions {
+        preserve_source_product_ids: true,
+        ..StepWriteOptions::default()
+    };
+    let mut output = Vec::new();
+    write_step(&ir, &mut output, StepSchema::Ap242Edition3, &options)
+        .expect("write STEP with source product ids");
+    let step = String::from_utf8(output).expect("UTF-8 STEP");
+    assert_eq!(
+        record_ids(&step, "PRODUCT"),
+        [
+            "f3d:model:product-definition#root",
+            "sldprt:model:product-definition#part-0",
+        ]
+    );
+    assert_eq!(record_names(&step, "PRODUCT"), ["cadmpeg_model", "part-0"]);
+}
+
+#[test]
+fn writer_keeps_split_product_definition_ids_neutral_by_default() {
+    let mut ir = placed_subassembly();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let step = write_named(&ir, "Assembly model");
+    for id in record_ids(&step, "PRODUCT")
+        .into_iter()
+        .chain(record_ids(&step, "PRODUCT_DEFINITION"))
+    {
+        assert!(!id.contains("test:"), "{id}");
+        assert!(!id.contains('#'), "{id}");
+        assert!(!id.contains(':'), "{id}");
+    }
 }

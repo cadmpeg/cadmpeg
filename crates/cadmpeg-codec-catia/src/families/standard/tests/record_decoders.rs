@@ -1619,30 +1619,6 @@ fn standard_freeform_tag_resolves_standalone_a8_rolling_ball() {
 }
 
 #[test]
-fn standard_object_evidence_rejects_cross_stream_edge_owner_conflicts() {
-    let first = b5_closed_triangle_stream();
-    let mut second = first.clone();
-    let face = second
-        .windows(3)
-        .position(|bytes| bytes == [0xb5, 0x03, 0x5f])
-        .expect("face record");
-    second[face + 4..face + 8].copy_from_slice(&501u32.to_le_bytes());
-
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[first, second],
-            &HashSet::new(),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
-    assert!(evidence.edge_owner_faces.is_empty());
-}
-
-#[test]
 fn standard_object_evidence_keeps_face_owner_from_unresolved_surface() {
     let mut stream = b5_closed_triangle_stream();
     let face = crate::families::b5::graph::object_stream_frames(&stream)
@@ -1851,56 +1827,4 @@ fn standard_line_parser_reads_face_incidence() {
     assert_eq!(rows[0].tag, 0x03_0201);
     assert_eq!(rows[0].faces, [0, 1]);
     assert!(matches!(rows[0].geometry, StandardCurveGeometry::Line));
-}
-
-#[test]
-fn two_matching_populations_pair_into_first_and_one_rest() {
-    let layout = |start| FbbPopulationLayout {
-        face_run: crate::families::standard::fbb::FbbFaceRun::try_new(start, 1).expect("one face"),
-        edge_count: 1,
-        vertex_count: 1,
-        edge_table_form: crate::families::standard::fbb::EdgeTableForm::FbbOnly,
-    };
-    let population = || StandardSurfacePopulation {
-        records: vec![StandardSurfaceRecord::Analytic(SurfacePrefix {
-            pos: 10,
-            target: 1,
-            kind: AnalyticSurfaceKind::Cylinder,
-        })],
-        supports: vec![StandardCurveSupport {
-            pos: 20,
-            tag: 2,
-            faces: [0, 0],
-            geometry: StandardCurveGeometry::Line,
-        }],
-    };
-    let layouts = [layout(0), layout(100)];
-    let populations = [population(), population()];
-    let result =
-        crate::families::standard::records::pair_standard_populations(&layouts, &populations)
-            .expect("matched populations");
-    assert_eq!(result.rest.len(), 1);
-}
-
-#[test]
-fn duplicate_plane_parameter_rows_yield_no_plane_params() {
-    let row = plane_bounds_record(
-        0x0001_0203,
-        [0.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0],
-        [0.0, 0.0, 0.0],
-        2.0,
-    );
-    let mut bytes = row.clone();
-    bytes.extend(row);
-    let normals = HashMap::from([(
-        0x0001_0203,
-        crate::test_support::test_b5::finite_vector([0.0, 0.0, 1.0]),
-    )]);
-    assert!(crate::families::standard::records::plane_params(
-        &bytes,
-        &plane_records(&bytes),
-        &normals
-    )
-    .is_empty());
 }

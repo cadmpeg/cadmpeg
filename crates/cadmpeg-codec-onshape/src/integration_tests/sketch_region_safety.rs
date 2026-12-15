@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Invalid sketch geometry and unavailable fillet edges retain native source records.
+//! Invalid sketch geometry retains native records; blends retain absent edge picks.
 use cadmpeg_core::json;
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ fn blend(kind: &str, ids: &Value) -> Vec<u8> {
     })
 }
 
-/// Check the history loss that covers the design refusal.
+/// Count the history losses with the specified reason.
 fn refusals(result: &cadmpeg_ir::codec::DecodeResult, reason: &str) -> usize {
     let message = format!("{reason}; kept the final STEP geometry; subject: Corner round");
     result
@@ -50,7 +50,7 @@ fn absence_losses(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
 }
 
 #[test]
-fn fillet_edges_outside_the_rollback_state_refuse_the_typed_operation() {
+fn fillet_edges_outside_the_rollback_state_keep_the_typed_operation() {
     let result = decode(&blend("fillet", &json!(["upright", "unavailable-edge"])));
     assert_eq!(
         refusals(
@@ -62,12 +62,25 @@ fn fillet_edges_outside_the_rollback_state_refuse_the_typed_operation() {
         result.report().losses
     );
     let operation = design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "unresolved");
+    assert_eq!(operation["kind"], "fillet");
+    let set = &operation["value"]["sets"][0];
+    assert_eq!(
+        set["section"]["size"],
+        json!({"kind":"radius","value":{"kind":"literal","value":1.0}})
+    );
+    let picks = set["edges"]["picks"]["value"].as_array().unwrap();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0]["native"]["value"]["value"], "upright");
+    assert_eq!(picks[0]["target"]["kind"], "native");
+    assert!(picks[0].get("witness").is_some());
+    assert_eq!(picks[1]["native"]["value"]["value"], "unavailable-edge");
+    assert_eq!(picks[1]["target"]["kind"], "native");
+    assert!(picks[1].get("witness").is_none());
     validate(result);
 }
 
 #[test]
-fn chamfer_edges_outside_the_rollback_state_refuse_the_typed_operation() {
+fn chamfer_edges_outside_the_rollback_state_keep_the_typed_operation() {
     let result = decode(&blend("chamfer", &json!(["upright", "unavailable-edge"])));
     assert_eq!(
         refusals(
@@ -79,7 +92,24 @@ fn chamfer_edges_outside_the_rollback_state_refuse_the_typed_operation() {
         result.report().losses
     );
     let operation = design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "unresolved");
+    assert_eq!(operation["kind"], "chamfer");
+    let set = &operation["value"]["sets"][0];
+    assert_eq!(
+        set["size"],
+        json!({"kind":"distance","value":{"kind":"literal","value":1.0}})
+    );
+    let picks = set["edges"]["picks"]["value"].as_array().unwrap();
+    assert_eq!(picks.len(), 2);
+    let pick = |id: &str| {
+        picks
+            .iter()
+            .find(|pick| pick["native"]["value"]["value"] == id)
+            .unwrap_or_else(|| panic!("no pick {id}: {picks:?}"))
+    };
+    assert_eq!(pick("upright")["target"]["kind"], "native");
+    assert!(pick("upright").get("witness").is_some());
+    assert_eq!(pick("unavailable-edge")["target"]["kind"], "native");
+    assert!(pick("unavailable-edge").get("witness").is_none());
     validate(result);
 }
 

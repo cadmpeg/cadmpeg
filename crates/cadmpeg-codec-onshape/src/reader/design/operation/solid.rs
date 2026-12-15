@@ -135,8 +135,40 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
                 join: Some(false),
             }
         }
-        Some("FACE") => PatternSeeds::Faces(picks::selected_in(source, "faces", context.state(source).as_deref())?),
-        _ => return Err(Refusal::form("patternType is outside part and face mirror")),
+        Some("FEATURE") => {
+            if source.tag("operationType").is_some_and(|tag| tag != "NEW") {
+                return Err(Refusal::form(
+                    "feature mirror Boolean scope is outside the new-body form",
+                ));
+            }
+            if features::parameter(source.record, "operationType").is_ok() {
+                required_tag(source, "operationType")?;
+            }
+            if features::parameter(source.record, "booleanScope").is_ok_and(|row| {
+                row.get("queries").is_none_or(|queries| {
+                    queries.as_array().is_none_or(|queries| !queries.is_empty())
+                })
+            }) || features::parameter(source.record, "defaultScope")
+                .is_ok_and(|_| !matches!(source.peek_flag("defaultScope"), Ok(true)))
+            {
+                return Err(Refusal::form("feature mirror Boolean scope is unresolved"));
+            }
+            source.usage.ignore_empty_queries(&["booleanScope"]);
+            source
+                .usage
+                .ignore_value(&["defaultScope"], &super::Value::Bool(true));
+            super::patterns::feature_seeds(source, context)?
+        }
+        Some("FACE") => PatternSeeds::Faces(picks::selected_in(
+            source,
+            "faces",
+            context.state(source).as_deref(),
+        )?),
+        _ => {
+            return Err(Refusal::form(
+                "patternType is outside part, face, and feature mirror",
+            ))
+        }
     };
     let plane = Construction {
         inputs: vec![ConstructionInput {

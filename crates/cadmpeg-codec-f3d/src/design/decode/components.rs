@@ -863,8 +863,11 @@ fn parse_attributed_component_occurrence_frame(
         (Vec::new(), None)
     };
     let ordinal_prefix = match ordinal_prefix_bytes {
-        1 if frame.get(at) == Some(&0) => 0,
-        1 if frame.get(at) == Some(&1) && persistent_key.is_some() => 1,
+        1 => match frame.get(at)? {
+            0 => 0,
+            1 if !unmarked => 1,
+            _ => return None,
+        },
         2 => View::u16_le_at(frame, at)?,
         _ => return None,
     };
@@ -1623,6 +1626,8 @@ pub(crate) struct StreamComponents {
     /// Component-path records of the stream that no local path form reads,
     /// whatever their path elements are.
     pub(crate) unadmitted_paths: usize,
+    /// Component-path records of the stream, whatever their form.
+    pub(crate) stored_paths: usize,
 }
 
 impl StreamComponents {
@@ -1799,6 +1804,7 @@ pub(crate) fn decode_local_components(
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
         components.unadmitted_paths =
             crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
+        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
         out.insert(scope, components);
     }
     Ok(out)

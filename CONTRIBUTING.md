@@ -2,8 +2,6 @@
 
 Read [LEGAL.md](LEGAL.md) before contributing. It defines where format knowledge may and may not come from, and it is binding.
 
----
-
 ## Two hard requirements
 
 ### 1. DCO sign-off
@@ -18,13 +16,9 @@ Any PR that adds or changes a **decoder** or a **format specification** must inc
 
 PRs that only touch tooling, the IR, exporters, tests, or non-specification documentation do not need the provenance declaration (but still need the DCO sign-off).
 
----
-
 ## Licensing of contributions
 
 By contributing, you license code under **Apache-2.0** and documentation/spec content under **CC-BY-4.0**, matching the split described in the [README](README.md). No separate CLA is required. The DCO sign-off asserts your right to contribute.
-
----
 
 ## Ways to contribute
 
@@ -52,87 +46,99 @@ Format research starts with a hypothesis about an unknown file region. Test that
 
 IR schema tooling, validators, exporters, corpus tooling, hex-annotation tooling, CLI ergonomics, and docs fixes offer other ways to contribute. See the [roadmap contributor entry points](docs/roadmap.md#contributor-entry-points) for bounded ways to contribute.
 
----
-
 ## Local CI gate
 
-Install the pre-commit hook with `git config core.hooksPath .githooks`. Run the stable CI gate from the repository root:
+Install the pre-commit hook and run the stable gate from the repository root:
 
 ```sh
+git config core.hooksPath .githooks
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 cargo test-fast
 cargo test --workspace --doc
 ```
 
-See [AGENTS.md](AGENTS.md) for single-codec builds. A CLI test that needs a codec that is not built is compiled out.
+See [AGENTS.md](AGENTS.md) for single-codec build commands; CLI tests requiring an unbuilt codec are compiled out.
 
-Lint levels live in `[workspace.lints]` in the root `Cargo.toml`, so `cargo clippy` needs no trailing lint flags. Do not add them back: trailing lint flags are part of the compilation fingerprint, so a flagged run and a bare run evict each other's cached artifacts, and an editor running bare `cargo check` or `cargo clippy` then re-checks the workspace on every alternation.
+### Lint levels and clippy caching
 
-Manifest levels apply to every cargo command, so a warning fails `cargo build` and `cargo test`, not only `cargo clippy`. Jobs on an unpinned toolchain set `RUSTFLAGS: -A warnings`, because lint sets differ between releases; the MSRV job is the only one.
+Workspace lint levels (warnings denied and `missing-docs`) are configured in `[workspace.lints]` in the root `Cargo.toml`, so they apply to every Cargo command (`cargo build` and `cargo test`, not only `cargo clippy`). Run `cargo clippy` without trailing lint flags: trailing flags become part of the compilation fingerprint, causing bare runs (such as editor `cargo check` or `cargo clippy`) and flagged runs to evict each other's cached artifacts and re-check the workspace on every alternation.
 
-CI builds test binaries without debug information. A failure there reports a backtrace without `file:line`; run the failing test locally to get the line numbers back.
+### Committed schemas
 
-PR CI tests only the packages a change reaches ([`scripts/ci_scope.py`](scripts/ci_scope.py)). A draft PR runs static checks, clippy, and the dependency audit when selected. macOS and Windows run in the nightly full gate, and on a `main` run that selects the full gate, which includes every release bump. To run them on a branch, dispatch CI on it: `gh workflow run ci.yml --ref BRANCH`. CodeQL analyzes Rust and Python on its schedule and on dispatch. To run it on a branch, dispatch CodeQL: `gh workflow run codeql.yml --ref BRANCH`.
-
-A PR merges directly after its own CI run passes. Main can move between that run and the merge, so the main run is the first test of the merged tree. Fix a broken main with a small forward-fix pull request. A push to main queues behind an in-progress push run and replaces any queued push run. Each main run tests the packages that changed since the last successful main run, so the commits of a cancelled or failed run stay in scope until a main run passes. The `main` ruleset names the required checks by job name, so a renamed or added gate job also needs a ruleset change. A failing scheduled run opens a `scheduled-failure` issue for its workflow, assigned to the login in the `SCHEDULE_ALERT_ASSIGNEE` repository variable. The next passing scheduled run closes it.
-
-The `JsonSchema` derives sit behind a `schema` feature that no dependent enables, because building them costs 14% of `cadmpeg-ir`'s generated code. `cadmpeg query schema` and the repro privacy projection read the committed output of `cadmpeg_ir::cadir_json_schema()` and `decode_sidecar_json_schema()` in [`crates/cadmpeg-ir/schema/`](crates/cadmpeg-ir/schema/). The schema gate compares those files with the derives. When you change IR or native record types, regenerate them and review the diff:
+`JsonSchema` derives are gated behind the `schema` feature so dependent crates do not pay the 14% code-size cost in `cadmpeg-ir`. Both `cadmpeg query schema` and the repro privacy projection read the committed schemas generated by `cadmpeg_ir::cadir_json_schema()` and `decode_sidecar_json_schema()` in [`crates/cadmpeg-ir/schema/`](crates/cadmpeg-ir/schema/), which the schema gate checks against the derives. Whenever you change IR or native record types, regenerate the schemas and review the diff:
 
 ```sh
 UPDATE_GOLDEN=1 cargo test -p cadmpeg-ir --features schema-order --test committed_schema
 ```
 
-The excluded fuzz crate uses Rust nightly and `cargo-fuzz`. The scheduled [fuzz smoke workflow](.github/workflows/fuzz-smoke.yml) compiles every fuzz target without running it:
+### Fuzz targets and public API diffs
+
+The excluded fuzz crate requires Rust nightly and `cargo-fuzz`. Build every fuzz target without executing it:
 
 ```sh
 cargo +nightly fuzz build --fuzz-dir crates/cadmpeg-fuzz
 ```
 
-See [`crates/cadmpeg-fuzz/README.md`](crates/cadmpeg-fuzz/README.md) for seed regeneration and local fuzz-run commands.
+See [`crates/cadmpeg-fuzz/README.md`](crates/cadmpeg-fuzz/README.md) for seed regeneration and local fuzzing commands.
 
-To compare a crate's public API between Git refs, install Rust nightly and `cargo-public-api`, then run `cargo +nightly public-api -p CRATE -sss diff OLD_REF..NEW_REF` in a clean worktree. The command checks out each ref in place and restores the original ref.
+To diff a crate's public API between Git refs, install Rust nightly and `cargo-public-api`, then run the following command in a clean worktree (it checks out each ref in place and restores the original ref):
 
----
+```sh
+cargo +nightly public-api -p CRATE -sss diff OLD_REF..NEW_REF
+```
+
+## CI workflows
+
+| Workflow | Trigger and scope | Notes |
+| --- | --- | --- |
+| PR CI ([`ci.yml`](.github/workflows/ci.yml)) | Pull requests to `main`; tests only packages affected by the change via [`scripts/ci_scope.py`](scripts/ci_scope.py). Draft PRs run static checks, clippy, and the dependency audit when selected. | A PR merges directly once its CI run passes. |
+| `main` push ([`ci.yml`](.github/workflows/ci.yml)) | Pushes to `main`; queues behind any active push run and replaces any previously queued push run, widening scope to all commits since the last successful `main` run. | Because `main` can advance before merge, this is the first test of the merged tree. Commits from a cancelled or failed run stay in scope until a run passes; fix a broken `main` with a small forward-fix PR. |
+| Nightly / full gate ([`ci.yml`](.github/workflows/ci.yml)) | Scheduled nightly run and `main` runs selecting the full gate (including release bumps); covers macOS and Windows. | Dispatch on a branch with `gh workflow run ci.yml --ref BRANCH`. |
+| MSRV job ([`ci.yml`](.github/workflows/ci.yml)) | Minimum supported Rust version check inside `ci.yml`. | The only job on an unpinned toolchain; sets `RUSTFLAGS: -A warnings` because lint sets vary across Rust releases. |
+| CodeQL ([`codeql.yml`](.github/workflows/codeql.yml)) | Scheduled and manual dispatch; analyzes Rust and Python. | Dispatch on a branch with `gh workflow run codeql.yml --ref BRANCH`. |
+| Fuzz smoke ([`fuzz-smoke.yml`](.github/workflows/fuzz-smoke.yml)) | Scheduled compile-only build of all fuzz targets (`cargo +nightly fuzz build --fuzz-dir crates/cadmpeg-fuzz`). | Does not execute fuzz targets. |
+
+Operational notes for CI runs:
+
+- **Ruleset job names:** The `main` branch ruleset identifies required checks by job name, so renaming or adding a gate job requires a matching ruleset update.
+- **Backtraces:** CI builds test binaries without debug info, so CI backtraces omit `file:line`; reproduce failures locally to inspect line numbers.
+- **Scheduled failure alerts:** Any failing scheduled run opens a `scheduled-failure` issue assigned to the login in the `SCHEDULE_ALERT_ASSIGNEE` repository variable, and the next passing run closes it.
 
 ## Preflight before a pull request
 
-Run the preflight from the branch's worktree before you open or update a pull request:
+Run the preflight from the branch's worktree before opening or updating a pull request:
 
 ```sh
 python3 scripts/preflight.py          # static checks against the upstream branch
-python3 scripts/preflight.py --list   # what each check looks for
+python3 scripts/preflight.py --list   # list what each check looks for
 ```
 
-Use `--no-fetch` to skip fetching the upstream branch.
-
----
+Pass `--no-fetch` to skip fetching the upstream branch.
 
 ## Windows
 
-The Python scripts under `scripts/` run on Windows with these steps:
+To run the Python and shell scripts under `scripts/` on Windows:
 
-- Run them with `py -3` (for example `py -3 scripts/preflight.py`) or the full path of a real Python. A bare `python3` can resolve to the Microsoft Store stub, which prints "Python was not found" and fails. `scripts/preflight.py` starts its child checks with the interpreter that runs it.
-- Install the GitHub CLI (`winget install GitHub.cli`) and run `gh auth login`.
+- Invoke Python scripts with `py -3` (for example, `py -3 scripts/preflight.py`) or the full path to a Python installation. A bare `python3` can resolve to the Microsoft Store stub and fail with `"Python was not found"`; `scripts/preflight.py` launches child checks with the same interpreter used to invoke it.
+- Install the GitHub CLI (`winget install GitHub.cli`) and authenticate with `gh auth login`.
 - Configure your Git identity before contributing.
-- Run the scripts from Git Bash, or from a shell where `git` and `cargo` are on `PATH`.
-- Set `git config --global core.autocrlf false` before you clone. Or clone with `git clone -c core.autocrlf=false <url>`, which sets it in the new repository before checkout. CRLF line endings change the bytes of fixtures and generated files, and the checks that compare them byte for byte then fail.
+- Run scripts from Git Bash or a shell with `git` and `cargo` on `PATH`. Shell scripts (`*.sh`, such as `scripts/restore-merge-stage.sh`) require Git Bash and the standard shell utilities checked at the start of each script.
+- Set `git config --global core.autocrlf false` before cloning, or clone with `git clone -c core.autocrlf=false <url>` so the setting applies before checkout. CRLF conversion alters fixture and generated file bytes and causes byte-exact checks to fail.
 
-The shell scripts (`*.sh`) need Git Bash and the commands that each script checks for at its start. For example, `scripts/restore-merge-stage.sh` needs Git and standard shell utilities on `PATH`.
+## Claiming work
 
----
+Before writing most of a fix, check open pull requests and issues for the same feature or files. If a claim already exists, build on it or pick another issue; otherwise claim the fix by opening a draft pull request titled with the target feature or by commenting on the issue. If two claims overlap, the lower pull request number takes precedence, and the other closes with a link or folds its extra cases into the first.
 
 ## Pull request checklist
 
-Follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and the local CI gate above. Classify decoder exactness accurately and add CAD fixtures through the corpus donation pipeline or generated fuzz seeds.
-
----
+- Complete the [pull request template](.github/PULL_REQUEST_TEMPLATE.md), including the DCO sign-off (and provenance declaration for decoder or spec changes).
+- Run `python3 scripts/preflight.py` and the local CI gate above.
+- Place any new public fixtures in the corpus donation pipeline or generated fuzz seeds as described under [Ways to contribute](#ways-to-contribute).
 
 ## Code style
 
-Rust code follows `rustfmt` defaults and must pass `clippy` with warnings denied and `missing-docs` enabled (CI enforces this; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Match the surrounding code's conventions. Decoder code must preserve byte provenance and classify exactness accurately.
-
----
+Rust code must follow `rustfmt` defaults and pass `[workspace.lints]` checks (`clippy` with warnings denied and `missing-docs`). Match the surrounding code's conventions, preserve byte provenance, and classify decoder exactness as defined in [Contribute a codec](#contribute-a-codec-turn-a-spec-into-a-decoder).
 
 ## Conduct
 

@@ -2,7 +2,7 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -174,64 +174,25 @@ fn read_kinds(
         return Ok(());
     };
     let states = history.states();
-    let mut archive = None;
-    let mut archive_attempted = false;
-    let mut archive_refusal = None;
-    let Some(active_count) = super::archived_active_record_count(states)?
-        .or_else(|| super::insert_only_active_record_count(states))
-        .and_then(|count| i64::try_from(count).ok())
-    else {
+    let Some(cached) = history.cached_record_archive() else {
         return Ok(());
     };
-    let archived_ids = states
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter_map(|record| record.revision_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let cached = history.cached_record_archive();
+    let archive = &cached.archive;
     let mut subtypes_charged = false;
-    let mut subtypes = None;
     let mut failure = None;
-    super::walk_entity_versions_hashed(
-        states,
-        active_count,
-        &archived_ids,
+    cadmpeg_asm::history::walk_entity_versions_hashed::<super::binding::FastBuildHasher>(
+        &history.changes,
+        cached.active_count,
+        &cached.archived_ids,
         |state_index, versions| {
             if failure.is_some() {
                 return;
             }
             let state_id = states[state_index].state_id;
             for want in wants.iter().filter(|want| want.state == state_id) {
-                if cached.is_none() && !archive_attempted {
-                    archive_attempted = true;
-                    match ctx.scratch(bytes.len(), |scratch| {
-                        super::decode_record_archive(scratch, states, bytes, header.width)
-                    }) {
-                        Ok(Ok(records)) => archive = records,
-                        Ok(Err(limit)) => archive_refusal = Some(limit),
-                        Err(error) => {
-                            failure = Some(error);
-                            break;
-                        }
-                    }
-                }
-                if let Some(limit) = archive_refusal {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} state {state_id} record archive: {}",
-                        want.feature,
-                        CodecError::ResourceLimit(limit)
-                    )));
-                    continue;
-                }
-                let archive_ref = cached.map(|c| &c.archive).or(archive.as_ref());
-                let Some(archive) = archive_ref else {
-                    continue;
-                };
                 if kinds.len() >= MAX_HISTORY_BODIES
                     || !work.charge_by(work_units(versions.len()))
-                    || (!subtypes_charged && !work.charge_by(work_units(archive.len())))
+                    || (!subtypes_charged && !work.charge_by(work_units(archive.0.len())))
                 {
                     losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
                         "{} body slot {} state {state_id} exceeds the history body cap",
@@ -240,16 +201,10 @@ fn read_kinds(
                     continue;
                 }
                 subtypes_charged = true;
-                let subtypes = match cached {
-                    Some(cached) => &cached.subtypes,
-                    None => subtypes.get_or_insert_with(|| {
-                        archive_subtypes(archive, header.metadata.save_format_version)
-                    }),
-                };
                 match read_kind(
                     ctx,
                     (archive, versions),
-                    (&header.metadata, subtypes, bytes.len()),
+                    (&header.metadata, &cached.subtypes, bytes.len()),
                     want.slot,
                 ) {
                     Ok(Ok(kind)) => kinds.push((want.feature.clone(), kind)),
@@ -278,6 +233,7 @@ fn read_kinds(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn archive_subtypes(
     archive: &super::HistoricalRecordArchive,
     version: Option<u32>,
@@ -289,10 +245,10 @@ pub(super) fn archive_subtypes(
 }
 
 /// Materialize the sorted full record table from a hashed slot-to-revision map.
-pub(super) fn materialize_hashed_table(
+pub(super) fn materialize_hashed_table<'a>(
     versions: &super::binding::FastMap<i64, i64>,
-    archive: &super::HistoricalRecordArchive,
-) -> Option<Vec<cadmpeg_asm::sab::Record>> {
+    archive: &'a super::HistoricalRecordArchive,
+) -> Option<Vec<&'a cadmpeg_asm::sab::Record>> {
     if versions.is_empty() {
         return None;
     }
@@ -300,7 +256,7 @@ pub(super) fn materialize_hashed_table(
     pairs.sort_unstable_by_key(|&(slot, _)| slot);
     let mut records = Vec::with_capacity(pairs.len());
     for (slot, rev) in pairs {
-        let record = archive.get(&rev)?;
+        let record = archive.get(rev)?;
         if i64::try_from(record.index).ok() != Some(slot) {
             return None;
         }
@@ -312,7 +268,7 @@ pub(super) fn materialize_hashed_table(
                 return None;
             }
         }
-        records.push(record.clone());
+        records.push(record);
     }
     Some(records)
 }
@@ -320,11 +276,11 @@ pub(super) fn materialize_hashed_table(
 /// Extract the closed subset of live records reachable from `body_slot`
 /// (plus `asmheader` at slot 0 when present) so decoding one history body
 /// avoids decoding every other body in the state.
-fn body_record_closure(
+fn body_record_closure<'a>(
     versions: &super::binding::FastMap<i64, i64>,
-    archive: &super::HistoricalRecordArchive,
+    archive: &'a super::HistoricalRecordArchive,
     body_slot: i64,
-) -> Option<Vec<cadmpeg_asm::sab::Record>> {
+) -> Option<Vec<&'a cadmpeg_asm::sab::Record>> {
     use cadmpeg_asm::brep::attributes::attribute_owner;
     use cadmpeg_asm::sab::Token;
 
@@ -332,7 +288,7 @@ fn body_record_closure(
         return None;
     }
     let body_rev = versions.get(&body_slot)?;
-    let body_rec = archive.get(body_rev)?;
+    let body_rec = archive.get(*body_rev)?;
     if body_rec.head() != "body" {
         return None;
     }
@@ -342,7 +298,7 @@ fn body_record_closure(
     let mut incoming_attribs: super::binding::FastMap<i64, Vec<i64>> =
         super::binding::FastMap::default();
     for (&slot, rev) in versions {
-        let record = archive.get(rev)?;
+        let record = archive.get(*rev)?;
         if i64::try_from(record.index).ok() != Some(slot) {
             return None;
         }
@@ -383,7 +339,7 @@ fn body_record_closure(
     let mut queue: Vec<i64> = vec![body_slot];
     if let Some(rev0) = versions.get(&0) {
         if archive
-            .get(rev0)
+            .get(*rev0)
             .is_some_and(|rec| rec.head() == "asmheader")
         {
             visited.insert(0);
@@ -393,7 +349,7 @@ fn body_record_closure(
         if !visited.insert(slot) {
             continue;
         }
-        let Some(record) = versions.get(&slot).and_then(|rev| archive.get(rev)) else {
+        let Some(record) = versions.get(&slot).and_then(|rev| archive.get(*rev)) else {
             continue;
         };
         if slot != body_slot && record.head() == "body" {
@@ -428,11 +384,11 @@ fn body_record_closure(
     let mut records = Vec::with_capacity(slots.len());
     for slot in slots {
         let rev = versions.get(&slot)?;
-        let record = archive.get(rev)?;
+        let record = archive.get(*rev)?;
         if i64::try_from(record.index).ok() != Some(slot) {
             return None;
         }
-        records.push(record.clone());
+        records.push(record);
     }
     Some(records)
 }
@@ -452,7 +408,7 @@ fn read_kind(
     ),
     slot: i64,
 ) -> Result<Result<BodyKind, Unbuilt>, CodecError> {
-    let decode_table = |table: &[cadmpeg_asm::sab::Record]| {
+    let decode_table = |table: &[&cadmpeg_asm::sab::Record]| {
         ctx.scratch(tables.2, |scratch| {
             let brep = match cadmpeg_asm::brep::inspect_with_table(
                 scratch,

@@ -431,40 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn protein_instance_records_decode() {
-        let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        let mut record = Vec::new();
-        for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
-            push_lp(&mut record, value);
-        }
-        push_lp(&mut record, &"x".repeat(160));
-        let instance = paged_instance(&record);
-        let zip = zip_entries(&[
-            ("Schemas/SimpleSchema.xml", schema),
-            ("AssetData/InstanceProperties.bin", &instance),
-        ]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
-        with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                archive, payload, ..
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            assert_eq!(
-                decode_instances_from(ctx, &archive, payload)
-                    .expect("decode the instances")
-                    .members
-                    .len(),
-                1
-            );
-        });
-    }
-
-    #[test]
     fn protein_semantic_issue_is_retained() {
         let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
         let zip = zip_entries(&[

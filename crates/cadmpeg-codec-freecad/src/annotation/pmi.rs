@@ -34,7 +34,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
-use super::hosts::{follow, Host, Hosts, On};
+use super::hosts::{follow, Frame, Host, Hosts, On};
 use super::{
     bool_property, dimension_type, number_format, optional_scalar_property,
     optional_vector_property, texts, DimensionType,
@@ -339,14 +339,14 @@ impl Reader<'_, '_> {
                 let text =
                     text.map(|lines| lines.iter().map(|line| super::text::line(line)).collect());
                 presentation.text = self.lines("Text", text);
-                presentation.placement = self.placement(Self::offset)?;
+                presentation.placement = self.placement(losses, Self::offset)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
                 self.rotation(&mut presentation.placement)?;
             }
             Kind::DrawRichAnno | Kind::DrawRichAnnoPython => {
                 presentation.form = Some(PresentationForm::Note);
                 presentation.text = self.rich_text(text);
-                presentation.placement = self.placement(|reader| {
+                presentation.placement = self.placement(losses, |reader| {
                     match bool_property(reader.facts.ctx, reader.facts.owned, "OriginCentered")? {
                         Some(false) => Ok(None),
                         _ => {
@@ -367,14 +367,14 @@ impl Reader<'_, '_> {
                     Kind::DrawViewImage | Kind::DrawViewImagePython => PresentationForm::Image,
                     _ => PresentationForm::Symbol,
                 });
-                presentation.placement = self.placement(Self::offset)?;
+                presentation.placement = self.placement(losses, Self::offset)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
                 self.rotation(&mut presentation.placement)?;
             }
             Kind::DrawWeldSymbol | Kind::DrawWeldSymbolPython => {
                 presentation.form = Some(PresentationForm::Symbol);
                 presentation.text = self.lines("TailText", text);
-                presentation.placement = self.placement(|reader| {
+                presentation.placement = self.placement(losses, |reader| {
                     if reader.since_1_0 {
                         reader.offset()
                     } else {
@@ -384,13 +384,13 @@ impl Reader<'_, '_> {
             }
             Kind::DrawViewBalloon => {
                 presentation.text = self.lines("Text", text);
-                presentation.placement = self.placement(Self::balloon_at)?;
+                presentation.placement = self.placement(losses, Self::balloon_at)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
                 presentation.form = Some(PresentationForm::Balloon { tip: self.tip()? });
             }
             Kind::DrawLeaderLine | Kind::DrawLeaderLinePython => {
                 let mut path = Vec::new();
-                presentation.placement = self.placement(|reader| {
+                presentation.placement = self.placement(losses, |reader| {
                     let (at, points) = reader.leader()?;
                     path = points;
                     Ok(at)
@@ -480,7 +480,7 @@ impl Reader<'_, '_> {
                 number.unit_shown = self.facts.flag("ShowUnits")?;
             }
         }
-        let placement = self.placement(Self::offset)?;
+        let placement = self.placement(losses, Self::offset)?;
         let in_view = self.view().is_some();
         let display = DimensionDisplay {
             number_format: number,
@@ -589,9 +589,11 @@ impl Reader<'_, '_> {
     }
 
     /// Where the annotation lies, with the position `at` reads where the
-    /// stored one is measured from there.
+    /// stored one is measured from there. A position read in the listing
+    /// frame carries the loss that names that frame.
     fn placement(
         &mut self,
+        losses: &mut Vec<LossNote>,
         at: impl FnOnce(&mut Self) -> Result<Option<FiniteVector<2>>, CodecError>,
     ) -> Result<Option<Placement>, CodecError> {
         let Some(host) = self.host else {
@@ -609,7 +611,7 @@ impl Reader<'_, '_> {
                 .references
                 .get(name)
                 .is_some_and(|links| matches!(links.as_slice(), [None]));
-            if host.positions || named || matches!(host.on, On::Annotation { .. }) {
+            if host.reads_link || named {
                 self.facts.consume_links(&[name]);
             }
         }
@@ -619,11 +621,24 @@ impl Reader<'_, '_> {
             On::Annotation { object } => !self.since_1_0 && self.turned.contains(object.as_str()),
             On::Drawing { .. } => false,
         };
-        let at = if host.positions && !moved {
+        let at = if host.positions() && !moved {
             at(self)?
         } else {
             None
         };
+        if at.is_some() && host.frame == Frame::Listing {
+            let reason = if self.record.kind.is_dimension() {
+                "no view anchors the dimension"
+            } else {
+                "its parent link names no page, clip, view, group, or annotation"
+            };
+            losses.push(
+                FreecadLossCode::DrawingAnnotationPositionFrameAssumed.note(format!(
+                    "{}: X/Y read in the listing page or clip frame, since {reason}",
+                    self.record.object
+                )),
+            );
+        }
         Ok(Some(match &host.on {
             On::Drawing { id, .. } => Placement::Drawing {
                 on: id.clone(),
@@ -662,7 +677,7 @@ impl Reader<'_, '_> {
 
     /// A picture, a symbol, and a note turn about their position.
     fn rotation(&mut self, placement: &mut Option<Placement>) -> Result<(), CodecError> {
-        if !self.host.is_some_and(|host| host.positions) {
+        if !self.host.is_some_and(Host::positions) {
             return Ok(());
         }
         let degrees = self.facts.real("Rotation")?;
@@ -684,7 +699,8 @@ impl Reader<'_, '_> {
                         id,
                         role: Role::View | Role::Native,
                     },
-                positions: true,
+                frame: Frame::Host,
+                ..
             }) => Some(id),
             _ => None,
         }

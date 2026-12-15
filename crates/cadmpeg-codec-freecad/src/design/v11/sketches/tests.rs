@@ -30,6 +30,8 @@ use super::{offset_steps, OffsetBindings};
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_ANGLE: f64 = 1.0e-12;
+
 /// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
 /// and flipped. Line 1 runs from (0, 0) to (10, 0), line 2 is a
 /// construction line from (10, 0) to (10, 5), and circle 3 has its center
@@ -1187,7 +1189,7 @@ fn an_offset_rotation_is_a_yaw_about_z() {
     else {
         panic!("{steps:?}");
     };
-    assert!((angle.get() - FRAC_PI_2).abs() < 1e-12);
+    assert!((angle.get() - FRAC_PI_2).abs() < EPS_ANGLE);
 }
 
 /// Whether decoding `document` charges `code` with a message that holds

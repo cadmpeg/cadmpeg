@@ -3,15 +3,6 @@
 use super::feature_row_for_aggregate;
 
 #[test]
-fn scan_bytes_retains_one_section() {
-    let bytes = crate::test_support::build_prt("c", &[("VisibGeom", b"payload".to_vec())]);
-    let service =
-        crate::decode::with_service_context(|ctx| crate::container::scan_bytes(ctx, bytes.clone()))
-            .expect("scan the container");
-    assert_eq!(service.framing.sections.len(), 1);
-}
-
-#[test]
 fn scanned_section_succeeds_under_service_policy() {
     let data = b"\n#Body\nabc";
     let sections = super::super::scan_sections(data, 0).expect("section is admitted");

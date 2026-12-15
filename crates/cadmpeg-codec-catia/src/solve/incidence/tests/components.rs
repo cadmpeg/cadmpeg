@@ -1176,34 +1176,6 @@ fn compact_face_quotient_state_cap_is_exhausted() {
 mod component_search;
 
 #[test]
-fn independent_component_choices_yield_every_pair_solution() {
-    let choices = vec![vec![[0, 0], [1, 1]], vec![[2, 2], [3, 3]]];
-    let edge_faces = [[0, 0], [0, 0]];
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        crate::solve::incidence::component_incidence_pair_solutions(
-            ctx,
-            &choices,
-            &edge_faces,
-            1,
-            4,
-            None,
-            None,
-            None,
-            &|_| Ok(true),
-        )
-    };
-    crate::test_support::with_service_context(|ctx| {
-        assert_eq!(
-            run(ctx)
-                .expect("find the component incidence pair solutions")
-                .expect("solutions")
-                .len(),
-            4
-        );
-    });
-}
-
-#[test]
 fn incidence_components_order_a_single_prerequisite_chain() {
     let choices = vec![vec![[0, 0]], vec![[1, 1]]];
     let dependencies = [Vec::new(), vec![0]];

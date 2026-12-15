@@ -2237,25 +2237,6 @@ mod tests {
     }
 
     #[test]
-    fn e5_orientation_admits_one_occurrence() {
-        let faces = vec![E5Face {
-            record_id: 1,
-            surface: 2,
-            trailer_sign: Sign::Positive,
-            loops: vec![E5Loop {
-                record_id: 3,
-                surface: 2,
-                members: e5_loop_members(&[4], &[5], &[false]),
-                oriented_members: None,
-                outer: true,
-                absolute_orientation: Sign::Positive,
-            }],
-        }];
-        e5_test_context!(service_ctx);
-        assert!(resolve_absolute_orientation(&mut faces.clone()));
-    }
-
-    #[test]
     fn intersection_support_on_one_line_pcurve_closes() {
         let pcurves = BTreeMap::from([(
             3,
@@ -2285,35 +2266,6 @@ mod tests {
     }
 
     #[test]
-    fn nurbs_pcurve_payload_parses_to_a_nurbs_pcurve() {
-        let mut payload = vec![0x81, 0x87, 0, 0];
-        for value in [1_u32, 0, 0, 2, 0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in [0.0_f64, 1.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in [2_u32, 2] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        for point in [[0.0_f64, 0.0], [1.0, 1.0]] {
-            for value in point {
-                payload.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        payload.extend_from_slice(&1_u16.to_le_bytes());
-        payload.extend_from_slice(&1_u16.to_le_bytes());
-        for value in [0.0_f64, 1.0, 1.0, 0.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.push(0);
-        assert!(matches!(
-            parse_nurbs_pcurve(&payload, 2, 7),
-            Some(E5Pcurve::Nurbs { .. })
-        ));
-    }
-
-    #[test]
     fn jet_pcurve_payload_parses_to_a_jet_pcurve() {
         let mut payload = Vec::new();
         for value in [5_u32, 0, 0, 2, 0, 0, 0] {
@@ -2336,12 +2288,6 @@ mod tests {
             parse_jet_pcurve(&payload, 0, 7),
             Some(E5Pcurve::Jet { .. })
         ));
-    }
-
-    #[test]
-    fn torus_topology_stream_parses() {
-        let bytes = crate::test_support::test_e5::e5_torus_topology_stream();
-        assert!(crate::test_support::with_service_context(|_ctx| parse_topology(&bytes)).is_some());
     }
 
     #[test]

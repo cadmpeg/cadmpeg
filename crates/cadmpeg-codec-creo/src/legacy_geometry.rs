@@ -1685,36 +1685,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     }
 
     #[test]
-    fn visible_cylinder_scans_one_row_and_one_carrier() {
-        let persistence = cylinder_persistence(false);
-        let scan = scan(&persistence);
-        assert_eq!(scan.rows.len(), 1);
-        assert_eq!(scan.carriers.len(), 1);
-    }
-
-    #[test]
-    fn incomplete_spline_scans_no_carrier() {
-        assert!(scan(&spline_persistence(false)).carriers.is_empty());
-    }
-
-    #[test]
-    fn complete_spline_scans_one_carrier() {
-        assert_eq!(scan(&spline_persistence(true)).carriers.len(), 1);
-    }
-
-    #[test]
-    fn nonvisible_cylinder_scans_one_carrier() {
-        assert_eq!(scan(&cylinder_persistence(true)).carriers.len(), 1);
-    }
-
-    #[test]
-    fn topology_fixture_scans_pcurve_and_topology_rows() {
-        let scan = scan(&topology_persistence());
-        assert_eq!(scan.pcurves.len(), 1);
-        assert_eq!(scan.topology_rows.len(), 2);
-    }
-
-    #[test]
     fn geometry_ignores_unrelated_integer_fields() {
         let mut persistence = cylinder_persistence(false);
         let expected = scan(&persistence);

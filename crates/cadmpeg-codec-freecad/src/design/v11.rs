@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -55,6 +55,7 @@ mod joints;
 mod native_values;
 pub(crate) mod omissions;
 mod operations;
+mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
@@ -103,6 +104,14 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    ownership::assign(
+        &mut features,
+        objects,
+        properties,
+        &assembly.nodes.records,
+        &ir.model.product_definitions,
+        losses,
+    );
     let mut grouped = history
         .features
         .keys()
@@ -209,6 +218,26 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let design_scope = |current| DesignScope {
+        definition,
+        roots,
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: joints.grounded,
+        current,
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    };
+    if !ctx.wants(Product::ModelingHistory) {
+        if features.is_empty() && parameters.is_empty() {
+            return Ok(());
+        }
+        ir.design.containers = containers;
+        ir.design.features = features;
+        ir.design.parameters = parameters;
+        ir.design.scopes.push(design_scope(current));
+        return Ok(());
+    }
     let bodies = objects
         .iter()
         .filter(|object| super::is_body(&object.type_name))
@@ -284,6 +313,18 @@ pub(crate) fn project(
         .chain(body_containers.keys())
         .cloned()
         .collect::<BTreeSet<_>>();
+    // Top-level sketches outside every Body keep their shapes in `ir.geometry`
+    // as unproduced scope bodies, which `Anchor::Current` holds (§5.5).
+    let unproduced_features = features
+        .iter()
+        .filter(|feature| {
+            let read = history.features.get(&feature.id);
+            grouped.contains(&Member::Feature(feature.id.clone()))
+                && matches!(feature.definition.operation, FeatureOperation::Sketch(_))
+                && read.is_some_and(|read| !read.outputs.is_empty())
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
     let operation_context = operations::Context {
         parameters: &parameters,
         sketches: &sketches.sketches,
@@ -291,6 +332,7 @@ pub(crate) fn project(
         features: &history.features,
         stated_features: &stated_features,
         current_features: &current_features,
+        unproduced_features: &unproduced_features,
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
@@ -346,16 +388,7 @@ pub(crate) fn project(
             native_ref: native_record_id(read.object.clone()),
         });
     }
-    ir.design.scopes.push(DesignScope {
-        definition,
-        roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: joints.grounded,
-        current,
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    });
+    ir.design.scopes.push(design_scope(current));
     Ok(())
 }
 

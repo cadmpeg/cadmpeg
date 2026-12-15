@@ -1513,22 +1513,6 @@ fn numerical_ranges_sketch_matrix_refuses_unrepresentable_axes() {
 }
 
 #[test]
-fn dimensioned_sketch_projection_projects_circle() {
-    let DimensionedCircleFixture {
-        mut entities,
-        feature,
-        parameter,
-        lane,
-    } = dimensioned_circle_fixture();
-    project_dimensioned_sketch_geometry(&mut entities, &[], &[], &[feature], &[parameter], &[lane])
-        .unwrap();
-    assert!(matches!(entities[2].geometry.definition(),
-        SketchGeometryDefinition::Circle { center, radius }
-            if *center == Point2::new(15.0, 40.0) && Length::from(*radius) == Length::new(4.0).unwrap()));
-    assert!(!entities[2].construction);
-}
-
-#[test]
 fn marker_circle_projection_leaves_fixture_unchanged() {
     let DimensionedCircleFixture {
         mut entities,

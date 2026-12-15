@@ -4,8 +4,9 @@
 //! Phase 2 reads the product prerequisites and the decoded geometry. It does
 //! not write the session; the caller merges [`DesignOutputs`].
 
+use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -14,12 +15,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face};
 use cadmpeg_ir::units::Tolerances;
+use std::sync::{atomic::AtomicU64, Arc};
 
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
 };
 use super::{push_loss_vec, F3dLossCode};
 use crate::container::{self, ContainerScan};
+use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::history_records::AsmHistory;
 use crate::native::F3dNative;
@@ -41,7 +44,8 @@ use crate::records::{
     parameters::DesignParameterCompanion,
     references::{LostEdgeReference, PersistentReference},
     sketch_geometry::{
-        SketchCurveIdentity, SketchGeometryGroup, SketchPoint, SketchSurface, SketchText,
+        SketchCurveIdentity, SketchDerivation, SketchGeometryGroup, SketchPoint, SketchSurface,
+        SketchText,
     },
     sketch_links::PersistentSubentityTag,
     sketch_placement::DesignSketchPlacement,
@@ -78,6 +82,7 @@ pub(super) struct DesignProducts<'a> {
 
 /// Decoded geometry that Design features bind to.
 pub(super) struct DesignGeometry<'a> {
+    pub(super) body_keys: &'a [cadmpeg_asm::brep::records::BodyNativeKey],
     pub(super) primary_brep: Option<&'a str>,
     pub(super) bodies: &'a [Body],
     pub(super) faces: &'a [Face],
@@ -127,6 +132,7 @@ pub(super) struct DesignNative {
     sketch_curve_identities: Vec<SketchCurveIdentity>,
     sketch_surfaces: Vec<SketchSurface>,
     sketch_geometry_groups: Vec<SketchGeometryGroup>,
+    sketch_derivations: Vec<SketchDerivation>,
     pub(super) design_parameter_companions: Vec<DesignParameterCompanion>,
     design_face_source_groups: Vec<DesignFaceSourceGroup>,
     design_canvas_images: Vec<DesignCanvasImage>,
@@ -191,6 +197,7 @@ impl DesignNative {
             sketch_curve_identities,
             sketch_surfaces,
             sketch_geometry_groups,
+            sketch_derivations,
             design_parameter_companions,
             design_face_source_groups,
             design_canvas_images,
@@ -236,6 +243,7 @@ impl DesignNative {
         native.sketch_curve_identities = sketch_curve_identities;
         native.sketch_surfaces = sketch_surfaces;
         native.sketch_geometry_groups = sketch_geometry_groups;
+        native.sketch_derivations = sketch_derivations;
         native.design_parameter_companions = design_parameter_companions;
         native.design_face_source_groups = design_face_source_groups;
         native.design_canvas_images = design_canvas_images;
@@ -275,6 +283,7 @@ impl DesignNative {
 /// Everything phase 2 produces.
 #[derive(Debug)]
 pub(super) struct DesignOutputs {
+    pub(super) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     pub(super) native: DesignNative,
     pub(super) assets: Vec<Asset>,
     /// The sketches that the sketch records state.
@@ -283,6 +292,145 @@ pub(super) struct DesignOutputs {
     pub(super) losses: Vec<LossNote>,
     /// Parts the design decode gave up.
     pub(super) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+}
+
+pub(super) fn decode_non_history_design_intent(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    prereqs: &ProductPrereqs,
+    timelines: &[DesignFeatureTimeline],
+    geometry_assets: &[Asset],
+) -> Result<DesignOutputs, CodecError> {
+    let ProjectedImages {
+        assets,
+        mut losses,
+        decals: design_decal_images,
+    } = decode_scope_images(ctx, scan, prereqs, timelines, geometry_assets)?;
+    let mut given_up = Vec::new();
+    let configurations =
+        crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
+    let scopes = &prereqs.design_parameter_scopes;
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: &prereqs.design_parameters,
+            owners: &prereqs.design_parameter_owners,
+            scopes,
+            ordinals: crate::design::features::ordinals(scopes, timelines),
+            annotation_frames: &[],
+            presentation_frames: &[],
+        },
+        &mut losses,
+    )?;
+    Ok(DesignOutputs {
+        tail_nodes: None,
+        native: DesignNative {
+            parameters,
+            design_parameter_scopes: scopes.clone(),
+            design_decal_images,
+            design_configurations: configurations.documents,
+            configuration_roots_unbound: configurations.unbound_roots,
+            ..DesignNative::default()
+        },
+        assets,
+        sketches: crate::design::sketches::Sketches::default(),
+        losses,
+        given_up,
+    })
+}
+
+/// The Canvas and Decal images of a design and the scopes that place them.
+struct ScopeImages<'a> {
+    ctx: &'a DecodeContext<'a>,
+    scan: &'a ContainerScan<'a>,
+    scopes: &'a [DesignParameterScope],
+    timeline_scopes: &'a std::collections::HashSet<String>,
+    canvas: &'a [DesignCanvasImage],
+    decal: &'a [DesignDecalImage],
+    geometry_assets: &'a [Asset],
+}
+
+/// Add the raster assets of the Canvas and Decal images of timeline scopes
+/// to `assets`, and the losses the Decal projection reports to `losses`.
+fn project_scope_images(
+    images: &ScopeImages<'_>,
+    assets: &mut Vec<Asset>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let scopes = images
+        .scopes
+        .iter()
+        .filter(|scope| images.timeline_scopes.contains(&scope.id))
+        .collect::<Vec<_>>();
+    let canvas_assets = crate::design::decode::canvas::project_canvas_images(
+        images.ctx,
+        images.scan,
+        &scopes,
+        images.canvas,
+    )?;
+    extend_design_assets(images.geometry_assets, assets, canvas_assets)?;
+    let decal_assets = crate::design::decode::decal::project_decal_images(
+        images.ctx,
+        images.scan,
+        &scopes,
+        images.decal,
+        losses,
+    )?;
+    extend_design_assets(images.geometry_assets, assets, decal_assets)
+}
+
+#[derive(Default)]
+pub(super) struct ProjectedImages {
+    pub(super) assets: Vec<Asset>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) decals: Vec<DesignDecalImage>,
+}
+
+/// The image assets phase 2 adds to the model, and the losses their
+/// projection reports, for a decode that stops before phase 2.
+///
+/// It reads the phase-1 scopes. Phase 2 keeps the kind, stream, record index
+/// and frame offsets of every Canvas and Decal scope, which are all the image
+/// reads use. Phase 2 also binds the assembly alignments that can refuse a
+/// stream's authored order, which these scopes do not see, so a stream whose
+/// alignment phase 2 refuses still places its images here.
+pub(super) fn decode_scope_images(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    prereqs: &ProductPrereqs,
+    timelines: &[DesignFeatureTimeline],
+    geometry_assets: &[Asset],
+) -> Result<ProjectedImages, CodecError> {
+    use crate::records::feature::scope::DesignFeatureKind;
+    let scopes = &prereqs.design_parameter_scopes;
+    let mut assets = Vec::new();
+    let mut losses = Vec::new();
+    if !scopes.iter().any(|scope| {
+        matches!(
+            scope.kind(),
+            DesignFeatureKind::Canvas | DesignFeatureKind::Decal
+        )
+    }) {
+        return Ok(ProjectedImages::default());
+    }
+    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
+    project_scope_images(
+        &ScopeImages {
+            ctx,
+            scan,
+            scopes,
+            timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
+            canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
+            decal: &decals,
+            geometry_assets,
+        },
+        &mut assets,
+        &mut losses,
+    )?;
+    Ok(ProjectedImages {
+        assets,
+        losses,
+        decals,
+    })
 }
 
 /// Add design assets that neither the geometry nor earlier design assets hold.
@@ -320,18 +468,16 @@ fn decode_asm_history(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     history_brep: &container::BrepFacts,
-    remaining_retained_bytes: &mut u64,
-    binding_work: &WorkBudget,
+    budget: &mut BindingBudget<'_>,
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<AsmHistory>, CodecError> {
     let bytes = scan.entry_bytes(&history_brep.name)?;
-    match crate::history::decode(
+    match crate::history::decode_with_budget(
         ctx,
         bytes,
         &history_brep.name,
         history_ref_width(history_brep),
-        remaining_retained_bytes,
-        binding_work,
+        budget,
     ) {
         Ok(history) => Ok(history),
         Err(failure) => {
@@ -348,6 +494,280 @@ fn decode_asm_history(
             )?);
             Ok(None)
         }
+    }
+}
+
+#[derive(Default)]
+struct Histories {
+    decoded: Vec<AsmHistory>,
+    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+    unbound: usize,
+}
+
+#[derive(Clone, Copy)]
+struct HistoryBudget {
+    work: usize,
+    retained: u64,
+}
+
+impl Histories {
+    fn read_one(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        brep: &container::BrepFacts,
+        budget: &mut BindingBudget<'_>,
+        snapshots: &std::collections::HashSet<&str>,
+    ) -> Result<(), CodecError> {
+        if let Some(mut history) = decode_asm_history(ctx, scan, brep, budget, &mut self.given_up)?
+        {
+            if !crate::history::face_resolution::historical_brep_source(&history.id)
+                .is_some_and(|source| snapshots.contains(source))
+            {
+                history.compact_record_archive();
+            }
+            self.decoded.push(history);
+        }
+        self.unbound += usize::from(budget.work.exhausted());
+        Ok(())
+    }
+
+    fn read(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        breps: &[&container::BrepFacts],
+        budget: &mut HistoryBudget,
+        snapshots: &std::collections::HashSet<&str>,
+        workers: usize,
+    ) -> Result<(), CodecError> {
+        for brep in breps {
+            let work = WorkBudget::new(budget.work);
+            self.read_one(
+                ctx,
+                scan,
+                brep,
+                &mut BindingBudget {
+                    retained: &mut budget.retained,
+                    work: &work,
+                    pool: None,
+                    workers,
+                },
+                snapshots,
+            )?;
+            budget.work = work.remaining();
+        }
+        Ok(())
+    }
+}
+
+fn decode_histories(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    mut budget: HistoryBudget,
+    workers: usize,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+) -> Result<Histories, CodecError> {
+    const WINDOW: u64 = 64 * 1024 * 1024;
+    // Only a single-pair history-only result can supply a Derived Base snapshot.
+    let snapshots = bindings
+        .iter()
+        .filter(|binding| binding.history_only && binding.pair_count() == 1)
+        .filter_map(|binding| binding.blob_name().strip_prefix("BREP."))
+        .collect::<std::collections::HashSet<_>>();
+    let breps = container::history_breps(scan).collect::<Vec<_>>();
+    let mut histories = Histories::default();
+    // A trailing stream larger than the light window can exhaust the
+    // shared allowance by itself. Give it the committed prefix's budget
+    // and the whole pool for its inner steps, without a speculative walk.
+    let end = breps
+        .iter()
+        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .map_or(0, |last| last + 1);
+    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
+    let retained_pool = AtomicU64::new(budget.retained);
+    let runs = ctx.fork_each_with(
+        ForkOptions {
+            workers,
+            max_inflight_weight: Some(WINDOW),
+        }
+        .with_heavy_weight(8 << 20)
+        .with_concurrent_heavy(),
+        &breps[..end],
+        |brep| brep.uncompressed_len,
+        |local, brep| {
+            let work = WorkBudget::drawing_from(&work_pool, budget.work);
+            let mut retained = budget.retained;
+            let mut run = Histories::default();
+            let result = run.read_one(
+                local,
+                scan,
+                brep,
+                &mut BindingBudget {
+                    retained: &mut retained,
+                    work: &work,
+                    pool: Some(&retained_pool),
+                    workers: (workers / 2).max(1),
+                },
+                &snapshots,
+            );
+            result.ok()?;
+            if run.unbound != 0
+                || run
+                    .decoded
+                    .iter()
+                    .any(|history| history.binding_budget_exceeded)
+            {
+                return None;
+            }
+            Some((run, work.consumed(), budget.retained - retained))
+        },
+    );
+    let mut committed = 0;
+    for fork in runs {
+        let (_, work, retained) = &fork.value;
+        if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+            break;
+        }
+        budget.work -= work;
+        budget.retained -= retained;
+        let (run, _, _) = fork.value;
+        histories.decoded.extend(run.decoded);
+        histories.given_up.extend(run.given_up);
+        committed += 1;
+    }
+    histories.read(
+        ctx,
+        scan,
+        &breps[committed..],
+        &mut budget,
+        &snapshots,
+        workers,
+    )?;
+    Ok(histories)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{container, decode_histories, Histories, HistoryBudget, MAX_HISTORY_BINDING_WORK};
+    use crate::test_support::{
+        body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
+        with_decode_context, zip_fixture::with_scan,
+    };
+
+    #[test]
+    fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
+        let stream = DesignScale {
+            states: 12,
+            bodies: 12,
+            faces_per_body: 1,
+            updates_per_state: 2,
+        }
+        .history_smbh();
+        let archive = f3d_with_breps_and_design(
+            &[
+                ("BREP.first.smbh", &stream),
+                ("BREP.other.smbh", &stream),
+                ("BREP.third.smbh", &stream),
+            ],
+            &[],
+            &[],
+        );
+        with_scan(&archive, |scan| {
+            let read = |workers, budget| {
+                with_decode_context(|ctx| {
+                    let run = decode_histories(ctx, scan, budget, workers, &[]).unwrap();
+                    (
+                        run.decoded,
+                        run.unbound,
+                        ctx.retained_allowance(),
+                        run.given_up.len(),
+                    )
+                })
+            };
+            let full = HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: u64::MAX,
+            };
+            let mut serial = read(1, full);
+            assert_eq!(serial.0.len(), 3);
+            assert!(serial
+                .0
+                .iter()
+                .all(|history| history.holds_state_headers_only()
+                    && !history.changes.is_empty()
+                    && history.cached_record_archive().is_none()
+                    && history.tail_records().is_some()));
+            assert_ne!(serial.0[0].id, serial.0[1].id);
+            let one = with_decode_context(|ctx| {
+                let mut left = full;
+                let first = container::history_breps(scan).next().unwrap();
+                Histories::default()
+                    .read(
+                        ctx,
+                        scan,
+                        &[first],
+                        &mut left,
+                        &std::collections::HashSet::new(),
+                        1,
+                    )
+                    .unwrap();
+                HistoryBudget {
+                    work: full.work - left.work,
+                    retained: full.retained - left.retained,
+                }
+            });
+            assert!(one.work > 0 && one.retained > 0);
+            let exact = HistoryBudget {
+                work: 3 * one.work,
+                retained: 3 * one.retained,
+            };
+            assert_eq!(read(1, exact), serial);
+            let short_work = HistoryBudget {
+                work: exact.work - 1,
+                ..full
+            };
+            let short = read(1, short_work);
+            assert_eq!(short.1, 1);
+            let short_bytes = HistoryBudget {
+                retained: exact.retained - 1,
+                ..full
+            };
+            let last_skipped = read(1, short_bytes);
+            assert!(last_skipped.0[2].binding_budget_exceeded);
+            let at_limit = read(1, one);
+            assert_eq!(at_limit.0[0], serial.0[0]);
+            assert!(at_limit.0[1].binding_budget_exceeded);
+            let no_work = HistoryBudget { work: 0, ..full };
+            let limited = read(1, no_work);
+            assert_eq!(limited.1, 3);
+            let no_bytes = HistoryBudget {
+                retained: 0,
+                ..full
+            };
+            let skipped = read(1, no_bytes);
+            assert!(skipped
+                .0
+                .iter()
+                .all(|history| history.binding_budget_exceeded));
+            for (budget, expected) in [
+                (full, &serial),
+                (exact, &serial),
+                (short_work, &short),
+                (short_bytes, &last_skipped),
+                (one, &at_limit),
+                (no_work, &limited),
+                (no_bytes, &skipped),
+            ] {
+                for workers in [2, 4, 8, 16] {
+                    assert_eq!(&read(workers, budget), expected);
+                }
+            }
+            crate::history::discard_projection_caches(&mut serial.0);
+            assert!(serial.0.iter().all(|h| h.changes.is_empty()
+                && h.cached_record_archive().is_none()
+                && h.tail_records().is_none()));
+        });
     }
 }
 
@@ -384,11 +804,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     let mut assets = Vec::new();
     let mut losses = Vec::new();
-    let mut remaining_retained_bytes = prereqs.history_retained_allowance;
-    let mut remaining_binding_work = MAX_HISTORY_BINDING_WORK;
-    let mut unbound_histories = 0_usize;
     let (history_res, pre_sketch_res) = crate::scoped::scope(|scope| {
-        let h_pre = scope.spawn(move || -> Result<_, CodecError> {
+        let pre = move || -> Result<_, CodecError> {
             let persistent_references =
                 crate::design::decode::sketch::decode_persistent_references(scan)?;
             let lost_edge_references =
@@ -424,6 +841,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     &mut sketch_losses,
                     &mut given_up_frames,
                 )?;
+            let sketch_derivations =
+                crate::design::decode::sketch_derivations::decode_sketch_derivations(
+                    scan,
+                    &mut sketch_losses,
+                )?;
             let mut sketch_relations = sketch_relations;
             crate::design::decode::sketch::bind_sketch_graph(
                 &prereqs.design_entity_headers,
@@ -434,7 +856,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_losses,
             )?;
             crate::design::sketch_project::retain_construction(
-                &sketch_points,
                 &mut sketch_curve_identities,
                 &sketch_relations,
                 &sketch_texts,
@@ -457,40 +878,38 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 sketch_curve_identities,
                 sketch_surfaces,
                 sketch_geometry_groups,
+                sketch_derivations,
                 sketch_losses,
                 design_body_bounds,
                 given_up_frames,
             ))
-        });
-        let history_res = (|| -> Result<_, CodecError> {
-            let mut histories = Vec::new();
-            let mut given_up = Vec::new();
-            for history_brep in container::history_breps(scan) {
-                let binding_work = WorkBudget::new(remaining_binding_work);
-                let history = decode_asm_history(
-                    ctx,
-                    scan,
-                    history_brep,
-                    &mut remaining_retained_bytes,
-                    &binding_work,
-                    &mut given_up,
-                )?;
-                unbound_histories += usize::from(binding_work.exhausted());
-                remaining_binding_work = binding_work.remaining();
-                if let Some(history) = history {
-                    histories.push(history);
-                }
-            }
-            Ok((histories, given_up))
-        })();
-        let pre_sketch_res = h_pre.join().unwrap_or_else(|_| {
-            Err(CodecError::malformed(
-                "pre-history sketch decode thread failed",
-            ))
+        };
+        let workers = cadmpeg_core::parallelism();
+        let h_pre = (workers > 1).then(|| scope.spawn(pre));
+        let history_res = decode_histories(
+            ctx,
+            scan,
+            HistoryBudget {
+                work: MAX_HISTORY_BINDING_WORK,
+                retained: prereqs.history_retained_allowance,
+            },
+            workers - usize::from(h_pre.is_some()),
+            &prereqs.design_body_bindings,
+        );
+        let pre_sketch_res = h_pre.map_or_else(pre, |handle| {
+            handle.join().unwrap_or_else(|_| {
+                Err(CodecError::malformed(
+                    "pre-history sketch decode thread failed",
+                ))
+            })
         });
         (history_res, pre_sketch_res)
     });
-    let (asm_histories, history_given_up) = history_res?;
+    let Histories {
+        decoded: asm_histories,
+        given_up: history_given_up,
+        unbound: unbound_histories,
+    } = history_res?;
     design.asm_histories = asm_histories;
     let (
         persistent_references,
@@ -501,6 +920,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_curve_identities,
         sketch_surfaces,
         sketch_geometry_groups,
+        sketch_derivations,
         sketch_losses,
         pre_body_bounds,
         given_up_frames,
@@ -519,12 +939,27 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
+    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
+    design.design_placement_constructions = placements.records;
+    given_up.extend(crate::design::decode::record::give_up_frames(
+        ctx,
+        scan,
+        placements.given_up,
+    )?);
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
         given_up: related_given_up,
         owner_sources,
-    } = extend_related_design_records(ctx, scan, prereqs, timelines, geometry, &mut design)?;
+    } = extend_related_design_records(
+        ctx,
+        scan,
+        prereqs,
+        timelines,
+        geometry,
+        &sketch_points,
+        &mut design,
+    )?;
     given_up.extend(related_given_up);
     losses.extend(profile_losses);
     losses.extend(
@@ -551,9 +986,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
+    design.sketch_derivations = sketch_derivations;
     losses.extend(sketch_losses);
-    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
-    design.design_placement_constructions = placements.records;
     crate::design::decode::placement_construction::coils::bind(
         scan,
         &mut design.design_parameter_scopes,
@@ -583,6 +1017,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
+    crate::design::decode::operands::work_constructions::bind_work_plane_input_selections(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_record_headers,
+        &prereqs.design_types,
+        &design.design_placement_constructions,
+        &prereqs.construction_recipes,
+    )?;
+    crate::design::decode::operands::work_constructions::bind_offset_plane_parent_selections(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_record_headers,
+        &prereqs.design_types,
+        &design.design_placement_constructions,
+    )?;
     losses.extend(
         crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
             &design.design_parameter_scopes,
@@ -608,19 +1057,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
-    crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
-        scan,
-        &mut design.design_parameter_scopes,
-        &design.design_record_headers,
-        &prereqs.construction_recipes,
-        &design.design_edge_operands,
-        &design.sketch_points,
-    )?;
     crate::design::decode::operands::work_constructions::bind_hole_location_sketch_points(
         scan,
         &mut design.design_parameter_scopes,
         &design.design_record_headers,
         &design.sketch_points,
+        &mut losses,
     )?;
     crate::design::decode::operands::extrude_selections::bind_extrude_selection_geometry(
         &mut design.design_extrude_selection_members,
@@ -640,25 +1082,31 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         points: &design.sketch_points,
         curves: &design.sketch_curve_identities,
     };
-    design.design_dimension_locus_pairs =
-        crate::design::decode::dimension_frames::decode_dimension_locus_pairs(&dimension_inputs)?
-            .try_into()
-            .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-    design.design_dimension_annotation_frames =
-        crate::design::decode::dimension_frames::decode_dimension_annotation_frames(
-            &dimension_inputs,
-            &prereqs.design_entity_headers,
-        )?;
-    design.design_dimension_presentation_frames =
-        crate::design::decode::dimension_frames::decode_dimension_presentation_frames(
-            &dimension_inputs,
-            &prereqs.design_entity_headers,
-        )?;
-    design.design_dimension_locus_groups =
-        crate::design::decode::dimension_frames::decode_dimension_locus_groups(
-            &dimension_inputs,
-            &prereqs.design_entity_headers,
-        )?;
+    let workers = cadmpeg_core::parallelism();
+    let headers = &prereqs.design_entity_headers;
+    let ((pairs, annotations), (presentations, groups)) = crate::scoped::join(
+        workers > 1,
+        || {
+            crate::scoped::join(
+                workers >= 4,
+                || frames::decode_dimension_locus_pairs(&dimension_inputs),
+                || frames::decode_dimension_annotation_frames(&dimension_inputs, headers),
+            )
+        },
+        || {
+            crate::scoped::join(
+                workers >= 3,
+                || frames::decode_dimension_presentation_frames(&dimension_inputs, headers),
+                || frames::decode_dimension_locus_groups(&dimension_inputs, headers),
+            )
+        },
+    );
+    design.design_dimension_locus_pairs = pairs?
+        .try_into()
+        .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+    design.design_dimension_annotation_frames = annotations?;
+    design.design_dimension_presentation_frames = presentations?;
+    design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
         crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
             &dimension_inputs,
@@ -684,7 +1132,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         &mut design.sketch_points,
         &mut design.sketch_curve_identities,
-    )?;
+        &mut losses,
+    );
     design.design_body_bounds = pre_body_bounds;
     let configurations =
         crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
@@ -718,6 +1167,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &prereqs.design_body_bindings,
         &mut losses,
     )?;
+    for history in &mut design.asm_histories {
+        history.release_selection_inputs();
+        history.compact_record_archive();
+    }
     // These reads report source assumptions independently of the legacy feature projection.
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
@@ -758,6 +1211,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     let tails = crate::design::decode::body_reference_tails::decode(ctx, scan)?;
     design.design_body_reference_tails = tails.records;
+    given_up.extend(crate::design::decode::record::give_up_frames(
+        ctx,
+        scan,
+        tails.given_up,
+    )?);
     if tails.unparsed != 0 {
         push_loss_vec(
             &mut losses,
@@ -789,13 +1247,33 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         {
             continue;
         }
-        let form = forms.read(
-            ctx,
-            scope,
-            &design.design_parameter_scopes,
-            geometry.subds,
+        let stream = crate::ids::native_stream(&scope.id)
+            .and_then(|stream| {
+                scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+                    .map(|entry| entry.name.as_str())
+            })
+            .unwrap_or(crate::ids::DEFAULT_STREAM);
+        let record =
+            crate::design::decode::record::DesignRecord::entity(stream, scope.record_index);
+        let record = usize::try_from(scope.byte_offset())
+            .ok()
+            .map_or(record, |offset| record.at(offset));
+        let Some(form) = crate::design::decode::record::recover(
+            forms.read(
+                ctx,
+                scope,
+                &design.design_parameter_scopes,
+                geometry.subds,
+                &mut losses,
+            ),
             &mut losses,
-        )?;
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            record,
+            format_args!("Form scope record {} in {stream}", scope.record_index),
+        )?
+        else {
+            continue;
+        };
         if let Some((construction, evidence)) = form {
             if let Some(cages) =
                 crate::design::feature_project::form_cages::every_cage(&construction)
@@ -820,26 +1298,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope.decal_prefix = crate::design::decode::decal::scope_prefix(scan, scope)?;
         }
     }
-    let scopes = design
-        .design_parameter_scopes
-        .iter()
-        .filter(|scope| timeline_scopes.contains(&scope.id))
-        .collect::<Vec<_>>();
-    let canvas_assets = crate::design::decode::canvas::project_canvas_images(
-        ctx,
-        scan,
-        &scopes,
-        &design.design_canvas_images,
-    )?;
-    extend_design_assets(geometry.assets, &mut assets, canvas_assets)?;
-    let decal_assets = crate::design::decode::decal::project_decal_images(
-        ctx,
-        scan,
-        &scopes,
-        &design.design_decal_images,
+    project_scope_images(
+        &ScopeImages {
+            ctx,
+            scan,
+            scopes: &design.design_parameter_scopes,
+            timeline_scopes: &timeline_scopes,
+            canvas: &design.design_canvas_images,
+            decal: &design.design_decal_images,
+            geometry_assets: geometry.assets,
+        },
+        &mut assets,
         &mut losses,
     )?;
-    extend_design_assets(geometry.assets, &mut assets, decal_assets)?;
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
@@ -880,121 +1351,178 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &mut losses,
     )?;
-    let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
-        &mut edge_groups.treatments,
-        &mut design.asm_histories,
-        &scope_histories,
+
+    let scopes_ref = &design.design_parameter_scopes;
+    let body_bindings_ref = &prereqs.design_body_bindings;
+    let edge_operands_ref = &design.design_edge_operands;
+    let edge_identities_ref = &design.design_edge_identity_operands;
+    let boundaries_ref = &design.asm_face_boundaries;
+    let sketch_features = crate::design::features::read(
+        scopes_ref,
+        &crate::design::features::ordinals(scopes_ref, timelines),
+        &design.design_sketch_placements,
+        &mut Vec::new(),
     );
-    losses.extend(fillet_bindings.notes);
-    // A fillet or chamfer that took the one history in which its edges
-    // resolve reads its input topology and outputs from that history.
-    scope_histories.extend(fillet_bindings.inferred_scope_histories);
-    crate::design::edge_resolve::fragment_fallback::apply(
-        &mut edge_groups.treatments,
-        &design.design_edge_operands,
-        &design.design_edge_identity_operands,
-        &design.asm_face_boundaries,
-        &mut losses,
+    let sketch_placements = &design.design_sketch_placements;
+    let sketch_points = &design.sketch_points;
+    let sketch_curves = &design.sketch_curve_identities;
+    let sketch_texts = &design.sketch_texts;
+    let sketch_surfaces = &design.sketch_surfaces;
+    let sketch_relations = &design.sketch_relations;
+    let design_parameters = &prereqs.design_parameters;
+    let design_owners = &prereqs.design_parameter_owners;
+    let companions = &design.design_parameter_companions;
+    let locus_pairs = &design.design_dimension_locus_pairs;
+    let null_locus_pairs = &design.design_dimension_null_locus_pairs;
+    let locus_groups = &design.design_dimension_locus_groups;
+    let annotation_frames = &design.design_dimension_annotation_frames;
+    let presentation_frames = &design.design_dimension_presentation_frames;
+    let recipe_records = &design.design_dimension_recipe_records;
+    let asm_histories_mut = &mut design.asm_histories;
+
+    let (tail_res, sketch_result) = crate::scoped::join(
+        cadmpeg_core::parallelism() > 1,
+        || -> Result<_, CodecError> {
+            let mut pre_group_losses = Vec::new();
+            let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
+                &mut edge_groups.treatments,
+                asm_histories_mut,
+                &scope_histories,
+            );
+            pre_group_losses.extend(fillet_bindings.notes);
+            // A fillet or chamfer that took the one history in which its edges
+            // resolve reads its input topology and outputs from that history.
+            scope_histories.extend(fillet_bindings.inferred_scope_histories);
+            crate::design::edge_resolve::fragment_fallback::apply(
+                &mut edge_groups.treatments,
+                edge_operands_ref,
+                edge_identities_ref,
+                boundaries_ref,
+                &mut pre_group_losses,
+            );
+            let edge_groups = edge_groups.into_groups();
+            let ordinals = crate::design::features::ordinals(scopes_ref, timelines);
+            let producers = crate::design::stored_results::read(
+                scopes_ref,
+                timelines,
+                &ordinals,
+                body_bindings_ref,
+            );
+            let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
+                &producers,
+                asm_histories_mut,
+                geometry.bodies,
+                &scope_histories,
+                geometry.primary_brep,
+                geometry.body_keys,
+            )?;
+            let changes = producers
+                .iter()
+                .zip(&bound_outputs.placements)
+                .filter(|(producer, _)| {
+                    !crate::design::features::suppressed(producer.scope, &mut Vec::new())
+                })
+                .filter_map(|(producer, placement)| {
+                    let scope = producer.scope;
+                    let stream = crate::ids::native_stream(&scope.id)?;
+                    Some(crate::history::body_history_tail::Change {
+                        feature: &producer.id,
+                        ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
+                        bodies: producer
+                            .results
+                            .as_deref()
+                            .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
+                        placement: *placement,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let tails = crate::history::body_history_tail::collect(
+                &changes,
+                asm_histories_mut,
+                geometry.primary_brep,
+            );
+            Ok((
+                scope_histories,
+                edge_groups,
+                fillet_bindings.equal_radius_blend_groups,
+                bound_outputs,
+                pre_group_losses,
+                tails,
+            ))
+        },
+        || {
+            let mut sketch_losses = Vec::new();
+            let mut sketches = crate::design::sketches::read(
+                ctx,
+                &crate::design::sketches::Sources {
+                    features: &sketch_features,
+                    placements: sketch_placements,
+                    foot_origin: &foot_origin_placements,
+                    points: sketch_points,
+                    curves: sketch_curves,
+                    texts: sketch_texts,
+                    surfaces: sketch_surfaces,
+                    relations: sketch_relations,
+                    parameters: design_parameters,
+                    owners: design_owners,
+                    companions,
+                    pairs: locus_pairs,
+                    null_pairs: null_locus_pairs,
+                    groups: locus_groups,
+                    annotation_frames,
+                    presentation_frames,
+                    recipe_records,
+                    linear_tolerance: geometry.tolerances.linear.get(),
+                },
+                &mut sketch_losses,
+            )?;
+            let unprofiled = crate::design::sketch_project::close_profiles(
+                ctx,
+                &mut sketches.planar,
+                &sketches.entities,
+                geometry.tolerances.linear.get(),
+            )?;
+            Ok::<_, CodecError>((sketches, unprofiled, sketch_losses))
+        },
     );
-    let edge_groups = edge_groups.into_groups();
+    let (
+        scope_histories,
+        edge_groups,
+        equal_radius_blend_groups,
+        mut bound_outputs,
+        pre_group_losses,
+        body_tails,
+    ) = tail_res?;
+    losses.extend(pre_group_losses);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,
-        &edge_groups,
-        &design.design_edge_operands,
-        &design.design_edge_identity_operands,
+        &crate::design::edge_resolve::group_edges::BindInputs {
+            scopes: &design.design_parameter_scopes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            selected: &edge_groups,
+            operands: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            equal_radius_blend_groups: &equal_radius_blend_groups,
+        },
+        &mut losses,
     );
-    let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
-    let producers = crate::design::stored_results::read(
-        &design.design_parameter_scopes,
-        timelines,
-        &ordinals,
-        &prereqs.design_body_bindings,
-    );
-    let mut bound_outputs = crate::history::feature_outputs::bind_source_outputs(
-        &producers,
-        &mut design.asm_histories,
-        geometry.bodies,
-        &scope_histories,
-        geometry.primary_brep,
-    )?;
-    losses.extend(bound_outputs.losses);
-    let changes = producers
-        .iter()
-        .zip(&bound_outputs.placements)
-        .filter(|(producer, _)| {
-            !crate::design::features::suppressed(producer.scope, &mut Vec::new())
-        })
-        .filter_map(|(producer, placement)| {
-            let scope = producer.scope;
-            let stream = crate::ids::native_stream(&scope.id)?;
-            Some(crate::history::body_history_tail::Change {
-                feature: &producer.id,
-                ordinal: *ordinals.positions.get(&(stream, scope.record_index))?,
-                bodies: producer
-                    .results
-                    .as_deref()
-                    .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?,
-                placement: *placement,
-            })
-        })
-        .collect::<Vec<_>>();
-    design.body_history_tails = crate::history::body_history_tail::collect(
-        &changes,
-        &design.asm_histories,
-        geometry.primary_brep,
-    );
-    for scope in &mut design.design_parameter_scopes {
-        scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
-        if timeline_scopes.contains(&scope.id) {
-            continue;
-        }
-        if let Some(source) = &mut scope.derived_base_source {
-            source.snapshot = None;
-        }
-    }
-    losses.extend(crate::history::shell_walls::losses(
+    losses.extend(std::mem::take(&mut bound_outputs.losses));
+    let shell_losses = crate::history::shell_walls::losses(
         &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
         &design.design_face_operands,
         &scope_histories,
         &design.asm_histories,
-    ));
+    );
+    design.body_history_tails = body_tails;
+    for history in &mut design.asm_histories {
+        history.release_record_archive();
+    }
+    let (sketches, unprofiled, sketch_losses) = sketch_result?;
+    losses.extend(shell_losses);
     let unprofiled_at = losses.len();
-    let mut sketches = crate::design::sketches::read(
-        ctx,
-        &crate::design::sketches::Sources {
-            features: &crate::design::features::read(
-                &design.design_parameter_scopes,
-                &crate::design::features::ordinals(&design.design_parameter_scopes, timelines),
-                &design.design_sketch_placements,
-                &mut Vec::new(),
-            ),
-            placements: &design.design_sketch_placements,
-            foot_origin: &foot_origin_placements,
-            points: &design.sketch_points,
-            curves: &design.sketch_curve_identities,
-            texts: &design.sketch_texts,
-            surfaces: &design.sketch_surfaces,
-            relations: &design.sketch_relations,
-            parameters: &prereqs.design_parameters,
-            owners: &prereqs.design_parameter_owners,
-            companions: &design.design_parameter_companions,
-            pairs: &design.design_dimension_locus_pairs,
-            null_pairs: &design.design_dimension_null_locus_pairs,
-            groups: &design.design_dimension_locus_groups,
-            annotation_frames: &design.design_dimension_annotation_frames,
-            presentation_frames: &design.design_dimension_presentation_frames,
-            recipe_records: &design.design_dimension_recipe_records,
-            linear_tolerance: geometry.tolerances.linear.get(),
-        },
-        &mut losses,
-    )?;
-    let unprofiled = crate::design::sketch_project::close_profiles(
-        ctx,
-        &mut sketches.planar,
-        &sketches.entities,
-        geometry.tolerances.linear.get(),
-    )?;
+    losses.extend(sketch_losses);
     let mut extrusions = crate::design::extrusions::read(
         ctx,
         &design.design_parameter_scopes,
@@ -1032,29 +1560,49 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
-    losses.extend(
+    let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
+        profile_curves: &design.design_profile_curve_selections,
+        entities: &prereqs.design_entity_headers,
+        entity_selection_operands: &design.design_entity_selection_operands,
+        placements: &design.design_sketch_placements,
+        curve_identities: &design.sketch_curve_identities,
+        sketches: &sketches.planar,
+        sketch_entities: &sketches.entities,
+        spatial_sketches: &sketches.spatial,
+        spatial_sketch_entities: &sketches.spatial_entities,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let mut bound_profiles = HashMap::new();
+    let mut bound_loft_sections = HashMap::new();
+    for bound in [
         crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
             ctx,
             &profile_work,
             scan,
             &mut design.design_construction_operand_groups,
             &design.design_record_headers,
-            &crate::design::profile_select::SketchProfileResolution {
-                profile_curves: &design.design_profile_curve_selections,
-                entities: &prereqs.design_entity_headers,
-                entity_selection_operands: &design.design_entity_selection_operands,
-                placements: &design.design_sketch_placements,
-                curve_identities: &design.sketch_curve_identities,
-                sketches: &sketches.planar,
-                sketch_entities: &sketches.entities,
-                spatial_sketches: &sketches.spatial,
-                spatial_sketch_entities: &sketches.spatial_entities,
-                linear_tolerance: geometry.tolerances.linear.get(),
-                angular_tolerance: geometry.tolerances.angular.get(),
-            },
+            &sketch_resolution,
             (&design.design_parameter_scopes, &mut revolutions),
         )?,
-    );
+        crate::design::profile_select::bind_face_source_profiles(
+            ctx,
+            &profile_work,
+            &design.design_face_source_groups,
+            &sketch_resolution,
+        )?,
+        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
+            ctx,
+            &profile_work,
+            &design.design_parameter_scopes,
+            &design.design_construction_operand_groups,
+            &sketch_resolution,
+        )?,
+    ] {
+        losses.extend(bound.losses);
+        bound_profiles.extend(bound.profiles);
+        bound_loft_sections.extend(bound.loft_sections);
+    }
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
         &design.design_construction_operand_groups,
@@ -1187,6 +1735,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             entities: &sketches.entities,
             arrangements: &arrangements,
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
     losses.extend(
@@ -1198,6 +1747,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &extrusions,
         )?,
     );
+    for scope in &mut design.design_parameter_scopes {
+        scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
+        if timeline_scopes.contains(&scope.id) {
+            continue;
+        }
+        if let Some(source) = &mut scope.derived_base_source {
+            source.snapshot = None;
+        }
+    }
     selected.state(
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -1219,12 +1777,23 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &crate::design::swept_selections::OperandSources {
             groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_source_groups,
+            profiles: &bound_profiles,
+            loft_sections: &bound_loft_sections,
             placements: &design.design_sketch_placements,
             curves: &design.sketch_curve_identities,
             sketches: &sketches.planar,
+            spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
             arrangements: &arrangements,
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
+    );
+    crate::history::input_states::bind_direct_hole_start_faces(
+        &design.design_parameter_scopes,
+        &mut design.design_face_operands,
+        &design.asm_histories,
+        &scope_histories,
     );
     crate::history::input_states::bind(
         &mut design.design_parameter_scopes,
@@ -1278,6 +1847,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
     Ok(DesignOutputs {
+        tail_nodes: Some(tails.nodes),
         native: design,
         assets,
         sketches,
@@ -1329,6 +1899,7 @@ pub(super) fn scope_related_indices(
                     intent.component_record_index.and_then(|index| u32::try_from(index).ok()),
                     intent.source_owner_component_record_index,
                     intent.target_owner_component_record_index,
+                    intent.target_owner_collection_record_index,
                 ]
                 .into_iter()
                 .flatten()
@@ -1370,12 +1941,56 @@ struct RelatedDesignOutcome {
     owner_sources: HashMap<String, Vec<String>>,
 }
 
+/// Bind each `WorkPoint` input to its carrier, then the persistent subentity
+/// candidates of every vertex recipe that a `WorkPlane` or `WorkPoint`
+/// construction carries, then the historical vertex those candidates select.
+/// Returns the losses of the constructions that the binding withholds.
+pub(super) fn bind_work_construction_inputs(
+    scan: &ContainerScan,
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    inputs: WorkConstructionInputs<'_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
+    crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
+        scan,
+        scopes,
+        inputs.headers,
+        inputs.recipes,
+        inputs.edge_operands,
+        inputs.sketch_points,
+        &mut losses,
+    )?;
+    crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
+        scopes,
+        inputs.tags,
+    );
+    losses.extend(crate::history::vertex_recipes::bind_vertex_recipe_history(
+        scopes,
+        inputs.timelines,
+        inputs.histories,
+    )?);
+    Ok(losses)
+}
+
+/// The decoded records that [`bind_work_construction_inputs`] reads.
+#[derive(Clone, Copy)]
+pub(super) struct WorkConstructionInputs<'a> {
+    pub(super) headers: &'a [crate::records::decal::DesignRecordHeader],
+    pub(super) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+    pub(super) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
+    pub(super) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
+    pub(super) tags: &'a [PersistentSubentityTag],
+    pub(super) timelines: &'a [DesignFeatureTimeline],
+    pub(super) histories: &'a [AsmHistory],
+}
+
 fn extend_related_design_records(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
+    sketch_points: &[crate::records::sketch_geometry::SketchPoint],
     design: &mut DesignNative,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
@@ -1387,23 +2002,71 @@ fn extend_related_design_records(
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
     let indices = owner_related_indices(&prereqs.design_parameter_owners);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
-    design.design_parameter_companions =
-        crate::design::decode::parameters::decode_parameter_companions(
+    if cadmpeg_core::parallelism() > 1 {
+        let owners = &prereqs.design_parameter_owners;
+        let headers = &design.design_record_headers;
+        let types = &prereqs.design_types;
+        let scopes = &design.design_parameter_scopes;
+        let entity_headers = &prereqs.design_entity_headers;
+        let (companions, face_sources, canvas, decal) = crate::scoped::scope(|scope| {
+            let h_comp = scope.spawn(move || {
+                crate::design::decode::parameters::decode_parameter_companions(
+                    scan, owners, headers,
+                )
+            });
+            let h_canvas = scope
+                .spawn(move || crate::design::decode::canvas::decode_canvas_images(scan, scopes));
+            let h_decal = scope
+                .spawn(move || crate::design::decode::decal::decode_decal_images(scan, scopes));
+            let face_sources =
+                crate::design::decode::operands::face_sources::decode_face_source_groups(
+                    ctx,
+                    scan,
+                    types,
+                    scopes,
+                    entity_headers,
+                );
+            (
+                h_comp
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("companion decode failed"))),
+                face_sources,
+                h_canvas
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("canvas image decode failed"))),
+                h_decal
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("decal image decode failed"))),
+            )
+        });
+        design.design_parameter_companions = companions?;
+        design.design_face_source_groups = face_sources?;
+        design.design_canvas_images = canvas?;
+        design.design_decal_images = decal?;
+    } else {
+        design.design_parameter_companions =
+            crate::design::decode::parameters::decode_parameter_companions(
+                scan,
+                &prereqs.design_parameter_owners,
+                &design.design_record_headers,
+            )?;
+        design.design_face_source_groups =
+            crate::design::decode::operands::face_sources::decode_face_source_groups(
+                ctx,
+                scan,
+                &prereqs.design_types,
+                &design.design_parameter_scopes,
+                &prereqs.design_entity_headers,
+            )?;
+        design.design_canvas_images = crate::design::decode::canvas::decode_canvas_images(
             scan,
-            &prereqs.design_parameter_owners,
-            &design.design_record_headers,
-        )?;
-    design.design_face_source_groups =
-        crate::design::decode::operands::face_sources::decode_face_source_groups(
-            ctx,
-            scan,
-            &prereqs.design_types,
             &design.design_parameter_scopes,
         )?;
-    design.design_canvas_images =
-        crate::design::decode::canvas::decode_canvas_images(scan, &design.design_parameter_scopes)?;
-    design.design_decal_images =
-        crate::design::decode::decal::decode_decal_images(scan, &design.design_parameter_scopes)?;
+        design.design_decal_images = crate::design::decode::decal::decode_decal_images(
+            scan,
+            &design.design_parameter_scopes,
+        )?;
+    }
     crate::design::decode::operands::fillets::disambiguate_fixed_fillet_parameters(
         &mut design.design_parameter_scopes,
         &prereqs.design_parameter_owners,
@@ -1448,45 +2111,71 @@ fn extend_related_design_records(
     design.design_record_headers.extend(scope_headers);
     let indices = scope_related_indices(&design.design_parameter_scopes);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
+    let mut profile_losses = Vec::new();
     for scope in design
         .design_parameter_scopes
-        .iter()
+        .iter_mut()
         .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::MoveFace)
     {
         let Some(operation) = scope.move_operation() else {
             continue;
         };
-        let invalid = || CodecError::malformed("MoveFace selected transform header is invalid");
+        let transform_record_index = operation.transform_record_index;
         let start = usize::try_from(operation.form_offset)
             .ok()
-            .and_then(|offset| offset.checked_sub(operation.relative_form_offset()?))
-            .ok_or_else(invalid)?;
-        let stream = crate::ids::native_stream(&scope.id).ok_or_else(invalid)?;
-        let entry = scan
-            .design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-            .ok_or_else(invalid)?;
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let (tag, after_tag) =
-            crate::bytes::lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
+            .and_then(|offset| offset.checked_sub(operation.relative_form_offset()?));
+        let entry_name = crate::ids::native_stream(&scope.id)
+            .and_then(|stream| {
+                scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+                    .map(|entry| entry.name.as_str())
+            })
+            .unwrap_or(crate::ids::DEFAULT_STREAM);
+        let record =
+            crate::design::decode::record::DesignRecord::entity(entry_name, transform_record_index);
+        let record = start.map_or(record, |offset| record.at(offset));
+        let resolved = (|| -> Result<DesignRecordHeader, CodecError> {
+            let invalid = || CodecError::malformed("MoveFace selected transform header is invalid");
+            let start = start.ok_or_else(invalid)?;
+            let stream = crate::ids::native_stream(&scope.id).ok_or_else(invalid)?;
+            let entry = scan
+                .design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
                 .ok_or_else(invalid)?;
-        if cadmpeg_core::decode::View::u32_le_at(bytes, after_tag)
-            != Some(operation.transform_record_index)
+            let bytes = scan.entry_bytes(&entry.name)?;
+            let (tag, after_tag) =
+                crate::bytes::lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
+                    .ok_or_else(invalid)?;
+            if cadmpeg_core::decode::View::u32_le_at(bytes, after_tag)
+                != Some(transform_record_index)
+            {
+                return Err(invalid());
+            }
+            Ok(DesignRecordHeader {
+                id: format!("{stream}:design-record-header#{start}"),
+                record_index: transform_record_index,
+                class_tag: tag.to_owned().try_into().map_err(|_| invalid())?,
+                byte_offset: cadmpeg_core::decode::u64_from_index(start),
+            })
+        })();
+        if let Some(selected) = crate::design::decode::record::recover(
+            resolved,
+            &mut profile_losses,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            record,
+            format_args!("MoveFace transform record {transform_record_index} in {entry_name}"),
+        )? {
+            let selected_stream = crate::ids::native_stream(&selected.id);
+            if let Some(header) = design.design_record_headers.iter_mut().find(|header| {
+                crate::ids::native_stream(&header.id) == selected_stream
+                    && header.record_index == selected.record_index
+            }) {
+                *header = selected;
+            } else {
+                design.design_record_headers.push(selected);
+            }
+        } else if let crate::records::feature::scope::DesignScopePayloadMut::MoveFace(slot) =
+            scope.payload_mut()
         {
-            return Err(invalid());
-        }
-        let selected = DesignRecordHeader {
-            id: format!("{stream}:design-record-header#{start}"),
-            record_index: operation.transform_record_index,
-            class_tag: tag.to_owned().try_into().map_err(|_| invalid())?,
-            byte_offset: cadmpeg_core::decode::u64_from_index(start),
-        };
-        if let Some(header) = design.design_record_headers.iter_mut().find(|header| {
-            crate::ids::native_stream(&header.id) == Some(stream)
-                && header.record_index == selected.record_index
-        }) {
-            *header = selected;
-        } else {
-            design.design_record_headers.push(selected);
+            *slot = None;
         }
     }
     design
@@ -1506,14 +2195,15 @@ fn extend_related_design_records(
         &prereqs.design_body_bindings,
         &mut design.design_parameter_scopes,
     )?;
-    let mut profile_losses =
+    profile_losses.extend(
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
             &mut design.design_parameter_scopes,
             &design.design_record_headers,
             &prereqs.design_entity_headers,
             &mut design.sketch_text_extrude_candidates,
-        )?;
+        )?,
+    );
     design.design_construction_operand_groups =
         crate::design::decode::operands::construction_groups::decode_construction_operand_groups(
             scan,
@@ -1609,11 +2299,13 @@ fn extend_related_design_records(
         scan,
         &mut design.design_construction_operand_groups,
         &design.design_record_headers,
+        &mut profile_losses,
     )?;
     crate::design::decode::operands::construction_groups::bind_construction_operand_paths(
         scan,
         &mut design.design_construction_operand_groups,
         &design.design_record_headers,
+        &mut profile_losses,
     )?;
     let (identities, untyped_tracking_paths) =
         crate::design::decode::operands::construction_groups::decode_construction_operand_identities(
@@ -1654,6 +2346,7 @@ fn extend_related_design_records(
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
             &design.design_record_headers,
+            &mut profile_losses,
         )?;
     let identity_member_groups = design
         .design_edge_identity_operands
@@ -1742,44 +2435,93 @@ fn extend_related_design_records(
             ),
     );
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
-    design.design_extrude_selection_members =
-        crate::design::decode::operands::extrude_selections::decode_extrude_selection_members(
-            scan,
-            &design.design_parameter_scopes,
-            &design.design_extrude_selection_groups,
-            &design.design_record_headers,
-        )?;
-    design.design_entity_selection_operands =
-        crate::design::decode::operands::entity_selections::decode_entity_selection_operands(
-            scan,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &design.design_record_headers,
-        )?;
-    design.design_profile_curve_selections =
-        crate::design::decode::operands::sketch_profiles::decode_profile_curve_selections(
-            ctx,
-            scan,
-            &design.design_construction_operand_groups,
-            &design.design_record_headers,
-        )?;
-    crate::history::selection::bind_entity_selection_history(
+    if cadmpeg_core::parallelism() > 1 {
+        let scopes = &design.design_parameter_scopes;
+        let extrude_groups = &design.design_extrude_selection_groups;
+        let groups = &design.design_construction_operand_groups;
+        let headers = &design.design_record_headers;
+        let recipes = &prereqs.construction_recipes;
+        let (extrude_members, entity_operands, profile_selections, body_operands) =
+            crate::scoped::scope(|scope| {
+                let h_extrude = scope.spawn(move || {
+                    crate::design::decode::operands::extrude_selections::decode_extrude_selection_members(
+                        scan,
+                        scopes,
+                        extrude_groups,
+                        headers,
+                    )
+                });
+                let h_entity = scope.spawn(move || {
+                    crate::design::decode::operands::entity_selections::decode_entity_selection_operands(
+                        scan, scopes, groups, headers,
+                    )
+                });
+                let h_body = scope.spawn(move || {
+                    crate::design::decode::operands::body_recipes::decode_body_recipe_operands(
+                        scan, scopes, groups, headers, recipes,
+                    )
+                });
+                let profile_selections =
+                    crate::design::decode::operands::sketch_profiles::decode_profile_curve_selections(
+                        ctx, scan, groups, headers,
+                    );
+                (
+                    h_extrude.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "extrude selection member decode failed",
+                        ))
+                    }),
+                    h_entity.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "entity selection operand decode failed",
+                        ))
+                    }),
+                    profile_selections,
+                    h_body.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed("body recipe operand decode failed"))
+                    }),
+                )
+            });
+        design.design_extrude_selection_members = extrude_members?;
+        design.design_entity_selection_operands = entity_operands?;
+        design.design_profile_curve_selections = profile_selections?;
+        design.design_body_recipe_operands = body_operands?;
+    } else {
+        design.design_extrude_selection_members =
+            crate::design::decode::operands::extrude_selections::decode_extrude_selection_members(
+                scan,
+                &design.design_parameter_scopes,
+                &design.design_extrude_selection_groups,
+                &design.design_record_headers,
+            )?;
+        design.design_entity_selection_operands =
+            crate::design::decode::operands::entity_selections::decode_entity_selection_operands(
+                scan,
+                &design.design_parameter_scopes,
+                &design.design_construction_operand_groups,
+                &design.design_record_headers,
+            )?;
+        design.design_profile_curve_selections =
+            crate::design::decode::operands::sketch_profiles::decode_profile_curve_selections(
+                ctx,
+                scan,
+                &design.design_construction_operand_groups,
+                &design.design_record_headers,
+            )?;
+        design.design_body_recipe_operands =
+            crate::design::decode::operands::body_recipes::decode_body_recipe_operands(
+                scan,
+                &design.design_parameter_scopes,
+                &design.design_construction_operand_groups,
+                &design.design_record_headers,
+                &prereqs.construction_recipes,
+            )?;
+    }
+    crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
-        &design.design_parameter_scopes,
-        &design.asm_histories,
-    );
-    crate::history::selection::bind_hole_selection_history(
         &mut design.design_parameter_scopes,
         &design.asm_histories,
     );
-    design.design_body_recipe_operands =
-        crate::design::decode::operands::body_recipes::decode_body_recipe_operands(
-            scan,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &design.design_record_headers,
-            &prereqs.construction_recipes,
-        )?;
     crate::design::decode::operands::extrude_roles::release_extrude_body_target_groups(
         &mut design.design_construction_operand_groups,
         &design.design_body_recipe_operands,
@@ -1795,45 +2537,131 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         &design.asm_histories,
     ));
-    let body_recipe_histories = if design
-        .asm_histories
-        .iter()
-        .all(|history| history.states().len() <= crate::history::KEEP_MATERIALIZED_MAX_STATES)
-    {
-        crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories)
+    let (body_recipe_res, edge_res, owner_sources_res) = if cadmpeg_core::parallelism() > 1 {
+        let scopes = &design.design_parameter_scopes;
+        let recipes = &prereqs.construction_recipes;
+        let histories = &design.asm_histories;
+        let construction_identities = &design.design_construction_operand_identities;
+        let naming_spaces = &prereqs.design_component_naming_spaces;
+        let body_bindings = &prereqs.design_body_bindings;
+        let groups = &design.design_construction_operand_groups;
+        let headers = &design.design_record_headers;
+        let subentity_tags = geometry.persistent_subentity_tags;
+        let body_operands = &mut design.design_body_recipe_operands;
+        let extrude_members = &mut design.design_extrude_selection_members;
+        let mut edge_losses = Vec::new();
+        let (extrude_res, body_recipe_res, edge_res, owner_sources_res) = crate::scoped::scope(
+            |scope| {
+                let h_body = scope.spawn(move || {
+                crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+                    body_operands,
+                    recipes,
+                    scopes,
+                    crate::history::binding_histories::BindingHistories::Shared(histories),
+                )
+            });
+                let h_extrude = scope.spawn(move || {
+                crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
+                    extrude_members,
+                    construction_identities,
+                );
+                crate::history::selection::bind_extrude_selection_history(
+                    extrude_members,
+                    naming_spaces,
+                    body_bindings,
+                    histories,
+                );
+            });
+                let h_owners = scope.spawn(move || {
+                    crate::design::decode::operands::compact_owner::source_selectors(
+                        scan,
+                        groups,
+                        construction_identities,
+                        body_bindings,
+                    )
+                });
+                let edge_res = (|| -> Result<_, CodecError> {
+                    let mut operands =
+                        crate::design::decode::operands::edge_operands::decode_edge_operands(
+                            ctx,
+                            scan,
+                            scopes,
+                            groups,
+                            headers,
+                            recipes,
+                            &mut edge_losses,
+                        )?;
+                    crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates(
+                    &mut operands,
+                    recipes,
+                    subentity_tags,
+                );
+                    Ok(operands)
+                })();
+                let extrude_res = h_extrude
+                    .join()
+                    .map_err(|_| CodecError::malformed("extrude selection history binding failed"));
+                (
+                    extrude_res,
+                    h_body.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "body recipe operand history binding failed",
+                        ))
+                    }),
+                    edge_res,
+                    h_owners.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "compact owner selector decode failed",
+                        ))
+                    }),
+                )
+            },
+        );
+        profile_losses.extend(edge_losses);
+        extrude_res?;
+        (body_recipe_res, edge_res, owner_sources_res)
     } else {
-        crate::history::binding_histories::BindingHistories::Release(&mut design.asm_histories)
-    };
-    crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
-        &mut design.design_body_recipe_operands,
-        &prereqs.construction_recipes,
-        &design.design_parameter_scopes,
-        body_recipe_histories,
-    )?;
-    crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
-        &mut design.design_extrude_selection_members,
-        &design.design_construction_operand_identities,
-    );
-    crate::history::selection::bind_extrude_selection_history(
-        &mut design.design_extrude_selection_members,
-        &prereqs.design_component_naming_spaces,
-        &prereqs.design_body_bindings,
-        &design.asm_histories,
-    );
-    design.design_edge_operands =
-        crate::design::decode::operands::edge_operands::decode_edge_operands(
+        let body_recipe_res =
+            crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+                &mut design.design_body_recipe_operands,
+                &prereqs.construction_recipes,
+                &design.design_parameter_scopes,
+                crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
+            );
+        crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
+            &mut design.design_extrude_selection_members,
+            &design.design_construction_operand_identities,
+        );
+        crate::history::selection::bind_extrude_selection_history(
+            &mut design.design_extrude_selection_members,
+            &prereqs.design_component_naming_spaces,
+            &prereqs.design_body_bindings,
+            &design.asm_histories,
+        );
+        let mut operands = crate::design::decode::operands::edge_operands::decode_edge_operands(
             ctx,
             scan,
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
             &design.design_record_headers,
             &prereqs.construction_recipes,
+            &mut profile_losses,
         )?;
-    crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates(
-        &mut design.design_edge_operands,
-        &prereqs.construction_recipes,
-        geometry.persistent_subentity_tags,
-    );
+        crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates(
+            &mut operands,
+            &prereqs.construction_recipes,
+            geometry.persistent_subentity_tags,
+        );
+        let owner_sources = crate::design::decode::operands::compact_owner::source_selectors(
+            scan,
+            &design.design_construction_operand_groups,
+            &design.design_construction_operand_identities,
+            &prereqs.design_body_bindings,
+        )?;
+        (body_recipe_res, Ok(operands), Ok(owner_sources))
+    };
+    body_recipe_res?;
+    design.design_edge_operands = edge_res?;
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
@@ -1846,12 +2674,7 @@ fn extend_related_design_records(
         &design.asm_histories,
         &mut Vec::new(),
     );
-    let owner_sources = crate::design::decode::operands::compact_owner::source_selectors(
-        scan,
-        &design.design_construction_operand_groups,
-        &design.design_construction_operand_identities,
-        &prereqs.design_body_bindings,
-    )?;
+    let owner_sources = owner_sources_res?;
     let lineage_scopes = crate::history::compact_lineage::bind(
         crate::history::compact_lineage::Inputs {
             scopes: &design.design_parameter_scopes,
@@ -1965,23 +2788,37 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
+    crate::history::shell_walls::bind_shell_wall_selections(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        &design.design_face_operands,
+        &scope_histories,
+        &design.asm_histories,
+    );
+    profile_losses.extend(
+        crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
+            scan,
+            &mut design.design_parameter_scopes,
+            &design.design_record_headers,
+            &prereqs.construction_recipes,
+            &prereqs.design_parameter_owners,
+            &prereqs.design_parameters,
+            &design.design_placement_constructions,
+        )?,
+    );
+    profile_losses.extend(bind_work_construction_inputs(
         scan,
         &mut design.design_parameter_scopes,
-        &design.design_record_headers,
-        &prereqs.construction_recipes,
-        &prereqs.design_parameter_owners,
-        &prereqs.design_parameters,
-    )?;
-    crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
-        &mut design.design_parameter_scopes,
-        geometry.persistent_subentity_tags,
-    );
-    crate::history::vertex_recipes::bind_vertex_recipe_history(
-        &mut design.design_parameter_scopes,
-        timelines,
-        &design.asm_histories,
-    )?;
+        WorkConstructionInputs {
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            edge_operands: &design.design_edge_operands,
+            sketch_points,
+            tags: geometry.persistent_subentity_tags,
+            timelines,
+            histories: &design.asm_histories,
+        },
+    )?);
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2028,7 +2865,7 @@ fn extend_related_design_records(
                 recipes: &prereqs.construction_recipes,
                 stream_lengths: &stream_lengths,
             },
-        )?;
+        );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,

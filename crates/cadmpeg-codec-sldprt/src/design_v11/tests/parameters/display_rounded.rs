@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bare length displays that no stored record values, near zero included.
 
+use super::pmi_bounds::{kind_and_number, parameters_with_records};
 use super::*;
 
 const EPS_VALUE: f64 = 1.0e-9;
@@ -137,4 +138,69 @@ fn a_bare_inch_display_near_zero_states_its_displayed_number_in_inches() {
             ("Fine", "0.01[in]", 0.254),
         ],
     );
+}
+
+#[test]
+fn a_length_the_object_stream_states_replaces_its_rounded_display() {
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+    let keywords = br#"<Keywords Name="Bracket">
+            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
+                <Dimension Name="D1">R2.54</Dimension>
+                <Dimension Name="D2">1.9</Dimension>
+            </Feature>
+        </Keywords>"#;
+    let (parameters, notes) = parameters_with_records(
+        keywords,
+        &[],
+        &[("Sketch1", "D1", 0.002_54), ("Sketch1", "D2", 0.001_897_38)],
+        false,
+        &[],
+        &[],
+        None,
+    );
+    let (kind, number) = kind_and_number(&parameters, "D2");
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert!((number.unwrap() - 1.897_38).abs() < 1e-9, "{number:?}");
+    let (kind, number) = kind_and_number(&parameters, "D1");
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert!((number.unwrap() - 2.54).abs() < 1e-9, "{number:?}");
+    assert!(
+        !notes.iter().any(|note| note
+            .message
+            .contains("hold their dimension's displayed number")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn a_stated_length_that_the_display_does_not_round_is_not_taken() {
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let keywords = br#"<Keywords Name="Bracket">
+            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
+                <Dimension Name="D1">1.9</Dimension>
+                <Dimension Name="D2">1.9</Dimension>
+            </Feature>
+        </Keywords>"#;
+    // D1 states 2.5 mm, which `1.9` shows neither in millimetres nor in
+    // inches. D2 states 1.9 inches, which `1.9` shows in inches only, and the
+    // part's length unit is the millimetre.
+    let (parameters, _) = parameters_with_records(
+        keywords,
+        &[],
+        &[("Sketch1", "D1", 0.0025), ("Sketch1", "D2", 0.001_9 * 25.4)],
+        false,
+        &[],
+        &[],
+        None,
+    );
+    for name in ["D1", "D2"] {
+        let (kind, number) = kind_and_number(&parameters, name);
+        assert!(
+            matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
+                && number.is_none(),
+            "{name}: {kind:?} {number:?}"
+        );
+    }
 }

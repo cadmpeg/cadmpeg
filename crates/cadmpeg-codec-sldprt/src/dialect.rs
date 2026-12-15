@@ -15,12 +15,12 @@
 //! Two document-wide discriminants exist and only one is a grammar boundary.
 //! The container branch — compound file versus native block envelope
 //! ([`crate::container::looks_like_sldprt`]) — is the pre-parse dispatch, but
-//! the outer version word it yields is never compared to anything: `scan` hard
-//! -sets it to `0` on the compound-file branch and reads a big-endian `u32` at
-//! offset 4 on the native branch, and both values only reach the
-//! `outer_version` attribute. It is provenance, not evidence, and for that
-//! reason it is not a declared key here either: a value cadmpeg synthesizes on
-//! one of the two branches is not something the source declared.
+//! the outer version word it yields selects no grammar: `scan` reads a
+//! big-endian `u32` at offset 4 on the native branch and records none on the
+//! compound-file branch. The word reaches the `outer_version` attribute, and a
+//! word other than the observed value charges `source.dialect-unverified`
+//! because the native block grammar is then an assumption. It is not a
+//! declared key here.
 //!
 //! `swVersion` is the axis. It is not in the container header: it is an
 //! attribute of a `swSolidWorks` XML payload extracted after the scan. A
@@ -200,6 +200,7 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
     let extra =
         cadmpeg_parasolid::extra_layers(kernels, crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS);
     let mut losses = storage_disagreements(scan);
+    losses.extend(outer_version_loss(scan));
     for message in cadmpeg_parasolid::push_extras(&mut layers, extra) {
         losses.push(SldprtLossCode::DialectLayerCollision.note(message));
     }
@@ -312,6 +313,20 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
         }
     }
     losses
+}
+
+/// The outer version word of every observed native envelope (`sldprt.md` §1.1).
+const OBSERVED_OUTER_VERSION: u32 = 4;
+
+/// Report a native envelope whose outer version word is not the observed
+/// value: the block grammar is applied to it as an assumption.
+fn outer_version_loss(scan: &ContainerScan<'_>) -> Option<LossNote> {
+    let version = scan
+        .version
+        .filter(|word| *word != OBSERVED_OUTER_VERSION)?;
+    Some(SldprtLossCode::SourceDialectUnverified.note(format!(
+        "the outer version word is 0x{version:08x}, not the observed 0x{OBSERVED_OUTER_VERSION:08x}; the native block envelope grammar is applied as an assumption"
+    )))
 }
 
 /// The given-up sections that can hold the `swSolidWorks` envelope: every

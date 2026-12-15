@@ -183,6 +183,9 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let context = reader.context;
     let stored = context.read.objects.drafts.get(&reader.record.id);
+    if stored.is_some_and(|stored| stored.roles_assumed) {
+        reader.out.draft_roles.push(reader.feature.id.clone());
+    }
     let faces = stored
         .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
         .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));

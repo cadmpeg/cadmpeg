@@ -46,6 +46,120 @@ impl BindingHistories<'_> {
     }
 }
 
+use super::binding::FastMap;
+use crate::records::feature::scope::DesignParameterScope;
+
+pub(super) fn scope_index(
+    scopes: &[DesignParameterScope],
+) -> FastMap<(Option<&str>, u32), Option<&DesignParameterScope>> {
+    let mut index = FastMap::default();
+    for scope in scopes {
+        index
+            .entry((crate::ids::native_stream(&scope.id), scope.record_index))
+            .and_modify(|value| *value = None)
+            .or_insert(Some(scope));
+    }
+    index
+}
+
+pub(super) fn visit_histories_parallel<J: Send, R: Send + Default>(
+    histories: BindingHistories<'_>,
+    mut jobs: Vec<(usize, usize, J)>,
+    independent: bool,
+    visit: impl Fn(&[AsmHistory], usize, usize, Vec<J>, &mut R) + Sync,
+) -> Vec<R> {
+    let run = |histories, jobs| {
+        let mut result = R::default();
+        visit_state_groups_oldest_first(histories, jobs, |all, h, s, group| {
+            visit(all, h, s, group, &mut result);
+        });
+        result
+    };
+    let workers = cadmpeg_core::parallelism();
+    if let BindingHistories::Shared(all) = histories {
+        if independent && workers > 1 && jobs.len() > 1 {
+            const CHUNK_SPACING: usize = 32;
+            let mut orders = FastMap::default();
+            let mut ranked = jobs
+                .drain(..)
+                .map(|(history_index, state_index, job)| {
+                    let order = orders.entry(history_index).or_insert_with(|| {
+                        all.get(history_index)
+                            .and_then(AsmHistory::states_oldest_first)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(rank, index)| (index, rank))
+                            .collect::<FastMap<_, _>>()
+                    });
+                    let pos = order.get(&state_index).copied();
+                    (history_index, pos, state_index, job)
+                })
+                .collect::<Vec<_>>();
+            ranked.sort_by_key(|&(h, pos, state_index, _)| (h, pos.is_none(), pos, state_index));
+
+            let mut chunks: Vec<Vec<(usize, usize, J)>> = Vec::new();
+            let mut checkpoint_warm: FastMap<usize, usize> = FastMap::default();
+            let mut current_key: Option<(usize, usize)> = None;
+            for (h, pos, state_index, job) in ranked {
+                let bucket = match pos {
+                    Some(rank) => {
+                        let history_len = all.get(h).map_or(0, |hist| hist.states().len());
+                        if history_len > CHUNK_SPACING {
+                            if rank > 0 {
+                                checkpoint_warm
+                                    .entry(h)
+                                    .and_modify(|max_rank| *max_rank = (*max_rank).max(rank))
+                                    .or_insert(rank);
+                            }
+                            rank / CHUNK_SPACING
+                        } else {
+                            0
+                        }
+                    }
+                    None => usize::MAX,
+                };
+                if current_key != Some((h, bucket)) {
+                    chunks.push(Vec::new());
+                    current_key = Some((h, bucket));
+                }
+                if let Some(chunk) = chunks.last_mut() {
+                    chunk.push((h, state_index, job));
+                }
+            }
+            if chunks.len() > 1 {
+                for (h, max_rank) in checkpoint_warm {
+                    if let Some(history) = all.get(h) {
+                        if history.states().len() > super::KEEP_MATERIALIZED_MAX_STATES {
+                            let ckpt_rank = (max_rank / CHUNK_SPACING) * CHUNK_SPACING;
+                            if let Some(order) = history.states_oldest_first() {
+                                if let Some(&idx) = order.get(ckpt_rank) {
+                                    // discarded-value: pre-warm materialized checkpoints into StateCache before chunked reads.
+                                    let _ = history.topology(&history.states()[idx]);
+                                }
+                            }
+                        }
+                    }
+                }
+                let chunks = chunks
+                    .into_iter()
+                    .map(std::sync::Mutex::new)
+                    .collect::<Vec<_>>();
+                return crate::scoped::ordered(chunks.len(), |i| {
+                    let chunk = std::mem::take(
+                        &mut *chunks[i]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    run(BindingHistories::Shared(all), chunk)
+                });
+            }
+            jobs = chunks.into_iter().flatten().collect();
+        }
+    }
+    vec![run(histories, jobs)]
+}
+
 /// Visit the jobs of each `(history index, state index)` group, oldest state
 /// first within each history. Jobs keep their relative order within a group.
 pub(super) fn visit_state_groups_oldest_first<J>(
@@ -53,16 +167,20 @@ pub(super) fn visit_state_groups_oldest_first<J>(
     mut jobs: Vec<(usize, usize, J)>,
     mut visit: impl FnMut(&[AsmHistory], usize, usize, Vec<J>),
 ) {
-    let orders = histories
-        .get()
-        .iter()
-        .map(AsmHistory::states_oldest_first)
-        .collect::<Vec<_>>();
+    let mut orders = FastMap::default();
     jobs.sort_by_cached_key(|&(history_index, state_index, _)| {
-        let position = orders
-            .get(history_index)
-            .and_then(Option::as_ref)
-            .and_then(|order| order.iter().position(|&index| index == state_index));
+        let order = orders.entry(history_index).or_insert_with(|| {
+            histories
+                .get()
+                .get(history_index)
+                .and_then(AsmHistory::states_oldest_first)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(rank, index)| (index, rank))
+                .collect::<FastMap<_, _>>()
+        });
+        let position = order.get(&state_index).copied();
         (history_index, position.is_none(), position)
     });
     let mut jobs = jobs.into_iter().peekable();
@@ -116,4 +234,54 @@ pub(super) fn history_state_indexes(
         .iter()
         .position(|item| std::ptr::eq(item, state))?;
     Some((history_index, state_index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history_records::AsmHistoricalTopology;
+
+    #[test]
+    fn checkpoint_chunked_parallel_visit_matches_serial_oldest_first() {
+        let state_count = 70usize;
+        let mut states = Vec::with_capacity(state_count);
+        for step in (1..=state_count).rev() {
+            let state_id = i64::try_from(step).unwrap();
+            let prev = (step > 1).then_some(state_id - 1);
+            let mut s = crate::test_support::history::linked_state(state_id, prev);
+            s.1 = Some(AsmHistoricalTopology {
+                faces: vec![state_id],
+                ..Default::default()
+            });
+            states.push(s);
+        }
+        let history =
+            crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+        let histories = [history];
+        let jobs: Vec<(usize, usize, usize)> = (0..state_count).map(|i| (0, i, i)).collect();
+
+        let mut expected = Vec::new();
+        visit_state_groups_oldest_first(
+            BindingHistories::Shared(&histories),
+            jobs.clone(),
+            |_, _, state_index, group| {
+                expected.push((state_index, group));
+            },
+        );
+
+        let parallel_chunks: Vec<Vec<(usize, Vec<usize>)>> = visit_histories_parallel(
+            BindingHistories::Shared(&histories),
+            jobs,
+            true,
+            |_, _, state_index, group, out: &mut Vec<(usize, Vec<usize>)>| {
+                out.push((state_index, group));
+            },
+        );
+        assert!(
+            parallel_chunks.len() > 1 || cadmpeg_core::parallelism() == 1,
+            "expected multi-chunk fanout across 70 states"
+        );
+        let merged: Vec<(usize, Vec<usize>)> = parallel_chunks.into_iter().flatten().collect();
+        assert_eq!(merged, expected);
+    }
 }

@@ -56,10 +56,9 @@ const GRAPH_DOC: &str = r#"{
 fn graph_input_over_256_mib_is_refused_before_json_parse() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("oversized.json");
-    std::fs::File::create(&path)
-        .unwrap()
-        .set_len(256 * 1024 * 1024 + 1)
-        .unwrap();
+    let mut file = std::fs::File::create(&path).unwrap();
+    std::io::Write::write_all(&mut file, b"{").unwrap();
+    file.set_len(256 * 1024 * 1024 + 1).unwrap();
     cadmpeg()
         .args(["query", "graph", path.to_str().unwrap(), "geometry.faces"])
         .assert()
@@ -116,7 +115,7 @@ fn graph_rejects_report_and_sidecar() {
         .stderr(
             predicate::str::contains("command report")
                 .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("dump SOURCE")),
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
@@ -131,7 +130,8 @@ fn graph_rejects_report_and_sidecar() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("fidelity.json").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("fidelity.json")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 

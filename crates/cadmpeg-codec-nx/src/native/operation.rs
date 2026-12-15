@@ -126,6 +126,10 @@ pub(crate) enum Definition {
     Revolve,
     /// A sweep whose profile and path are unread.
     Sweep,
+    /// A ruled surface between two section strings whose inputs are unread.
+    RuledSurface,
+    /// A planar sheet bounded by one closed string whose boundary is unread.
+    BoundedPlane,
     CurveMesh,
     FreeformSurface,
     Draft,
@@ -134,6 +138,7 @@ pub(crate) enum Definition {
     MoveObject,
     DeleteFace,
     MirrorFace,
+    MirrorFeature,
     Subdivision,
     TopologyOptimization,
     Rib,

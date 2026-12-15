@@ -14,6 +14,9 @@ names = [
     "CatiaBodyMetadata",
     "CatiaCodec",
     "CatiaPrtContBody",
+    "V5DocumentKind",
+    "V5OuterStreamView",
+    "classify_v5_document",
     "decode_v5_body_metadata",
     "decode_v5_prtcont_bodies",
 ]
@@ -92,9 +95,13 @@ fuzz = "absent"
 fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
+id = "solidcraft"
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
+fuzz = "required"
+
+[[crate]]
 id = "sldprt"
 names = ["SldprtCodec"]
-hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]
@@ -127,3 +134,9 @@ id = "onshape"
 names = ["OnshapeCodec"]
 fuzz = "absent"
 fuzz_reason = "synthetic bundles exercise OnshapeCodec"
+
+[[crate]]
+id = "xt"
+names = ["XtCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls XtCodec directly"

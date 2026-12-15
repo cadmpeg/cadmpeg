@@ -1,6 +1,6 @@
 # cadmpeg-codec-solidedge
 
-Read-only decoder for Solid Edge part (`.par`), sheet-metal (`.psm`), and assembly (`.asm`) compound documents into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-solidedge` decodes Solid Edge part (`.par`), sheet-metal (`.psm`), and assembly (`.asm`) compound documents into [`cadmpeg-ir`][ir] (read-only).
 
 Detects Solid Edge compound containers, lists their streams, and decodes primary Parasolid partitions from part and sheet-metal documents into B-rep topology, analytic surfaces and curves, and NURBS.
 
@@ -37,7 +37,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `decoded.report().losses` before consuming geometry. Unreadable partitions and unresolved carriers produce machine-readable losses. Feature history, display attributes, and assembly placements are unimplemented.
+Inspect `decoded.report().losses` before consuming geometry.
+
+## Format and transfer
+
+Solid Edge files use Microsoft Compound File Binary storage. The codec identifies part, sheet-metal, and assembly documents from their compound streams and decodes primary Parasolid partitions in `.par` and `.psm` files through the shared `cadmpeg-parasolid` driver, converting Parasolid lengths from metres to millimetres.
+
+Profile curves decode into design sketch entities, while keypoints, constraints, dimensions, and other unread profile items report `sketch.relations-unread` (with keypoints noted in the loss message). Unreadable partitions and unresolved carriers produce machine-readable losses; feature history, display attributes, and assembly placements remain unimplemented.
 
 ## Documentation
 

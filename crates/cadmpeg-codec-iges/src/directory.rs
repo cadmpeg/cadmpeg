@@ -347,7 +347,7 @@ impl QuarantinedDirectoryRecord {
     }
 }
 
-fn fields(line: &PhysicalLine) -> [[u8; 8]; 9] {
+fn fields(line: &PhysicalLine<'_>) -> [[u8; 8]; 9] {
     let mut fields = [[b' '; 8]; 9];
     for (target, source) in fields.iter_mut().zip(line.payload.chunks_exact(8)) {
         target.copy_from_slice(source);
@@ -355,7 +355,115 @@ fn fields(line: &PhysicalLine) -> [[u8; 8]; 9] {
     fields
 }
 
+const DIRECTORY_PARSE_CHUNK: usize = 1024;
+// resource-cap: MAX_DENSE_SEQ_SLOTS = N
+const MAX_DENSE_SEQ_SLOTS: usize = 4_000_000;
+
+/// Dense odd-sequence lookup table (`1, 3, 5, ...`) with `BTreeMap` fallback
+/// for even, duplicate-overflow, or sparse high sequences.
+#[derive(Debug, Clone)]
+pub(crate) struct SeqIndex<T> {
+    dense: Vec<Option<T>>,
+    overflow: BTreeMap<u32, T>,
+}
+
+impl<T> Default for SeqIndex<T> {
+    fn default() -> Self {
+        Self {
+            dense: Vec::new(),
+            overflow: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> SeqIndex<T> {
+    fn dense_slot(sequence: u32) -> Option<usize> {
+        if sequence % 2 == 1 {
+            usize::try_from((sequence - 1) / 2).ok()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn from_pairs(len_hint: usize, pairs: impl IntoIterator<Item = (u32, T)>) -> Self {
+        let max_dense = len_hint
+            .checked_add(len_hint / 4)
+            .unwrap_or(len_hint)
+            .clamp(64, MAX_DENSE_SEQ_SLOTS);
+        let mut dense: Vec<Option<T>> = Vec::new();
+        let mut overflow = BTreeMap::new();
+        for (sequence, value) in pairs {
+            if let Some(slot) = Self::dense_slot(sequence).filter(|slot| *slot < max_dense) {
+                if slot >= dense.len() {
+                    let needed = slot + 1;
+                    if dense.capacity() < needed {
+                        let target = max_dense.min(needed.max(len_hint));
+                        if let Some(extra) = target.checked_sub(dense.len()) {
+                            dense.reserve(extra);
+                        }
+                    }
+                    dense.resize_with(needed, || None);
+                }
+                dense[slot] = Some(value);
+            } else {
+                overflow.insert(sequence, value);
+            }
+        }
+        Self { dense, overflow }
+    }
+
+    pub(crate) fn get(&self, sequence: u32) -> Option<&T> {
+        if let Some(slot) = Self::dense_slot(sequence) {
+            if let Some(entry) = self.dense.get(slot) {
+                return entry.as_ref();
+            }
+        }
+        self.overflow.get(&sequence)
+    }
+}
+
+pub(crate) fn seq_index<'a>(
+    entries: impl IntoIterator<Item = &'a DirectoryEntry>,
+) -> SeqIndex<&'a DirectoryEntry> {
+    let items: Vec<&'a DirectoryEntry> = entries.into_iter().collect();
+    SeqIndex::from_pairs(
+        items.len(),
+        items.into_iter().map(|entry| (entry.sequence, entry)),
+    )
+}
+
+fn is_ascii_trim_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
 fn integer(field: [u8; 8], name: &'static str) -> Result<i64, DirectoryDefect> {
+    if field.is_ascii() {
+        let start = field
+            .iter()
+            .position(|byte| !is_ascii_trim_whitespace(*byte))
+            .unwrap_or(field.len());
+        if start == field.len() {
+            return Ok(0);
+        }
+        let end = field
+            .iter()
+            .rposition(|byte| !is_ascii_trim_whitespace(*byte))
+            .map_or(start, |pos| pos + 1);
+        let trimmed = &field[start..end];
+        let (negative, digits) = match trimmed[0] {
+            b'-' => (true, &trimmed[1..]),
+            b'+' => (false, &trimmed[1..]),
+            _ => (false, trimmed),
+        };
+        if digits.is_empty() || digits.iter().any(|byte| !byte.is_ascii_digit()) {
+            return Err(DirectoryDefect::FieldNotAnInteger(name));
+        }
+        let mut value = 0_i64;
+        for &digit in digits {
+            value = value * 10 + i64::from(digit - b'0');
+        }
+        return Ok(if negative { -value } else { value });
+    }
     let text = std::str::from_utf8(&field)
         .map_err(|_| DirectoryDefect::FieldNotAscii(name))?
         .trim();
@@ -415,8 +523,8 @@ fn status(field: [u8; 8]) -> Result<SourceStatus, DirectoryDefect> {
 
 fn parse_pair(
     sequence: u32,
-    first: &PhysicalLine,
-    second: &PhysicalLine,
+    first: &PhysicalLine<'_>,
+    second: &PhysicalLine<'_>,
     global_table: GlobalTable,
 ) -> Result<DirectoryEntry, DirectoryDefect> {
     let first_fields = fields(first);
@@ -470,21 +578,21 @@ fn parse_pair(
 
 /// The byte length from the start of `first` to the end of the card
 /// payload of `last`.
-pub(crate) fn card_span(first: &PhysicalLine, last: &PhysicalLine) -> Option<u64> {
+pub(crate) fn card_span(first: &PhysicalLine<'_>, last: &PhysicalLine<'_>) -> Option<u64> {
     last.offset
         .checked_add(cadmpeg_core::decode::u64_from_index(last.payload.len()))?
         .checked_sub(first.offset)
 }
 
 fn quarantine(
-    first: (u32, &PhysicalLine),
-    rest: &[(u32, &PhysicalLine)],
+    first: (u32, &PhysicalLine<'_>),
+    rest: &[(u32, &PhysicalLine<'_>)],
     defect: DirectoryDefect,
 ) -> QuarantinedDirectoryRecord {
     let mut bytes = Vec::new();
     let mut last = first.1;
     for line in std::iter::once(first.1).chain(rest.iter().map(|(_, line)| *line)) {
-        bytes.extend_from_slice(&line.payload);
+        bytes.extend_from_slice(line.payload);
         last = line;
     }
     QuarantinedDirectoryRecord {
@@ -503,26 +611,46 @@ pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
 ) -> Result<(Vec<DirectoryEntry>, Vec<QuarantinedDirectoryRecord>), CodecError> {
     let lines: Vec<_> = scan.section(Section::Directory).collect();
-    let mut entries = Vec::new();
-    let mut quarantined = Vec::new();
-    let mut pairs = lines.chunks_exact(2);
-    for pair in pairs.by_ref() {
-        ctx.charge_entities(1, "iges_directory_entries")?;
-        match parse_pair(pair[0].0, pair[0].1, pair[1].1, global_table) {
-            Ok(entry) => {
-                entries.push(entry);
-            }
-            Err(defect) => {
-                quarantined.push(quarantine(pair[0], &pair[1..], defect));
+    let pair_count = lines.len() / 2;
+    let paired_lines = &lines[..pair_count * 2];
+    let remainder = &lines[pair_count * 2..];
+    let chunks: Vec<_> = paired_lines.chunks(DIRECTORY_PARSE_CHUNK * 2).collect();
+    let chunk_results = ctx.map_ordered(&chunks, |ctx, chunk| {
+        let mut chunk_entries = Vec::with_capacity(chunk.len() / 2);
+        let mut chunk_quarantined = Vec::new();
+        for pair in chunk.chunks_exact(2) {
+            ctx.charge_entities(1, "iges_directory_entries")?;
+            match parse_pair(pair[0].0, pair[0].1, pair[1].1, global_table) {
+                Ok(entry) => chunk_entries.push(entry),
+                Err(defect) => {
+                    chunk_quarantined.push(quarantine(pair[0], &pair[1..], defect));
+                }
             }
         }
+        Ok::<_, CodecError>((chunk_entries, chunk_quarantined))
+    });
+    let mut entries = Vec::with_capacity(pair_count);
+    let mut quarantined = Vec::new();
+    for result in chunk_results {
+        let (chunk_entries, chunk_quarantined) = result?;
+        entries.extend(chunk_entries);
+        quarantined.extend(chunk_quarantined);
     }
-    if let Some(unpaired) = pairs.remainder().first() {
+    if let Some(unpaired) = remainder.first() {
         ctx.charge_entities(1, "iges_directory_entries")?;
 
         quarantined.push(quarantine(*unpaired, &[], DirectoryDefect::UnpairedCard));
     }
     Ok((entries, quarantined))
+}
+
+/// `entries` keyed by sequence; a later entry of a repeated sequence
+/// replaces an earlier one. The map is built in bulk from the sorted keys.
+pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
+    entries
+        .iter()
+        .map(|entry| (entry.sequence, entry))
+        .collect()
 }
 
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {

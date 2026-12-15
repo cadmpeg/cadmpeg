@@ -4,8 +4,11 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::test_support::charged_at;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product, ResourceDimension,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -51,6 +54,54 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
         .filter(|loss| loss.code.local_code() == "history.states-unread")
         .collect::<Vec<_>>();
     assert!(unread.is_empty(), "{unread:#?}");
+}
+
+#[test]
+fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
+    let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
+    let archive = f3z_archive("root.f3d", &[("root.f3d", document)]);
+    let options = DecodeOptions {
+        demand: DecodeDemand::everything().without(Product::StoredStates),
+        ..DecodeOptions::default()
+    };
+    for bytes in [document.as_slice(), archive.as_slice()] {
+        let full = decode(bytes);
+        let skipped = F3dCodec
+            .decode(&mut Cursor::new(bytes), &options)
+            .expect("decode the fixture without its stored states");
+        assert!(!full.ir().design.evaluations.is_empty());
+        assert!(full.ir().omitted().is_empty());
+        assert!(skipped.ir().design.evaluations.is_empty());
+        assert!(skipped.ir().omitted().contains(Product::StoredStates));
+        assert_eq!(
+            unbound(&skipped.ir().design.features),
+            unbound(&full.ir().design.features)
+        );
+        assert_eq!(skipped.ir().design.scopes, full.ir().design.scopes);
+        assert_eq!(skipped.ir().geometry, full.ir().geometry);
+        assert_eq!(skipped.ir().model, full.ir().model);
+    }
+}
+
+/// `features` with the entities each pick resolves to removed, since those
+/// are entities of the stored states.
+fn unbound(features: &[Feature]) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields.contains_key("target") {
+                    fields.remove("resolved");
+                }
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value =
+        cadmpeg_core::serde_erase::json::to_value(features).expect("serialize the features");
+    strip(&mut value);
+    value
 }
 
 /// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
@@ -121,4 +172,84 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
         archived >= alone + scanned + 2 * expanded,
         "{archived} < {alone} + {scanned} + 2 * {expanded}"
     );
+}
+
+#[test]
+fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, XREF_ROLE};
+
+    let document = include_bytes!("../../../../corpus/f3d/combine_tools_n3.f3d");
+    let alone = decode(document);
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archived = decode(&f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &root), ("part.f3d", document)],
+    ));
+    let chain = &alone.ir().design.evaluations;
+    assert!(chain.len() > 2);
+    let chained = chain
+        .iter()
+        .filter(|evaluation| {
+            matches!(
+                evaluation.content.as_ref().map(|content| &content.base),
+                Some(cadmpeg_ir::design::evaluation::StateBase::Evaluation(_))
+            )
+        })
+        .count();
+    assert_eq!(chained, chain.len() - 1);
+    let member = archived
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .filter(|evaluation| evaluation.id.as_str().starts_with("f3d:part.f3d@"))
+        .collect::<Vec<_>>();
+    let definition = &member.first().expect("member evaluations").scope;
+    assert_eq!(
+        member
+            .iter()
+            .map(|evaluation| evaluation_value(evaluation, definition))
+            .collect::<Vec<_>>(),
+        chain
+            .iter()
+            .map(|evaluation| prefixed(&evaluation_value(evaluation, definition)))
+            .collect::<Vec<_>>()
+    );
+    let unread = archived
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == F3dLossCode::HistoryStatesUnread.kind()
+                && loss.message.contains(definition.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert!(unread.is_empty(), "{unread:#?}");
+}
+
+/// `evaluation` as a JSON value, with its scope set to `definition`.
+fn evaluation_value(
+    evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
+    definition: &cadmpeg_ir::ids::ProductDefinitionId,
+) -> serde_json::Value {
+    let mut evaluation = evaluation.clone();
+    evaluation.scope = definition.clone();
+    cadmpeg_core::serde_erase::json::to_value(&evaluation).expect("serialize the evaluation")
+}
+
+/// `value` with each F3D identity of the root document given the identity
+/// prefix of the archive member `part.f3d`.
+fn prefixed(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(id) => serde_json::Value::String(match id.strip_prefix("f3d:") {
+            Some(local) if !local.starts_with("xref:") => format!("f3d:part.f3d@{local}"),
+            _ => id.clone(),
+        }),
+        serde_json::Value::Array(items) => items.iter().map(prefixed).collect(),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| (key.clone(), prefixed(value)))
+            .collect(),
+        other => other.clone(),
+    }
 }

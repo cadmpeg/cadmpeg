@@ -90,13 +90,12 @@ pub(crate) fn neutral_model_is_admissible(
     pending_unknowns: &[UnknownRecord],
 ) -> Result<bool, cadmpeg_core::CodecError> {
     ir.finalize();
-    Ok(cadmpeg_ir::admit_with_additional_native_identities(
+    cadmpeg_ir::admits_with_additional_native_identities(
         ctx,
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
-    )?
-    .is_ok())
+    )
 }
 
 /// One curve or surface carrier identity.

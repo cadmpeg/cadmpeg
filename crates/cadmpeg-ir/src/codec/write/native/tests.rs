@@ -2,11 +2,13 @@
 
 use super::{NativeDisposition, NativeDispositions};
 use crate::codec::write::target::{DialectFree, TargetRequest};
-use crate::codec::write::{ArenaCoverage, EncodeInput, Encoder, EncoderBackend, ExportBody};
+use crate::codec::write::{
+    ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
+};
 use crate::codec::FormatId;
 use crate::report::loss::LossNote;
 use crate::CadIr;
-use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
@@ -15,8 +17,9 @@ struct NativeEncoder(NativeDispositions);
 impl EncoderBackend for NativeEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
 
@@ -77,25 +80,35 @@ fn omissions(native: NativeDispositions) -> Vec<LossNote> {
         .collect()
 }
 
-fn messages(native: NativeDispositions) -> Vec<String> {
+fn messages(native: NativeDispositions) -> Vec<(String, Option<u64>)> {
     omissions(native)
         .into_iter()
-        .map(|loss| loss.message)
+        .map(|loss| (loss.message, loss.count))
         .collect()
+}
+
+fn charge(message: &str, count: u64) -> (String, Option<u64>) {
+    (message.to_owned(), Some(count))
 }
 
 /// The default reason of [`NativeDispositions::dropped`] in these tests.
 const UNWRITTEN: &str = "which the test writer does not write";
 
 #[test]
-fn an_undeclared_namespace_is_charged_with_every_id_sorted_and_the_default_reason() {
+fn an_undeclared_namespace_is_charged_with_its_count_and_the_default_reason() {
     assert_eq!(
         messages(NativeDispositions::dropped(UNWRITTEN)),
         [
-            "the test write omits 2 native record(s) of `f3d` arena `history` which the test \
-             writer does not write: f3d:test:history#0, f3d:test:history#1",
-            "the test write omits 1 native record(s) of `nx` arena `records` which the test \
-             writer does not write: nx:test:record#0",
+            charge(
+                "the test write omits 2 native record(s) of `f3d` arena `history` which the test \
+                 writer does not write",
+                2
+            ),
+            charge(
+                "the test write omits 1 native record(s) of `nx` arena `records` which the test \
+                 writer does not write",
+                1
+            ),
         ]
     );
 }
@@ -106,7 +119,7 @@ fn given_up_stubs_are_never_charged() {
     native.arena("f3d", "unknowns", NativeDisposition::Dropped);
     assert!(messages(native)
         .iter()
-        .all(|message| !message.contains("unknown")));
+        .all(|(message, _)| !message.contains("unknown")));
 }
 
 #[test]
@@ -116,10 +129,11 @@ fn a_written_or_regenerated_namespace_is_not_charged() {
         native.namespace("f3d", disposition);
         assert_eq!(
             messages(native),
-            [
+            [charge(
                 "the test write omits 1 native record(s) of `nx` arena `records` which the test \
-              writer does not write: nx:test:record#0"
-            ]
+                 writer does not write",
+                1
+            )]
         );
     }
     assert!(omissions(NativeDispositions::written()).is_empty());
@@ -133,10 +147,11 @@ fn a_record_drop_wins_over_its_arena_and_namespace() {
         .drop_records("f3d", "that name an omitted body", ["f3d:test:history#1"]);
     assert_eq!(
         messages(native.clone()),
-        [
+        [charge(
             "the test write omits 1 native record(s) of `f3d` arena `history` that name an \
-          omitted body: f3d:test:history#1"
-        ]
+             omitted body: f3d:test:history#1",
+            1
+        )]
     );
     assert_eq!(
         native.disposition("f3d", "history", "f3d:test:history#0"),
@@ -145,6 +160,26 @@ fn a_record_drop_wins_over_its_arena_and_namespace() {
     assert_eq!(
         native.disposition("nx", "records", "nx:test:record#0"),
         NativeDisposition::Written
+    );
+}
+
+#[test]
+fn record_drops_that_cover_a_kept_arena_list_every_id() {
+    let mut native = NativeDispositions::written();
+    native
+        .arena("f3d", "history", NativeDisposition::Regenerated)
+        .drop_records(
+            "f3d",
+            "that name an omitted body",
+            ["f3d:test:history#1", "f3d:test:history#0"],
+        );
+    assert_eq!(
+        messages(native),
+        [charge(
+            "the test write omits 2 native record(s) of `f3d` arena `history` that name an \
+             omitted body: f3d:test:history#0, f3d:test:history#1",
+            2
+        )]
     );
 }
 
@@ -158,11 +193,42 @@ fn an_arena_with_drops_of_several_reasons_is_one_loss_that_states_each() {
     assert_eq!(
         messages(native),
         [
-            "the test write omits 2 native record(s) of `f3d` arena `history`: \
-             f3d:test:history#0, f3d:test:history#1; that name an omitted body: \
-             f3d:test:history#1; which the test format cannot hold: f3d:test:history#0",
-            "the test write omits 1 native record(s) of `nx` arena `records` which the test \
-             format cannot hold: nx:test:record#0",
+            charge(
+                "the test write omits 2 native record(s) of `f3d` arena `history`: that name an \
+                 omitted body: f3d:test:history#1; which the test format cannot hold: \
+                 f3d:test:history#0",
+                2
+            ),
+            charge(
+                "the test write omits 1 native record(s) of `nx` arena `records` which the test \
+                 format cannot hold",
+                1
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_record_drop_in_another_arena_keeps_a_whole_arena_drop_a_count() {
+    let mut native = NativeDispositions::written();
+    native
+        .arena("f3d", "history", NativeDisposition::Regenerated)
+        .drop_records("f3d", "that name an omitted body", ["f3d:test:history#1"])
+        .drop_arena("f3d", "unknowns", "which the test format cannot hold")
+        .namespace("nx", NativeDisposition::Dropped)
+        .drop_records("nx", "that name an omitted body", ["f3d:test:history#0"]);
+    assert_eq!(
+        messages(native),
+        [
+            charge(
+                "the test write omits 1 native record(s) of `f3d` arena `history` that name an \
+                 omitted body: f3d:test:history#1",
+                1
+            ),
+            charge(
+                "the test write omits 1 native record(s) of `nx` arena `records`",
+                1
+            ),
         ]
     );
 }
@@ -176,9 +242,10 @@ fn a_drop_declared_without_a_reason_takes_the_default_reason() {
         .namespace("nx", NativeDisposition::Written);
     assert_eq!(
         messages(native),
-        [
+        [charge(
             "the test write omits 2 native record(s) of `f3d` arena `history` which the test \
-          writer does not write: f3d:test:history#0, f3d:test:history#1"
-        ]
+             writer does not write",
+            2
+        )]
     );
 }

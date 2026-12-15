@@ -257,14 +257,14 @@ pub(crate) enum TreeParent {
 }
 
 impl TreeParent {
-    fn record_id(&self) -> Option<&str> {
+    pub(crate) fn record_id(&self) -> Option<&str> {
         match self {
             Self::Record { record_id, .. } => Some(record_id),
             Self::Source(_) => None,
         }
     }
 
-    fn source_id(&self) -> Option<FeatureSource> {
+    pub(crate) fn source_id(&self) -> Option<FeatureSource> {
         match self {
             Self::Record { source_id, .. } => *source_id,
             Self::Source(source_id) => Some(*source_id),
@@ -331,6 +331,14 @@ mod tree_parent_wire {
 pub(crate) const LAYER_XML_TAG: &str = "Layer";
 
 impl Feature {
+    pub(crate) fn source_ordinal(&self) -> u32 {
+        self.id
+            .strip_prefix("sldprt:history:feature#")
+            .and_then(|id| id.rsplit_once(':'))
+            .and_then(|(_, ordinal)| ordinal.parse().ok())
+            .unwrap_or(self.ordinal)
+    }
+
     /// Whether the record stands for a feature object, whose source `id` is
     /// then an identity in the space of feature objects. A layer `id` indexes
     /// the layers of its document.

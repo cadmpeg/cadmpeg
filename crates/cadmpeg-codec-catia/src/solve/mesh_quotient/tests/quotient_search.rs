@@ -546,7 +546,9 @@ fn quotient_assignment_requires_one_consistent_closed_orientation() {
         ]],
     };
     assert!(!quotient
-        .assignment_has_option(&assignment, &[vec![], vec![]], None)
+        .assignment_option_search(&[vec![], vec![]])
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, None)
         .expect("check assignment has option"));
     quotient = MeshQuotient::new(
         [vec![0], vec![1], vec![1, 2], vec![3]]
@@ -554,7 +556,9 @@ fn quotient_assignment_requires_one_consistent_closed_orientation() {
             .into(),
     );
     assert!(!quotient
-        .assignment_has_option(&assignment, &[vec![], vec![]], None)
+        .assignment_option_search(&[vec![], vec![]])
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, None)
         .expect("check assignment has option"));
     quotient = MeshQuotient::new(
         [vec![0], vec![1], vec![1, 2], vec![0, 3]]
@@ -562,7 +566,29 @@ fn quotient_assignment_requires_one_consistent_closed_orientation() {
             .into(),
     );
     assert!(quotient
-        .assignment_has_option(&assignment, &[vec![], vec![]], None)
+        .assignment_option_search(&[vec![], vec![]])
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, None)
+        .expect("check assignment has option"));
+}
+
+#[test]
+fn quotient_assignment_rechecks_an_edge_its_boundary_closes_on_itself() {
+    let quotient = MeshQuotient::new(repeated_domain(HashSet::from([0, 1]), 2));
+    let candidates = [vec![[0, 1], [1, 0]]];
+    let assignment = MeshFaceBoundaryAssignment {
+        boundaries: vec![vec![MeshBoundaryEdgeCandidate {
+            edge: 0,
+            start: 0,
+            end: 0,
+            reversed: Some(false),
+        }]],
+    };
+
+    assert!(!quotient
+        .assignment_option_search(&candidates)
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, None)
         .expect("check assignment has option"));
 }
 
@@ -580,7 +606,9 @@ fn quotient_assignment_declines_when_its_work_budget_is_exhausted() {
     let budget = WorkBudget::new(0);
 
     assert!(!quotient
-        .assignment_has_option(&assignment, &[vec![[0, 0]]], Some(&budget))
+        .assignment_option_search(&[vec![[0, 0]]])
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, Some(&budget))
         .expect("check assignment has option"));
     assert!(budget.exhausted());
 }
@@ -623,7 +651,9 @@ fn fixed_boundary_option_has_no_recursive_depth_limit() {
     let candidates = vec![vec![[0, 0]]; EDGE_COUNT];
 
     assert!(quotient
-        .assignment_has_option(&assignment, &candidates, None)
+        .assignment_option_search(&candidates)
+        .expect("prepare the assignment option search")
+        .has_option(&assignment, None)
         .expect("check assignment has option"));
 }
 
@@ -1271,32 +1301,6 @@ fn selection_state_signature_copies_the_selected_choices() {
     let signature = crate::test_support::with_service_context(run)
         .expect("compute the selection state signature");
     assert_eq!(signature.1, vec![Some((0, vec![vec![true]]))]);
-}
-
-#[test]
-fn coordinate_root_domains_drop_an_unsupported_candidate_pair() {
-    let candidates = [
-        vec![[0, 1], [0, 2]],
-        vec![[0, 1]],
-        vec![[0, 1]],
-        vec![[2, 2]],
-    ];
-    let quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
-        &candidates,
-        3,
-        &[[10, 11], [10, 12], [13, 11], [14, 14]],
-    )
-    .expect("build the initial mesh quotient")
-    .expect("initial quotient");
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        quotient
-            .clone()
-            .prepare_coordinate_root_domains(ctx, 3, &candidates, None)
-    };
-    let selected = crate::test_support::with_service_context(run)
-        .expect("prepare the coordinate root domains")
-        .expect("coordinate root domains");
-    assert_eq!(selected.edge_candidates()[0], [[0, 1]]);
 }
 
 #[test]

@@ -17,6 +17,137 @@ pub struct Node<'r> {
 }
 
 impl<'a> PrimaryRecords<'a> {
+    /// Rebase previously checked fields in a replay. Read declarations afresh
+    /// and check the plan before using any saved widths of that kind. Repeated
+    /// markers and nonstandard headers use the ordinary reader.
+    pub(crate) fn replay(
+        stream: &'a [u8],
+        expected: &[crate::deltas::replay::WrittenNode],
+        plans: &std::collections::BTreeMap<u16, SchemaPlan>,
+    ) -> Option<Self> {
+        use super::{HeaderRead, Sequence, Step};
+        use crate::deltas::replay::FieldLayout;
+        let HeaderRead::Framed(header, start) = super::header(stream, Sequence::Transmit) else {
+            return None;
+        };
+        if header.version == BaseVersion::V11000 {
+            return None;
+        }
+        let mut view = View::over_retained(stream);
+        view.seek(start)?;
+        let mut schemas = std::collections::BTreeMap::new();
+        let mut records = Vec::with_capacity(expected.len());
+        for image in expected {
+            let start = view.position();
+            if let (Some(definition), Some(fields)) = (schemas.get(&image.kind), image.layout.get())
+            {
+                let payload = start.checked_add(std::mem::size_of::<u16>())?;
+                let identity_at =
+                    payload.checked_add(fields.count.map_or(0, |_| std::mem::size_of::<u32>()))?;
+                let mut at = identity_at.checked_add(fields.identity_width)?;
+                let mut ranges = Vec::with_capacity(fields.widths.len());
+                for width in &fields.widths {
+                    let end = at.checked_add(*width)?;
+                    ranges.push(at..end);
+                    at = end;
+                }
+                if at != image.end {
+                    return None;
+                }
+                view.seek(at)?;
+                records.push(PrimaryRecord {
+                    definition: std::rc::Rc::clone(definition),
+                    xmt: crate::xmt::NonNullXmt::try_from(image.xmt).ok()?,
+                    range: start..at,
+                    identity_at,
+                    variable_length: fields.count,
+                    fields: ranges,
+                });
+            } else {
+                let first = !schemas.contains_key(&image.kind);
+                let Step::Record(record) = super::step(&mut view, header, &mut schemas).ok()?
+                else {
+                    return None;
+                };
+                if record.range.end != image.end
+                    || record.definition.kind != image.kind
+                    || u32::from(record.xmt) != image.xmt
+                    || (first && record.definition.as_ref() != plans.get(&image.kind)?)
+                {
+                    return None;
+                }
+                if image.layout.get().is_none() {
+                    let layout = FieldLayout {
+                        count: record.variable_length,
+                        identity_width: record
+                            .fields
+                            .first()
+                            .map_or(record.range.end, |field| field.start)
+                            - record.identity_at,
+                        widths: record.fields.iter().map(ExactSizeIterator::len).collect(),
+                    };
+                    drop(image.layout.set(layout));
+                }
+                records.push(record);
+            }
+        }
+        let start = view.position();
+        if !matches!(
+            super::step(&mut view, header, &mut schemas).ok()?,
+            Step::Terminator
+        ) {
+            return None;
+        }
+        Some(Self {
+            source: stream,
+            version: header.version,
+            header,
+            schemas,
+            records,
+            end: PrimaryEnd::Terminated {
+                terminator: start..view.position(),
+                suffix: view.position()..stream.len(),
+            },
+            terminator_required: true,
+            assumed: header.assumed,
+        })
+    }
+
+    /// Keep every descriptor, array and wrapper used by the NURBS joins.
+    /// A duplicate or an absent field must still reach the lane reader.
+    pub(crate) fn nurbs_records(&self) -> Self {
+        use crate::records::node_type::{
+            BSPLINE_VERTICES, B_CURVE, B_SURFACE, KNOT_MULT, KNOT_SET, NURBS_CURVE, NURBS_SURF,
+        };
+        let records = self
+            .records
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.definition.kind,
+                    B_SURFACE
+                        | B_CURVE
+                        | NURBS_SURF
+                        | NURBS_CURVE
+                        | KNOT_MULT
+                        | KNOT_SET
+                        | BSPLINE_VERTICES
+                )
+            })
+            .cloned()
+            .collect();
+        Self {
+            source: self.source,
+            version: self.version,
+            header: self.header,
+            schemas: self.schemas.clone(),
+            records,
+            end: self.end.clone(),
+            terminator_required: self.terminator_required,
+            assumed: self.assumed,
+        }
+    }
+
     /// Framed nodes in stream order.
     pub fn nodes(&self) -> impl Iterator<Item = Node<'_>> {
         self.records.iter().map(|record| Node {
@@ -29,7 +160,7 @@ impl<'a> PrimaryRecords<'a> {
     /// `record`, read by [`PrimaryRecords::read_at`], as a node of this
     /// sequence.
     #[must_use]
-    pub fn node<'r>(&'r self, record: &'r PrimaryRecord) -> Node<'r> {
+    pub(crate) fn node<'r>(&'r self, record: &'r PrimaryRecord) -> Node<'r> {
         Node {
             source: self.source,
             record,
@@ -67,6 +198,29 @@ impl<'a> PrimaryRecords<'a> {
 }
 
 impl<'r> Node<'r> {
+    /// The encoded index of every transmitted pointer element, in field
+    /// order; the null index is `1`.
+    #[must_use]
+    pub(crate) fn pointer_targets(&self) -> Option<Vec<u32>> {
+        let mut out = Vec::new();
+        for (field, range) in self
+            .record
+            .definition
+            .fields
+            .iter()
+            .zip(&self.record.fields)
+        {
+            if field.data_type != DataType::Pointer {
+                continue;
+            }
+            let mut view = View::over_retained(self.source.get(range.clone())?);
+            while view.remaining() > 0 {
+                out.push(crate::pointer::read(&mut view).filter(|value| *value != 0)?);
+            }
+        }
+        Some(out)
+    }
+
     /// The node type.
     #[must_use]
     pub fn kind(&self) -> u16 {
@@ -83,6 +237,25 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn range(&self) -> Range<usize> {
         self.record.range.clone()
+    }
+
+    /// The framed field layout of this node, for fast replay without re-framing.
+    pub(crate) fn field_layout(&self) -> crate::deltas::replay::FieldLayout {
+        crate::deltas::replay::FieldLayout {
+            count: self.record.variable_length,
+            identity_width: self
+                .record
+                .fields
+                .first()
+                .map_or(self.record.range.end, |field| field.start)
+                - self.record.identity_at,
+            widths: self
+                .record
+                .fields
+                .iter()
+                .map(ExactSizeIterator::len)
+                .collect(),
+        }
     }
 
     /// The node's effective field list.
@@ -116,11 +289,11 @@ impl<'r> Node<'r> {
     /// Whether each base field of the node's type has its base name,
     /// encoding, and position at the start of the node's fields.
     #[must_use]
-    pub fn has_base_layout(&self) -> bool {
+    pub(crate) fn has_base_layout(&self) -> bool {
         has_base_layout(self.version, self.record)
     }
 
-    /// Whether the node is a BODY whose effective field list is the 34-,
+    /// Whether the node is a BODY whose effective field list is the 33-, 34-,
     /// 35-, or 36-field list, each base field in its base encoding and role.
     #[must_use]
     pub fn has_mesh_body_layout(&self) -> bool {
@@ -129,7 +302,7 @@ impl<'r> Node<'r> {
 
     /// Where the node's first field starts, after its header.
     #[must_use]
-    pub fn fields_start(&self) -> Option<usize> {
+    pub(crate) fn fields_start(&self) -> Option<usize> {
         self.record.fields.first().map(|field| field.start)
     }
 
@@ -158,15 +331,27 @@ impl<'r> Node<'r> {
         Some(View::over_retained(self.source.get(range)?))
     }
 
-    /// The nonzero encoded index a scalar pointer field names.
+    /// One encoded pointer value from `view`.
+    ///
+    /// Base 11000 reads a wire-zero cell as the null index `1`; the older bases
+    /// do not frame a zero cell at all.
+    fn encoded_pointer(&self, view: &mut View<'_>) -> Option<u32> {
+        match (crate::pointer::read(view)?, self.version) {
+            (0, BaseVersion::V11000) => Some(1),
+            (0, _) => None,
+            (value, _) => Some(value),
+        }
+    }
+
+    /// The encoded index a scalar pointer field names; the null index is `1`.
     #[must_use]
     pub fn pointer(&self, name: &str) -> Option<u32> {
-        crate::pointer::read(&mut self.scalar(name, DataType::Pointer)?).filter(|value| *value != 0)
+        self.encoded_pointer(&mut self.scalar(name, DataType::Pointer)?)
     }
 
     /// The encoded indices of the named scalar pointer fields, in order.
     #[must_use]
-    pub fn pointers<const N: usize>(&self, names: [&str; N]) -> Option<[u32; N]> {
+    pub(crate) fn pointers<const N: usize>(&self, names: [&str; N]) -> Option<[u32; N]> {
         let mut out = [0; N];
         for (value, name) in out.iter_mut().zip(names) {
             *value = self.pointer(name)?;
@@ -201,7 +386,7 @@ impl<'r> Node<'r> {
     /// The byte range of the named field when it is a transmitted variable
     /// field of `data_type`.
     #[must_use]
-    pub fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
+    pub(crate) fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
         let fields = &self.record.definition.fields;
         let index = fields
             .iter()
@@ -231,14 +416,14 @@ impl<'r> Node<'r> {
         let mut view = self.fixed::<N>(name, DataType::Pointer)?;
         let mut out = [0; N];
         for value in &mut out {
-            *value = crate::pointer::read(&mut view).filter(|value| *value != 0)?;
+            *value = self.encoded_pointer(&mut view)?;
         }
         Some(out)
     }
 
     /// The values of a fixed byte array of `N` elements.
     #[must_use]
-    pub fn byte_array<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
+    pub(crate) fn byte_array<const N: usize>(&self, name: &str) -> Option<[u8; N]> {
         let mut view = self.fixed::<N>(name, DataType::Byte)?;
         view.take(N)?.try_into().ok()
     }
@@ -246,7 +431,7 @@ impl<'r> Node<'r> {
     /// The values of a fixed logical array of the extent its schema
     /// declares; `None` when an element is outside `0` and `1`.
     #[must_use]
-    pub fn logicals(&self, name: &str) -> Option<Vec<bool>> {
+    pub(crate) fn logicals(&self, name: &str) -> Option<Vec<bool>> {
         let fields = &self.record.definition.fields;
         let index = fields
             .iter()
@@ -267,7 +452,7 @@ impl<'r> Node<'r> {
 
     /// The values of a fixed real array of `N` elements.
     #[must_use]
-    pub fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
+    pub(crate) fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
         let mut view = self.fixed::<N>(name, DataType::Real)?;
         let mut out = [0.0; N];
         for value in &mut out {
@@ -300,6 +485,21 @@ impl<'r> Node<'r> {
             .collect()
     }
 
+    /// The values of a variable vector field, each three reals.
+    #[must_use]
+    pub(crate) fn vectors(&self, name: &str) -> Option<Vec<[f64; 3]>> {
+        let (mut view, count) = self.variable(name, DataType::Vector)?;
+        (0..count)
+            .map(|_| {
+                let mut vector = [0.0; 3];
+                for value in &mut vector {
+                    *value = f64::from_bits(view.u64_be()?);
+                }
+                Some(vector)
+            })
+            .collect()
+    }
+
     /// The values of a variable character field.
     #[must_use]
     pub fn chars(&self, name: &str) -> Option<Vec<u8>> {
@@ -309,14 +509,14 @@ impl<'r> Node<'r> {
 
     /// The values of a variable byte field.
     #[must_use]
-    pub fn bytes(&self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn bytes(&self, name: &str) -> Option<Vec<u8>> {
         let (mut view, count) = self.variable(name, DataType::Byte)?;
         view.take(count).map(<[u8]>::to_vec)
     }
 
     /// The values of a variable integer field.
     #[must_use]
-    pub fn integers(&self, name: &str) -> Option<Vec<u32>> {
+    pub(crate) fn integers(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Integer)?;
         (0..count).map(|_| view.u32_be()).collect()
     }
@@ -326,7 +526,7 @@ impl<'r> Node<'r> {
     pub fn pointer_list(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Pointer)?;
         (0..count)
-            .map(|_| crate::pointer::read(&mut view).filter(|value| *value != 0))
+            .map(|_| self.encoded_pointer(&mut view))
             .collect()
     }
 
@@ -335,29 +535,6 @@ impl<'r> Node<'r> {
     pub fn shorts(&self, name: &str) -> Option<Vec<u16>> {
         let (mut view, count) = self.variable(name, DataType::Short)?;
         (0..count).map(|_| view.u16_be()).collect()
-    }
-
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
-    #[must_use]
-    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
-        let mut out = Vec::new();
-        for (field, range) in self
-            .record
-            .definition
-            .fields
-            .iter()
-            .zip(&self.record.fields)
-        {
-            if field.data_type != DataType::Pointer {
-                continue;
-            }
-            let mut view = View::over_retained(self.source.get(range.clone())?);
-            while view.remaining() > 0 {
-                out.push(crate::pointer::read(&mut view).filter(|value| *value != 0)?);
-            }
-        }
-        Some(out)
     }
 
     /// The value of a scalar integer field.
@@ -389,6 +566,18 @@ impl<'r> Node<'r> {
     pub fn is_null(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Real)?;
         Some(view.take(NULL_REAL.len())? == NULL_REAL)
+    }
+
+    /// Whether every component of a scalar vector field holds the null real.
+    #[must_use]
+    pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
+        let mut view = self.scalar(name, DataType::Vector)?;
+        for _ in 0..3 {
+            if view.take(NULL_REAL.len())? != NULL_REAL {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     /// The value of a scalar vector field.

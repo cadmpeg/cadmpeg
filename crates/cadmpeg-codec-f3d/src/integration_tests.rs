@@ -28,22 +28,29 @@ mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
+mod fusion_extrude_distance_sign;
 mod fusion_extrude_start_offset;
+mod fusion_gated_occurrence_carriers;
+mod fusion_hidden_contained;
 mod fusion_join_participants;
+mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
+mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
+mod fusion_thin_extrude;
 mod fusion_timeline_state;
 mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod measured_geometry;
+mod modeling_history_slice;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
@@ -59,6 +66,7 @@ mod scene;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
+mod state_picks;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -414,29 +422,32 @@ fn f3z_pipeline_recursively_merges_occurrences_and_reports_reference_cycles() {
         .any(|loss| loss.message.contains("reference cycle")));
 }
 
-/// A geometry request stops a standalone geometry document before design
-/// intent. A document with no body source classifies itself by what design
-/// intent projects, and an F3Z archive merges its members into one document,
-/// so both decode their design. Each agrees with its full decode.
+/// A geometry request stops a geometry document, an assembly, and an F3Z
+/// archive whose root stops before design intent. A bodyless document that is
+/// not an assembly classifies itself by what design intent projects, so it
+/// decodes its design, and an archive with that root decodes the design of
+/// every member. Each agrees with its full decode.
 #[test]
 fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
     let component = f3d_with_smbh(&synthetic_geometry_smbh());
-    let root = f3d_without_brep(
+    let assembly = f3d_without_brep(
         "assembly-design",
         "root.f3d",
         &[("component.f3d", XREF_ROLE)],
     );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("component.f3d", component.as_slice()),
-        ],
-    );
+    let design = f3d_without_brep("design", "root.f3d", &[("component.f3d", XREF_ROLE)]);
+    let archive = |root: &[u8]| {
+        f3z_archive(
+            "root.f3d",
+            &[("root.f3d", root), ("component.f3d", component.as_slice())],
+        )
+    };
     let inputs = [
-        ("standalone", component),
-        ("no body source", root),
-        ("archive", archive),
+        ("standalone", component.clone()),
+        ("assembly", assembly.clone()),
+        ("bodyless design", design.clone()),
+        ("archive", archive(&assembly)),
+        ("archive with a bodyless design root", archive(&design)),
     ];
     let delivered = inputs
         .iter()
@@ -444,7 +455,7 @@ fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
             let result = crate::test_support::archive_session::decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                    demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -456,12 +467,48 @@ fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
         delivered,
         [
             ("standalone", cadmpeg_core::decode::DecodeDepth::Geometry),
-            ("no body source", cadmpeg_core::decode::DecodeDepth::Design),
-            ("archive", cadmpeg_core::decode::DecodeDepth::Design),
+            ("assembly", cadmpeg_core::decode::DecodeDepth::Geometry),
+            ("bodyless design", cadmpeg_core::decode::DecodeDepth::Design),
+            ("archive", cadmpeg_core::decode::DecodeDepth::Geometry),
+            (
+                "archive with a bodyless design root",
+                cadmpeg_core::decode::DecodeDepth::Design
+            ),
         ]
     );
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&F3dCodec, &inputs);
-    assert_eq!(summary.cut, 1, "{summary:?}");
+    assert_eq!(summary.cut, 3, "{summary:?}");
+}
+
+/// Every committed F3Z archive stops before design intent at geometry depth
+/// and agrees with its full decode.
+#[test]
+fn committed_archives_cut_to_geometry_depth() {
+    let inputs = [
+        (
+            "F30a",
+            include_bytes!("../../../corpus/f3d/F30a.f3z").to_vec(),
+        ),
+        (
+            "F30b",
+            include_bytes!("../../../corpus/f3d/F30b.f3z").to_vec(),
+        ),
+        (
+            "component_insert_moved_by_joint",
+            include_bytes!("../../../corpus/f3d/component_insert_moved_by_joint.f3z").to_vec(),
+        ),
+        (
+            "hidden_part_in_linked_design",
+            include_bytes!("../../../corpus/f3d/hidden_part_in_linked_design.f3z").to_vec(),
+        ),
+        (
+            "occurrence_carriers_gating_attributes",
+            include_bytes!("../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z")
+                .to_vec(),
+        ),
+    ];
+    let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&F3dCodec, &inputs);
+    assert_eq!(summary.cut, inputs.len(), "{summary:?}");
 }
 
 #[test]
@@ -480,7 +527,7 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
             .decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -804,3 +851,5 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+
+mod history_floors;

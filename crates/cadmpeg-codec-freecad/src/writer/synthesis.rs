@@ -6,23 +6,21 @@ use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
-use crate::dialect::FcstdDialect;
 use crate::loss::FreecadLossCode;
 
-fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
+pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     losses.push(
         FreecadLossCode::WriterRecordOmitted.note(format!("FCStd export omits {id}: {reason}")),
     );
 }
 
-fn value(
+pub(super) fn value(
     tag: &str,
     attributes: &[(&str, String)],
     children: Vec<FcstdPropertyValue>,
@@ -37,7 +35,11 @@ fn value(
     )
 }
 
-fn label(builder: &mut FcstdDocumentBuilder, object: &str, text: &str) -> Result<(), CodecError> {
+pub(super) fn label(
+    builder: &mut FcstdDocumentBuilder,
+    object: &str,
+    text: &str,
+) -> Result<(), CodecError> {
     builder.add_property(
         object,
         "Label",
@@ -47,7 +49,7 @@ fn label(builder: &mut FcstdDocumentBuilder, object: &str, text: &str) -> Result
     Ok(())
 }
 
-fn group(
+pub(super) fn group(
     builder: &mut FcstdDocumentBuilder,
     object: &str,
     children: &[String],
@@ -68,7 +70,7 @@ fn group(
     Ok(())
 }
 
-fn placement(
+pub(super) fn placement(
     builder: &mut FcstdDocumentBuilder,
     object: &str,
     property: &str,
@@ -130,15 +132,7 @@ fn placement(
     Ok(())
 }
 
-pub(super) fn plan(
-    input: EncodeInput<'_>,
-    resolved: &ResolvedWrite<'_>,
-) -> Result<ExportBody, CodecError> {
-    if *resolved.target_id() != FcstdDialect::Schema4.id() {
-        return Err(resolved.unavailable(
-            "topology construction writes schema 4; other rows require a retained document",
-        ));
-    }
+pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut losses = Vec::new();
@@ -267,48 +261,7 @@ pub(super) fn plan(
         );
     }
     builder.add_side_entry("GuiDocument.xml",format!("<?xml version=\"1.0\"?><Document SchemaVersion=\"1\"><ViewProviderData Count=\"{}\">{gui}</ViewProviderData></Document>",bodies.len()).into_bytes())?;
-    let mut coverage = ArenaDispositions {
-        bodies: ArenaDisposition::Omitted,
-        regions: ArenaDisposition::Omitted,
-        shells: ArenaDisposition::Omitted,
-        faces: ArenaDisposition::Omitted,
-        loops: ArenaDisposition::Omitted,
-        coedges: ArenaDisposition::Omitted,
-        edges: ArenaDisposition::Omitted,
-        vertices: ArenaDisposition::Omitted,
-        points: ArenaDisposition::Omitted,
-        surfaces: ArenaDisposition::Omitted,
-        curves: ArenaDisposition::Omitted,
-        subds: ArenaDisposition::Omitted,
-        pcurves: ArenaDisposition::Omitted,
-        procedural_surfaces: ArenaDisposition::Omitted,
-        procedural_curves: ArenaDisposition::Omitted,
-        assets: ArenaDisposition::Omitted,
-        product_definitions: ArenaDisposition::Omitted,
-        occurrences: ArenaDisposition::Omitted,
-        drawings: ArenaDisposition::Omitted,
-        tessellations: ArenaDisposition::Omitted,
-        point_clouds: ArenaDisposition::Omitted,
-        appearances: ArenaDisposition::Omitted,
-        appearance_bindings: ArenaDisposition::Omitted,
-        attributes: ArenaDisposition::Omitted,
-        pmi: ArenaDisposition::Omitted,
-        presentation_layers: ArenaDisposition::Omitted,
-        physical_materials: ArenaDisposition::Omitted,
-        mass_properties: ArenaDisposition::Omitted,
-        rigid_bodies: ArenaDisposition::Omitted,
-        colliders: ArenaDisposition::Omitted,
-        articulations: ArenaDisposition::Omitted,
-        physics_scenes: ArenaDisposition::Omitted,
-        solver_settings: ArenaDisposition::Omitted,
-        declared_measures: ArenaDisposition::Omitted,
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(
-            ArenaDisposition::Omitted,
-        ),
-        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(
-            ArenaDisposition::Omitted,
-        ),
-    };
+    let mut coverage = omitted_coverage();
     macro_rules! topology_coverage {
         ($($arena:ident),*) => {$({
             coverage.$arena = ArenaDisposition::Reported;
@@ -367,4 +320,49 @@ pub(super) fn plan(
     body.losses = losses;
     body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
     Ok(body)
+}
+
+pub(super) fn omitted_coverage() -> ArenaDispositions {
+    ArenaDispositions {
+        bodies: ArenaDisposition::Omitted,
+        regions: ArenaDisposition::Omitted,
+        shells: ArenaDisposition::Omitted,
+        faces: ArenaDisposition::Omitted,
+        loops: ArenaDisposition::Omitted,
+        coedges: ArenaDisposition::Omitted,
+        edges: ArenaDisposition::Omitted,
+        vertices: ArenaDisposition::Omitted,
+        points: ArenaDisposition::Omitted,
+        surfaces: ArenaDisposition::Omitted,
+        curves: ArenaDisposition::Omitted,
+        subds: ArenaDisposition::Omitted,
+        pcurves: ArenaDisposition::Omitted,
+        procedural_surfaces: ArenaDisposition::Omitted,
+        procedural_curves: ArenaDisposition::Omitted,
+        assets: ArenaDisposition::Omitted,
+        product_definitions: ArenaDisposition::Omitted,
+        occurrences: ArenaDisposition::Omitted,
+        drawings: ArenaDisposition::Omitted,
+        tessellations: ArenaDisposition::Omitted,
+        point_clouds: ArenaDisposition::Omitted,
+        appearances: ArenaDisposition::Omitted,
+        appearance_bindings: ArenaDisposition::Omitted,
+        attributes: ArenaDisposition::Omitted,
+        pmi: ArenaDisposition::Omitted,
+        presentation_layers: ArenaDisposition::Omitted,
+        physical_materials: ArenaDisposition::Omitted,
+        mass_properties: ArenaDisposition::Omitted,
+        rigid_bodies: ArenaDisposition::Omitted,
+        colliders: ArenaDisposition::Omitted,
+        articulations: ArenaDisposition::Omitted,
+        physics_scenes: ArenaDisposition::Omitted,
+        solver_settings: ArenaDisposition::Omitted,
+        declared_measures: ArenaDisposition::Omitted,
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(
+            ArenaDisposition::Omitted,
+        ),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(
+            ArenaDisposition::Omitted,
+        ),
+    }
 }

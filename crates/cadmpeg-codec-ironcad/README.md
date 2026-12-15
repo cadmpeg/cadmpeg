@@ -1,8 +1,8 @@
 # cadmpeg-codec-ironcad
 
-Read-only decoder for IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-ironcad` decodes IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir] (read-only).
 
-Detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, and places parts into the scene as product occurrences.
+The codec detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, and places parts into the scene as product occurrences.
 
 <!-- generated: capability ironcad -->
 

@@ -180,6 +180,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0".into(),
             ordinal: 0,
             occurrence_ordinal: 0,
@@ -258,13 +259,19 @@ fn component_insert_roles_accept_qualified_strings_within_the_utf16_bound() {
 }
 
 #[test]
-fn partial_insert_validation_checks_its_matrix_location_without_a_source_carrier() {
+fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
     use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
     let scope_id = "f3d:Design/BulkStream.dat:design-parameter-scope#100";
-    for (matrix_offset, rejected) in [(154, false), (155, true)] {
+    // The relation is record 20; a carrier cannot be the relation itself.
+    for (matrix_offset, carrier_record_index, rejected) in [
+        (154, None, false),
+        (155, None, true),
+        (154, Some(10), false),
+        (154, Some(20), true),
+    ] {
         let mut scope =
             DesignParameterScope::empty(scope_id, DesignFeatureKind::ComponentInsert, 30);
         scope
@@ -290,6 +297,7 @@ fn partial_insert_validation_checks_its_matrix_location_without_a_source_carrier
                     value: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     offset: matrix_offset,
                 }),
+                carrier_record_index,
             });
         }
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

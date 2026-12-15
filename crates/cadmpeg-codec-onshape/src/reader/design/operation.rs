@@ -40,19 +40,66 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod face_edit;
+mod helix;
 mod patterns;
 pub(in crate::reader::design) mod picks;
+mod planes;
+pub(super) mod sheet_metal;
 mod solid;
 mod split;
 mod surface;
 
 use picks::{pick, selection};
 
+/// The side assumption a one-side split makes, or `None` when the split
+/// keeps both sides.
+pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
+    let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+        && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
+    if !one_side {
+        return None;
+    }
+    Some(
+        if crate::reader::features::parameter(source.record, "keepFront").is_err() {
+            "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
+        } else {
+            "the front side is read as the side the tool's oriented normal points to"
+        },
+    )
+}
+
+pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {
+    if source.peek_tag("splitType") != Some("PART") || source.peek_flag("keepTools").unwrap_or(true)
+    {
+        return Vec::new();
+    }
+    let Ok(parameter) = features::parameter(source.record, "tool") else {
+        return Vec::new();
+    };
+    crate::reader::rows(parameter, "queries")
+        .unwrap_or_default()
+        .iter()
+        .filter(|query| matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE")))
+        .filter(|query| {
+            !matches!(
+                query["entityType"].as_str(),
+                Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+            )
+        })
+        .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|id| !context.states_sketch(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A full turn within this many radians is a full revolve.
 const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
 /// What the design states before a feature.
 pub(super) struct Context<'c, 'a> {
+    pub(super) sources: &'c super::Sources<'a>,
     /// The sketches the design states.
     pub(super) sketches: &'c BTreeSet<&'c str>,
     /// The sketch of each sketch entity the design states.
@@ -72,6 +119,12 @@ pub(super) struct Context<'c, 'a> {
 }
 
 impl Context<'_, '_> {
+    /// Whether a stored deterministic id names a sketch the design states.
+    pub(super) fn states_sketch(&self, native: &str) -> bool {
+        self.sketches
+            .contains(crate::reader::id("sketch", native).as_str())
+    }
+
     fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
         self.topology.input_state(source.ordinal, source.record)
     }
@@ -132,6 +185,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "extendSurface" => OperationFamily::Extend,
         "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
+        kind if kind.starts_with("sheetMetal") => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -173,11 +227,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall {
-                thickness: thin.thickness.clone(),
-                ends: None,
-                corner_round: None,
-            })),
+            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
             boolean: Some(boolean),
         },
         native_options: NativeOptions::new(),
@@ -185,12 +235,52 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
+/// A reading the decoder applies, and the loss code that names it.
+pub(super) type Assumption = (OnshapeLossCode, &'static str);
+
 /// The design operation of `source` and the assumption it states, or the
 /// operation it falls back to.
-pub(super) fn project(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+pub(super) fn project<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
+    let mut projected = read(source, context);
+    if let Read::Frozen(snapshot) = &source.read {
+        let operation = match &mut projected {
+            Ok((operation, _)) => operation,
+            Err(fallback) => &mut fallback.operation,
+        };
+        keep_snapshot(operation, snapshot);
+    }
+    projected
+}
+
+/// Add the rollback state a custom feature left to the native options of its
+/// operation, under `onshape:bodydetails`.
+fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
+    let (FeatureOperation::Native { native_options, .. }
+    | FeatureOperation::Unresolved { native_options, .. }) = operation
+    else {
+        return;
+    };
+    if let (Some(key), Some(value)) = (
+        cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            "bodydetails",
+        ),
+        cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
+    ) {
+        native_options.insert(
+            key,
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(value)),
+        );
+    }
+}
+
+fn read<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -198,23 +288,84 @@ pub(super) fn project(
             .map_err(|refusal| unresolved(source, refusal));
     }
     if !features::is_custom(source.record) {
-        if Source::independently_projected(source.record) {
+        if Source::independently_projected(source.record)
+            || kind.is_some_and(|value| value.starts_with("sheetMetal"))
+        {
             distinct_parameters(source.record)
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some(kind) if kind.starts_with("sheetMetal") => {
+                return sheet_metal::project(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| {
+                        if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
+                            unresolved(source, refusal)
+                        } else {
+                            Fallback {
+                                operation: native(source, source.stored()),
+                                refusal: Some(Box::new((
+                                    refusal,
+                                    OnshapeLossCode::SheetMetalNative,
+                                ))),
+                            }
+                        }
+                    });
+            }
+            Some("moveFace") => {
+                return face_edit::move_face(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| Fallback {
+                        operation: native(source, source.stored()),
+                        refusal: Some(Box::new((refusal, OnshapeLossCode::MoveFaceNative))),
+                    });
+            }
+            Some("modifyFillet") => {
+                return Err(Fallback {
+                    operation: native(source, source.stored()),
+                    refusal: Some(Box::new((
+                        Refusal::form("modifying an existing fillet radius or removing a fillet has no exact CADIR fillet operation"),
+                        OnshapeLossCode::ModifyFilletNative,
+                    ))),
+                });
+            }
+            Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
+                Some(planes::project(source, context))
+            }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
             Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
-            Some("fillet") => Some(dressup::fillet(source, context)),
+            Some("fillet") => {
+                return dressup::fillet(source, context)
+                    .map(|(operation, filled)| {
+                        (
+                            operation,
+                            filled.then_some((
+                                OnshapeLossCode::FilletEndRadiusAssumed,
+                                dressup::FILLET_END,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("chamfer") => {
                 return dressup::chamfer(source, context)
-                    .map(|(operation, sided)| (operation, sided.then_some(dressup::CHAMFER_SIDE)))
+                    .map(|(operation, sided)| {
+                        (
+                            operation,
+                            sided.then_some((
+                                OnshapeLossCode::ChamferSideAssumed,
+                                dressup::CHAMFER_SIDE,
+                            )),
+                        )
+                    })
                     .map_err(|refusal| unresolved(source, refusal));
             }
             Some("hole") => Some(dressup::hole(source, context)),
+            Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
+            Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
             Some("extendSurface") => Some(surface::extend(source, context)),
@@ -227,7 +378,7 @@ pub(super) fn project(
             Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
-            Some("importDerived") => Some(linked(source)),
+            Some("importDerived" | "derived") => Some(linked(source)),
             _ => None,
         };
         if let Some(typed) = typed {
@@ -249,7 +400,7 @@ pub(super) fn project(
             operation: native(source, source.unread()),
             refusal: None,
         }),
-        Read::Refused | Read::Thin(_) => Err(Fallback {
+        Read::Refused | Read::Thin(_) | Read::Frozen(_) => Err(Fallback {
             operation: family_operation(source, source.kind().and_then(family)),
             refusal: None,
         }),
@@ -315,6 +466,12 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
+    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+        OnshapeLossCode::HoleVersionUnsupported
+    } else if source.kind() == Some("cPlane") {
+        OnshapeLossCode::PlaneNotSupported
+    } else if source.kind() == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
     } else if matches!(refusal.cause, Cause::Form) && refusal.reason.ends_with(" is absent") {
         OnshapeLossCode::PatternDefaultMissing
     } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
@@ -570,6 +727,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Limit::Amount(amount) if symmetric => Span::Symmetric {
             amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
         end => Span::Between {
             start: Box::new(if second {
@@ -837,6 +995,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }
         }
         end => Span::Between {
@@ -963,7 +1122,7 @@ fn offset_plane(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: planes::display_settings(source),
     })
 }
 
@@ -985,6 +1144,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "flipWall",
     ]);
     source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    if let Some(operation) = helix::sweep(source, context)? {
+        return Ok(operation);
+    }
     let (profile, mut path) =
         crate::reader::sweep::operands(source.record, "profiles", context.topology)?;
     if source.flag("pathOppositeDirection")? {
@@ -1126,8 +1288,14 @@ fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
 }
 
 fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{Link, StoredOrigin};
-    use cadmpeg_ir::design::selection::DefinitionRef;
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{
+        DefinitionRef, Members, PickContext, Picked, Picks, SetSelection,
+    };
 
     let (document, version, element) = crate::reader::derived::reference(source.record)?;
     let part_studio = features::parameter(source.record, "partStudio")?;
@@ -1175,15 +1343,69 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             "mateConnectorIndexInFeature",
         ]);
     }
+    let def_ref = DefinitionRef {
+        definition: super::external_definition_id(document, version, element)?,
+        configuration: None,
+    };
+    let mut source_selection = None;
+    let mut source_settings = NativeOptions::new();
+    if let Some(captured) = &source.derived {
+        let mut picks = Vec::with_capacity(captured.bodies.len());
+        let mut bindings = Vec::with_capacity(captured.bodies.len());
+        for body in &captured.bodies {
+            let picked = Picked {
+                target: match &body.ref_topo_name {
+                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
+                    None => PickTarget::Native { within: None },
+                },
+                context: Some(PickContext::Definition(def_ref.clone())),
+                native: body.ref_native_name.clone(),
+                domain: None,
+                witness: None,
+                resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
+                resolution: None,
+            };
+            let selection =
+                SetSelection {
+                    at: Anchor::Current,
+                    picks: Picks::Named(Members::new(vec![picked.clone()]).map_err(|_| {
+                        Refusal::new(Cause::Other, "duplicate derived body binding")
+                    })?),
+                    native: None,
+                };
+            let host_native = NonBlankString::new(body.host_native_key.clone())
+                .ok_or_else(|| Refusal::new(Cause::Other, "blank host derived body id"))?;
+            bindings.push(NativeOption::List(vec![
+                NativeOption::Text(Dimension::Literal(host_native)),
+                NativeOption::Selection(selection),
+            ]));
+            picks.push(picked);
+        }
+        if !picks.is_empty() {
+            source_selection = Some(SetSelection {
+                at: Anchor::Current,
+                picks: Picks::Named(
+                    Members::new(picks)
+                        .map_err(|_| Refusal::new(Cause::Other, "duplicate derived body pick"))?,
+                ),
+                native: None,
+            });
+        }
+        if !bindings.is_empty() {
+            if let Some(key) = CodecName::new(
+                &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+                "body_bindings",
+            ) {
+                source_settings.insert(key, NativeOption::List(bindings));
+            }
+        }
+    }
     Ok(FeatureOperation::Stored {
         bodies: None,
         tessellations: Vec::new(),
         origin: StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: Some(DefinitionRef {
-                definition: super::external_definition_id(document, version, element)?,
-                configuration: None,
-            }),
+            source: source_selection,
+            document: Some(def_ref),
             transform: None,
             scale: None,
             associative: None,
@@ -1191,6 +1413,196 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             native_ref: None,
         })),
         native_options: NativeOptions::new(),
+        source_settings,
+    })
+}
+
+fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+    use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+    let (body, array, entities) = match source.tag("bodyType") {
+        Some("SOLID") => (
+            BodyForm::Solid,
+            "sheetProfilesArray",
+            "sheetProfileEntities",
+        ),
+        Some("SURFACE") => (BodyForm::Sheet, "wireProfilesArray", "wireProfileEntities"),
+        _ => return Err(Refusal::form("bodyType: thin loft walls are unresolved")),
+    };
+    for key in ["startCondition", "endCondition"] {
+        if source
+            .tag(key)
+            .is_some_and(|value| !matches!(value, "DEFAULT" | "NORMAL_TO_PROFILE"))
+        {
+            return Err(Refusal::form(format!(
+                "{key}: derivative direction and magnitude are unresolved"
+            )));
+        }
+    }
+    for key in ["addSections", "matchConnections", "trimProfiles"] {
+        if source.flag(key)? {
+            return Err(Refusal::form(format!(
+                "{key}: loft construction inputs are unresolved"
+            )));
+        }
+    }
+    let items = crate::reader::rows(features::parameter(source.record, array)?, "items")?;
+    if items.len() < 2 {
+        return Err(Refusal::form(format!(
+            "{array}: at least two profile sections are required"
+        )));
+    }
+    let mut sections = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let mut record = source.record.clone();
+        record["featureId"] = Value::from(format!("{}:loft-section-{index}", source.id));
+        record["parameters"] = item
+            .get("parameters")
+            .cloned()
+            .ok_or("loft section parameters are missing")?;
+        let profile =
+            features::profile(&record, entities, context.topology).map_err(|refusal| {
+                Refusal::form(format!("{array}[{index}].{entities}: {}", refusal.reason))
+            })?;
+        sections.push(Section {
+            form: SectionForm::Profile(picks::profile(&profile, context)?),
+            flip: None,
+            seam: None,
+            condition: if index == 0 {
+                loft_condition(source, "startCondition", "startMagnitude")?
+            } else if index + 1 == items.len() {
+                loft_condition(source, "endCondition", "endMagnitude")?
+            } else {
+                None
+            },
+            trim_support: None,
+            spine_point: None,
+        });
+    }
+    let mut guides = Vec::new();
+    if source.flag("addGuides")? {
+        if !source.peek_flag("trimGuidesByProfiles")? {
+            return Err(Refusal::form(
+                "trimGuidesByProfiles: untrimmed guides are unresolved",
+            ));
+        }
+        for (index, item) in
+            crate::reader::rows(features::parameter(source.record, "guidesArray")?, "items")?
+                .iter()
+                .enumerate()
+        {
+            let mut record = source.record.clone();
+            record["featureId"] = Value::from(format!("{}:loft-guide-{index}", source.id));
+            record["parameters"] = item
+                .get("parameters")
+                .cloned()
+                .ok_or("guidesArray item parameters are missing")?;
+            if features::value(&record, "guideDerivativeType")
+                .is_some_and(|value| value != "DEFAULT")
+            {
+                return Err(Refusal::form(format!(
+                    "guidesArray[{index}].guideDerivativeType: guide continuity is unresolved"
+                )));
+            }
+            let profile = features::profile(&record, "guideEntities", context.topology)?;
+            if !matches!(profile, crate::reader::selection::Profile::Entities(_)) {
+                return Err(Refusal::form(format!(
+                    "guidesArray[{index}].guideEntities: an ordered sketch curve path is required"
+                )));
+            }
+            guides.push(cadmpeg_ir::design::ops::swept::Guide {
+                path: picks::profile(&profile, context)?,
+                tangency: None,
+                influence: None,
+            });
+        }
+        source
+            .usage
+            .account(&["guidesArray", "trimGuidesByProfiles"]);
+    }
+    let boolean = if body == BodyForm::Sheet {
+        match source.tag("surfaceOperationType") {
+            Some("NEW") => Boolean::NewBody,
+            Some("ADD") => Boolean::Apply {
+                op: BooleanOp::Join,
+                targets: Some(targets(
+                    source,
+                    "defaultSurfaceScope",
+                    "booleanSurfaceScope",
+                )?),
+            },
+            _ => {
+                return Err(Refusal::form(
+                    "surfaceOperationType: unsupported surface Boolean",
+                ))
+            }
+        }
+    } else {
+        boolean(source)?
+    };
+    source
+        .usage
+        .account(&[array, "bodyType", "startCondition", "endCondition"]);
+    Ok(FeatureOperation::Loft(Box::new(Loft {
+        start: None,
+        sections,
+        end: None,
+        cross: Vec::new(),
+        spine: None,
+        guides,
+        correspondence: None,
+        shape: LoftShape {
+            style: None,
+            max_degree: None,
+            rebuild: None,
+            ruled: None,
+            closed: Some(Dimension::Literal(source.flag("makePeriodic")?)),
+            relimit: Some(Dimension::Literal(
+                if features::parameter(source.record, "trimEnds").is_ok() {
+                    source.flag("trimEnds")?
+                } else {
+                    true
+                },
+            )),
+            merge_tangent_faces: None,
+            smoothing: None,
+            section_law: None,
+        },
+        output: SolidOutput {
+            body: Some(body),
+            boolean: Some(boolean),
+        },
+        native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
+    })))
+}
+
+fn loft_condition(
+    source: &Source<'_>,
+    key: &'static str,
+    magnitude: &'static str,
+) -> Reading<Option<cadmpeg_ir::design::options::SectionCondition>> {
+    use cadmpeg_ir::design::options::SectionCondition;
+    use cadmpeg_ir::scalar::PositiveReal;
+    Ok(match source.tag(key) {
+        Some("DEFAULT") => Some(SectionCondition::Default),
+        Some("NORMAL_TO_PROFILE") => {
+            let value = features::parameter(source.record, magnitude)?;
+            let weight = crate::reader::expression::stored(
+                value,
+                crate::reader::expression::Dimension::Scalar,
+            )
+            .and_then(PositiveReal::new)
+            .ok_or_else(|| {
+                Refusal::form(format!(
+                    "{magnitude}: a positive scalar magnitude is required"
+                ))
+            })?;
+            source.usage.account(&[magnitude]);
+            Some(SectionCondition::NormalToProfile {
+                angle: None,
+                weight: Some(Dimension::Literal(weight)),
+            })
+        }
+        _ => None,
     })
 }

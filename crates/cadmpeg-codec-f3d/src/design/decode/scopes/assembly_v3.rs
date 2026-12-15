@@ -9,6 +9,7 @@ use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
+use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
 use crate::records::feature::assembly::{
@@ -98,7 +99,9 @@ impl VersionLayout {
                 prologue_zeros: four::PROLOGUE_ZEROS_VALUE.len(),
                 frame_zeros: four_connector::ZEROS_VALUE.len(),
                 reference_width: Some(11),
-                frame_guid: false,
+                frame_guid: scope.frame_length() == u64_from_index(four_guid::LEN)
+                    && scope.reference_count_offset()
+                        == scope.byte_offset() + u64_from_index(four_guid::REFERENCE_COUNT),
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,
@@ -117,6 +120,22 @@ impl VersionLayout {
             },
             _ => return None,
         })
+    }
+
+    fn variants(
+        scope: &DesignParameterScope,
+        types: &StreamTypes<'_>,
+    ) -> Option<[Option<Self>; 2]> {
+        let layout = Self::for_scope(scope, types)?;
+        let shorter = types
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(_, version)| *version == 4 && !layout.frame_guid)
+            .then_some(Self {
+                frame_zeros:
+                    crate::layout::assembly_version_four_short_connector_prefix::ZEROS_VALUE.len(),
+                ..layout
+            });
+        Some([Some(layout), shorter])
     }
 
     fn extra_span(self, stride: usize) -> usize {
@@ -253,7 +272,18 @@ pub(crate) fn parse(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<ScopeGrammar> {
-    let layout = VersionLayout::for_scope(scope, types)?;
+    VersionLayout::variants(scope, types)?
+        .into_iter()
+        .flatten()
+        .find_map(|layout| parse_with_layout(bytes, scope, types, layout))
+}
+
+fn parse_with_layout(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    layout: VersionLayout,
+) -> Option<ScopeGrammar> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.paired_byte_offset()).ok()?;
     if exact_indexed_header_at(bytes, start, scope.record_index)? != scope.class_tag.as_str()
@@ -640,12 +670,23 @@ pub(crate) fn alignment_layout(
     alignment: &DesignAssemblyAlignment,
     types: &StreamTypes<'_>,
 ) -> Option<([usize; 2], usize)> {
+    VersionLayout::variants(scope, types)?
+        .into_iter()
+        .flatten()
+        .find_map(|layout| alignment_layout_with_layout(scope, alignment, types, layout))
+}
+
+fn alignment_layout_with_layout(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+    layout: VersionLayout,
+) -> Option<([usize; 2], usize)> {
     if !registered(scope, types) || alignment.frame_sense.is_none() {
         return None;
     }
     let frames = alignment.operand_frames()?;
     let start = scope.byte_offset();
-    let layout = VersionLayout::for_scope(scope, types)?;
     let first = frames[0]
         .reference_offset
         .checked_sub(start)?

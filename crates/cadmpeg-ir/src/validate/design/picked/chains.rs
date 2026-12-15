@@ -21,7 +21,8 @@ use crate::design::ops::swept::{Spine, SpineLimits, SweepSection};
 use crate::design::options::{
     BodyForm, CornerRound, SectionCondition, SolidOutput, Support, Thickness, WallSide,
 };
-use crate::design::selection::{MemberOrder, Picked, Selection, SetSelection};
+use crate::design::refs::EntityRef;
+use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
 use crate::topology::EdgeCarrier;
@@ -244,6 +245,20 @@ impl<'a> Probe<'_, 'a> {
     /// The chains a selection's edges form in each stored state it anchors
     /// in, with the state.
     fn chains<O: MemberOrder>(&self, selection: &'a Selection<O>) -> Vec<(InState<'a>, Chain<'a>)> {
+        let members = picks(selection);
+        if members.is_empty()
+            || members.iter().any(|pick| {
+                pick.context.is_some()
+                    || match &pick.resolved {
+                        Some(resolved) => !resolved
+                            .iter()
+                            .any(|entity| matches!(entity, EntityRef::Edge(_))),
+                        None => !matches!(pick.target, PickTarget::Entity(_)),
+                    }
+            })
+        {
+            return Vec::new();
+        }
         let mut found = Vec::new();
         for state in self.states(&selection.at) {
             let Some(topology) = state.matcher.topology() else {
@@ -364,10 +379,13 @@ impl<'a> Probe<'_, 'a> {
         let shapes = self.shapes(profile);
         let closed = shapes.contains(&Shape::Closed);
         let open = shapes.contains(&Shape::Open);
-        if let Thickness::OneSide {
-            side: Some(side), ..
-        } = &wall.thickness
-        {
+        for thickness in std::iter::once(&wall.thickness).chain(&wall.start) {
+            let Thickness::OneSide {
+                side: Some(side), ..
+            } = thickness
+            else {
+                continue;
+            };
             let wrong = match side {
                 WallSide::Left | WallSide::Right => closed,
                 WallSide::Inside | WallSide::Outside => open,

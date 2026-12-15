@@ -10,6 +10,7 @@ use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_compact_equal as compact;
 use crate::layout::chamfer_set_distance_angle as distance_angle;
 use crate::layout::chamfer_set_equal as equal;
+use crate::layout::chamfer_set_equal_face_group as equal_face_group;
 use crate::layout::chamfer_set_two_distances as two_distances;
 use crate::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetListForm,
@@ -83,32 +84,34 @@ pub(super) fn chamfer_set_list(
         return None;
     }
     let mut entry_sets = Vec::new();
-    for ordinal in 1..=u64::from(entry_count) {
+    let mut entry_keys = Vec::new();
+    let mut previous_key = 0;
+    for _ in 0..entry_count {
         let [set_number, 0] = *frame.get(cursor + 8..cursor + ENTRY_LEN)? else {
             return None;
         };
-        if View::u64_le_at(frame, cursor)? != ordinal || set_number == 0 {
+        let key = View::u64_le_at(frame, cursor)?;
+        if key <= previous_key || set_number == 0 {
             return None;
         }
+        previous_key = key;
+        entry_keys.push(key);
         entry_sets.push(u32::from(set_number));
         cursor += ENTRY_LEN;
     }
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let set_references = references(frame, &mut cursor, count)?;
-    if View::u32_le_at(frame, cursor)? != count {
-        return None;
-    }
+    let group_count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let group_references = references(frame, &mut cursor, count)?;
+    let group_references = references(frame, &mut cursor, group_count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
     let set_entry_counts = set_entry_counts(&entry_sets, count)?;
     let mut sets = Vec::new();
-    for (set_number, (set_record_index, group_record_index)) in
-        (1_u32..).zip(set_references.into_iter().zip(group_references))
-    {
+    let mut groups = group_references.into_iter();
+    for (set_number, set_record_index) in (1_u32..).zip(set_references) {
         let entries = *set_entry_counts.get(usize::try_from(set_number - 1).ok()?)?;
         let set = chamfer_set(
             bytes,
@@ -116,18 +119,22 @@ pub(super) fn chamfer_set_list(
             (set_record_index, set_number, entries),
             scope,
         )?;
-        if set.group_record_index != group_record_index {
+        if groups.next() != Some(set.group_record_index)
+            || set
+                .face_group_record_index
+                .is_some_and(|face_group| groups.next() != Some(face_group))
+        {
             return None;
         }
         sets.push(set);
     }
-    if sets.is_empty() {
+    if sets.is_empty() || groups.next().is_some() {
         return None;
     }
     Some(DesignChamferSetList {
         form,
         corner_type,
-        entry_count,
+        entry_keys,
         sets,
     })
 }
@@ -192,13 +199,14 @@ struct SetForm {
     owner_count: usize,
     kind: (usize, u32),
     group: usize,
+    face_group: Option<usize>,
     set_number: usize,
     one_byte: Option<usize>,
     auxiliary: usize,
     scope: usize,
 }
 
-const SET_FORMS: [SetForm; 4] = [
+const SET_FORMS: [SetForm; 5] = [
     SetForm {
         len: equal::LEN,
         tangent_chain: equal::TANGENT_CHAIN,
@@ -208,10 +216,29 @@ const SET_FORMS: [SetForm; 4] = [
         owner_count: 1,
         kind: (equal::SPEC_KIND, equal::SPEC_KIND_VALUE),
         group: equal::EDGE_GROUP_REFERENCE,
+        face_group: None,
         set_number: equal::SET_NUMBER,
         one_byte: Some(equal::FIXED_BYTE),
         auxiliary: equal::AUXILIARY_REFERENCE,
         scope: equal::SCOPE_REFERENCE,
+    },
+    SetForm {
+        len: equal_face_group::LEN,
+        tangent_chain: equal_face_group::TANGENT_CHAIN,
+        distance_reversed: None,
+        spec: SpecForm::EqualDistance,
+        owners: [equal_face_group::DISTANCE_OWNER_REFERENCE, 0],
+        owner_count: 1,
+        kind: (
+            equal_face_group::SPEC_KIND,
+            equal_face_group::SPEC_KIND_VALUE,
+        ),
+        group: equal_face_group::EDGE_GROUP_REFERENCE,
+        face_group: Some(equal_face_group::FACE_GROUP_REFERENCE),
+        set_number: equal_face_group::SET_NUMBER,
+        one_byte: Some(equal_face_group::FIXED_BYTE),
+        auxiliary: equal_face_group::AUXILIARY_REFERENCE,
+        scope: equal_face_group::SCOPE_REFERENCE,
     },
     SetForm {
         len: two_distances::LEN,
@@ -225,6 +252,7 @@ const SET_FORMS: [SetForm; 4] = [
         owner_count: 2,
         kind: (two_distances::SPEC_KIND, two_distances::SPEC_KIND_VALUE),
         group: two_distances::EDGE_GROUP_REFERENCE,
+        face_group: None,
         set_number: two_distances::SET_NUMBER,
         one_byte: Some(two_distances::FIXED_BYTE),
         auxiliary: two_distances::AUXILIARY_REFERENCE,
@@ -242,6 +270,7 @@ const SET_FORMS: [SetForm; 4] = [
         owner_count: 2,
         kind: (distance_angle::SPEC_KIND, distance_angle::SPEC_KIND_VALUE),
         group: distance_angle::EDGE_GROUP_REFERENCE,
+        face_group: None,
         set_number: distance_angle::SET_NUMBER,
         one_byte: Some(distance_angle::FIXED_BYTE),
         auxiliary: distance_angle::AUXILIARY_REFERENCE,
@@ -256,6 +285,7 @@ const SET_FORMS: [SetForm; 4] = [
         owner_count: 1,
         kind: (compact::SPEC_KIND, compact::SPEC_KIND_VALUE),
         group: compact::EDGE_GROUP_REFERENCE,
+        face_group: None,
         set_number: compact::SET_NUMBER,
         one_byte: None,
         auxiliary: compact::AUXILIARY_REFERENCE,
@@ -281,6 +311,7 @@ impl SetForm {
                 .take(self.owner_count)
                 .map(|at| (*at, REFERENCE_LEN)),
         );
+        fields.extend(self.face_group.map(|at| (at, REFERENCE_LEN)));
         fields.extend(self.one_byte.map(|at| (at, 1)));
         fields.extend(self.distance_reversed.map(|at| (at, 1)));
         frame.iter().enumerate().all(|(at, byte)| {
@@ -339,6 +370,10 @@ fn chamfer_set(
             byte_offset: u64::try_from(start).ok()?,
             frame_length: u64::try_from(form.len).ok()?,
             group_record_index: marked_record_reference(frame, form.group)?,
+            face_group_record_index: match form.face_group {
+                Some(at) => Some(marked_record_reference(frame, at)?),
+                None => None,
+            },
             spec,
             auxiliary_record_index: marked_record_reference(frame, form.auxiliary)?,
             entry_count,

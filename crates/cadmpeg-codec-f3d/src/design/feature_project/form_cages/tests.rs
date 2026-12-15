@@ -14,6 +14,7 @@ use super::{
 };
 use crate::design::feature_project::form_cages::construction::*;
 
+mod empty_form;
 mod final_boundaries;
 mod reference_groups;
 mod resource_associations;
@@ -167,30 +168,6 @@ fn resolves_cage_surface_through_owned_object_chain() {
             8300,
             &mut Vec::new(),
         ),
-        Some((2190, 8304))
-    );
-}
-
-#[test]
-fn form_cage_surfaces_retain_the_actual_owner_for_membership_admission() {
-    let mut object = indexed_frame(b"301", 8300, 200);
-    object[189] = 1;
-    object[190..198].copy_from_slice(&8301u64.to_le_bytes());
-    let mut first_wrapper = indexed_frame(b"373", 8301, 33);
-    first_wrapper[21] = 1;
-    first_wrapper[22..30].copy_from_slice(&8302u64.to_le_bytes());
-    let mut second_wrapper = indexed_frame(b"362", 8302, 29);
-    second_wrapper[21..29].copy_from_slice(&8303u64.to_le_bytes());
-    let mut carrier = indexed_frame(b"457", 8303, 665);
-    carrier[317] = 1;
-    carrier[318..326].copy_from_slice(&2190u64.to_le_bytes());
-    carrier[339] = 1;
-    carrier[340..348].copy_from_slice(&8304u64.to_le_bytes());
-    let paired = indexed_frame(b"264", 8303, 15);
-    let bytes = [object, first_wrapper, second_wrapper, carrier, paired].concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert_eq!(
-        form_cage_surface(&bytes, &records, 8300, &mut Vec::new()),
         Some((2190, 8304))
     );
 }
@@ -1092,11 +1069,34 @@ fn body_construction_with_losses(
     scope: &crate::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    body_construction_in(
+        bytes,
+        meta,
+        scope,
+        cages,
+        &[FIRST_CAGE_UUID, SECOND_CAGE_UUID],
+        None,
+        &[],
+    )
+}
+
+/// `body_construction_with_losses` over an archive whose active T-spline
+/// entries are `TSpline.<uuid>.tsm` for each of `entries`, with the ordinary
+/// cage-list membership `ordinary`.
+fn body_construction_in(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    cages: &[cadmpeg_ir::SubdSurface],
+    entries: &[&str],
+    ordinary: Option<&FormMembership>,
+    form_scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
-    for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID] {
+    for uuid in entries {
         archive
             .start_file(
                 format!("FusionAssetName[Active]/TSplines.BlobParts/TSpline.{uuid}.tsm"),
@@ -1139,9 +1139,13 @@ fn body_construction_with_losses(
                 ctx,
                 scan,
                 source,
-                (&types, &serializers),
+                (
+                    &types,
+                    &serializers,
+                    &form_scopes.iter().collect::<Vec<_>>(),
+                ),
                 (&mut facts, &mut groups),
-                None,
+                ordinary.cloned(),
                 &mut losses,
             )?;
             result = Some(

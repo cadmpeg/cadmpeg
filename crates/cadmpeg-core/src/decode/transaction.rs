@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transactional resource accounting for independent decode tasks.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
+use super::fork::ForkAccount;
 use super::tree::XmlNote;
 use super::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec, ResourceDimension,
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ExpandSpec, ResourceDimension,
     ResourceLimit, SpaceId,
 };
 
@@ -37,6 +38,13 @@ pub(super) enum Event {
         entities: u64,
         operation: &'static str,
         refusal: Option<ResourceLimit>,
+    },
+    /// Opens the operations of a rolled-back transaction.
+    Begin,
+    /// Closes the operations of a rolled-back transaction, which a charge
+    /// of them refused or not. Replay restores the counters of its opening.
+    End {
+        refused: bool,
     },
 }
 
@@ -95,6 +103,133 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
     }
 }
 
+/// The recorded resource operations of a context, or none where it does not
+/// record. Charges and leaves extend an open group held in cells, which
+/// joins the events when another event or a reader needs them; the events
+/// are those that [`record`] would build from the same operations.
+#[derive(Debug, Default)]
+pub(super) struct Trace {
+    events: RefCell<Option<Vec<Event>>>,
+    recording: Cell<bool>,
+    open: Cell<bool>,
+    amounts: [Cell<u64>; 3],
+    depth: Cell<i128>,
+    peak: Cell<i128>,
+    minimum: Cell<i128>,
+}
+
+impl Trace {
+    #[inline]
+    pub(super) fn record(&self, event: Event) {
+        if !self.recording.get() {
+            return;
+        }
+        let merged = match event {
+            Event::Charge(dimension, amount, _) => match dimension {
+                ResourceDimension::InputBytes => return self.push(event),
+                ResourceDimension::RecursionDepth => self.enter(amount),
+                ResourceDimension::DecompressedBytes => self.add(0, amount),
+                ResourceDimension::RetainedBytes => self.add(1, amount),
+                ResourceDimension::Entities => self.add(2, amount),
+            },
+            Event::Leave => {
+                self.open_group();
+                self.depth.get().checked_sub(1).map(|depth| {
+                    self.depth.set(depth);
+                    self.minimum.set(self.minimum.get().min(depth));
+                })
+            }
+            Event::Batch(next) => {
+                self.open_group();
+                self.group().then(next).map(|joined| self.set_group(joined))
+            }
+            _ => return self.push(event),
+        };
+        if merged.is_none() {
+            self.push(event);
+        }
+    }
+
+    /// Ends recording and returns the events.
+    pub(super) fn take(&self) -> Option<Vec<Event>> {
+        self.replace(None)
+    }
+
+    /// Records into `events` from now on and returns the events recorded so far.
+    pub(super) fn replace(&self, events: Option<Vec<Event>>) -> Option<Vec<Event>> {
+        self.close_group();
+        self.recording.set(events.is_some());
+        self.events.replace(events)
+    }
+
+    fn add(&self, slot: usize, amount: u64) -> Option<()> {
+        self.open_group();
+        let total = self.amounts[slot].get().checked_add(amount)?;
+        self.amounts[slot].set(total);
+        Some(())
+    }
+
+    fn enter(&self, amount: u64) -> Option<()> {
+        self.open_group();
+        let depth = self.depth.get().checked_add(i128::from(amount))?;
+        self.depth.set(depth);
+        self.peak.set(self.peak.get().max(depth));
+        Some(())
+    }
+
+    fn group(&self) -> Charges {
+        Charges {
+            amounts: self.amounts.each_ref().map(Cell::get),
+            depth: self.depth.get(),
+            peak: self.peak.get(),
+            minimum: self.minimum.get(),
+        }
+    }
+
+    fn set_group(&self, group: Charges) {
+        for (cell, amount) in self.amounts.iter().zip(group.amounts) {
+            cell.set(amount);
+        }
+        self.depth.set(group.depth);
+        self.peak.set(group.peak);
+        self.minimum.set(group.minimum);
+    }
+
+    /// Opens the group that a charge extends: the group that ends the
+    /// events, or an empty one.
+    #[inline]
+    fn open_group(&self) {
+        if self.open.get() {
+            return;
+        }
+        let mut events = self.events.borrow_mut();
+        let group = match events.as_mut().and_then(|events| events.last()) {
+            Some(&Event::Batch(group)) => {
+                events.as_mut().and_then(Vec::pop);
+                group
+            }
+            _ => Charges::default(),
+        };
+        self.set_group(group);
+        self.open.set(true);
+    }
+
+    fn close_group(&self) {
+        if self.open.replace(false) {
+            if let Some(events) = self.events.borrow_mut().as_mut() {
+                events.push(Event::Batch(self.group()));
+            }
+        }
+    }
+
+    fn push(&self, event: Event) {
+        self.close_group();
+        if let Some(events) = self.events.borrow_mut().as_mut() {
+            events.push(event);
+        }
+    }
+}
+
 impl Charges {
     /// The charges of `self` followed by those of `next`, or `None` on
     /// overflow. Replay accepts the result exactly when it accepts `self` and
@@ -147,14 +282,34 @@ impl Charges {
     }
 }
 
+/// The replay state at the opening of a rolled-back transaction.
+struct Group {
+    state: BudgetState,
+    derived_spaces: usize,
+    spaces: DecodeSpaceRebinding,
+    allowance_delta: i128,
+    exact_observation: bool,
+    refused: bool,
+}
+
+/// Why [`DecodeContext::try_transaction`] left its context unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rollback<E> {
+    /// The work returned this error, and no charge of it was refused.
+    Failed(E),
+    /// A charge of the work was refused, or the context did not accept the
+    /// work's resource operations.
+    Unfit,
+}
+
 /// Immutable resource state from which independent decode tasks can start.
 ///
 /// A resumed task owns its counters and arena. Its work does not charge the
 /// original context until that context accepts the task's trace.
 #[derive(Debug, Clone)]
 pub struct DecodeCheckpoint {
-    state: BudgetState,
-    depth: DecodeDepth,
+    pub(super) state: BudgetState,
+    demand: DecodeDemand,
     spaces: usize,
 }
 
@@ -167,13 +322,13 @@ pub struct DecodeTrace {
 }
 
 struct TraceCapture<'a> {
-    slot: &'a RefCell<Option<Vec<Event>>>,
+    slot: &'a Trace,
     outer: Option<Vec<Event>>,
 }
 
 impl TraceCapture<'_> {
     fn finish(mut self, refused: bool) -> DecodeTrace {
-        let events = self.slot.borrow_mut().take().unwrap_or_default();
+        let events = self.slot.take().unwrap_or_default();
         if let Some(outer) = &mut self.outer {
             for &event in &events {
                 record(outer, event);
@@ -185,13 +340,12 @@ impl TraceCapture<'_> {
 
 impl Drop for TraceCapture<'_> {
     fn drop(&mut self) {
-        let mut slot = self.slot.borrow_mut();
-        if let (Some(outer), Some(events)) = (&mut self.outer, slot.take()) {
+        if let (Some(outer), Some(events)) = (&mut self.outer, self.slot.take()) {
             for event in events {
                 record(outer, event);
             }
         }
-        *slot = self.outer.take();
+        self.slot.replace(self.outer.take());
     }
 }
 
@@ -228,6 +382,11 @@ impl DecodeTrace {
         Self { events, refused }
     }
 
+    /// Whether the task ended refused, so that no context accepts it.
+    pub(super) fn refused(&self) -> bool {
+        self.refused
+    }
+
     /// Storage estimate: event count times the event type size, excluding allocator overhead.
     pub fn retained_bytes_estimate(&self) -> u64 {
         super::u64_from_index(std::mem::size_of_val(self.events.as_slice()))
@@ -237,24 +396,97 @@ impl DecodeTrace {
 impl DecodeCheckpoint {
     /// Starts an independent task and records its resource operations.
     pub fn resume<'a>(&self, arena: &'a DecodeArena) -> DecodeContext<'a> {
-        let ctx = DecodeContext::new(arena, &self.state.policy, self.depth);
+        let ctx = DecodeContext::new(arena, &self.state.policy, self.demand);
         ctx.budget.restore(&self.state);
         ctx.derived_spaces.set(self.spaces);
-        *ctx.budget.trace.borrow_mut() = Some(Vec::new());
+        ctx.budget.trace.replace(Some(Vec::new()));
         ctx
     }
 }
 
-impl DecodeContext<'_> {
+impl<'a> DecodeContext<'a> {
     /// Runs work in a caller-owned arena and commits all resource state.
     /// The arena can be dropped after the returned owned value no longer needs it.
     /// Charges, refusal state, address spaces and trace order remain cumulative.
+    /// The work reads this context's companions and renders into its spool.
     pub fn with_arena<'b, T>(
         &self,
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
+    ) -> T
+    where
+        'a: 'b,
+    {
         self.lend(&self.checkpoint(), arena, work)
+    }
+
+    /// Runs `work` as a transaction on a task context in `arena`, and
+    /// applies its resource operations to this context only where it
+    /// returns `Ok` and no charge of it was refused.
+    ///
+    /// The task starts from this context's counters and has no companion
+    /// file source and no spool. On a fork of [`Self::fork_each`], the task
+    /// draws its charges from the fan-out's pool as it makes them, so tasks
+    /// that run at once on several forks never hold together more than the
+    /// session had left; a task rolled back gives its draws back, and a
+    /// task that the pool cannot pay abandons the fork. Where this context
+    /// records its operations, a rolled-back task records its own with the
+    /// outcome, so that a context that later replays them accepts them only
+    /// where the task has the same outcome there.
+    ///
+    /// # Errors
+    ///
+    /// [`Rollback::Failed`] with the error of `work`, or
+    /// [`Rollback::Unfit`] where a charge was refused or this context did
+    /// not accept the operations. This context's counters are unchanged in
+    /// both cases.
+    pub fn try_transaction<'b, T, E>(
+        &self,
+        arena: &'b DecodeArena,
+        work: impl FnOnce(&DecodeContext<'b>) -> Result<T, E>,
+    ) -> Result<T, Rollback<E>>
+    where
+        'a: 'b,
+    {
+        let mut local = self.checkpoint().resume(arena);
+        local.budget.fork.clone_from(&self.budget.fork);
+        let before = self.budget.pooled();
+        let out = work(&local);
+        let fork = self.budget.fork.as_deref();
+        if fork.is_some_and(ForkAccount::abandoned) {
+            return Err(Rollback::Unfit);
+        }
+        let refused = local.resource_refusal().is_some();
+        let events = local.budget.trace.take().unwrap_or_default();
+        let rollback = match out {
+            Ok(value) if !refused => {
+                let trace = DecodeTrace::new(events, false);
+                let accepted = match fork {
+                    Some(_) => self.accept_fork(&trace),
+                    None => self.accept_trace(&trace),
+                };
+                if accepted {
+                    return Ok(value);
+                }
+                if let Some(fork) = fork {
+                    fork.abandon();
+                }
+                return Err(Rollback::Unfit);
+            }
+            Ok(_) => Rollback::Unfit,
+            Err(_) if refused => Rollback::Unfit,
+            Err(error) => Rollback::Failed(error),
+        };
+        if let Some(fork) = fork {
+            let after = local.budget.pooled();
+            fork.refund(std::array::from_fn(|slot| after[slot] - before[slot]));
+        }
+        self.budget.record(Event::Begin);
+        for event in events {
+            self.budget.record(event);
+        }
+        self.budget.record(Event::End { refused });
+        Err(rollback)
     }
 
     /// Runs `work` as [`Self::with_arena`] does, with nesting held to
@@ -264,7 +496,10 @@ impl DecodeContext<'_> {
         arena: &'b DecodeArena,
         max_recursion_depth: u64,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
+    ) -> T
+    where
+        'a: 'b,
+    {
         let mut checkpoint = self.checkpoint();
         checkpoint.state.policy.limits.max_recursion_depth = max_recursion_depth;
         self.lend(&checkpoint, arena, work)
@@ -275,13 +510,19 @@ impl DecodeContext<'_> {
         checkpoint: &DecodeCheckpoint,
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
-    ) -> T {
-        let local = checkpoint.resume(arena);
-        *local.budget.trace.borrow_mut() = self.budget.trace.borrow_mut().take();
+    ) -> T
+    where
+        'a: 'b,
+    {
+        let mut local = checkpoint.resume(arena);
+        local.budget.fork.clone_from(&self.budget.fork);
+        local.companions = self.companions;
+        local.spool = self.spool;
+        local.budget.trace.replace(self.budget.trace.take());
         let result = work(&local);
         self.budget.restore(&local.budget.state());
         self.derived_spaces.set(local.derived_spaces.get());
-        *self.budget.trace.borrow_mut() = local.budget.trace.borrow_mut().take();
+        self.budget.trace.replace(local.budget.trace.take());
         result
     }
 
@@ -305,7 +546,7 @@ impl DecodeContext<'_> {
     pub fn checkpoint(&self) -> DecodeCheckpoint {
         DecodeCheckpoint {
             state: self.budget.state(),
-            depth: self.depth(),
+            demand: self.demand(),
             spaces: self.derived_spaces.get(),
         }
     }
@@ -325,7 +566,7 @@ impl DecodeContext<'_> {
 
     /// Ends recording for a task started with [`DecodeCheckpoint::resume`].
     pub fn take_trace(&self) -> DecodeTrace {
-        let events = self.budget.trace.borrow_mut().take().unwrap_or_default();
+        let events = self.budget.trace.take().unwrap_or_default();
         DecodeTrace::new(events, self.resource_refusal().is_some())
     }
 
@@ -350,12 +591,29 @@ impl DecodeContext<'_> {
         trace: &DecodeTrace,
         rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
     ) -> bool {
+        self.accept(trace, rebind, true)
+    }
+
+    /// Applies the operations of a fork of this context's fan-out, whose
+    /// charges the fork already drew from the pool.
+    pub(super) fn accept_fork(&self, trace: &DecodeTrace) -> bool {
+        self.accept(trace, DecodeSpaceRebinding::is_identity, false)
+    }
+
+    /// Applies a task's operations. With `draw`, a forked context draws
+    /// the charges they add from its pool.
+    fn accept(
+        &self,
+        trace: &DecodeTrace,
+        rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
+        draw: bool,
+    ) -> bool {
         if trace.refused || self.resource_refusal().is_some() {
             return false;
         }
         let arena = DecodeArena::new();
         let candidate = self.checkpoint().resume(&arena);
-        *candidate.budget.trace.borrow_mut() = None;
+        candidate.budget.trace.replace(None);
         let mut allowance_delta = 0_i128;
         let mut exact_observation = false;
         let mut spaces = DecodeSpaceRebinding {
@@ -363,8 +621,43 @@ impl DecodeContext<'_> {
             new_start: 0,
             count: 0,
         };
+        let mut groups: Vec<Group> = Vec::new();
+        let mut skipped = 0_usize;
         for event in &trace.events {
+            if skipped > 0 {
+                match event {
+                    Event::Begin => skipped += 1,
+                    Event::End { .. } if skipped > 1 => skipped -= 1,
+                    Event::End { .. } => skipped = 0,
+                    _ => {}
+                }
+                if skipped > 0 {
+                    continue;
+                }
+            }
             let accepted = match *event {
+                Event::Begin => {
+                    groups.push(Group {
+                        state: candidate.budget.state(),
+                        derived_spaces: candidate.derived_spaces.get(),
+                        spaces,
+                        allowance_delta,
+                        exact_observation,
+                        refused: false,
+                    });
+                    true
+                }
+                Event::End { refused } => {
+                    let Some(group) = groups.pop() else {
+                        return false;
+                    };
+                    candidate.budget.restore(&group.state);
+                    candidate.derived_spaces.set(group.derived_spaces);
+                    spaces = group.spaces;
+                    allowance_delta = group.allowance_delta;
+                    exact_observation = group.exact_observation;
+                    group.refused == refused
+                }
                 Event::Batch(batch) => batch.replay(&candidate),
                 Event::Charge(dimension, amount, operation) => candidate
                     .budget
@@ -420,26 +713,38 @@ impl DecodeContext<'_> {
                 }
             };
             if !accepted {
-                return false;
+                let charge = matches!(
+                    event,
+                    Event::Batch(_) | Event::Charge(..) | Event::Expand(_)
+                );
+                match groups.last_mut() {
+                    Some(group) if charge => {
+                        group.refused = true;
+                        skipped = 1;
+                    }
+                    _ => return false,
+                }
             }
         }
-        if exact_observation || !rebind(&spaces) {
+        if !groups.is_empty()
+            || exact_observation
+            || draw
+                && !self
+                    .budget
+                    .draw_growth(self.budget.pooled(), candidate.budget.pooled())
+            || !rebind(&spaces)
+        {
             return false;
         }
-        if let Some(events) = self.budget.trace.borrow_mut().as_mut() {
-            for &event in &trace.events {
-                record(
-                    events,
-                    match event {
-                        Event::Space(expected) => {
-                            let mut space = SpaceId::from_index(expected + 1);
-                            spaces.rebind(&mut space);
-                            Event::Space(space.index() - 1)
-                        }
-                        event => event,
-                    },
-                );
-            }
+        for &event in &trace.events {
+            self.budget.record(match event {
+                Event::Space(expected) => {
+                    let mut space = SpaceId::from_index(expected + 1);
+                    spaces.rebind(&mut space);
+                    Event::Space(space.index() - 1)
+                }
+                event => event,
+            });
         }
         self.budget.restore(&candidate.budget.state());
         self.derived_spaces.set(candidate.derived_spaces.get());

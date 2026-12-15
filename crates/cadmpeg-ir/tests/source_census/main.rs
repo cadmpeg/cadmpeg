@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use declarations::{initializer_items, module_scope, Declaration, Declarations};
+use declarations::{
+    check_newtype_holders, initializer_items, module_scope, Declaration, Declarations,
+};
 use shim_forwards::forwarded_shim;
-use writers::{container_conversion, wire_index, WireIndex, HAND_WRITTEN_KEYS};
+use writers::{container_conversion, wire_index, HandWrittenKey, WireIndex, HAND_WRITTEN_KEYS};
 
 mod declarations;
 mod reader_routes;
@@ -185,13 +187,19 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// The `deserialize_with` helper the field named `field` states at the guard
-/// site `site` of `items`, or the reason no such field was reached.
+/// The module scope and `deserialize_with` helper the field named `field`
+/// states at the guard site `site` of `items`, or the reason no such field was
+/// reached.
 ///
 /// `site` is a wire type name, or a wire enum name and a variant name joined
 /// by `::`. The walk recurses into inline modules, so a wire declared beside
 /// its impl inside a private module reads the same.
-fn helper_at_guard_site(items: &[syn::Item], site: &str, field: &str) -> Result<String, String> {
+fn helper_at_guard_site(
+    items: &[syn::Item],
+    scope: &[String],
+    site: &str,
+    field: &str,
+) -> Result<(Vec<String>, String), String> {
     let (type_name, variant_name) = match site.split_once("::") {
         Some((type_name, variant_name)) => (type_name, Some(variant_name)),
         None => (site, None),
@@ -223,7 +231,9 @@ fn helper_at_guard_site(items: &[syn::Item], site: &str, field: &str) -> Result<
             }
             syn::Item::Mod(module) => {
                 if let Some((_, nested)) = &module.content {
-                    if let Ok(found) = helper_at_guard_site(nested, site, field) {
+                    let mut nested_scope = scope.to_owned();
+                    nested_scope.push(module.ident.to_string());
+                    if let Ok(found) = helper_at_guard_site(nested, &nested_scope, site, field) {
                         return Ok(found);
                     }
                 }
@@ -237,8 +247,9 @@ fn helper_at_guard_site(items: &[syn::Item], site: &str, field: &str) -> Result<
         else {
             return Err(format!("{site} declares no field {field}"));
         };
-        return absence_spelling(declared)
-            .ok_or_else(|| format!("{site} field {field} states no deserialize_with"));
+        let helper = absence_spelling(declared)
+            .ok_or_else(|| format!("{site} field {field} states no deserialize_with"))?;
+        return Ok((scope.to_owned(), helper));
     }
     Err(format!("no item named {type_name} was found"))
 }
@@ -287,10 +298,10 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
             .iter()
             .filter(|(listed_path, listed_name, _, _)| *listed_path == path && *listed_name == name)
             .map(|(_, _, field, site)| {
-                match helper_at_guard_site(&parsed.items, site, field) {
-                    Ok(helper) => assert!(
-                        refuses_null(&declarations, &path, &helper)
-                            || states_null(&declarations, &path, &module_scope(&path), &helper),
+                match helper_at_guard_site(&parsed.items, &module_scope(&path), site, field) {
+                    Ok((site_scope, helper)) => assert!(
+                        refuses_null(&declarations, &path, &site_scope, &helper)
+                            || states_null(&declarations, &path, &site_scope, &helper),
                         "{path} {site} is listed as where {name} states the spelling of null for {field}, but it states the unlisted helper {helper}"
                     ),
                     Err(reason) => panic!(
@@ -443,11 +454,21 @@ fn every_read_optional_field_refuses_a_null_spelling() {
         !null_refusing_helpers(&root).is_empty(),
         "no source defines a named_optional_field! shim, so no key could refuse null"
     );
-    let (readable, offenders) = optional_absence_census(&root);
+    let (readable, offenders, matched_hand_keys) =
+        optional_absence_census_checked(&root, HAND_WRITTEN_KEYS);
     assert!(
         readable > 0,
         "the optional-field census read no types that derive or implement Deserialize"
     );
+    for (index, entry) in HAND_WRITTEN_KEYS.iter().enumerate() {
+        assert!(
+            matched_hand_keys.contains(&index),
+            "{} {}::{}: the listed hand-written key matched no field",
+            entry.path,
+            entry.reader,
+            entry.key
+        );
+    }
     assert!(
         offenders.is_empty(),
         "{} `Option` field(s) on a read type do not state the one spelling of `None` their writer produces, so a state reaches the reader two ways:\n{}",
@@ -457,34 +478,47 @@ fn every_read_optional_field_refuses_a_null_spelling() {
 }
 
 /// The macro path every field-deserializer shim is defined by, keyed by the
-/// file it is declared in and the shim's own name.
+/// file and module scope it is declared in and the shim's own name.
 ///
 /// A shim is a `named_field!` or `named_optional_field!` item invocation; the
-/// macro's first token is the shim's own name. The source is parsed, so an
-/// invocation wrapped over several lines or nested in an inline module reads
-/// the same. A shim is a module-scoped item and a `deserialize_with` names it
-/// without a path, so a name resolves within its own file: one file may read
-/// `deserialize_source_id` as a required key and another as an optional one.
-/// A name declared twice in one file carries both macros, which is what refuses
-/// a shim only some of whose definitions guard.
+/// macro's first name (after any visibility modifier) is the shim's own name.
+/// The source is parsed, so an invocation wrapped over several lines or nested
+/// in an inline module reads the same. A shim is a module-scoped item, so
+/// two modules in one crate or file may share a helper name without mixing
+/// their definitions. A name declared twice in one module carries both macros,
+/// which is what refuses a shim only some of whose definitions guard.
 ///
 /// The second map holds each function [`forwarded_shim`] reads as a forward
-/// to another helper of its file, keyed the same way, with that helper's name.
-fn shim_definitions(root: &Path) -> (ShimMacros, BTreeMap<(String, String), String>) {
+/// to another helper of its module, keyed the same way, with that helper's
+/// name; `non_forwarding` records any function of that module whose body is
+/// not a pure forward.
+fn shim_definitions(
+    root: &Path,
+) -> (
+    ShimMacros,
+    BTreeMap<HelperSite, String>,
+    BTreeSet<HelperSite>,
+) {
     fn walk(
         items: &[syn::Item],
         relative: &str,
+        scope: &[String],
         found: &mut ShimMacros,
-        forwarders: &mut BTreeMap<(String, String), String>,
+        forwarders: &mut BTreeMap<HelperSite, String>,
+        non_forwarding: &mut BTreeSet<HelperSite>,
     ) {
         for item in items {
             match item {
                 syn::Item::Fn(function) => {
+                    let key = (
+                        relative.to_owned(),
+                        scope.to_owned(),
+                        function.sig.ident.to_string(),
+                    );
                     if let Some(callee) = forwarded_shim(function) {
-                        forwarders.insert(
-                            (relative.to_owned(), function.sig.ident.to_string()),
-                            callee,
-                        );
+                        forwarders.insert(key, callee);
+                    } else {
+                        non_forwarding.insert(key);
                     }
                 }
                 syn::Item::Macro(invocation) => {
@@ -506,19 +540,40 @@ fn shim_definitions(root: &Path) -> (ShimMacros, BTreeMap<(String, String), Stri
                     } else {
                         ""
                     };
-                    let mut tokens = Vec::new();
-                    flatten_tokens(&invocation.mac.tokens, &mut tokens);
-                    let Some(shim) = tokens.first() else { continue };
+                    let Some(shim) = macro_shim_name(&invocation.mac.tokens) else {
+                        continue;
+                    };
                     found
-                        .entry((relative.to_owned(), shim.clone()))
+                        .entry((relative.to_owned(), scope.to_owned(), shim))
                         .or_default()
                         .insert(format!("{leading}{}", segments.join("::")));
                 }
                 syn::Item::Mod(module) => {
+                    if is_test_module(module) {
+                        continue;
+                    }
                     if let Some((_, nested)) = &module.content {
-                        walk(nested, relative, found, forwarders);
+                        let mut nested_scope = scope.to_owned();
+                        nested_scope.push(module.ident.to_string());
+                        walk(
+                            nested,
+                            relative,
+                            &nested_scope,
+                            found,
+                            forwarders,
+                            non_forwarding,
+                        );
                     }
                 }
+                syn::Item::Const(syn::ItemConst { expr, .. })
+                | syn::Item::Static(syn::ItemStatic { expr, .. }) => walk(
+                    &initializer_items(expr),
+                    relative,
+                    scope,
+                    found,
+                    forwarders,
+                    non_forwarding,
+                ),
                 _ => {}
             }
         }
@@ -526,6 +581,7 @@ fn shim_definitions(root: &Path) -> (ShimMacros, BTreeMap<(String, String), Stri
 
     let mut found = BTreeMap::new();
     let mut forwarders = BTreeMap::new();
+    let mut non_forwarding = BTreeSet::new();
     for source in [
         "crates/cadmpeg-ir/src",
         "crates/cadmpeg-core/src",
@@ -546,18 +602,46 @@ fn shim_definitions(root: &Path) -> (ShimMacros, BTreeMap<(String, String), Stri
             }
             let parsed_file = parse_source(&file, &relative);
             let parsed = &parsed_file.1;
-            walk(&parsed.items, &relative, &mut found, &mut forwarders);
+            walk(
+                &parsed.items,
+                &relative,
+                &module_scope(&relative),
+                &mut found,
+                &mut forwarders,
+                &mut non_forwarding,
+            );
         }
     }
-    (found, forwarders)
+    (found, forwarders, non_forwarding)
 }
 
+fn macro_shim_name(tokens: &proc_macro2::TokenStream) -> Option<String> {
+    let mut iter = tokens.clone().into_iter().peekable();
+    if let Some(proc_macro2::TokenTree::Ident(ident)) = iter.peek() {
+        if ident == "pub" {
+            iter.next();
+            if let Some(proc_macro2::TokenTree::Group(group)) = iter.peek() {
+                if group.delimiter() == proc_macro2::Delimiter::Parenthesis {
+                    iter.next();
+                }
+            }
+        }
+    }
+    match iter.next()? {
+        proc_macro2::TokenTree::Ident(ident) => Some(ident.to_string()),
+        _ => None,
+    }
+}
+
+/// `(file, module scope, item name)` key for a field-deserializer shim or forwarder.
+pub(crate) type HelperSite = (String, Vec<String>, String);
+
 /// Per shim site, the macro paths that define it.
-type ShimMacros = BTreeMap<(String, String), BTreeSet<String>>;
+type ShimMacros = BTreeMap<HelperSite, BTreeSet<String>>;
 
 /// One key's spelling of `None` on the writing declaration.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WriteSpelling {
+pub(crate) enum WriteSpelling {
     /// `skip_serializing_if` on the writing field: `None` leaves the key out.
     Omitted,
     /// An optional writing field with no skip: `None` writes the key as `null`.
@@ -568,7 +652,7 @@ enum WriteSpelling {
 
 /// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
 /// list names `Serialize`.
-fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
+pub(crate) fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "Serialize")
 }
 
@@ -576,9 +660,19 @@ fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
 /// their fields skips on `None` without a `deserialize_with`, in the wire
 /// crates under `root`.
 fn optional_absence_census(root: &Path) -> (usize, Vec<String>) {
+    let (readable, offenders, _) = optional_absence_census_checked(root, HAND_WRITTEN_KEYS);
+    (readable, offenders)
+}
+
+fn optional_absence_census_checked(
+    root: &Path,
+    hand_written_keys: &[HandWrittenKey],
+) -> (usize, Vec<String>, BTreeSet<usize>) {
     let index = wire_index(root);
     let mut readable = 0_usize;
     let mut offenders = Vec::new();
+    let mut holder_newtypes = BTreeSet::new();
+    let mut matched_hand_keys = BTreeSet::new();
     for source in [
         "crates/cadmpeg-ir/src",
         "crates/cadmpeg-core/src",
@@ -604,21 +698,29 @@ fn optional_absence_census(root: &Path) -> (usize, Vec<String>) {
                 &relative,
                 &module_scope(&relative),
                 &index,
+                hand_written_keys,
+                &mut matched_hand_keys,
+                &mut holder_newtypes,
                 &mut readable,
                 &mut offenders,
             );
         }
     }
-    (readable, offenders)
+    check_newtype_holders(root, &index.declarations, &holder_newtypes, &mut offenders);
+    (readable, offenders, matched_hand_keys)
 }
 
 /// Visits every struct and enum among `items`, recursing into inline modules,
 /// and records the unguarded optional fields of the readable ones.
+#[expect(clippy::too_many_arguments)]
 fn collect_optional_fields(
     items: &[syn::Item],
     relative: &str,
     scope: &[String],
     index: &WireIndex,
+    hand_written_keys: &[HandWrittenKey],
+    matched_hand_keys: &mut BTreeSet<usize>,
+    holder_newtypes: &mut BTreeSet<Declaration>,
     readable: &mut usize,
     offenders: &mut Vec<String>,
 ) {
@@ -644,7 +746,11 @@ fn collect_optional_fields(
                     absence,
                     &declaration.generics,
                     &reader(&declaration.ident),
+                    None,
                     index,
+                    hand_written_keys,
+                    matched_hand_keys,
+                    holder_newtypes,
                     offenders,
                 );
             }
@@ -663,12 +769,17 @@ fn collect_optional_fields(
                     } else {
                         NewtypeKey::Own
                     };
+                    let variant_name = variant.ident.to_string();
                     record_unguarded_fields(
                         &variant.fields,
                         absence,
                         &declaration.generics,
                         &reader(&declaration.ident),
+                        Some(variant_name.as_str()),
                         index,
+                        hand_written_keys,
+                        matched_hand_keys,
+                        holder_newtypes,
                         offenders,
                     );
                 }
@@ -685,6 +796,9 @@ fn collect_optional_fields(
                         relative,
                         &nested_scope,
                         index,
+                        hand_written_keys,
+                        matched_hand_keys,
+                        holder_newtypes,
                         readable,
                         offenders,
                     );
@@ -698,6 +812,9 @@ fn collect_optional_fields(
                 relative,
                 scope,
                 index,
+                hand_written_keys,
+                matched_hand_keys,
+                holder_newtypes,
                 readable,
                 offenders,
             ),
@@ -708,7 +825,7 @@ fn collect_optional_fields(
 
 /// Consumes whatever follows a nested-meta path: an `= value`, a
 /// parenthesized list, or nothing.
-fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+pub(crate) fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     if meta.input.peek(syn::Token![=]) {
         let _literal: syn::Lit = meta.value()?.parse()?;
     } else if meta.input.peek(syn::token::Paren) {
@@ -747,13 +864,13 @@ fn routes_through_a_wire(attribute: &syn::Attribute) -> bool {
 
 /// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
 /// list names `Deserialize`.
-fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
+pub(crate) fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "Deserialize")
 }
 
 /// Whether this attribute derives `DeserializeTagged`, the reader of a
 /// tagged enum that reads each variant through serde.
-fn derive_list_names_tagged_reader(attribute: &syn::Attribute) -> bool {
+pub(crate) fn derive_list_names_tagged_reader(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "DeserializeTagged")
 }
 
@@ -787,9 +904,9 @@ fn derive_list_names(attribute: &syn::Attribute, derived: &str) -> bool {
 /// `deserialize_with` that does not state the refusal gives `None` a second
 /// spelling. Each shim maps to the macro path its invocation spells, and a
 /// forward to the path of the shim it calls.
-fn null_refusing_helpers(root: &Path) -> BTreeMap<(String, String), String> {
-    let (macros, forwarders) = shim_definitions(root);
-    let shims: BTreeMap<(String, String), String> = macros
+fn null_refusing_helpers(root: &Path) -> BTreeMap<HelperSite, String> {
+    let (macros, forwarders, non_forwarding) = shim_definitions(root);
+    let shims: BTreeMap<HelperSite, String> = macros
         .iter()
         .filter_map(|(site, macros)| {
             let [invoked] = macros.iter().collect::<Vec<_>>().try_into().ok()?;
@@ -797,29 +914,67 @@ fn null_refusing_helpers(root: &Path) -> BTreeMap<(String, String), String> {
                 .then(|| (site.clone(), invoked.clone()))
         })
         .collect();
-    let forwarding: Vec<((String, String), String)> = forwarders
+    let forwarding: Vec<(HelperSite, String)> = forwarders
         .into_iter()
-        .filter(|(site, _)| !macros.contains_key(site))
+        .filter(|(site, _)| !macros.contains_key(site) && !non_forwarding.contains(site))
         .filter_map(|(site, callee)| {
-            let invoked = shims.get(&(site.0.clone(), callee))?;
+            let invoked = shims.get(&(site.0.clone(), site.1.clone(), callee))?;
             Some((site, invoked.clone()))
         })
         .collect();
     shims.into_iter().chain(forwarding).collect()
 }
 
-/// Whether `helper`, read in `relative`, is a shim that refuses `null`: one
-/// the macro defines whose path, read in that file, is the real
-/// `cadmpeg_core::named_optional_field!`. `crate::` and a bare name reach it
-/// only inside `cadmpeg-core`.
-fn refuses_null(declarations: &Declarations, relative: &str, helper: &str) -> bool {
+fn resolve_local_helper_key(
+    relative: &str,
+    scope: &[String],
+    helper: &str,
+) -> Option<(Vec<String>, String)> {
+    let stripped = helper.split('<').next().unwrap_or(helper).trim();
+    if stripped.is_empty() || stripped.starts_with("::") {
+        return None;
+    }
+    let parts: Vec<&str> = stripped.split("::").collect();
+    let (last, prefix) = parts.split_last()?;
+    let min_depth = module_scope(relative).len();
+    let mut target_scope = scope.to_vec();
+    for segment in prefix {
+        match *segment {
+            "self" => {}
+            "super" => {
+                if target_scope.len() <= min_depth {
+                    return None;
+                }
+                target_scope.pop();
+            }
+            "crate" => return None,
+            nested => target_scope.push((*nested).to_owned()),
+        }
+    }
+    Some((target_scope, (*last).to_owned()))
+}
+
+/// Whether `helper`, read in module `scope` of `relative`, is a shim that
+/// refuses `null`: one the macro defines whose path, read in that module, is
+/// the real `cadmpeg_core::named_optional_field!`. `crate::` and a bare name
+/// reach it only inside `cadmpeg-core`.
+fn refuses_null(
+    declarations: &Declarations,
+    relative: &str,
+    scope: &[String],
+    helper: &str,
+) -> bool {
+    let Some((target_scope, target_name)) = resolve_local_helper_key(relative, scope, helper)
+    else {
+        return false;
+    };
     declarations
         .null_refusing_helpers()
-        .get(&(relative.to_owned(), helper.to_owned()))
+        .get(&(relative.to_owned(), target_scope.clone(), target_name))
         .is_some_and(|invoked| {
             declarations.names_external(
                 relative,
-                &module_scope(relative),
+                &target_scope,
                 invoked,
                 &["cadmpeg_core", "named_optional_field"],
             ) || (relative.starts_with("crates/cadmpeg-core/src/")
@@ -867,12 +1022,17 @@ const NULL_STATING_HELPERS: &[&[&str]] = &[&["cadmpeg_core", "absent_key", "null
 /// associated type holds an `Option` when any impl's type is one, and one
 /// whose impls the census cannot read is an offender. `absence` says which
 /// key spells the absence of a newtype's `Option`.
+#[expect(clippy::too_many_arguments)]
 fn record_unguarded_fields(
     fields: &syn::Fields,
     absence: NewtypeKey,
     generics: &syn::Generics,
     reader: &Declaration,
+    variant: Option<&str>,
     index: &WireIndex,
+    hand_written_keys: &[HandWrittenKey],
+    matched_hand_keys: &mut BTreeSet<usize>,
+    holder_newtypes: &mut BTreeSet<Declaration>,
     offenders: &mut Vec<String>,
 ) {
     let relative = reader.path.as_str();
@@ -899,7 +1059,7 @@ fn record_unguarded_fields(
         }
         let helper = absence_spelling(field);
         let read = match helper.as_deref() {
-            Some(helper) if refuses_null(&index.declarations, relative, helper) => {
+            Some(helper) if refuses_null(&index.declarations, relative, &reader.scope, helper) => {
                 ReadSpelling::Present
             }
             Some(helper) if states_null(&index.declarations, relative, &reader.scope, helper) => {
@@ -915,6 +1075,7 @@ fn record_unguarded_fields(
             }
         };
         if read == ReadSpelling::Present && absence == NewtypeKey::Holder {
+            holder_newtypes.insert(reader.clone());
             continue;
         }
         let defaulted = states_default(field) || absence == NewtypeKey::Content;
@@ -927,11 +1088,30 @@ fn record_unguarded_fields(
             )),
             (ReadSpelling::Present, true) | (ReadSpelling::Nullable, false) => {}
         }
-        if let Some((_, _, _, written)) = HAND_WRITTEN_KEYS.iter().find(|(file, named, key, _)| {
-            *file == reader.path && *named == reader.name && *key == name
-        }) {
-            record_spelling_match(&at, read, *written, "the hand-written writer", offenders);
-            continue;
+        if !index.derives_serialize(reader) {
+            if let Some((entry_index, entry)) =
+                hand_written_keys.iter().enumerate().find(|(_, entry)| {
+                    entry.path == reader.path
+                        && entry
+                            .scope
+                            .iter()
+                            .copied()
+                            .eq(reader.scope.iter().map(String::as_str))
+                        && entry.reader == reader.name
+                        && entry.variant == variant
+                        && entry.key == name
+                })
+            {
+                matched_hand_keys.insert(entry_index);
+                record_spelling_match(
+                    &at,
+                    read,
+                    entry.spelling,
+                    "the hand-written writer",
+                    offenders,
+                );
+                continue;
+            }
         }
         let writer = match index.writing_declaration(reader) {
             Ok(writer) => writer,
@@ -1048,17 +1228,17 @@ fn write_spelling(field: &syn::Field, optional: bool) -> WriteSpelling {
 }
 
 /// Whether this field states a serde `default`.
-fn states_default(field: &syn::Field) -> bool {
+pub(crate) fn states_default(field: &syn::Field) -> bool {
     field_states(field, "default")
 }
 
 /// Whether this field states a serde `skip_serializing_if`.
-fn states_skip(field: &syn::Field) -> bool {
+pub(crate) fn states_skip(field: &syn::Field) -> bool {
     field_states(field, "skip_serializing_if")
 }
 
 /// Whether any `serde` attribute of this field states `name`.
-fn field_states(field: &syn::Field, name: &str) -> bool {
+pub(crate) fn field_states(field: &syn::Field, name: &str) -> bool {
     let mut stated = false;
     for attribute in &field.attrs {
         if !attribute.path().is_ident("serde") {
@@ -1198,7 +1378,7 @@ fn collect_hand_impls(items: &[syn::Item], relative: &str, found: &mut Vec<(Stri
 }
 
 /// Whether this inline module is a test module.
-fn is_test_module(module: &syn::ItemMod) -> bool {
+pub(crate) fn is_test_module(module: &syn::ItemMod) -> bool {
     module.attrs.iter().any(|attribute| {
         if !attribute.path().is_ident("cfg") {
             return false;
@@ -1341,7 +1521,7 @@ fn macro_body_impl_targets(tokens: &proc_macro2::TokenStream) -> Vec<String> {
 }
 
 /// Appends every token of `tokens` as text, descending into delimited groups.
-fn flatten_tokens(tokens: &proc_macro2::TokenStream, flat: &mut Vec<String>) {
+pub(crate) fn flatten_tokens(tokens: &proc_macro2::TokenStream, flat: &mut Vec<String>) {
     for tree in tokens.clone() {
         match tree {
             proc_macro2::TokenTree::Group(group) => flatten_tokens(&group.stream(), flat),
@@ -1378,7 +1558,7 @@ fn repo_root_dir() -> &'static Path {
 
 /// Reads and parses `file`, caching repository sources on the current thread
 /// so repeated census passes over the wire crates parse each file once.
-fn parse_source(file: &Path, relative: &str) -> std::rc::Rc<(String, syn::File)> {
+pub(crate) fn parse_source(file: &Path, relative: &str) -> std::rc::Rc<(String, syn::File)> {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -1440,7 +1620,7 @@ fn unraw(text: &str) -> String {
 }
 
 /// Whether this crate-relative path is a test file or sits in a test tree.
-fn is_test_path(relative: &str) -> bool {
+pub(crate) fn is_test_path(relative: &str) -> bool {
     relative.ends_with("/tests.rs")
         || relative.ends_with("_tests.rs")
         || relative.contains("/tests/")
@@ -1448,7 +1628,10 @@ fn is_test_path(relative: &str) -> bool {
 }
 
 /// Appends every `*.rs` under `directory`, recursively.
-fn collect_rust_sources(directory: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn collect_rust_sources(
+    directory: &Path,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     for entry in entries {

@@ -511,7 +511,7 @@ fn cache_as<T: DeserializeOwned>(
         }
         (ParameterValue::Integer(_) | ParameterValue::Text(_), true) => {
             return Err(refusal(
-                "a negated binding takes a signed quantity or a Boolean".into(),
+                "a negated binding takes a quantity or a Boolean".into(),
             ));
         }
     };

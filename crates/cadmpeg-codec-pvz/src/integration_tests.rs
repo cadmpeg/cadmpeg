@@ -28,7 +28,7 @@ fn inspect(bytes: &[u8]) -> ContainerSummary {
 
 fn decode_at(bytes: &[u8], depth: DecodeDepth) -> Result<DecodeResult, CodecError> {
     let options = DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     };
     PvzCodec

@@ -31,8 +31,7 @@ pub enum Dimension<T, P = ParameterId> {
     /// A binding to a parameter of the scope that holds the dimension.
     Parameter(P),
     /// A binding to a parameter with the opposite sign, or the complement
-    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
-    /// `bool`.
+    /// where `T` is `bool`. It occurs only where `T` is a quantity or `bool`.
     Negated(P),
 }
 
@@ -53,8 +52,7 @@ pub enum DimensionSchema<T, P> {
     /// A binding to a parameter of the scope that holds the dimension.
     Parameter(P),
     /// A binding to a parameter with the opposite sign, or the complement
-    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
-    /// `bool`.
+    /// where `T` is `bool`. It occurs only where `T` is a quantity or `bool`.
     Negated(P),
 }
 

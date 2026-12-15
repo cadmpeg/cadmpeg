@@ -48,35 +48,35 @@ pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
 
 /// The sketch curve that a profile wire edge is generated from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EdgeName {
-    naming_type: i64,
-    associative_id: i64,
+pub(in crate::feature) struct EdgeName {
+    pub(in crate::feature) naming_type: i64,
+    pub(in crate::feature) associative_id: i64,
 }
 
 /// One edge of a profile wire, in model-space millimetres.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ProfileEdge {
-    name: Option<EdgeName>,
-    start: Point3,
-    end: Point3,
+pub(in crate::feature) struct ProfileEdge {
+    pub(in crate::feature) name: Option<EdgeName>,
+    pub(in crate::feature) start: Point3,
+    pub(in crate::feature) end: Point3,
     /// The carrier point at the middle of the edge's parameter interval.
-    middle: Option<Point3>,
-    spline: Option<Box<(NurbsCurve, [f64; 2])>>,
+    pub(in crate::feature) middle: Option<Point3>,
+    pub(in crate::feature) spline: Option<Box<(NurbsCurve, [f64; 2])>>,
 }
 
 /// One profile boundary loop, keyed by its ASM body key.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ProfileWire {
-    key: u64,
-    edges: Vec<ProfileEdge>,
+pub(in crate::feature) struct ProfileWire {
+    pub(in crate::feature) key: u64,
+    pub(in crate::feature) edges: Vec<ProfileEdge>,
 }
 
 /// The boundary loops of one `PmDc` kernel-body record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProfileBody {
-    segment_token: IdentityKey,
-    record_ordinal: u32,
-    wires: Vec<ProfileWire>,
+    pub(in crate::feature) segment_token: IdentityKey,
+    pub(in crate::feature) record_ordinal: u32,
+    pub(in crate::feature) wires: Vec<ProfileWire>,
 }
 
 /// Decode a `PmDc` kernel-body record and keep its keyed wire bodies.
@@ -177,7 +177,7 @@ fn decode_profile_body(
     payload_offset: u64,
     version: u8,
 ) -> Result<Result<ProfileBody, ResourceLimit>, CodecError> {
-    let carrier = crate::kernel::parse_carrier(
+    let carrier = crate::kernel::parse_profile_carrier(
         payload,
         segment_token,
         record_ordinal,
@@ -187,7 +187,11 @@ fn decode_profile_body(
     let header = carrier.header.as_deref().map_err(CodecError::malformed)?;
     let wires = ctx.scratch(carrier.bytes.window().len(), |scratch| {
         let brep = crate::kernel::inspect_kernel_carrier(scratch, &carrier, header)?;
-        profile_wires(scratch, &brep)
+        profile_wires(
+            scratch,
+            &brep,
+            matches!(version, 10 | 13).then_some(i64::from(carrier.schema)),
+        )
     })?;
     Ok(wires.map(|wires| ProfileBody {
         segment_token: segment_token.clone(),
@@ -204,7 +208,11 @@ fn spline_bytes(curve: &NurbsCurve) -> u64 {
     u64_from_index(poles + std::mem::size_of_val(curve.knots().as_slice()))
 }
 
-fn profile_wires(ctx: &DecodeContext<'_>, brep: &AsmBrep) -> Result<Vec<ProfileWire>, CodecError> {
+fn profile_wires(
+    ctx: &DecodeContext<'_>,
+    brep: &AsmBrep,
+    implicit_naming_type: Option<i64>,
+) -> Result<Vec<ProfileWire>, CodecError> {
     let curves = brep
         .curves
         .iter()
@@ -233,7 +241,11 @@ fn profile_wires(ctx: &DecodeContext<'_>, brep: &AsmBrep) -> Result<Vec<ProfileW
             names
                 .entry(edge.as_str())
                 .or_default()
-                .push(edge_name(&attribute.name, &attribute.values));
+                .push(profile_edge_name(
+                    &attribute.name,
+                    &attribute.values,
+                    implicit_naming_type,
+                ));
         }
     }
     let region_bodies = brep
@@ -360,6 +372,24 @@ fn profile_wires(ctx: &DecodeContext<'_>, brep: &AsmBrep) -> Result<Vec<ProfileW
         });
     }
     Ok(wires)
+}
+
+fn profile_edge_name(
+    attribute: &str,
+    values: &[Option<AttributeValue>],
+    implicit_naming_type: Option<i64>,
+) -> Option<EdgeName> {
+    match (implicit_naming_type, attribute, values) {
+        (
+            Some(naming_type),
+            NAMING_ATTRIBUTE,
+            [_, _, _, _, _, Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(associative_id)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(NAMED_EDGE))],
+        ) => Some(EdgeName {
+            naming_type,
+            associative_id: *associative_id,
+        }),
+        _ => edge_name(attribute, values),
+    }
 }
 
 /// The naming-type and associative-id integers of an edge naming attribute.
@@ -889,10 +919,34 @@ impl<'a> ProfileIndex<'a> {
         }
         let mut pieces = named
             .into_iter()
-            .map(|(entity, edge)| Piece::new(frame, entity, edge))
+            .map(|(entity, edge)| {
+                Piece::new(frame, entity, edge)
+                    .or_else(|| self.unique_sketch_piece(sketch, frame, edge))
+            })
             .collect::<Option<Vec<_>>>()?;
         orient(&mut pieces)?;
         Some(pieces)
+    }
+
+    fn unique_sketch_piece(
+        &self,
+        sketch: &ReadSketch,
+        frame: &SketchFrame,
+        edge: &ProfileEdge,
+    ) -> Option<Piece<'a>> {
+        let mut matched = None;
+        for &entity in self.by_id.values() {
+            if entity.sketch != sketch.id || entity.construction {
+                continue;
+            }
+            if let Some(piece) = Piece::new(frame, entity, edge) {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(piece);
+            }
+        }
+        matched
     }
 
     fn loop_curves(&self, profile: &[CurveUse]) -> Option<Vec<LoopCurve>> {

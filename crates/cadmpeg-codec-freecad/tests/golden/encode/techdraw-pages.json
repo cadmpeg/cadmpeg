@@ -2,8 +2,8 @@
   "entries": [
     {
       "name": "Document.xml",
-      "payload_len": 18484,
-      "payload_sha256": "4881e24d792dd7d312b8cbc1629baf664941a488578c08846740933f7fb84c82"
+      "payload_len": 18378,
+      "payload_sha256": "95f9763bfea63ed4b9f2f8d8824bb4693b44e06161e6c918ea0f3ae27a78ff0c"
     },
     {
       "name": "techdraw-template.svg",

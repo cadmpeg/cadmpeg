@@ -34,6 +34,7 @@ pub(crate) fn convert_to_step(bytes: &[u8]) -> StepConversion {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     ctx.finish_session().expect("the decode session closes");
     let (ir, decode, fidelity) = decoded

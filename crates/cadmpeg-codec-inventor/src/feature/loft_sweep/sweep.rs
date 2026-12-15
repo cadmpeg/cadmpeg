@@ -76,12 +76,12 @@ pub(crate) struct Operands {
 }
 
 /// The type value of the orientation enumeration at a segment major: type 1
-/// at majors 19 and 23, type 2 at majors 25 and 31. No other major has an
-/// evidenced form.
+/// at majors 19 and 23, type 2 at majors 25 and 29 through 31. No other major
+/// has an evidenced form.
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
         19 | 23 => Some(1),
-        25 | 31 => Some(2),
+        25 | 29..=31 => Some(2),
         _ => None,
     }
 }
@@ -128,11 +128,7 @@ pub(crate) fn operands<'a>(
         _ => return Err(NativeReason::Slot(2)),
     };
     let extent = property(slots[4]).ok_or(NativeReason::Slot(4))?;
-    let extent_type = if source.save_version_major >= crate::feature::EXTENT_TYPE_12_FIRST_MAJOR {
-        12
-    } else {
-        11
-    };
+    let extent_type = crate::feature::extent_type_value(source.save_version_major);
     if extent.identity.type_id.as_str() != type_id_string(crate::feature::EXTENT_TYPE)
         || !matches!(extent.kind, PmDcFeaturePropertyKind::Enumeration { family: PmDcFeatureEnumFamily::Extent, type_value, value: 3 }
             if type_value == extent_type)
@@ -248,9 +244,13 @@ fn prove(
     section: Option<&SectionWire>,
 ) -> Result<(), NativeReason> {
     if let Some((radius, name)) = circle {
+        if op == BodyBoolean::Cut {
+            return Err(NativeReason::ResultTopology);
+        }
         return projection::evidence::sweep(
             result,
             generator,
+            op != BodyBoolean::NewBody,
             radius,
             name,
             &path
@@ -332,14 +332,14 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A new body whose section is one whole circle keeps its form, whatever
-    // the path.
+    // A section of one whole circle keeps its form for a new body or a join,
+    // whatever the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
     let circular = circles
         .next()
-        .filter(|_| circles.next().is_none() && links.op == BodyBoolean::NewBody);
+        .filter(|_| circles.next().is_none() && links.op != BodyBoolean::Cut);
     let circle = circular.as_ref().map(|(_, radius, name)| (*radius, *name));
     let (profile, section) = match circular {
         Some((profile, ..)) => (profile, None),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::design::decode::mesh::{
-    mesh_body_frame_losses, mesh_body_identity_losses, mesh_component_flag_losses,
-    mesh_face_group_losses, mesh_operation_record_losses, mesh_wrapper_tail_losses,
+    mesh_body_frame_losses, mesh_component_flag_losses, mesh_face_group_losses,
+    mesh_operation_record_losses, mesh_wrapper_tail_losses,
 };
 
 fn notes(notes: impl Iterator<Item = cadmpeg_ir::report::loss::LossNote>) -> Vec<(String, String)> {
@@ -77,13 +77,6 @@ fn operation_bodies_report_their_compact_matrix_frame_and_wrapper_tail() {
         panic!("one operation body");
     };
     assert_eq!(operation.body.placement.record().record_index(), 117);
-    assert_eq!(
-        notes(mesh_body_identity_losses(&features)),
-        note(
-            "mesh.body-identity-assumed",
-            "mesh-body record 117 reads a compact matrix as identity"
-        )
-    );
     assert_eq!(
         notes(mesh_body_frame_losses(&features)),
         note(

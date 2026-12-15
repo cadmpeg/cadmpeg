@@ -224,6 +224,53 @@ impl DesignExtrudeMeasurement {
     }
 }
 
+/// Where a thin Extrude puts the wall of one side about its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignExtrudeWallLocation {
+    /// `0`: inside the regions of a closed profile.
+    Side1,
+    /// `1`: split equally about the profile.
+    Center,
+    /// `2`: outside the regions of a closed profile.
+    Side2,
+}
+
+impl DesignExtrudeWallLocation {
+    /// The location stored as `value`.
+    pub(crate) fn from_raw(value: u32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Side1),
+            1 => Some(Self::Center),
+            2 => Some(Self::Side2),
+            _ => None,
+        }
+    }
+}
+
+/// The wall fields of one stored side of an Extrude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignExtrudeWall {
+    /// Where the wall lies.
+    pub(crate) location: DesignExtrudeWallLocation,
+    /// Byte offset of `location`.
+    pub(crate) location_offset: u64,
+    /// Record index of the wall-thickness owner that the nullable slot names.
+    pub(crate) owner: Option<u32>,
+}
+
+/// The thin-wall block after the measurement word of a current
+/// reference-aware Extrude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignExtrudeWalls {
+    /// `true` makes the result a thin wall about the profile.
+    pub(crate) thin: bool,
+    /// Byte offset of `thin`.
+    pub(crate) thin_offset: u64,
+    /// The walls of the first and the second stored side.
+    pub(crate) sides: [DesignExtrudeWall; 2],
+}
+
 /// Fixed fields preceding an Extrude parameter scope's reference table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(

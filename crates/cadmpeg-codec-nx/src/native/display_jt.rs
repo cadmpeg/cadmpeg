@@ -47,7 +47,7 @@ use crate::jt_topology::Polygon;
 use crate::layout::jt_document_header as jt_hdr;
 use crate::layout::jt_toc_entry as jt_toc;
 use crate::layout::jt_tristrip_shape_node_family_data as jt_family;
-use crate::om::nonempty::NonEmpty;
+use cadmpeg_core::nonempty::NonEmpty;
 
 fn jt_tessellation_id(
     offset: u64,
@@ -2349,7 +2349,7 @@ fn jt9_topology_high_degree_lane_search(
         let Some(bytes) = representation.get(prefix_end..) else {
             return Ok(None);
         };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes, 0)? else {
+        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
             return Ok(None);
         };
         let Some(end) = prefix_end.checked_add(byte_len) else {
@@ -2365,7 +2365,7 @@ fn jt9_topology_high_degree_lane_search(
         let Some(bytes) = representation.get(cursor..) else {
             break;
         };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes, 0)? else {
+        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
             break;
         };
         let Some(end) = cursor.checked_add(byte_len) else {
@@ -2379,7 +2379,7 @@ fn jt9_topology_high_degree_lane_search(
                 split_packets_valid = false;
                 break;
             };
-            let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes, 0)?
+            let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)?
             else {
                 split_packets_valid = false;
                 break;
@@ -3327,7 +3327,7 @@ pub(super) fn display_jt_initial_face_degree_symbols(
             return Ok(Vec::new());
         };
         let Some((residuals, packet_byte_len)) =
-            crate::jt::decode_int32_cdp2(ctx, work_bound, representation, 0)?
+            crate::jt::decode_int32_cdp2(ctx, work_bound, representation)?
         else {
             return Ok(Vec::new());
         };
@@ -3425,7 +3425,7 @@ pub(super) fn display_jt_topology_packet_sequences(
                 return Ok(DisplayJtTopologyArrays::default());
             };
             let Some((value_count, codec, byte_len)) =
-                crate::jt::frame_int32_cdp2(ctx, work_bound, remaining, 0)?
+                crate::jt::frame_int32_cdp2(ctx, work_bound, remaining)?
             else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
@@ -3440,7 +3440,7 @@ pub(super) fn display_jt_topology_packet_sequences(
             else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let values = match crate::jt::decode_int32_cdp2(ctx, work_bound, packet, 0)? {
+            let values = match crate::jt::decode_int32_cdp2(ctx, work_bound, packet)? {
                 Some((residuals, decoded_byte_len)) if decoded_byte_len == packet.len() => {
                     let predictor = match role {
                         TopologyPacketRole::VertexFlags | TopologyPacketRole::SplitFaceSymbols => {

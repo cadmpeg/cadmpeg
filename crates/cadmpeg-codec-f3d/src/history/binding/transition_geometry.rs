@@ -53,7 +53,7 @@ pub(crate) fn unchanged<V: SlotVersions>(
     let record = |versions: &V, slot: &i64| {
         versions
             .revision_of(*slot)
-            .and_then(|revision| archive.get(&revision))
+            .and_then(|revision| archive.get(revision))
     };
     let same = |slot: &i64| {
         record(older, slot)
@@ -109,7 +109,7 @@ fn inserted_saved_free_edges<V: SlotVersions>(
     let record = |slot: i64| {
         newer
             .revision_of(slot)
-            .and_then(|revision| archive.get(&revision))
+            .and_then(|revision| archive.get(revision))
     };
     let mut vertices = BTreeSet::new();
     let mut curves = BTreeSet::new();
@@ -157,7 +157,7 @@ fn attribute(record: &Record) -> bool {
     record.name.ends_with("-attrib")
 }
 
-fn same_content(before: &Record, after: &Record) -> bool {
+pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
     if before.name != after.name {
         return false;
     }
@@ -172,17 +172,19 @@ fn same_content(before: &Record, after: &Record) -> bool {
 /// the entity name chain that the `End-of-ASM-History-Section` chain wraps
 /// at the start of its tokens; its fields follow the terminal identifier.
 fn payload(record: &Record) -> &[Token] {
-    let mut parts = Vec::new();
+    let mut rest = record.name.as_str();
     for (index, token) in record.tokens.iter().enumerate() {
         match token {
-            Token::SubIdent(part) => parts.push(part.as_str()),
-            Token::Ident(part) => {
-                parts.push(part.as_str());
-                if parts.join("-") == record.name {
-                    return &record.tokens[index + 1..];
-                }
-                break;
+            Token::SubIdent(part) => {
+                let Some(tail) = rest
+                    .strip_prefix(part.as_str())
+                    .and_then(|suffix| suffix.strip_prefix('-'))
+                else {
+                    break;
+                };
+                rest = tail;
             }
+            Token::Ident(part) if rest == part => return &record.tokens[index + 1..],
             _ => break,
         }
     }

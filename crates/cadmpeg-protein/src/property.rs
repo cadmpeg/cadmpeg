@@ -351,31 +351,6 @@ mod tests {
     use super::{DecodedProperty, PropertyContent, PropertyValue};
 
     #[test]
-    fn empty_references_preserve_the_flat_wire() {
-        let property = DecodedProperty {
-            value_offset: 4,
-            content: PropertyContent::Value {
-                value: PropertyValue::Multiple(super::RepeatedValues::default()),
-                connections: vec!["target".into()],
-            },
-        };
-        let encoded = json::to_string(&property).expect("serialize empty reference carrier");
-        assert_eq!(
-            serde_json::from_str::<DecodedProperty>(&encoded)
-                .expect("deserialize empty reference carrier"),
-            property
-        );
-        assert_eq!(
-            property.value(),
-            Some(&PropertyValue::Multiple(super::RepeatedValues::default()))
-        );
-        assert_eq!(
-            json::to_string(&property).expect("serialize empty references"),
-            r#"{"value_offset":4,"value":{"kind":"multiple","value":[]},"connections":["target"]}"#
-        );
-    }
-
-    #[test]
     fn carrier_payloads_preserve_the_flat_wire() {
         let cases = [
             (

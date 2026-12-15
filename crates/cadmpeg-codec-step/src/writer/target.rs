@@ -117,7 +117,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         articulations: Omitted,
         physics_scenes: Omitted,
         solver_settings: Omitted,
-        declared_measures: Omitted,
+        declared_measures: Reported,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Dropped),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }

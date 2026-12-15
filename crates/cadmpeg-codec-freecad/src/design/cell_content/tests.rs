@@ -3,6 +3,8 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 
 use super::{neutral_unit, read, CellContent, CellKind};
 
+const EPS_RELATIVE_VALUE: f64 = 1.0e-12;
+
 /// The kind, number, and neutral text of a value content.
 fn value(content: &str) -> (Option<Quantity>, Option<String>, f64, Option<String>) {
     let CellContent::Value(value) = read(content) else {
@@ -81,7 +83,7 @@ fn a_number_with_a_unit_is_a_quantity_in_canonical_units() {
             "{content:?}"
         );
         assert!(
-            (stored - number).abs() <= 1e-12 * number.abs(),
+            (stored - number).abs() <= EPS_RELATIVE_VALUE * number.abs(),
             "{content:?}"
         );
     }

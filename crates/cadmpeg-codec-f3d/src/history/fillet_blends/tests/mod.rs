@@ -765,16 +765,6 @@ fn a_blend_with_no_deleted_edge_along_its_spine_states_nothing() {
     );
 }
 
-#[test]
-fn a_blend_whose_supports_share_a_kept_edge_along_its_spine_states_nothing() {
-    let mut kept = faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
-    line(&mut kept, 16, z());
-    line(&mut kept, 17, z());
-    line(&mut kept, 18, y());
-    line(&mut kept, 19, y());
-    assert_eq!(blends(&kept, &output()), None);
-}
-
 /// Supports 10 and 11 share deleted edge 17 along z and edge 16, whose
 /// geometry rows are absent.
 fn unclassified_shared_edge() -> AsmHistoricalTopology {

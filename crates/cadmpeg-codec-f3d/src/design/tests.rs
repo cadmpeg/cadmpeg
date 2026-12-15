@@ -464,3 +464,82 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         3
     );
 }
+
+#[test]
+fn spanish_and_japanese_feature_labels_resolve_via_their_class_guids() {
+    use crate::design::decode::scopes::parameter_scope::{
+        family::from_type_guid, scope_feature_kind,
+    };
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    for (guid, label, expected) in [
+        (
+            "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
+            "押し出し",
+            DesignFeatureKind::Extrude,
+        ),
+        (
+            "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
+            "Extruir",
+            DesignFeatureKind::Extrude,
+        ),
+        (
+            "A07D5F17-68CB-464D-9935-BF68E98A865F",
+            "Empalme",
+            DesignFeatureKind::Fillet,
+        ),
+        (
+            "A07D5F17-68CB-464D-9935-BF68E98A865F",
+            "フィレット",
+            DesignFeatureKind::Fillet,
+        ),
+        (
+            "8DA771B7-52ED-42FC-94E2-2353FE141373",
+            "スケッチ",
+            DesignFeatureKind::Sketch,
+        ),
+        (
+            "8DA771B7-52ED-42FC-94E2-2353FE141373",
+            "Boceto",
+            DesignFeatureKind::Sketch,
+        ),
+        (
+            "D869265F-F339-4751-A066-91D30F81FF08",
+            "PlanoDeObra",
+            DesignFeatureKind::WorkPlane,
+        ),
+        (
+            "B6678572-C095-4DD1-9348-614677DD0B4A",
+            "Solevación",
+            DesignFeatureKind::Loft,
+        ),
+        (
+            "04A353F2-AA37-4163-9D4D-A07A7AA9AFA5",
+            "EsferaPrimitiva",
+            DesignFeatureKind::SpherePrimitive,
+        ),
+        (
+            "548B7CBE-2184-4DB5-8B56-24418E5005DF",
+            "Escala",
+            DesignFeatureKind::Scale,
+        ),
+        (
+            "E8063467-BC05-4688-8196-AECB90F0EFEE",
+            "Vaciado",
+            DesignFeatureKind::Shell,
+        ),
+        (
+            "F757D611-217B-4B72-9C41-B617BDCE43DA",
+            "Chaflán",
+            DesignFeatureKind::Chamfer,
+        ),
+    ] {
+        let family = from_type_guid(guid);
+        assert_eq!(family, Some(expected.clone()), "{label}");
+        assert_eq!(
+            scope_feature_kind(label, family.as_ref()),
+            Some(expected),
+            "{label}"
+        );
+    }
+}

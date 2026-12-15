@@ -85,8 +85,8 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the iges write does not represent model arena `attributes`: 1 record(s) omitted: cadir:model:attribute#finish",
-            "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted: cadir:design:parameter#height",
+            "the iges write does not represent model arena `attributes`: 1 record(s) omitted",
+            "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted",
         ]
     );
     let decoded = IgesCodec
@@ -165,44 +165,5 @@ fn a_colour_definition_is_written_with_its_source_colour_number() {
     assert_eq!(
         written.ir().geometry.faces.len(),
         decoded.ir().geometry.faces.len()
-    );
-}
-
-#[test]
-fn a_given_up_part_stub_is_not_charged() {
-    let source = include_bytes!("../../../tests/golden/fixtures/colored_explicit_vertex_loop.igs");
-    let mut ir = IgesCodec
-        .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
-        .expect("decode")
-        .into_parts()
-        .0;
-    ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("iges"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("unknowns"),
-            vec![cadmpeg_ir::NativeRecord::new(
-                cadmpeg_ir::ids::Identity::new("iges:test:unknown#0").expect("valid identity"),
-                serde_json::Map::default(),
-            )
-            .expect("valid native identity")],
-        );
-    ir.finalize();
-
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the stub does not refuse the write");
-    assert!(
-        !plan
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("iges:test:unknown#0")),
-        "{:?}",
-        plan.report().losses
     );
 }

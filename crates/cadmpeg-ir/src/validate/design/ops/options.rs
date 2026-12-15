@@ -130,10 +130,20 @@ pub(super) enum BooleanAt<'a> {
     Own,
 }
 
+/// The operation whose `SolidOutput` holds a `ThinWall`.
+#[derive(Clone, Copy)]
+pub(super) enum WallOwner<'a> {
+    /// An extrude, with its span.
+    Extrude(Option<&'a Span<Length>>),
+    /// Any other operation.
+    Other,
+}
+
 pub(super) fn check_solid_output(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
     output: &SolidOutput,
+    owner: WallOwner<'_>,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(boolean) = &output.boolean {
@@ -147,6 +157,24 @@ pub(super) fn check_solid_output(
     }
     if let Some(BodyForm::Thin(wall)) = &output.body {
         check_thickness(site, &wall.thickness, findings);
+        if let Some(start) = &wall.start {
+            check_thickness(site, start, findings);
+            let two_sided = matches!(
+                owner,
+                WallOwner::Extrude(Some(Span::Between { start, .. }))
+                    if !matches!(**start, Limit::AtOrigin)
+            );
+            if !two_sided {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.thinwall-start-occurs-only-two-sided-extrude",
+                        "ThinWall.start occurs only in an extrude whose span is Between with a start that is not AtOrigin"
+                    ),
+                );
+            }
+        }
     }
 }
 
@@ -296,10 +324,28 @@ pub(super) fn check_length_span(
             check_limit(site, field, start, false, findings);
             check_limit(site, field, end, false, findings);
         }
-        Span::Symmetric { amount, .. } => site.bound(findings, |values| {
-            (values.get(amount.as_ref()?)?.get() == 0.0)
-                .then(|| format!("{field} is a symmetric span of zero"))
-        }),
+        Span::Symmetric {
+            amount,
+            measure,
+            limit,
+        } => {
+            if let Some(limit) = limit {
+                check_symmetric_limit(
+                    site,
+                    field,
+                    amount.is_some(),
+                    measure.is_some(),
+                    limit,
+                    false,
+                    findings,
+                );
+            } else {
+                site.bound(findings, |values| {
+                    (values.get(amount.as_ref()?)?.get() == 0.0)
+                        .then(|| format!("{field} is a symmetric span of zero"))
+                });
+            }
+        }
     }
 }
 
@@ -333,19 +379,67 @@ pub(super) fn check_angle_span(
                 })
             });
         }
-        Span::Symmetric { amount, measure } => {
-            let most = match measure {
-                Some(SymmetricMeasure::PerSide) => std::f64::consts::PI,
-                Some(SymmetricMeasure::Total) | None => std::f64::consts::TAU,
-            };
-            site.bound(findings, |values| {
-                let value = values.get(amount.as_ref()?)?.get();
-                (value == 0.0 || past(value, most)).then(|| {
-                    format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
-                })
-            });
+        Span::Symmetric {
+            amount,
+            measure,
+            limit,
+        } => {
+            if let Some(limit) = limit {
+                check_symmetric_limit(
+                    site,
+                    field,
+                    amount.is_some(),
+                    measure.is_some(),
+                    limit,
+                    true,
+                    findings,
+                );
+            } else {
+                let most = match measure {
+                    Some(SymmetricMeasure::PerSide) => std::f64::consts::PI,
+                    Some(SymmetricMeasure::Total) | None => std::f64::consts::TAU,
+                };
+                site.bound(findings, |values| {
+                    let value = values.get(amount.as_ref()?)?.get();
+                    (value == 0.0 || past(value, most)).then(|| {
+                        format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
+                    })
+                });
+            }
         }
     }
+}
+
+fn check_symmetric_limit<Q>(
+    site: Site<'_, '_>,
+    field: &str,
+    has_amount: bool,
+    has_measure: bool,
+    limit: &Limit<Q>,
+    angular: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if has_amount || has_measure {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.span-symmetric-states-both-limit-and-amount",
+                "{field} is a Span::Symmetric stating both limit and amount or measure"
+            ),
+        );
+    }
+    if matches!(limit, Limit::AtOrigin | Limit::Amount(_)) {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.span-symmetric-limit-invalid",
+                "{field} is a Span::Symmetric with an AtOrigin or Amount limit"
+            ),
+        );
+    }
+    check_limit(site, field, limit, angular, findings);
 }
 
 fn check_between<Q>(

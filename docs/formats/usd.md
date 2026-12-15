@@ -960,6 +960,8 @@ When `pointWeights` is authored, it has one entry per point and the curves are r
 
 A closed or periodic NURBS curve is written as an open curve whose first and last points coincide, with the knot vector that gives the required continuity.
 
+This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under a placement that keeps lengths in proportion and orientation, as the exact rational form of that curve. The form runs on the stated parameter range. An edge with no stated range runs between the parameters of its two vertex positions, increasing by one turn on a circle or ellipse, and the written curve must reach each vertex within the linear tolerance. An edge whose two ends are one vertex is one full turn from that vertex. A closed edge with no vertex, or a free curve with no range, is one full turn from angle 0 on a circle or ellipse. A circle or ellipse spans at most one turn. Any other case is not written.
+
 ## 14. NurbsPatch
 
 A `NurbsPatch` prim is a tensor-product NURBS surface with optional trim curves.
@@ -1312,17 +1314,70 @@ The surface normal of a face is `N = ∂S/∂u × ∂S/∂v`. The faceuse with `
 
 The edgeuses of a loop are head to tail. An edgeuse with `edgeuse:orientationType = same` goes from the start vertex of its edge to the end vertex; one with `opposite` goes from the end vertex to the start vertex. Seen from the side toward `N`, the outer loop of a face goes counterclockwise and each inner loop clockwise: the face is to the left of each loop. A seam edge, which a face uses on two sides, has two edgeuses in the loop. A loop with no edgeuses is a vertex loop, at the vertex `loop:vertexIndex`, such as a pole or an apex. An edge whose start and end vertex are the same vertex and whose curve stays at that vertex is degenerate. An edgeuse of a degenerate edge in a loop with other edgeuses is a pole of the loop: the boundary passes through the vertex there, and the trim curve of the edgeuse is the side of the face's parameter domain that collapses to the vertex. The `loop:vertexIndex` of a loop with edgeuses has no meaning.
 
+This codec writes a loop of the model that is not the first loop of its face as a vertex loop at a vertex when all of these are true: the loop is one coedge and has no pole; the coedge has no pcurve; no other coedge uses the edge of that coedge; the edge has that vertex at both ends and a curve that is one point within the largest of the linear tolerance of the document, the vertex tolerance and the edge tolerance of that vertex; and the surface record of the face is an analytic cone whose apex, or an analytic sphere one of whose poles, lies within the larger of the linear tolerance of the document and the vertex tolerance of the vertex. It writes no edgeuse and no edge for that coedge.
+
+This codec writes any other edge that has one vertex at both ends as a degenerate edge when the edge has no curve, or when its curve is one point that lies within the largest of the linear tolerance of the document, the vertex tolerance and the edge tolerance of that vertex. The written curve has order 2 and two control vertices at the vertex, on the range `[0, 1]`. The codec writes this curve only when all of these are true:
+
+- The edge has an edgeuse, and each edgeuse has a pcurve with positive weights.
+- On a sphere or cone face, each pcurve keeps one `v` on all its control points. Its image is then on the circle of that latitude or height. The radius of that circle plus the distance from its center to the vertex is at most the larger of the B-rep tolerance and the edge tolerance.
+- On a NURBS face, each pcurve keeps one parameter at a clamped end of the domain of the surface, and its other parameter stays inside the domain. The surface control points at that end all have positive weights and lie within the larger of the B-rep tolerance and the edge tolerance of the vertex. The image of the pcurve is then a convex combination of these control points.
+- The B-rep has a trim curve for each edgeuse.
+
+Otherwise it writes no `BrepArray` prim for the body.
+
 `edgeuse:nextRadialEUIndex` is the next edgeuse in a right-hand traversal about the direction of the edge. An edgeuse of an edge that bounds one face once is its own next edgeuse. `edgeuse:thisRadialEntryType = topEntry` states that the traversal enters the face of the edgeuse from its `same` side, and `bottomEntry` from its `opposite` side.
 
 `face:range` is in the parameter domain of the face surface. `face:trimType = rectangular` states that the outer loop is the four boundary isoparameter lines of the range.
 
+On a torus, `u` is the angle about the axis and `v` the angle about the tube. Two loops that each go once around the axis bound two bands of the tube, and the `v` values of their pcurves do not tell which band is the face. This codec traces, for each edgeuse with a pcurve, the image of its edge curve on the torus in angles, on the angle branches of the pcurve. It gives the band on the side of the face to a torus face with exactly two loops when each edgeuse of these loops has a pcurve and the traced curves of each loop go one whole turn of `u` and no turn of `v`. A loop that goes toward increasing `u` has the face toward increasing `v` when the face sense agrees with the outward normal of the torus, and toward decreasing `v` when it does not. A loop that goes toward decreasing `u` has the face on the other side. The loop with the face toward increasing `v` is the lower loop. The `v` range of a loop is the range of `v` over the control points of its traced curves. The codec moves the other loop, with its trim curves, by the whole turns of `v` that put the middle of its `v` range above the middle of the `v` range of the lower loop and at most one turn above it. The surface of the face then spans the `v` range of both loops: when the length of that range is within `1e-5` turns of `2π`, the `v` domain is `[low, low + 2π]`, starting at the lower end of that range when its length is at most `2π` and centered on that range otherwise; for any other length, the `v` range is widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1. It writes no `BrepArray` prim for the body when both loops have the face on the same side, or when the torus does not have a positive tube radius less than its major radius.
+
+On a sphere, `u` is the angle about the axis and `v` the latitude. A loop that goes once around the axis bounds two caps of the sphere, and the `v` values of its pcurves give only the latitudes of the loop. This codec gives a sphere face the `v` range from its loop to the pole on the side of the face when all of these are true:
+
+- Each loop of the face is in the B-rep, each of its edgeuses has a pcurve, and the codec traces the image of each edge curve on the sphere in angles, on the angle branches of its pcurve, with each traced curve joined to the one before it in its loop by whole turns.
+- No loop of the face has a pole: it is not a vertex loop, it has an edgeuse, it passes through no pole, and no traced curve starts on the axis.
+- The traced curves of one loop end within `1e-5` turns of one turn of `u`, toward increasing or decreasing `u`, from the `u` where they start, and within `2π · 1e-5` of the `v` where they start.
+- The traced curves of each other loop end within `1e-5` turns of the `u` where they start.
+
+A loop that goes toward increasing `u` has the face toward the upper pole when the face sense agrees with the outward normal of the sphere, and toward the lower pole when it does not. A loop that goes toward decreasing `u` has the face on the other side. The `v` range of the loop is the range of `v` over the control points of its traced curves. The surface of the face then spans that range and the pole, widened at each end by `1e-6` times the largest of the length of that span, the magnitude of its lower end, and 1, and cut to `[-π/2, π/2]`. A face with another loop whose `v` range is not inside that widened span keeps the range of its pcurves. The codec writes no `BrepArray` prim for the body when the sphere of such a face does not have a positive radius. Every other face on a sphere keeps the `v` range that this codec gives it from its pcurves, cut to `[-π/2, π/2]`.
+
 The range `[t0, t1]` of an edge has `t0 < t1` and is in the parameter domain of its curve. The curve goes from the start vertex at `t0` to the end vertex at `t1`. The trim curve of an edgeuse is in the parameter space of the surface of its face, and goes in the direction of the edgeuse.
+
+This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as follows:
+
+- On a face whose surface is a plane, the trim curve is the edge curve in the frame of the plane.
+- On another face, the codec first writes the body as if the placed pcurve had no trim curve. It reads the placed pcurve as the NURBS form of its basis pcurve, with the affine map of the placement applied to each control point, only when all of these are true: the body then has no B-rep with trim curves; the linear part of the map has a finite nonzero determinant; the codec writes a trim curve for the basis; each mapped control point is finite; and with these trim curves the body has a B-rep with trim curves whose loops join. The trim curves of a loop join when the end of each trim curve lies within `1e-9` times the larger side of the parameter domain of the face surface of the start of the next trim curve, in parameter space.
+
+This codec gives the `u` direction of a face surface on a cylinder, cone, or torus, or the `v` direction of a face surface on a torus when the two-loop tube-band rule does not apply, a domain of exactly one turn (`2π`) when all of these are true:
+
+- Each loop of the face is in the B-rep, each of its edgeuses has a pcurve, and the codec traces the image of each edge curve on the surface in angles, on the angle branches of its pcurve, with each traced curve joined to the one before it in its loop by whole turns.
+- A loop of the face is a seamless full-turn loop along that direction: its traced curves end within `1e-6` of the other parameter where they start (relative to the larger of one and that value), and within `1e-6` turns of one turn from the angle where they start.
+- No loop of the face has a pole: it is not a vertex loop, it has an edgeuse, it passes through no pole, and no traced curve starts on the axis.
+- Every `u` and `v` at which a loop's traced curves start and end, and the range of that direction over their control points, are finite.
+- Each loop of the face, moved by whole turns, has all control points of its traced curves along that direction in the domain, within `1e-12` turns.
+
+The domain starts at the smaller angle end of the first seamless full-turn loop, and the trim curves of each loop are moved by the whole turns that place it in the domain.
+
+When that seamless rule does not apply, this codec gives the `u` direction of a face surface on a cylinder, cone, sphere, or torus, or the `v` direction of a face surface on a torus when the two-loop tube-band rule does not apply, a domain of `[low, low + 2π]` when all of these are true:
+
+- Each loop of the face is in the B-rep, each of its edgeuses has a pcurve, and the codec traces its curves as above.
+- At least one loop with edgeuses has a finite control-point span along that direction whose length is within `1e-5` turns of `2π`.
+- Every other loop with edgeuses has a finite control-point span along that direction: each loop with a pole lies within `1e-5` turns of the domain without moving, and each loop without a pole, moved by whole turns, lies within `1e-12` turns of the domain.
+
+The domain starts at the lower end of the first such full-turn loop's span when its length is at most `2π`, and is centered on that span otherwise, and the trim curves of each loop without a pole are moved by the whole turns that place it in the domain.
+
+For every other face on a periodic surface direction (`u` on a cylinder, cone, sphere, torus, or surface of revolution; `v` on a torus), this codec takes the range of the control points of its traced curves together with the parameters of the vertex of each vertex loop, or of the control points of its pcurves where the codec traces none. When no loop of a traced face has a full-turn span along that direction and the length of that range is within `1e-5` turns of `2π`, the domain is `[low, low + 2π]`, starting at the lower end of that range when its length is at most `2π` and centered on that range otherwise. Every other range is widened at each end by `1e-6` times the largest of the length of that range, the magnitude of its lower end, and 1, or `[0, 2π]` when the face has neither traced curves nor pcurves.
+
+When an angle span of a surface of revolution or elliptic arc is within `1e-12` turns of `2π`, the last control-point column of the revolved surface equals the first column and the last control point of the elliptic arc equals the first control point.
 
 ### 17.3 NURBS geometry
 
 A curve of a curve API has `order` (`uint[]`, one for each curve), `vertexCount` (`uint[]`, one for each curve), `controlVertices` (`point3d[]`, or `double2[]` for `BrepCurveUvNurbAPI`), `weights` (`double[]`, one for each control vertex), and `knots` (`double[]`, `vertexCount + order` for each curve). The arrays of each curve follow the arrays of the curves before it. A curve with order `p + 1`, control vertices `P`, weights `w`, and knots `k` is `C(t) = Σ N_{i,p}(t) w_i P_i / Σ N_{i,p}(t) w_i` on `t ∈ [k[p], k[n]]`, where `n` is `vertexCount`. The control vertices are not multiplied by their weights. Each weight is positive. Each order is at least 1 and at most its `vertexCount`. The knot values of each curve do not decrease.
 
 A surface of `BrepSurfaceNurbAPI` has `uOrder`, `vOrder`, `uVertexCount`, and `vVertexCount` (`uint[]`, one for each surface), `controlVertices` (`point3d[]`) and `weights` (`double[]`), `uVertexCount · vVertexCount` for each surface, and `uKnots` and `vKnots` (`double[]`), `uVertexCount + uOrder` and `vVertexCount + vOrder` for each surface. The control net is U-major: `P_ij = controlVertices[i · vVertexCount + j]`, with `i` the U index. A surface is the rational tensor product of its two directions. Each weight is positive. Each order is at least 1 and at most the vertex count of its direction. The knot values of each direction do not decrease.
+
+This codec writes each angle of the surface of a face on a cylinder, cone, sphere, or torus as rational quadratic arcs whose knots are the angles at their ends.
+
+This codec gives a face on a linear sweep the surface `S(u, v) = C(u) + v·d`, with `C` the directrix and `d` the direction of the sweep. It gives a face on an extrusion the same surface of the directrix and direction of the extrusion when all of these are true: the extrusion states no directrix parameter interval and no revision form, and the surface of the face has no solved cache, or a solved cache of unknown geometry. For both, it does this only when it writes a curve record for `C` and `√(d·d)`, computed in binary64, is finite and positive. Otherwise it gives the face the surface record of the solved cache, when it writes one. When the face gets no surface, the codec writes no `BrepArray` prim for its body.
 
 ### 17.4 Geometry subsets
 

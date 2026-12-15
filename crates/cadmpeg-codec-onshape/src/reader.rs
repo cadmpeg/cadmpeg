@@ -7,6 +7,7 @@ mod assembly;
 mod derived;
 mod design;
 pub(super) mod expression;
+pub(super) mod external;
 mod features;
 mod history;
 mod intersection;
@@ -19,16 +20,18 @@ mod refusal;
 mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
+mod snapshot;
 mod sweep;
 mod thin;
 pub(super) mod topology;
+mod variables;
 
 use operation::Operation;
 use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::{is_schema_1, Bundle};
+use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
@@ -118,6 +121,8 @@ fn mapping_loss_code(
         && *cause != refusal::Cause::PathBudget
     {
         OnshapeLossCode::SweepNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
         planes::loss_code(feature, cause)
     } else if valid_suppression
@@ -417,17 +422,13 @@ pub(super) fn read(
     report.notes.append(&mut bundle.losses);
     report.parts.append(&mut bundle.given_up);
     let manifest = bundle.json("manifest.json")?;
-    if !is_schema_1(&manifest["schema"]) {
-        return Err(Error::Decode(
-            "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
-        ));
-    }
+    crate::dialect::validate(manifest)?;
     report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
         Some(Value::Bool(false)) => report.push_coded(
             "manifest.json",
             OnshapeLossCode::RecordMalformed,
-            "bundle consistency is false; each response uses its pinned microversion for admission",
+            "bundle consistency is false; each response is admitted against the pin of its owning manifest",
         ),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
@@ -437,7 +438,7 @@ pub(super) fn read(
         }
     }
     if ctx.container_only() {
-        let mut model = Model::from_decoded(empty(ctx, root), None);
+        let mut model = Model::from_decoded(empty(ctx, root));
         report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
         return Ok(model);
     }
@@ -601,15 +602,20 @@ fn studio_in(
         session.root,
         session.step_decoder,
     );
-    if !eid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !eid.starts_with("external/")
+        && !eid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(Error::Decode(
             "Onshape element id cannot name a bundle folder; fetch a new bundle".into(),
         ));
     }
-    let prefix = format!("{folder}partstudios/{eid}");
+    let prefix = if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("{folder}partstudios/{eid}")
+    };
     let history_path = format!("{prefix}/features.json");
     let (features, bar) = match bundle.json(&history_path) {
         Ok(response) => match rows(response, "features") {
@@ -650,16 +656,13 @@ fn studio_in(
         let source = bundle.view(&step_path)?;
         let decoded = ctx.run_part(|| {
             let _depth = ctx.enter_nested("Onshape STEP member")?;
-            std::str::from_utf8(source.window())
-                .map_err(|_| {
-                    cadmpeg_core::CodecError::malformed("Onshape STEP export is not UTF-8")
-                })
-                .and_then(|text| {
-                    step_decoder(ctx, source).map(|decoded| (decoded, text.to_owned()))
-                })
+            step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok((decoded, text)) => Some(Model::from_decoded(decoded, Some(text))),
+            Ok(decoded) => Some(Model::from_step(
+                decoded,
+                std::str::from_utf8(source.window()).ok().map(str::to_owned),
+            )),
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
@@ -674,9 +677,10 @@ fn studio_in(
         }
     } else {
         if features.is_empty() {
-            return Err(Error::Decode(
-                "Onshape bundle has no history or final geometry".into(),
-            ));
+            return Err(Error::Refused {
+                message: "Onshape bundle has no history or final geometry".into(),
+                schema: report.schema.clone(),
+            });
         }
         if features.iter().any(|feature| {
             suppression(feature) != Ok(true)
@@ -684,6 +688,7 @@ fn studio_in(
                     feature.get("featureType").and_then(Value::as_str),
                     Some("newSketch" | "assignVariable")
                 )
+                && !variables::is_reference(feature)
         }) && !bundle.omitted(&step_path)
         {
             report.push_coded(
@@ -694,8 +699,15 @@ fn studio_in(
         }
         None
     };
-    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root), None));
-    if model.source_step.is_some() {
+    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root)));
+    if model.final_step && model.source_step.is_none() {
+        report.push_coded(
+            &step_path,
+            OnshapeLossCode::StepTextUnavailable,
+            "STEP export is not UTF-8 text; decoded the final geometry from its bytes; the source STEP text is unavailable",
+        );
+    }
+    if !model.ir.geometry.bodies.is_empty() {
         part_studio_bodies(&mut model);
     }
     if ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry {
@@ -757,6 +769,21 @@ fn studio_in(
     let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
+    let studio_manifest = bundle
+        .json(&format!("{folder}manifest.json"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let timeline_vars =
+        variables::timeline_defined_names(bundle, &studio_manifest, folder, &prefix, features);
+    variables::load_local_table(
+        bundle,
+        &prefix,
+        eid,
+        &timeline_vars,
+        &mut history,
+        &mut sources.ambiguous_variables,
+        report,
+    );
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -835,9 +862,49 @@ fn studio_in(
         let mut result = None;
         let mut plane = None;
         let mut reference = None;
-        let mut dependencies = std::collections::BTreeMap::new();
+        let mut dependencies = features::ValidatedDependencies {
+            producers: std::collections::BTreeMap::new(),
+            identities: design::DependencyIdentities::default(),
+        };
+        let mut ref_loss: Option<OnshapeLossCode> = None;
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
+        } else if variables::is_reference(feature) {
+            match variables::map_reference(
+                variables::ReferenceContext {
+                    bundle,
+                    manifest: &studio_manifest,
+                    folder,
+                    prefix: &prefix,
+                    feature,
+                    feature_native: native,
+                    ordinal,
+                    suppressed: suppressed == Ok(true),
+                    usage: &usage,
+                },
+                &mut variables::ReferenceState {
+                    history: &mut history,
+                    staged: &mut staged,
+                    ambiguous: &mut sources.ambiguous_variables,
+                    report,
+                },
+            ) {
+                Ok(Some(ext)) => {
+                    if !sources
+                        .external_variable_studios
+                        .iter()
+                        .any(|known| known.definition == ext.definition)
+                    {
+                        sources.external_variable_studios.push(ext);
+                    }
+                    Ok(Operation::Variable)
+                }
+                Ok(None) => Ok(Operation::Variable),
+                Err(err) => {
+                    ref_loss = Some(err.code);
+                    Err(refusal::Refusal::from(err.reason))
+                }
+            }
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
             derived::reference(feature)
                 .map(|_| Operation::StoredGeometry)
@@ -867,7 +934,7 @@ fn studio_in(
             )
             .and_then(|operation| {
                 dependencies = features::validate_dependencies(
-                    feature, &operation, ordinal, &inputs, &history,
+                    feature, &operation, ordinal, &inputs, &history, report, name,
                 )?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
@@ -887,15 +954,35 @@ fn studio_in(
                 Ok(operation)
             })
         };
+        if dependencies.producers.is_empty()
+            && dependencies.identities.is_empty()
+            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
+            && sweep::validate_record(feature).is_ok()
+        {
+            let mut charged = Report::default();
+            if let Ok(resolved) = features::validate_dependencies(
+                feature,
+                &Operation::Sweep,
+                ordinal,
+                &inputs,
+                &history,
+                &mut charged,
+                name,
+            ) {
+                dependencies = resolved;
+                report.notes.append(&mut charged.notes);
+            }
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
-        let read = match (&mapped, thin_design.take()) {
+        let mut read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
                 (Some(plane), _) => design::Read::Plane(plane),
                 (None, Some("assignVariable")) => design::Read::Variable,
+                (None, _) if variables::is_reference(feature) => design::Read::Variable,
                 (None, _) => design::Read::Stated,
             },
         };
@@ -909,9 +996,10 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code =
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
-                loss(report, name, &reason, model.source_step.is_some(), code);
+                let code = ref_loss.unwrap_or_else(|| {
+                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
+                });
+                loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();
                     if !matches!(
@@ -927,6 +1015,11 @@ fn studio_in(
                         legacy = note.map(|note| design::Legacy { note, cause });
                     }
                 }
+            }
+        }
+        if features::is_custom(feature) && suppressed == Ok(false) {
+            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
+                read = design::Read::Frozen(snapshot);
             }
         }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
@@ -947,7 +1040,8 @@ fn studio_in(
         let mut source =
             design::Source::read(feature_id.clone(), name, feature, ordinal, usage, &history);
         source.legacy = legacy;
-        source.dependencies = dependencies;
+        source.dependencies = dependencies.producers;
+        source.dependency_identities = dependencies.identities;
         if suppressed.is_ok() && !features::is_custom(feature) {
             if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
@@ -959,6 +1053,7 @@ fn studio_in(
                 feature.get("featureType").and_then(Value::as_str),
                 Some("newSketch" | "assignVariable")
             )
+            && !variables::is_reference(feature)
         {
             if let Err(reason) =
                 features::report_evaluated_variables(feature, &history, &source.parameters, report)
@@ -966,8 +1061,15 @@ fn studio_in(
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
-        if let Some(bodies) = reference {
-            result = Some(bodies);
+        if let Some(captured) = reference {
+            result = Some(
+                captured
+                    .bodies
+                    .iter()
+                    .map(|body| body.host_native.clone())
+                    .collect(),
+            );
+            source.derived = Some(captured);
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
         // Keep their proven rollback identities; names without a current body are lost.
@@ -1038,23 +1140,99 @@ fn studio_in(
         .notes
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
+    if !model.ir.design.features.is_empty() {
+        retain_derived_studios(ctx, &mut model, &sources)?;
+    }
     if depth > 0 {
         model.ir.finalize();
     }
     Ok(model)
 }
 
+fn retain_derived_studios(
+    ctx: &DecodeContext<'_>,
+    model: &mut Model,
+    sources: &design::Sources<'_>,
+) -> Result<(), Error> {
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    let mut existing_definitions: std::collections::BTreeSet<_> = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    for source in &sources.features {
+        let Some(captured) = &source.derived else {
+            continue;
+        };
+        if !existing_definitions.insert(captured.definition.clone()) {
+            continue;
+        }
+        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
+        let rescope = |text: &str| Ok(rehome.map(text));
+        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
+        let mut annotations = captured.studio.source_fidelity.annotations.clone();
+        annotations
+            .map_ids(rescope)?
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        for definition in &mut ir.model.product_definitions {
+            if definition.id == captured.definition {
+                let source_meta = ir
+                    .source
+                    .clone()
+                    .or_else(|| model.ir.source.clone())
+                    .ok_or_else(|| {
+                        Error::Decode(
+                            "derived Part Studio has no decoded STEP source metadata".to_owned(),
+                        )
+                    })?;
+                definition.storage = Storage::File {
+                    document: ExternalDocument {
+                        path: NonBlankString::new(captured.step_path.clone()),
+                        document_id: NonBlankString::new(captured.document_id.clone()),
+                        version: NonBlankString::new(captured.version_id.clone()),
+                        object: NonBlankString::new(captured.element_id.clone()),
+                        ..ExternalDocument::default()
+                    },
+                    source: Some(source_meta),
+                };
+            }
+        }
+        existing_definitions.extend(
+            ir.model
+                .product_definitions
+                .iter()
+                .map(|definition| definition.id.clone()),
+        );
+        model
+            .source_fidelity
+            .annotations
+            .append(annotations)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::merge_design(&mut model.ir.design, ir.design);
+        model
+            .ir
+            .try_append(ir.geometry, ir.model, ir.native, |_| {
+                Ok(Ok::<(), Error>(()))
+            })??;
+    }
+    Ok(())
+}
+
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(
@@ -1096,7 +1274,10 @@ pub(super) struct Model {
     pub(super) ir: cadmpeg_ir::CadIr,
     pub(super) body: cadmpeg_ir::codec::DecodeBody,
     pub(super) source_fidelity: cadmpeg_ir::SourceFidelity,
+    /// The text of the decoded STEP export, where it is UTF-8.
     pub(super) source_step: Option<String>,
+    /// Whether the final geometry comes from a decoded STEP export.
+    pub(super) final_step: bool,
 }
 
 #[derive(Default)]
@@ -1176,12 +1357,22 @@ fn empty(ctx: &DecodeContext<'_>, root: View<'_>) -> Decoded {
 }
 
 impl Model {
-    pub(super) fn from_decoded(decoded: Decoded, source_step: Option<String>) -> Self {
+    /// A model with no STEP geometry.
+    pub(super) fn from_decoded(decoded: Decoded) -> Self {
         Self {
             ir: decoded.ir,
             body: decoded.body,
             source_fidelity: decoded.source_fidelity,
+            source_step: None,
+            final_step: false,
+        }
+    }
+    /// A model of a decoded STEP export with its source text.
+    pub(super) fn from_step(decoded: Decoded, source_step: Option<String>) -> Self {
+        Self {
             source_step,
+            final_step: true,
+            ..Self::from_decoded(decoded)
         }
     }
     pub(super) fn into_decoded(self) -> Decoded {

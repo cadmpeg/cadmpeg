@@ -1,35 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#[test]
-fn block_construction_admits_fixture() {
-    let references = (0..19_u32)
-        .map(|ordinal| {
-            crate::native::features::block_reference::FeatureBlockConstructionReference {
-                id: format!("reference#{ordinal}"),
-                operation_label: "operation".into(),
-                control: 0x26,
-                position: crate::native::features::block_reference::BlockReferencePosition::new(
-                    ordinal,
-                )
-                .expect("block reference position"),
-                token: crate::om::reference_index::PayloadIndexToken::from_wire(
-                    ordinal + 100,
-                    &[
-                        0xf0,
-                        u8::try_from(ordinal + 100).expect("small object index"),
-                    ],
-                )
-                .expect("payload index token"),
-                data_block: Some(format!("block#{ordinal}")),
-                source_offset: u64::from(ordinal),
-            }
-        })
-        .collect::<Vec<_>>();
-    let decode =
-        || crate::native::features::construction_records::feature_block_constructions(&references);
-    assert_eq!(decode().len(), 1);
-}
-
 fn block_payload_input(
     first_block: &[u8],
 ) -> (

@@ -1,0 +1,1 @@
+Read Fusion Manufacture setups, tools, holders, and ordered operation parameters from plain and bracketed workspace paths. Retain source XML, selections, expressions, and validity in native records, and retain derived definitions in native arenas.

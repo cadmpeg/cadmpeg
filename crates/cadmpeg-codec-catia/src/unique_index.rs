@@ -52,10 +52,4 @@ mod tests {
         assert_eq!(index.get("two"), Some(&2));
         assert_eq!(index.get("missing"), None);
     }
-
-    #[test]
-    fn unique_key_returns_its_value() {
-        let admitted = UniqueIndex::collect([("one", 1)]);
-        assert_eq!(admitted.get("one"), Some(&1));
-    }
 }

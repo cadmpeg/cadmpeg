@@ -261,6 +261,7 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
         ]),
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,
@@ -286,6 +287,7 @@ fn on_origin(active: f64, large: f64) -> Construction<kinds::Point> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Construction {
         inputs: vec![ConstructionInput {

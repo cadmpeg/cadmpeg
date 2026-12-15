@@ -52,6 +52,7 @@ use crate::native::features::pattern::FeaturePatternCountedReferenceLane;
 use crate::native::features::pattern::FeaturePatternReference;
 use crate::native::features::pattern::FeaturePatternTransformLane;
 
+use super::assembly_children::{assembly_children, AssemblyChildren};
 use super::assembly_placement::{assembly_placements, AssemblyPlacement};
 use super::display_jt::admission::{DisplayJtGraph, DisplayJtGraphWire};
 use super::display_jt::{
@@ -87,10 +88,10 @@ use super::features::construction_records::{
     feature_operation_body_scalar_triples, feature_point_construction_headers,
     feature_point_construction_scalar_lanes, feature_projected_curve_construction_payloads,
     feature_projected_curve_construction_strings, feature_projected_curve_references,
-    feature_studio_post_branch_references, feature_surface_construction_references,
-    feature_surface_construction_scalar_pairs, feature_surface_construction_strings,
-    feature_swp104_leading_branches, feature_swp104_parameter_classes,
-    feature_thru_curve_construction_envelopes,
+    feature_skin_parameter_classes, feature_studio_post_branch_references,
+    feature_surface_construction_references, feature_surface_construction_scalar_pairs,
+    feature_surface_construction_strings, feature_swp104_leading_branches,
+    feature_swp104_parameter_classes, feature_thru_curve_construction_envelopes,
 };
 use super::features::enlarge::{
     feature_enlarge_construction_envelopes, FeatureEnlargeConstructionEnvelope,
@@ -184,23 +185,21 @@ use super::parasolid::{
     parasolid_chart_records, parasolid_deltas_events_from_records,
     parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
     parasolid_entity_51_structured_uses, parasolid_entity_value_records_with_parsed,
-    parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_omitted_entity_51_xmts,
-    parasolid_support_uv_records, parasolid_term_use_records,
-    parasolid_topology_attribute_class_uses,
-    parasolid_topology_attribute_fields_have_untransferred_values,
-    parasolid_topology_attribute_list_references, parasolid_unresolved_topology_attribute_lists,
-    per_parasolid_stream, resolve_group_members, ParasolidAttributeClassUse,
-    ParasolidAttributeDefinition, ParasolidAttributeFieldNames, ParasolidAttributeFieldUse,
-    ParasolidBlendBoundRecord, ParasolidBlendSurfaceRecord, ParasolidChartRecord,
-    ParasolidDeltasPartitionPrefix, ParasolidDeltasRecord, ParasolidDeltasResidualSpan,
-    ParasolidDeltasTransmitHeader, ParasolidEntity51NumericUse, ParasolidEntity51Record,
-    ParasolidEntity51StringUse, ParasolidEntity51StructuredUse, ParasolidEntity52IntegerRecord,
-    ParasolidEntity53DoubleRecord, ParasolidEntity54StringRecord, ParasolidEntity57AxisRecord,
-    ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord,
-    ParasolidFieldNamesRecord, ParasolidGroupMember, ParasolidGroupRecord,
-    ParasolidIntersectionRecord, ParasolidOffsetSurfaceRecord, ParasolidSupportUvRecord,
-    ParasolidSurfaceCurveRecord, ParasolidTermUseRecord, ParasolidTopologyAttributeClassUse,
-    ParasolidTopologyAttributeListReference, ParasolidTrimmedCurveRecord,
+    parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_support_uv_records,
+    parasolid_term_use_records, parasolid_topology_attribute_class_uses,
+    parasolid_topology_attribute_list_references, per_parasolid_stream, resolve_group_members,
+    ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidAttributeFieldNames,
+    ParasolidAttributeFieldUse, ParasolidBlendBoundRecord, ParasolidBlendSurfaceRecord,
+    ParasolidChartRecord, ParasolidDeltasPartitionPrefix, ParasolidDeltasRecord,
+    ParasolidDeltasResidualSpan, ParasolidDeltasTransmitHeader, ParasolidEntity51NumericUse,
+    ParasolidEntity51Record, ParasolidEntity51StringUse, ParasolidEntity51StructuredUse,
+    ParasolidEntity52IntegerRecord, ParasolidEntity53DoubleRecord, ParasolidEntity54StringRecord,
+    ParasolidEntity57AxisRecord, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
+    ParasolidEntityVectorRecord, ParasolidFieldNamesRecord, ParasolidGroupMember,
+    ParasolidGroupRecord, ParasolidIntersectionRecord, ParasolidOffsetSurfaceRecord,
+    ParasolidSupportUvRecord, ParasolidSurfaceCurveRecord, ParasolidTermUseRecord,
+    ParasolidTopologyAttributeClassUse, ParasolidTopologyAttributeListReference,
+    ParasolidTrimmedCurveRecord,
 };
 use super::rmfastload_storage::RmFastLoadStorage;
 use super::segments::{
@@ -212,7 +211,6 @@ use super::structure::{
     fast_load_component_object_groups, fast_load_component_roster, FastLoadComponentObjectGroup,
     FastLoadComponentPrototype, FastLoadComponentUuid,
 };
-use super::substrate::{pair_stream_indices, ParsedStreams};
 use super::toggle::{saved_toggle_records, SavedToggleEntry, SavedToggleStream};
 use crate::container::Container;
 use crate::native::features::block_reference::FeatureBlockConstructionReference;
@@ -279,6 +277,7 @@ use crate::parasolid::Stream;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_parasolid::xt::graph::{pair_stream_indices, ParsedStreams};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Records extracted from the `display_jt` domain.
@@ -349,8 +348,6 @@ pub(in crate::native) struct ParasolidRecords {
     pub(super) attribute_field_uses: Vec<ParasolidAttributeFieldUse>,
     pub(super) topology_attribute_list_references: Vec<ParasolidTopologyAttributeListReference>,
     pub(super) topology_attribute_class_uses: Vec<ParasolidTopologyAttributeClassUse>,
-    /// Topology attribute-list references whose attributes did not transfer.
-    pub(super) unresolved_topology_attribute_lists: usize,
 }
 
 /// Records extracted from the `segments` domain.
@@ -466,6 +463,9 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
+    /// The parameter-class name of each bounded `SKIN` record, by the
+    /// operation-label id of its operation.
+    pub(super) feature_skin_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
     /// The parameter-class name of each `SWP104` leading branch, by the
     /// operation-label id of its operation.
@@ -618,6 +618,7 @@ impl FeatureRecords {
 /// Records extracted from the `om` domain.
 pub(in crate::native) struct OmRecords {
     pub(super) assembly_placements: Vec<AssemblyPlacement>,
+    pub(super) assembly_children: AssemblyChildren,
     pub(super) om_record_areas: Vec<OmRecordArea>,
     pub(super) audit_trail_rows: Vec<OmAuditTrailRow>,
     pub(super) operation_state_journal_groups: Vec<OmOperationStateJournalGroup>,
@@ -789,19 +790,6 @@ pub(crate) fn terminal_feature_body_ids(
 }
 
 impl NativeModel {
-    pub(crate) fn has_untransferred_parasolid_attribute_fields(&self) -> bool {
-        parasolid_topology_attribute_fields_have_untransferred_values(
-            &self.parasolid.attribute_definitions,
-            &self.parasolid.entity_51_records,
-            &self.parasolid.attribute_field_uses,
-            &self.parasolid.topology_attribute_class_uses,
-        )
-    }
-
-    pub(crate) fn unresolved_parasolid_topology_attribute_lists(&self) -> usize {
-        self.parasolid.unresolved_topology_attribute_lists
-    }
-
     /// Runs the extraction dependency DAG. Ordering is load-bearing: later
     /// families depend on earlier ones, and some record ids embed position.
     pub(crate) fn extract(
@@ -841,8 +829,9 @@ impl NativeModel {
             })?;
             linked_deltas.insert(ordinal);
         }
+        let pairing_streams = crate::parasolid::xt_streams(streams);
         let delta_pairs = pair_stream_indices(
-            streams,
+            &pairing_streams,
             (container.segment_stream_wrappers().next().is_some()).then_some(&linked_deltas),
         );
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
@@ -914,13 +903,6 @@ impl NativeModel {
             &parasolid_entity_51_records,
             &parasolid_attribute_class_uses,
         );
-        let parasolid_unresolved_topology_attribute_lists =
-            parasolid_unresolved_topology_attribute_lists(
-                &parasolid_topology_attribute_list_references,
-                &parasolid_entity_51_records,
-                &parasolid_attribute_class_uses,
-                &parasolid_omitted_entity_51_xmts(streams, parsed)?,
-            );
         let om_record_areas = om_record_areas(container)?;
         let audit_trail_rows = audit_trail_rows(container)?;
         let operation_state_journal_groups = operation_state_journal_groups(container)?;
@@ -1266,6 +1248,7 @@ impl NativeModel {
             container,
             &feature_surface_construction_payloads,
         )?;
+        let feature_skin_parameter_classes = feature_skin_parameter_classes(container)?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
         let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
         let feature_thru_curve_construction_branch_groups =
@@ -1497,6 +1480,11 @@ impl NativeModel {
         let (saved_toggle_streams, saved_toggle_entries) = saved_toggle_records(container);
         let mut assembly_placements = assembly_placements(container)?;
         super::assembly_placement::bind_object_records(&mut assembly_placements, &object_records);
+        let assembly_children = if assembly_placements.is_empty() {
+            AssemblyChildren::default()
+        } else {
+            assembly_children(container)
+        };
         let ParasolidDeltasEvents {
             transmit_headers: deltas_transmit_headers,
             records: deltas_records,
@@ -1576,7 +1564,6 @@ impl NativeModel {
                 attribute_field_uses: parasolid_attribute_field_uses,
                 topology_attribute_list_references: parasolid_topology_attribute_list_references,
                 topology_attribute_class_uses: parasolid_topology_attribute_class_uses,
-                unresolved_topology_attribute_lists: parasolid_unresolved_topology_attribute_lists,
             },
             segments: SegmentRecords {
                 index_rows: segment_index_rows,
@@ -1676,6 +1663,7 @@ impl NativeModel {
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
+                feature_skin_parameter_classes,
                 feature_swp104_leading_branches,
                 feature_swp104_parameter_classes,
                 feature_thru_curve_construction_branch_groups,
@@ -1726,6 +1714,7 @@ impl NativeModel {
             },
             om: OmRecords {
                 assembly_placements,
+                assembly_children,
                 om_record_areas,
                 audit_trail_rows,
                 operation_state_journal_groups,

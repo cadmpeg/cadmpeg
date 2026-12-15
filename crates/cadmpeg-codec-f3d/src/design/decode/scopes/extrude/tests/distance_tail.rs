@@ -139,3 +139,59 @@ fn target_option_one_needs_a_tail_that_agrees_with_the_direction() {
     );
     assert_eq!(untailed.distance_tail(), None);
 }
+
+#[test]
+fn a_tapered_through_all_prologue_keeps_the_second_taper_tail() {
+    use crate::layout::current_extrude_tapered_through_all_tail as tapered;
+    let mut bytes = frame(2, 4, 1, 0);
+    for (offset, value) in [
+        (tapered::FIRST_SIDE_EXTENT, 4u32),
+        (tapered::FIRST_CONTROL, 2),
+        (tapered::SECOND_CONTROL, 2),
+    ] {
+        bytes[FIRST + offset..FIRST + offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let expected = tail(
+        1,
+        DesignExtrudeMeasurement::Sided,
+        FIRST + tapered::MEASUREMENT,
+    );
+    assert_eq!(
+        super::super::tapered_through_all_tail(&bytes, FIRST, REFERENCE_COUNT, &[TAPER]),
+        Some(expected)
+    );
+    let parsed = parse(&bytes).unwrap();
+    assert_eq!(
+        parsed.extent(),
+        Some(DesignExtrudeExtent::TwoSidedThroughAll)
+    );
+    assert_eq!(parsed.distance_tail(), Some(expected));
+    assert!(super::super::assumes_tapered_through_all(parsed));
+    for offset in [
+        tapered::FIRST_SIDE_EXTENT,
+        tapered::SECOND_SIDE_EXTENT,
+        tapered::TARGET_OPTION,
+        tapered::FIRST_CONTROL,
+        tapered::SECOND_CONTROL,
+        tapered::SEPARATOR,
+        tapered::ZERO_RUN_2,
+        tapered::POST_TAPER_SEPARATOR,
+        tapered::MEASUREMENT,
+    ] {
+        let mut invalid = bytes.clone();
+        invalid[FIRST + offset] = 3;
+        assert!(
+            super::super::tapered_through_all_tail(&invalid, FIRST, REFERENCE_COUNT, &[TAPER])
+                .is_none()
+        );
+        assert!(parse(&invalid).is_none());
+    }
+    assert!(super::super::tapered_through_all_tail(&bytes, FIRST, REFERENCE_COUNT, &[]).is_none());
+    assert!(super::super::tapered_through_all_tail(
+        &bytes,
+        FIRST,
+        FIRST + tapered::LEN - 1,
+        &[TAPER]
+    )
+    .is_none());
+}

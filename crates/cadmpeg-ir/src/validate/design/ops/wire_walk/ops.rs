@@ -1276,6 +1276,14 @@ impl WireWalk for HolePositions {
             Self::Placed(v0) => {
                 v0.walk_wire(owner, out);
             }
+            Self::PointsAndPlaced {
+                points,
+                centers: _,
+                placed,
+            } => {
+                points.walk_wire(owner, out);
+                placed.walk_wire(owner, out);
+            }
         }
     }
 }
@@ -2364,6 +2372,26 @@ impl WireWalk for SheetMetal {
 impl WireWalk for SheetMetalKind {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
         match self {
+            Self::AttachedPlate {
+                profile,
+                thickness: _,
+                side: _,
+                attachment,
+            } => {
+                profile.walk_wire(owner, out);
+                attachment.walk_wire(owner, out);
+            }
+            Self::AttachedBend {
+                plate: _,
+                attachment,
+                inside_radius: _,
+                relief: _,
+                transition_form: _,
+                transition_radius: _,
+            } => {
+                attachment.walk_wire(owner, out);
+            }
+            Self::UnchangedCorner { bend: _ } => {}
             Self::ApplyRule { rule: _, bodies } => {
                 bodies.walk_wire(owner, out);
             }
@@ -2426,6 +2454,14 @@ impl WireWalk for SheetMetalKind {
             Self::BreakCorner {
                 size: _,
                 shape: _,
+                corners,
+            } => {
+                corners.walk_wire(owner, out);
+            }
+            Self::CornerSeam {
+                seam: _,
+                rule: _,
+                relief: _,
                 corners,
             } => {
                 corners.walk_wire(owner, out);
@@ -2550,7 +2586,8 @@ impl<Q> WireWalk for Span<Q> {
             Self::Symmetric {
                 measure: _,
                 amount: _,
-            } => {}
+                limit,
+            } => limit.walk_wire(owner, out),
         }
     }
 }

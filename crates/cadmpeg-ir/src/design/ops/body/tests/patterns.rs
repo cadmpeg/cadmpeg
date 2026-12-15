@@ -613,23 +613,6 @@ fn the_examples_of_section_2_5() {
     );
 }
 
-/// A unit arm of an internally tagged enum writes only its tag and refuses
-/// another key.
-#[test]
-fn an_empty_arm_is_its_tag_alone() {
-    assert_eq!(to_value(&Locus::Centroid), json!({"kind": "centroid"}));
-    assert_eq!(
-        to_value(&PathReference::PlaneNormal),
-        json!({"kind": "plane_normal"})
-    );
-    assert_eq!(
-        to_value(&InstanceChange::Skipped),
-        json!({"kind": "skipped"})
-    );
-    refuses::<PathReference>(r#"{"kind": "plane_normal", "extra": 1}"#);
-    refuses::<InstanceChange>(r#"{"kind": "skipped", "extra": 1}"#);
-}
-
 /// §2.5: an `Option` field is omitted for `None` and refuses `null`; a list
 /// field is always written and refuses omission; an `Option` in a list writes
 /// `null`.

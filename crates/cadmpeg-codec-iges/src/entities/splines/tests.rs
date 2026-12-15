@@ -114,15 +114,17 @@ fn spline_surface_patch_projects_a_bicubic_nurbs_carrier() {
     };
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
     assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.25,
-            0.75,
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Ok(Point3::new(0.25, 0.75, 0.0))
+    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        surface,
+        0.25,
+        0.75,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .expect("evaluate the patch interior");
+    assert!(
+        point.distance(Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
+        "{point:?}"
     );
 }
 
@@ -142,15 +144,17 @@ fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
     };
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
     assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.25,
-            0.75
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
+    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        surface,
+        0.25,
+        0.75,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .expect("evaluate the patch interior");
+    assert!(
+        point.distance(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
+        "{point:?}"
     );
     assert!(result
         .report()
@@ -554,15 +558,17 @@ fn coefficient_surface_survives_only_missing_unused_trailing_placeholders() {
         else {
             panic!("exact patch")
         };
-        assert_eq!(
-            cadmpeg_ir::eval::decode::nurbs_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                surface,
-                0.25,
-                0.75
-            )
-            .map(cadmpeg_ir::units::FinitePoint3::get),
-            Ok(Point3::new(0.25, 0.75, 0.0))
+        let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            surface,
+            0.25,
+            0.75,
+        )
+        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .expect("evaluate the patch interior");
+        assert!(
+            point.distance(Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
+            "{point:?}"
         );
     }
 }

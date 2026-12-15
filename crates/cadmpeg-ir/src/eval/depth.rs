@@ -11,6 +11,7 @@ use cadmpeg_core::decode::{
 
 use super::{admission::EvaluationAdmission, EvaluationFailure};
 use crate::geometry::{Curve, Surface};
+use crate::index::FastBuildHasher;
 
 const INDEPENDENT_MODEL_EVALUATION_DEPTH: usize = 256;
 
@@ -24,7 +25,7 @@ pub(super) enum ModelEvaluationIdentity {
 /// set of identities those slots bind.
 struct IdentityPath {
     frames: Vec<Option<ModelEvaluationIdentity>>,
-    active: HashSet<ModelEvaluationIdentity>,
+    active: HashSet<ModelEvaluationIdentity, FastBuildHasher>,
 }
 
 impl IdentityPath {
@@ -45,7 +46,7 @@ thread_local! {
     static MODEL_EVALUATION_REFUSAL: Cell<Option<ResourceLimit>> = const { Cell::new(None) };
     static MODEL_EVALUATION_IDENTITIES: RefCell<IdentityPath> = RefCell::new(IdentityPath {
         frames: Vec::new(),
-        active: HashSet::new(),
+        active: HashSet::with_hasher(FastBuildHasher::default()),
     });
 }
 

@@ -308,3 +308,187 @@ mod axis_side {
         assert!(note.message.contains("both sides of the revolve axis"));
     }
 }
+
+mod body_form {
+    use super::*;
+    use crate::feature::tests::{reference, reference_list, test_feature_at, test_property};
+
+    fn typed(
+        ordinal: u32,
+        type_id: [u8; 16],
+        kind: PmDcFeaturePropertyKind,
+    ) -> PmDcFeatureProperty {
+        let record = test_property(ordinal, kind);
+        Located::new(
+            (*record).clone(),
+            crate::record_identity::RecordTypeId::from_bytes(type_id),
+            record.identity.segment_token.clone(),
+            ordinal,
+        )
+    }
+
+    fn flag(ordinal: u32, type_id: [u8; 16], value: bool) -> PmDcFeatureProperty {
+        typed(
+            ordinal,
+            type_id,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value,
+            },
+        )
+    }
+
+    /// The properties of a segment-major-10 revolve with extent value
+    /// `extent`.
+    fn properties(extent: u16) -> Vec<PmDcFeatureProperty> {
+        let real = |value: f64| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite");
+        vec![
+            typed(
+                1,
+                PART_OPERATION_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: 1,
+                },
+            ),
+            typed(
+                2,
+                BOUNDARY_PATCH_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                    items: reference_list(&[4]),
+                },
+            ),
+            typed(
+                4,
+                WORK_AXIS_TYPE,
+                PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0, 0],
+                    references: reference_list(&[]),
+                    marker: false,
+                    origin: [real(0.5), real(0.0), real(0.0)],
+                    span: [real(0.0), real(2.0), real(0.0)],
+                    state: 1,
+                },
+            ),
+            typed(
+                5,
+                EXTENT_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Extent,
+                    type_value: 10,
+                    value: extent,
+                },
+            ),
+            typed(
+                8,
+                SURFACE_BODY_TYPE,
+                PmDcFeaturePropertyKind::SurfaceBody {
+                    body: reference(30),
+                },
+            ),
+            flag(9, SPLIT_BOOLEAN_TYPE, true),
+            typed(
+                10,
+                FEATURE_DIMENSIONS_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::FeatureDimensions,
+                    items: reference_list(&[81]),
+                },
+            ),
+            typed(
+                11,
+                AUXILIARY_ENUM_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Auxiliary,
+                    type_value: 4,
+                    value: 0,
+                },
+            ),
+            flag(12, BOOLEAN_TYPE, true),
+            flag(13, BOOLEAN_TYPE, false),
+        ]
+    }
+
+    const SLOTS: [(usize, u32); 12] = [
+        (0, 1),
+        (1, 2),
+        (2, 4),
+        (3, 5),
+        (4, 70),
+        (5, 9),
+        (6, 8),
+        (7, 10),
+        (9, 11),
+        (10, 12),
+        (11, 2),
+        (12, 13),
+    ];
+
+    fn read(
+        source: &PmDcFeature,
+        properties: &[PmDcFeatureProperty],
+    ) -> Result<Operands, NativeReason> {
+        let dimension = Located::new(
+            DimensionPayload {
+                parameter: reference(71),
+                ..Default::default()
+            },
+            crate::record_identity::RecordTypeId::from_bytes(DIMENSION_TYPE),
+            properties[0].identity.segment_token.clone(),
+            80,
+        );
+        operands(
+            source,
+            |slot| {
+                let ordinal = source.properties.references().get(slot)?.record_ordinal()?;
+                properties
+                    .iter()
+                    .find(|p| p.identity.record_ordinal == ordinal)
+            },
+            |_| Angle::new(1.25),
+            |ordinal| (ordinal == 80).then_some(&dimension),
+        )
+    }
+
+    #[test]
+    fn a_segment_major_10_full_revolve_reads_its_surface_body_form() {
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        assert!(is_body_form(&source));
+        let operands = read(&source, &properties(REVOLVE_EXTENT_FULL)).expect("body form");
+        assert!((operands.angle.get() - std::f64::consts::TAU).abs() < f64::EPSILON);
+        assert!(!operands.unresolved_control);
+        assert!(matches!(operands.op, BodyBoolean::NewBody));
+    }
+
+    #[test]
+    fn a_segment_major_10_fixed_angle_keeps_its_boolean_control_native() {
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        assert_eq!(
+            read(&source, &properties(1)).err(),
+            Some(NativeReason::Slot(5))
+        );
+    }
+
+    #[test]
+    fn the_body_form_requires_13_slots_and_a_split_boolean_control() {
+        let long = test_feature_at(10, 101, 20, &SLOTS);
+        assert_eq!(
+            read(&long, &properties(REVOLVE_EXTENT_FULL)).err(),
+            Some(NativeReason::Slots)
+        );
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        let mut records = properties(REVOLVE_EXTENT_FULL);
+        records[5] = flag(9, BOOLEAN_TYPE, true);
+        assert_eq!(read(&source, &records).err(), Some(NativeReason::Slot(5)));
+        // Segment major version 16 keeps the 20-slot form.
+        let current = test_feature_at(16, 101, 13, &SLOTS);
+        assert_eq!(
+            read(&current, &properties(REVOLVE_EXTENT_FULL)).err(),
+            Some(NativeReason::Slots)
+        );
+    }
+}

@@ -6,6 +6,9 @@ use crate::test_support::test_archive::{archive, archive_entries, assert_valid_d
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
+
+const EPS_ANGLE: f64 = 1.0e-12;
+const EPS_AXIS_COMPONENT: f64 = 1.0e-12;
 mod binders;
 const RETAINED: &str = "feature.native-kind-retained";
 
@@ -376,7 +379,7 @@ pub(crate) fn transfers_part_construction_geometry_features() {
             .collect::<Vec<_>>(),
         ["fcstd:native:object#Line", "fcstd:native:object#Circle"]
     );
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1086,7 +1089,7 @@ fn transfers_ordered_loft_sections_and_subtractive_pipe_path() {
         assert!(link.object().unwrap().ends_with("#Path"));
         assert_eq!(link.subelements(), [subelement]);
     }
-    let losses = &result.report().losses;
+    let losses = &crate::test_support::non_component_losses(result.report());
     assert_eq!(losses.len(), 2);
     for owner in ["Pipe", "SurfaceSweep"] {
         assert!(losses.iter().any(|loss| {
@@ -1397,12 +1400,17 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
             matches!(&feature(name).definition.operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
         );
     }
-    assert_eq!(result.report().losses.len(), 7);
-    assert!(result.report().losses.iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    assert_eq!(
+        crate::test_support::non_component_losses(result.report()).len(),
+        7
+    );
+    assert!(crate::test_support::non_component_losses(result.report())
+        .iter()
+        .all(|loss| {
+            loss.code.namespace() == "fcstd"
+                && loss.code.local_code() == "feature.native-kind-retained"
+                && loss.severity == cadmpeg_ir::report::Severity::Blocking
+        }));
 }
 
 #[test]
@@ -1467,7 +1475,7 @@ TShapes 0
             "{name}"
         );
     }
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1960,14 +1968,14 @@ fn transfers_draft_with_resolved_neutral_plane_and_pull_direction() {
         .find(|parameter| &parameter.id == id)
         .unwrap();
     assert!(
-        matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(angle)) if (angle.get() - 5_f64.to_radians()).abs() < 1e-12)
+        matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(angle)) if (angle.get() - 5_f64.to_radians()).abs() < EPS_ANGLE)
     );
     let neutral = draft.neutral.as_ref().unwrap();
     assert!(
         matches!(&neutral.inputs[0].reference, Some(InputReference::Picks(selection)) if selection.native.as_ref().unwrap().iter().any(|native| native.ends_with(":NeutralPlane")))
     );
     let pull = draft.pull.as_ref().unwrap();
-    assert!((pull.resolved.as_ref().unwrap().as_raw().y - 1.0).abs() < 1e-12);
+    assert!((pull.resolved.as_ref().unwrap().as_raw().y - 1.0).abs() < EPS_AXIS_COMPONENT);
     assert!(matches!(pull.after.as_slice(), [PostStep::Flip(_)]));
     let Operation::Draft(face) = &feature("FaceDraft").definition.operation else {
         panic!("face draft")

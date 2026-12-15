@@ -127,6 +127,8 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_profile_curve_selections",
     "design_sheet_metal_settings",
     "design_surface_trim_operations",
+    "design_timeline_groups",
+    "sketch_derivations",
     "sketch_geometry_groups",
     "sketch_surfaces",
     "xref_designs",
@@ -152,15 +154,22 @@ const SCOPE_ARENAS: &[&str] = &[
     "design_sketch_placements",
 ];
 
-/// Native arenas the generator never writes: it has no `MetaStream` record
-/// registry for `ACT`, and a mesh-surface sentinel needs the retained ASM record.
+/// Native arenas that require retained CAM documents, the `ACT` registry,
+/// or ASM mesh-surface records.
 const UNWRITTEN_ARENAS: &[&str] = &[
-    "cam_tool_documents",
     "act_component_links",
     "act_entities",
     "act_guids",
     "act_registry_channels",
     "act_table_references",
+    "cam_operations",
+    "cam_setups",
+    "cam_tools",
+    "cam_setup_definitions",
+    "cam_operation_definitions",
+    "cam_tool_definitions",
+    "cam_parameters",
+    "cam_tool_documents",
     "mesh_surface_sentinels",
 ];
 
@@ -526,6 +535,7 @@ impl<'a> Reduction<'a> {
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
+        self.drop_header_only_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
             self.native.drop_records(
@@ -610,18 +620,15 @@ impl<'a> Reduction<'a> {
         }) {
             return;
         }
-        let cam = self.remove_native_arenas(|arena| arena == "cam_tool_documents");
-        self.native.drop_records(
-            "f3d",
-            "that the source-less generator has no form for (CAM tool documents have no generator form)",
-            cam,
-        );
-        let dropped = self.remove_native_arenas(|arena| UNWRITTEN_ARENAS.contains(&arena));
-        self.native.drop_records(
-            "f3d",
-            "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
-            dropped,
-        );
+        for (cam, reason) in [
+            (true, "that require retained CAM documents"),
+            (false, "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)"),
+        ] {
+            let dropped = self.remove_native_arenas(|arena| {
+                UNWRITTEN_ARENAS.contains(&arena) && arena.starts_with("cam_") == cam
+            });
+            self.native.drop_records("f3d", reason, dropped);
+        }
     }
 
     fn drop_unwritten_arenas(&mut self) {
@@ -1688,6 +1695,27 @@ impl<'a> Reduction<'a> {
         self.native.drop_records(
             "f3d",
             &format!("of {histories} ASM history streams (the generator writes the bodies in one B-rep stream, whose history tail holds one history, and the records do not state which history that stream continues)"),
+            dropped,
+        );
+    }
+
+    /// A decoded document keeps the state headers of its ASM histories and
+    /// no history record: the source image holds the history bytes. The
+    /// generator writes a history tail from its records, so the ASM history
+    /// records of a document without history records are dropped (W1).
+    fn drop_header_only_asm_histories(&mut self) {
+        let Some(namespace) = self.ir.native.namespace("f3d") else {
+            return;
+        };
+        let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
+        let histories = arena_len("asm_histories");
+        if histories == 0 || arena_len("asm_history_records") != 0 {
+            return;
+        }
+        let dropped = self.remove_native_arenas(|arena| arena.starts_with("asm_"));
+        self.native.drop_records(
+            "f3d",
+            &format!("of {histories} ASM history stream(s) whose bulletin boards and records were not retained (the generator writes a history tail from its records)"),
             dropped,
         );
     }

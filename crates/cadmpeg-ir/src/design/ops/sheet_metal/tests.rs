@@ -216,6 +216,16 @@ fn k_factor_row_samples() -> Vec<KFactorRow> {
     }]
 }
 
+fn attached_relief_samples() -> Vec<AttachedRelief> {
+    vec![AttachedRelief {
+        form: AttachedReliefForm::StyleDefault,
+        width: lit(positive(2.0)),
+        depth: lit(positive(3.0)),
+        minimum_remnant: lit(nonnegative(4.0)),
+        seam_gap: lit(nonnegative(0.5)),
+    }]
+}
+
 fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
     vec![
         SheetMetalKind::ApplyRule {
@@ -245,6 +255,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             extent: Some(Span::Symmetric {
                 amount: Some(lit(length(4.0))),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }),
             thickness: Some(Thickness::Symmetric(lit(positive(1.0)))),
             bend: bend_spec_samples().remove(0),
@@ -301,6 +312,18 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             corners: selection(1),
             size: Some(lit(positive(2.0))),
             shape: corner_break_samples().remove(0),
+        },
+        SheetMetalKind::CornerSeam {
+            corners: vec![[selection(1), selection(2)], [selection(3), selection(4)]],
+            seam: corner_seam_form_samples().remove(0),
+            relief: Some(corner_relief_samples().remove(1)),
+            rule: Some(id("sheet-metal-rule", 1)),
+        },
+        SheetMetalKind::CornerSeam {
+            corners: vec![[selection(1), selection(2)]],
+            seam: corner_seam_form_samples().remove(1),
+            relief: None,
+            rule: None,
         },
         SheetMetalKind::ExtendWall {
             edge: selection(1),
@@ -364,6 +387,23 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             fixed: Some(selection(1)),
         },
         SheetMetalKind::FlatPattern { fixed: None },
+        SheetMetalKind::AttachedPlate {
+            profile: selection(3),
+            thickness: lit(positive(2.0)),
+            side: NormalSide::Against,
+            attachment: selection(2),
+        },
+        SheetMetalKind::AttachedBend {
+            plate: id("feature", 1),
+            attachment: selection(2),
+            inside_radius: lit(positive(1.0)),
+            relief: attached_relief_samples().remove(0),
+            transition_form: TransitionForm::StyleDefault,
+            transition_radius: lit(nonnegative(2.0)),
+        },
+        SheetMetalKind::UnchangedCorner {
+            bend: id("feature", 2),
+        },
         SheetMetalKind::Native(text("codec:native")),
     ]
 }
@@ -483,6 +523,41 @@ fn corner_break_samples() -> Vec<CornerBreak> {
         CornerBreak::Round,
         CornerBreak::Chamfer,
         CornerBreak::Native(text("codec:native")),
+    ]
+}
+
+fn corner_seam_form_samples() -> Vec<CornerSeamForm> {
+    vec![
+        CornerSeamForm::Butt {
+            gap: Some(lit(nonnegative(0.5))),
+        },
+        CornerSeamForm::Overlap {
+            gap: Some(lit(nonnegative(0.0))),
+            over: Some(PairElement::Second),
+        },
+        CornerSeamForm::Butt { gap: None },
+        CornerSeamForm::Overlap {
+            gap: None,
+            over: None,
+        },
+        CornerSeamForm::Native(text("codec:native")),
+    ]
+}
+
+fn corner_relief_samples() -> Vec<CornerRelief> {
+    vec![
+        CornerRelief::Absent,
+        CornerRelief::Round {
+            diameter: Some(lit(positive(2.0))),
+        },
+        CornerRelief::Round { diameter: None },
+        CornerRelief::Square {
+            width: Some(lit(positive(2.0))),
+        },
+        CornerRelief::Square { width: None },
+        CornerRelief::Tear,
+        CornerRelief::TrimToBend,
+        CornerRelief::Native(text("codec:native")),
     ]
 }
 
@@ -793,19 +868,46 @@ fn hem_side_samples() -> Vec<HemSide> {
     vec![HemSide::SelectedEdgeFace, HemSide::OppositeFace]
 }
 
+fn hem_length_basis_samples() -> Vec<HemLengthBasis> {
+    vec![HemLengthBasis::OuterApex, HemLengthBasis::Developed]
+}
+
 fn hem_form_samples() -> Vec<HemForm> {
     vec![
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
             gap: Some(lit(nonnegative(0.0))),
         },
         HemForm::Flat {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::Developed),
+            gap: None,
+        },
+        HemForm::Flat {
+            length: Some(lit(positive(2.0))),
+            length_basis: None,
             gap: None,
         },
         HemForm::Open {
             length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
             gap: Some(lit(positive(2.0))),
+        },
+        HemForm::Open {
+            length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::Developed),
+            gap: Some(lit(positive(2.0))),
+        },
+        HemForm::FlatOrOpen {
+            length: Some(lit(positive(2.0))),
+            length_basis: Some(HemLengthBasis::OuterApex),
+            gap: Some(lit(nonnegative(0.5))),
+        },
+        HemForm::FlatOrOpen {
+            length: Some(lit(positive(2.0))),
+            length_basis: None,
+            gap: Some(lit(nonnegative(0.0))),
         },
         HemForm::Teardrop {
             radius: Some(lit(positive(2.0))),
@@ -841,6 +943,9 @@ fn every_sheet_metal_type_round_trips() {
     report.check("TableLookup", table_lookup_samples());
     report.check("KFactorRow", k_factor_row_samples());
     report.check("SheetMetalKind", sheet_metal_kind_samples());
+    report.check("AttachedRelief", attached_relief_samples());
+    report.check("AttachedReliefForm", vec![AttachedReliefForm::StyleDefault]);
+    report.check("TransitionForm", vec![TransitionForm::StyleDefault]);
     report.check("ConnectBetween", connect_between_samples());
     report.check("Rip", rip_samples());
     report.check("RipPath", rip_path_samples());
@@ -852,6 +957,8 @@ fn every_sheet_metal_type_round_trips() {
     report.check("ConvertRip", convert_rip_samples());
     report.check("ConvertSide", convert_side_samples());
     report.check("CornerBreak", corner_break_samples());
+    report.check("CornerSeamForm", corner_seam_form_samples());
+    report.check("CornerRelief", corner_relief_samples());
     report.check("ConvertBend", convert_bend_samples());
     report.check("NormalSide", normal_side_samples());
     report.check("VertexBend", vertex_bend_samples());
@@ -874,6 +981,7 @@ fn every_sheet_metal_type_round_trips() {
     report.check("DoubleBend", double_bend_samples());
     report.check("Hem", hem_samples());
     report.check("HemSide", hem_side_samples());
+    report.check("HemLengthBasis", hem_length_basis_samples());
     report.check("HemForm", hem_form_samples());
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
@@ -917,6 +1025,9 @@ fn each_sheet_metal_enum_has_its_tag_form() {
     refuses::<ConvertFrom>(r#"{"kind": "thin_solid", "side": "inside"}"#);
     refuses::<OutsideGrid>(r#"{"kind": "backup_k_factor", "k_factor": null}"#);
     refuses::<BendSpec>(r#"{"radius_side": null}"#);
+    refuses::<HemForm>(r#"{"kind": "flat", "value": {"length_basis": null}}"#);
+    refuses::<HemForm>(r#"{"kind": "open", "value": {"length_basis": null}}"#);
+    refuses::<HemForm>(r#"{"kind": "flat_or_open", "value": {"length_basis": null}}"#);
     for extra in [r#""value": null"#, r#""value": {}"#, r#""x": 1"#] {
         refuses::<BendTableValue>(&format!(r#"{{"kind": "allowance", {extra}}}"#));
         refuses::<BendTableValue>(&format!(r#"{{"kind": "k_factor", {extra}}}"#));
@@ -931,9 +1042,10 @@ fn each_sheet_metal_enum_has_its_tag_form() {
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
 fn every_adjacent_unit_variant_refuses_a_stated_value() {
-    let readers: [(&'static str, Reader); 4] = [
+    let readers: [(&'static str, Reader); 5] = [
         ("BendQuantity", reads::<BendQuantity>),
         ("CornerBreak", reads::<CornerBreak>),
+        ("CornerRelief", reads::<CornerRelief>),
         ("FlangeWidth", reads::<FlangeWidth>),
         ("ReliefShape", reads::<ReliefShape>),
     ];
@@ -955,6 +1067,64 @@ fn a_bend_table_grid_is_rows_of_angles() {
         json!({"thickness": 1.0, "radii": [0.0, 2.0], "angles": [0.5], "values": [[0.1, 0.2]]})
     );
     round_trip(&block).unwrap();
+}
+
+/// A corner seam's corner is a fixed pair of selections, and its optional
+/// fields have one spelling each: absent, never `null`.
+#[test]
+fn a_corner_seam_has_one_spelling() {
+    let seam = SheetMetalKind::CornerSeam {
+        corners: vec![[selection(1), selection(2)]],
+        seam: CornerSeamForm::Overlap {
+            gap: Some(lit(nonnegative(0.5))),
+            over: Some(PairElement::First),
+        },
+        relief: Some(CornerRelief::Tear),
+        rule: None,
+    };
+    let written = to_value(&seam);
+    assert_eq!(written["kind"], json!("corner_seam"));
+    assert_eq!(
+        written["value"]["seam"],
+        json!({"kind": "overlap", "value": {"gap": {"kind": "literal", "value": 0.5}, "over": "first"}})
+    );
+    assert_eq!(written["value"]["relief"], json!({"kind": "tear"}));
+    assert!(written["value"].get("rule").is_none());
+    round_trip(&seam).unwrap();
+
+    let mut one = written.clone();
+    one["value"]["corners"][0].as_array_mut().unwrap().pop();
+    refuses::<SheetMetalKind>(&one.to_string());
+    let third: SetSelection = selection(3);
+    let mut three = written.clone();
+    three["value"]["corners"][0]
+        .as_array_mut()
+        .unwrap()
+        .push(to_value(&third));
+    refuses::<SheetMetalKind>(&three.to_string());
+    for field in ["relief", "rule"] {
+        let mut null = written.clone();
+        null["value"][field] = json!(null);
+        refuses::<SheetMetalKind>(&null.to_string());
+    }
+    let mut extra = written;
+    extra["value"]["extra"] = json!(1);
+    refuses::<SheetMetalKind>(&extra.to_string());
+
+    refuses::<CornerSeamForm>(r#"{"kind": "butt", "value": {"gap": null}}"#);
+    refuses::<CornerSeamForm>(r#"{"kind": "overlap", "value": {"over": null}}"#);
+    refuses::<CornerSeamForm>(r#"{"kind": "overlap", "value": {"over": "third"}}"#);
+    refuses::<CornerSeamForm>(r#"{"kind": "butt", "value": {"x": 1}}"#);
+    refuses::<CornerRelief>(r#"{"kind": "round", "value": {"diameter": null}}"#);
+    refuses::<CornerRelief>(r#"{"kind": "square", "value": {"width": null}}"#);
+    refuses::<CornerRelief>(
+        r#"{"kind": "round", "value": {"diameter": {"kind": "literal", "value": 0.0}}}"#,
+    );
+    refuses::<CornerRelief>(r#"{"kind": "native", "value": ""}"#);
+    for unit in ["absent", "tear", "trim_to_bend"] {
+        refuses::<CornerRelief>(&format!(r#"{{"kind": "{unit}", "value": null}}"#));
+        refuses::<CornerRelief>(&format!(r#"{{"kind": "{unit}", "value": {{}}}}"#));
+    }
 }
 
 /// A connect between two faces that do not touch picks exactly two.

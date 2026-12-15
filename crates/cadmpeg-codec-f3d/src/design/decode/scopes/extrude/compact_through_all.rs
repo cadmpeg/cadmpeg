@@ -23,6 +23,21 @@ pub(super) fn matches_frame(
         && u32::try_from(reference_count) == Ok(frame::REFERENCE_COUNT_VALUE)
 }
 
+pub(super) fn states_two_sided_through_all(bytes: &[u8], start: usize) -> bool {
+    [
+        (layout::DIRECTION, layout::DIRECTION_VALUE),
+        (layout::FIRST_SIDE_EXTENT, layout::FIRST_SIDE_EXTENT_VALUE),
+        (layout::SECOND_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT_VALUE),
+    ]
+    .into_iter()
+    .all(|(offset, expected)| {
+        start
+            .checked_add(offset)
+            .and_then(|at| View::u32_le_at(bytes, at))
+            == Some(expected)
+    })
+}
+
 pub(super) fn matches_scope(scope: &DesignParameterScope) -> bool {
     if scope.class_tag.as_str() != "323" || scope.paired_class_tag.as_str() != "263" {
         return false;

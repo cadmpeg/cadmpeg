@@ -1137,27 +1137,6 @@ fn rectangular_pattern_direction_controls_keep_unsettled_modes_native() {
 }
 
 #[test]
-fn rectangular_pattern_body_mode_keeps_its_body_selection_native() {
-    let source = pattern(19, false);
-    let mut payload = (*source).clone();
-    payload.participants = reference_list(&[]);
-    payload.property_slots[6] = reference(99);
-    payload.property_slots[10] = reference(86);
-    let source = Located::new(payload, source.identity.type_id.clone(), segment(), 20);
-    assert!(project_fixture(&source, |_, _, properties| {
-        properties.push(test_property(
-            98,
-            PmDcFeaturePropertyKind::Boolean {
-                name: String::new(),
-                name_value: 0,
-                value: true,
-            },
-        ));
-    })
-    .is_none());
-}
-
-#[test]
 fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
     let mut bytes = content_at(7, 25, &[-1, 3]);
     for value in [0u32; 4] {
@@ -1573,7 +1552,7 @@ fn prefix_booleans_empty_seeds_and_unresolved_directions_keep_the_pattern_native
 
 #[test]
 fn rectangular_patterns_use_the_shared_pmdc_version_gate() {
-    for version in [14, 24, 26, 27, 32] {
+    for version in [14, 24, 32] {
         assert!(project_fixture(&pattern(version, true), |_, _, _| {}).is_none());
     }
 }

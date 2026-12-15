@@ -408,6 +408,7 @@ pub(super) fn place_pin(ir: &mut CadIr) {
         transform: None,
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,

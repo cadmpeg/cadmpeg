@@ -36,6 +36,12 @@ pub enum Format {
     /// `OpenUSD` `.usda` text layer, or a `.usdz` package.
     #[cfg(feature = "usd")]
     Usd,
+    /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
+    #[cfg(feature = "solidcraft")]
+    Solidcraft,
+    /// Parasolid transmit file `.x_b`.
+    #[cfg(feature = "xt")]
+    Xt,
 }
 
 impl Format {
@@ -63,6 +69,10 @@ impl Format {
             Self::Iges,
             #[cfg(feature = "usd")]
             Self::Usd,
+            #[cfg(feature = "solidcraft")]
+            Self::Solidcraft,
+            #[cfg(feature = "xt")]
+            Self::Xt,
         ]
         .into_iter()
     }
@@ -99,6 +109,24 @@ impl Format {
                 .extensions
                 .contains(&extension.as_str())
         })
+    }
+
+    /// The format whose reader accepts a filename extension that its writer
+    /// does not write, case-insensitively.
+    #[must_use]
+    pub fn read_only_extension(extension: &str) -> Option<Self> {
+        let extension = extension.to_ascii_lowercase();
+        Self::all().find(|format| {
+            let (input, output) = format.descriptor();
+            input.input_extensions().contains(&extension.as_str())
+                && !output.extensions.contains(&extension.as_str())
+        })
+    }
+
+    /// The lowercase filename extensions this format's writer writes.
+    #[must_use]
+    pub fn output_extensions(self) -> &'static [&'static str] {
+        self.descriptor().1.extensions
     }
 
     /// The dialect that a filename extension of this format names,
@@ -141,6 +169,7 @@ mod tests {
             "fcstd",
             "f3d",
             "sldprt",
+            "sldasm",
             "ipt",
             "iam",
             "catpart",
@@ -162,6 +191,8 @@ mod tests {
             "edrawings",
             "alibre",
             "usd",
+            "solidcraft",
+            "sc",
         ] {
             assert!(
                 Format::is_known_name(name).expect("embedded registry loads"),
@@ -205,6 +236,15 @@ mod tests {
             "usd:usdc-0.8.0"
         );
         assert_eq!(Format::Usd.dialect_for_extension("usda"), None);
+    }
+
+    #[cfg(feature = "xt")]
+    #[test]
+    fn a_read_only_extension_names_its_format_and_the_written_extensions() {
+        assert_eq!(Format::from_extension("x_t"), None);
+        assert_eq!(Format::read_only_extension("X_T"), Some(Format::Xt));
+        assert_eq!(Format::read_only_extension("x_b"), None);
+        assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, reference, referring, scope, Document, Stated};
 use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{
@@ -406,17 +406,18 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
             });
         }
     });
+    let scope = referring(scope, &[100, 101, 102, 0]);
     let stated = Document::new([scope])
         .groups([group(0, 100, &[101, 102], FACES)])
         .stated();
     assert!(stated.noted(F3dLossCode::FeatureMoveFaceMatrixAssumed));
-    assert!(stated.noted(F3dLossCode::FeatureMoveFaceScopeReferencesAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureMoveFaceScopeReferencesAssumed));
     assert!(stated.complete());
     let FeatureOperation::MoveFaces(moved) = &stated.operation else {
         panic!("expected moved faces")
     };
     assert_eq!(names(&moved.faces), [101, 102]);
-    assert_eq!(fixed_rows(&moved.transformation.steps[0]), MOVED);
+    assert_eq!(moved.transformation.resolved.unwrap().affine_rows(), MOVED);
 }
 
 fn scaled(factors: DesignScaleFactors) -> Stated {
@@ -662,4 +663,42 @@ fn a_replacement_without_its_lists_states_the_groups_of_its_roles() {
     };
     assert_eq!(names(&replace.faces), [101]);
     assert_eq!(names(&replace.replacement), [111]);
+}
+
+#[test]
+fn members_of_one_group_bind_to_their_own_bodies() {
+    use crate::design::decode::body_reference_tails::TailBodyNodes;
+    use crate::design_v11::body::tests::{picks, scope_at, STREAM};
+    use crate::records::feature::combine::DesignCombineBodyNode;
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+
+    let creator = scope_at(DesignFeatureKind::Split, 3);
+    let id = crate::ids::neutral_feature_id(&creator);
+    let mut document = Document::new(vec![scope(DesignFeatureKind::RemoveBody), creator])
+        .groups([group(0, 100, &[21, 22], BODIES)]);
+    document.body_tails = [21, 22]
+        .into_iter()
+        .map(|record| TailBodyNodes {
+            tail_id: format!("{STREAM}:design-body-reference-tail#{record}"),
+            tail_record_index: u64::from(record),
+            nodes: vec![DesignCombineBodyNode {
+                record_index: record + 10,
+                body_entity_suffix: record,
+                creating_scope_record_index: 3,
+            }],
+        })
+        .collect();
+    let stated = document.stated();
+    let FeatureOperation::DeleteBodies(operation) = &stated.operation else {
+        panic!("expected DeleteBodies")
+    };
+    assert_eq!(names(&operation.bodies), [31, 32]);
+    for pick in picks(&operation.bodies) {
+        assert_eq!(
+            pick.target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Feature(id.clone())),
+            }
+        );
+    }
 }

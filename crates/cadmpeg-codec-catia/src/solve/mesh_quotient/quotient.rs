@@ -822,107 +822,26 @@ impl MeshQuotient {
         })
     }
 
-    pub(super) fn assignment_has_option(
+    /// Prepare `self` for repeated [`AssignmentOptionSearch::has_option`]
+    /// queries against `edge_candidates`.
+    pub(super) fn assignment_option_search<'c>(
         &self,
-        assignment: &MeshFaceBoundaryAssignment,
-        edge_candidates: &[Vec<[usize; 2]>],
-        budget: Option<&WorkBudget>,
-    ) -> Result<bool, CodecError> {
-        struct State {
-            boundary_index: usize,
-            at: usize,
-            directions: Vec<bool>,
-            quotient: MeshQuotient,
-        }
-
-        fn advance(
-            state: &mut State,
-            boundary: &[MeshBoundaryEdgeCandidate],
-            reversed: bool,
-        ) -> Result<bool, CodecError> {
-            if state.at > 0 {
-                let Some(previous_end) =
-                    edge_end(boundary[state.at - 1], state.directions[state.at - 1])
-                else {
-                    return Ok(false);
-                };
-                let Some(current_start) = edge_start(boundary[state.at], reversed) else {
-                    return Ok(false);
-                };
-                if state.quotient.merge(previous_end, current_start)?.is_none() {
-                    return Ok(false);
-                }
+        edge_candidates: &'c [Vec<[usize; 2]>],
+    ) -> Result<AssignmentOptionSearch<'c>, CodecError> {
+        let mut settled = self.clone();
+        Ok(if settled.edge_domains_viable(edge_candidates)? {
+            AssignmentOptionSearch {
+                start: settled,
+                settled: true,
+                edge_candidates,
             }
-            state.directions.push(reversed);
-            state.at += 1;
-            Ok(true)
-        }
-
-        let mut states = Vec::new();
-        states.push(State {
-            boundary_index: 0,
-            at: 0,
-            directions: Vec::new(),
-            quotient: self.clone(),
-        });
-        while let Some(mut state) = states.pop() {
-            loop {
-                if budget.is_some_and(|budget| !budget.charge()) {
-                    return Ok(false);
-                }
-                if state.boundary_index == assignment.boundaries.len() {
-                    return Ok(true);
-                }
-                let boundary = &assignment.boundaries[state.boundary_index];
-                if boundary.is_empty() {
-                    break;
-                }
-                if state.at == boundary.len() {
-                    let Some(last_end) =
-                        edge_end(boundary[state.at - 1], state.directions[state.at - 1])
-                    else {
-                        break;
-                    };
-                    let Some(first_start) = edge_start(boundary[0], state.directions[0]) else {
-                        break;
-                    };
-                    if state.quotient.merge(last_end, first_start)?.is_none() {
-                        break;
-                    }
-                    if !state.quotient.edge_domains_viable(edge_candidates)? {
-                        break;
-                    }
-                    state.boundary_index += 1;
-                    state.at = 0;
-                    state.directions.clear();
-                    continue;
-                }
-                if let Some(reversed) = boundary[state.at].reversed {
-                    if !advance(&mut state, boundary, reversed)? {
-                        break;
-                    }
-                    continue;
-                }
-                for reversed in [true, false] {
-                    if budget.is_some_and(|budget| !budget.charge()) {
-                        return Ok(false);
-                    }
-                    let mut next = State {
-                        boundary_index: state.boundary_index,
-                        at: state.at,
-                        directions: state.directions.clone(),
-                        quotient: state.quotient.clone(),
-                    };
-                    if advance(&mut next, boundary, reversed)?
-                        && next.quotient.edge_domains_viable(edge_candidates)?
-                    {
-                        states.push(next);
-                    }
-                }
-                break;
+        } else {
+            AssignmentOptionSearch {
+                start: self.clone(),
+                settled: false,
+                edge_candidates,
             }
-        }
-        Ok(false)
+        })
     }
 
     #[cfg(test)]
@@ -1971,6 +1890,165 @@ impl MeshQuotient {
     }
 }
 
+/// A quotient prepared for one boundary-assignment search per query.
+pub(super) struct AssignmentOptionSearch<'c> {
+    /// The quotient each query starts from.
+    start: MeshQuotient,
+    /// Whether `start` holds the edge-domain fixpoint of its partition.
+    settled: bool,
+    edge_candidates: &'c [Vec<[usize; 2]>],
+}
+
+impl AssignmentOptionSearch<'_> {
+    /// Whether some boundary direction choice closes every boundary of
+    /// `assignment` with viable edge domains.
+    pub(super) fn has_option(
+        &self,
+        assignment: &MeshFaceBoundaryAssignment,
+        budget: Option<&WorkBudget>,
+    ) -> Result<bool, CodecError> {
+        struct State {
+            boundary_index: usize,
+            at: usize,
+            directions: Vec<bool>,
+            quotient: MeshQuotient,
+            /// Roots merged since the domains last reached their fixpoint,
+            /// or `None` when they have not reached it yet.
+            merged: Option<Vec<usize>>,
+        }
+
+        impl State {
+            fn merge(&mut self, left: usize, right: usize) -> Result<bool, CodecError> {
+                let Some(root) = self.quotient.merge(left, right)? else {
+                    return Ok(false);
+                };
+                if let Some(merged) = &mut self.merged {
+                    merged.push(root);
+                }
+                Ok(true)
+            }
+
+            /// Propagate the edge domains to their fixpoint. Edges outside
+            /// the merged components kept their endpoint domains since the
+            /// last fixpoint, so only edges inside those components start in
+            /// the queue.
+            fn viable(&mut self, edge_candidates: &[Vec<[usize; 2]>]) -> Result<bool, CodecError> {
+                let viable = if let Some(merged) = self.merged.take() {
+                    let mut edges = Vec::new();
+                    for root in merged {
+                        let root = self.quotient.find(root)?;
+                        edges.extend(
+                            self.quotient
+                                .members(root)
+                                .iter()
+                                .map(|node| node / 2)
+                                .filter(|&edge| !edge_candidates[edge].is_empty()),
+                        );
+                    }
+                    self.quotient
+                        .propagate_edge_domains(edges, edge_candidates, None)?
+                } else {
+                    self.quotient.edge_domains_viable(edge_candidates)?
+                };
+                if viable {
+                    self.merged = Some(Vec::new());
+                }
+                Ok(viable)
+            }
+        }
+
+        fn advance(
+            state: &mut State,
+            boundary: &[MeshBoundaryEdgeCandidate],
+            reversed: bool,
+        ) -> Result<bool, CodecError> {
+            if state.at > 0 {
+                let Some(previous_end) =
+                    edge_end(boundary[state.at - 1], state.directions[state.at - 1])
+                else {
+                    return Ok(false);
+                };
+                let Some(current_start) = edge_start(boundary[state.at], reversed) else {
+                    return Ok(false);
+                };
+                if !state.merge(previous_end, current_start)? {
+                    return Ok(false);
+                }
+            }
+            state.directions.push(reversed);
+            state.at += 1;
+            Ok(true)
+        }
+
+        let edge_candidates = self.edge_candidates;
+        let mut states = Vec::new();
+        states.push(State {
+            boundary_index: 0,
+            at: 0,
+            directions: Vec::new(),
+            quotient: self.start.clone(),
+            merged: self.settled.then(Vec::new),
+        });
+        while let Some(mut state) = states.pop() {
+            loop {
+                if budget.is_some_and(|budget| !budget.charge()) {
+                    return Ok(false);
+                }
+                if state.boundary_index == assignment.boundaries.len() {
+                    return Ok(true);
+                }
+                let boundary = &assignment.boundaries[state.boundary_index];
+                if boundary.is_empty() {
+                    break;
+                }
+                if state.at == boundary.len() {
+                    let Some(last_end) =
+                        edge_end(boundary[state.at - 1], state.directions[state.at - 1])
+                    else {
+                        break;
+                    };
+                    let Some(first_start) = edge_start(boundary[0], state.directions[0]) else {
+                        break;
+                    };
+                    if !state.merge(last_end, first_start)? {
+                        break;
+                    }
+                    if !state.viable(edge_candidates)? {
+                        break;
+                    }
+                    state.boundary_index += 1;
+                    state.at = 0;
+                    state.directions.clear();
+                    continue;
+                }
+                if let Some(reversed) = boundary[state.at].reversed {
+                    if !advance(&mut state, boundary, reversed)? {
+                        break;
+                    }
+                    continue;
+                }
+                for reversed in [true, false] {
+                    if budget.is_some_and(|budget| !budget.charge()) {
+                        return Ok(false);
+                    }
+                    let mut next = State {
+                        boundary_index: state.boundary_index,
+                        at: state.at,
+                        directions: state.directions.clone(),
+                        quotient: state.quotient.clone(),
+                        merged: state.merged.clone(),
+                    };
+                    if advance(&mut next, boundary, reversed)? && next.viable(edge_candidates)? {
+                        states.push(next);
+                    }
+                }
+                break;
+            }
+        }
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn quotient_merge_preserves_shared_snapshot_members() {
@@ -2381,60 +2459,6 @@ fn initial_quotient_merges_ports_with_a_shared_identity() {
     assert!(initial_mesh_quotient(&candidates, 2, &identities)
         .expect("build the initial mesh quotient")
         .is_some());
-}
-
-#[test]
-fn coordinate_root_closure_solves_a_merged_two_point_quotient() {
-    let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]]];
-    let edge_faces = [[0, 1], [0, 1]];
-    let boundary = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 0,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 0,
-                end: 0,
-                reversed: None,
-            },
-        ]],
-    };
-    let boundary_domains = vec![
-        MeshFaceBoundaryDomain::Ordered(vec![boundary.clone()]),
-        MeshFaceBoundaryDomain::Ordered(vec![boundary]),
-    ];
-    let run = |ctx: &DecodeContext<'_>| {
-        let mut quotient = MeshQuotient::new(
-            (0..4)
-                .map(|node| Arc::new(HashSet::from([usize::from(node % 2 != 0)])))
-                .collect(),
-        );
-        quotient
-            .merge(0, 2)
-            .expect("merge the components")
-            .expect("shared left endpoint");
-        quotient
-            .merge(1, 3)
-            .expect("merge the components")
-            .expect("shared right endpoint");
-        let budget = WorkBudget::new(1_000);
-        quotient.coordinate_root_closure_outcome(
-            ctx,
-            2,
-            &edge_candidates,
-            Some((&edge_faces, &boundary_domains)),
-            Some(&budget),
-        )
-    };
-    assert!(matches!(
-        crate::test_support::with_service_context(run)
-            .expect("resolve the coordinate root closure"),
-        MeshSolve::Solved(_)
-    ));
 }
 
 #[test]

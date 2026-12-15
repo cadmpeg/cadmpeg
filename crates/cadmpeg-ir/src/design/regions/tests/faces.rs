@@ -82,6 +82,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -113,8 +114,8 @@ fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
     let ring = |ring: &[Use<'_>]| {
         ring.iter()
             .map(|(key, piece)| BoundaryUse {
-                entity: entity_id(key),
-                fragment: piece.map(|(index, count)| Fragment { index, count }),
+                fragment: piece.map(|(index, count)| Fragment::of(index, count)),
+                ..BoundaryUse::whole(entity_id(key))
             })
             .collect::<Vec<_>>()
     };

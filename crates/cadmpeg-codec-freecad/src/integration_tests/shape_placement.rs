@@ -13,6 +13,8 @@ use cadmpeg_ir::transform::Transform;
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 
+const EPS_COORDINATE: f64 = 1.0e-9;
+
 /// An object's placement, written both as its `Placement` property and as the
 /// root location of its stored shape, which carries the same frame.
 struct Frame {
@@ -174,7 +176,7 @@ fn assert_world(world: &HashMap<String, Vec<[f64; 3]>>, payload: &str, expected:
     for (actual, expected) in actual.iter().zip(&expected) {
         for (a, e) in actual.iter().zip(expected) {
             assert!(
-                (a - e).abs() < 1.0e-9,
+                (a - e).abs() < EPS_COORDINATE,
                 "{payload}: {actual:?} != {expected:?}"
             );
         }

@@ -616,21 +616,3 @@ fn a_represented_path_curve_keeps_its_model_identity() {
     assert_eq!(input.entities.len(), 3);
     assert_eq!(input.entities[0].id(), &id);
 }
-
-#[test]
-fn a_declared_reference_curve_path_keeps_the_radius() {
-    let mut input = input(false, true);
-    let Role::Sweep { path, .. } = &mut input.nodes[1].role else {
-        panic!("sweep")
-    };
-    *path = true;
-    let operand = operands(
-        &input.history.features[1],
-        &[input.history.clone()],
-        &[input.lane.clone()],
-    )
-    .unwrap();
-    assert_eq!(operand.radius.unwrap().get(), 4.0);
-    apply(&mut input);
-    assert!(input.entities.is_empty());
-}

@@ -60,7 +60,7 @@ fn bind_path(
                     entity.sketch == *sketch
                         && !entity.construction
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
-                        && entity.geometry == curve.geometry
+                        && paths::same_curve(&entity.geometry, &curve.geometry)
                 });
                 if let Some(existing) = represented.next() {
                     if represented.next().is_some() {
@@ -99,9 +99,9 @@ fn bind_path(
             let mut ids = Vec::with_capacity(curves.len());
             let mut pending = Vec::new();
             for curve in curves {
-                let mut represented = geometry.spatial_entities.iter().filter(|entity| {
+                let mut represented = geometry.spatial_entities.iter_mut().filter(|entity| {
                     entity.sketch == *sketch
-                        && !entity.construction
+                        && entity.construction != Some(true)
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
                         && entity.geometry == curve.geometry
                 });
@@ -109,6 +109,7 @@ fn bind_path(
                     if represented.next().is_some() {
                         return None;
                     }
+                    existing.construction = Some(false);
                     ids.push(existing.id().clone());
                     continue;
                 }
@@ -129,6 +130,7 @@ fn bind_path(
                 } else {
                     pending.push(
                         SpatialSketchEntity::new(id.clone(), sketch.clone(), curve.geometry)
+                            .with_construction(false)
                             .with_native_ref(Some(curve.native)),
                     );
                 }

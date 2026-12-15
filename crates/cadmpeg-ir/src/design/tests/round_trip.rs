@@ -72,17 +72,24 @@ fn native_options() -> Vec<NativeOption> {
 fn thin_walls() -> Vec<ThinWall> {
     vec![
         ThinWall {
-            thickness: Thickness::OneSide {
-                value: Some(Dimension::Literal(positive_length(1.0))),
-                side: Some(WallSide::Inside),
-            },
             ends: Some(ThinEnds::Capped(Dimension::Literal(positive_length(0.5)))),
             corner_round: Some(CornerRound::Round(Dimension::Literal(positive_length(0.2)))),
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive_length(1.0))),
+                side: Some(WallSide::Inside),
+            })
         },
+        ThinWall::new(Thickness::Symmetric(Dimension::Literal(positive_length(
+            2.0,
+        )))),
         ThinWall {
-            thickness: Thickness::Symmetric(Dimension::Literal(positive_length(2.0))),
-            ends: None,
-            corner_round: None,
+            start: Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive_length(2.0))),
+                side: Some(WallSide::Outside),
+            }),
+            ..ThinWall::new(Thickness::Symmetric(Dimension::Literal(positive_length(
+                1.0,
+            ))))
         },
     ]
 }
@@ -195,6 +202,7 @@ fn every_design_type_round_trips() {
     report.check("Generator", fixtures::generators());
     report.check("GenerationRole", fixtures::generation_roles());
     report.check("HoleFaceRole", fixtures::hole_face_roles());
+    report.check("SplitSide", fixtures::split_sides());
     report.check("Selection<Ordered>", fixtures::selections::<Ordered>());
     report.check("Selection<Unordered>", fixtures::selections::<Unordered>());
     report.check("Anchor", fixtures::anchors());
@@ -554,7 +562,7 @@ fn every_design_type_round_trips() {
     );
     report.check("SketchRegion", vec![fixtures::sketch_region()]);
     report.check("BoundaryUse", fixtures::sketch_region().outer);
-    report.check("Fragment", vec![Fragment { index: 2, count: 5 }]);
+    report.check("Fragment", vec![Fragment::of(2, 5)]);
     report.check("InstanceIndex", vec![InstanceIndex(vec![0, 3, -1])]);
     report.check("StateRef", fixtures::state_refs());
     report.check(

@@ -5,21 +5,21 @@
       "attributes": {
         "family": "parasolid",
         "offset": "12",
-        "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
-        "sha256": "ec42f46c322db9b5d345351d848cba87120d3d93c56d549b55f26f60c5945916",
+        "parasolid_description": ": TRANSMIT FILE (partition)",
+        "parasolid_schema": "SCH_999_13006",
+        "sha256": "a8ded093bfaeeed49badc2b168159df9ff45ed7871751244d6d4553cc7ea9ccf",
         "type_id": "0x00000020"
       },
-      "expanded": 983,
+      "expanded": 868,
       "kind": "deflate",
       "name": "Contents/Config-0-Partition",
       "role": "block",
-      "stored": 356
+      "stored": 380
     },
     {
       "attributes": {
         "family": "unknown",
-        "offset": "425",
+        "offset": "449",
         "sha256": "a43790da2e3406f2bae4d13a1da4fc2358d0cba873bc096aed123d9ec60b1e64",
         "type_id": "0x00000042"
       },
@@ -32,7 +32,7 @@
     {
       "attributes": {
         "family": "unknown",
-        "offset": "550",
+        "offset": "574",
         "sha256": "a607e8d2c83c2f7280e62dfab609d47a3f5b4b72f22062db57ce0dcbbfc6f870",
         "type_id": "0x00000043"
       },
@@ -44,7 +44,7 @@
     },
     {
       "attributes": {
-        "offset": "752",
+        "offset": "776",
         "type_id": "0x00000020"
       },
       "kind": "none",
@@ -52,12 +52,12 @@
       "role": "directory-entry",
       "size": {
         "kind": "payload_only",
-        "payload": 356
+        "payload": 380
       }
     },
     {
       "attributes": {
-        "offset": "825",
+        "offset": "849",
         "type_id": "0x00000042"
       },
       "kind": "none",
@@ -70,7 +70,7 @@
     },
     {
       "attributes": {
-        "offset": "893",
+        "offset": "917",
         "type_id": "0x00000043"
       },
       "kind": "none",
@@ -91,21 +91,9 @@
           },
           "declared": {
             "carrier": "block@12:Contents/Config-0-Partition+0",
-            "schema": "SCH_SW_33103_11000"
+            "schema": "SCH_999_13006"
           },
-          "dialect": "parasolid:sch-sw-33103",
-          "instance": "block@12:Contents/Config-0-Partition+0"
-        },
-        {
-          "admission": {
-            "kind": "admitted"
-          },
-          "declared": {
-            "carrier": "block@12:Contents/Config-0-Partition+823",
-            "schema": "SCH_SW_33103_11000"
-          },
-          "dialect": "parasolid:sch-sw-33103",
-          "instance": "block@12:Contents/Config-0-Partition+823"
+          "dialect": "parasolid:format-13006"
         }
       ],
       "primary": {
@@ -134,7 +122,7 @@
   ],
   "notes": [
     "outer version word: 0x00000004; 3 CRC-validated block(s), 3 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
-    "active Parasolid B-rep candidate: Contents/Config-0-Partition (823 bytes, schema SCH_SW_33103_11000)",
+    "active Parasolid B-rep candidate: Contents/Config-0-Partition (868 bytes, schema SCH_999_13006)",
     "Parasolid body streams supply the typed topology and analytic carriers used by decode"
   ]
 }

@@ -185,14 +185,16 @@ pub struct DeltaStateView<'a> {
 }
 
 impl EntityChange {
-    fn old_ref(self) -> Option<i64> {
+    /// The superseded revision, if any.
+    pub fn old_ref(self) -> Option<i64> {
         match self {
             Self::Insert { .. } => None,
             Self::Delete { old } | Self::Update { old, .. } => Some(old),
         }
     }
 
-    fn new_ref(self) -> Option<i64> {
+    /// The live slot after the change, if any.
+    pub fn new_ref(self) -> Option<i64> {
         match self {
             Self::Delete { .. } => None,
             Self::Insert { new } | Self::Update { new, .. } => Some(new),
@@ -243,6 +245,12 @@ pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<
     if !has_boundary_record {
         return None;
     }
+    inserted_record_count(states)
+}
+
+/// Check the slot coverage of an insert-only chain after the caller has
+/// verified that the stream contains only boundary records.
+pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
     let mut inserted = BTreeSet::new();
     for change in states.iter().flat_map(|state| &state.changes) {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
@@ -287,7 +295,10 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    let mut by_node = HashMap::with_capacity(states.len());
+    let mut by_node = crate::brep::FastMap::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for (ordinal, state) in states.iter().enumerate() {
         by_node.insert(state.node_index, ordinal);
     }
@@ -310,7 +321,10 @@ pub fn walk_entity_versions_until(
     for id in 0..active_count {
         versions.insert(id, id);
     }
-    let mut visited = HashSet::with_capacity(states.len());
+    let mut visited = crate::brep::FastSet::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     loop {
         let state = &states[ordinal];
         if !visited.insert(state.node_index) {
@@ -361,13 +375,31 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &HashMap<i64, i64, S>),
 ) -> bool {
+    matches!(
+        try_walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
+            visit(ordinal, versions);
+            ControlFlow::Continue(())
+        }),
+        ControlFlow::Continue(true)
+    )
+}
+
+/// [`walk_entity_versions_hashed`] that stops when `visit` breaks. Returns
+/// `Break` for a stopped walk, before the changes of the state that broke
+/// apply, and `Continue` with the result of the full walk otherwise.
+pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
+    states: &[DeltaStateView<'_>],
+    active_count: i64,
+    archived_ids: &[i64],
+    mut visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
+) -> ControlFlow<(), bool> {
     let mut by_node =
         HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
     for (ordinal, state) in states.iter().enumerate() {
         by_node.insert(state.node_index, ordinal);
     }
     if by_node.len() != states.len() {
-        return false;
+        return ControlFlow::Continue(false);
     }
     let mut heads = states
         .iter()
@@ -375,10 +407,10 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
         .filter(|(_, state)| state.previous_ref.is_none())
         .map(|(ordinal, _)| ordinal);
     let Some(mut ordinal) = heads.next() else {
-        return false;
+        return ControlFlow::Continue(false);
     };
     if heads.next().is_some() {
-        return false;
+        return ControlFlow::Continue(false);
     }
 
     let initial_cap = usize::try_from(active_count).unwrap_or(0);
@@ -390,25 +422,25 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     loop {
         let state = &states[ordinal];
         if !visited.insert(state.node_index) {
-            return false;
+            return ControlFlow::Continue(false);
         }
-        visit(ordinal, &versions);
+        visit(ordinal, &versions)?;
         for change in &state.changes {
             match *change {
                 EntityChange::Update { old, new } => {
                     if !versions.contains_key(&new) || archived_ids.binary_search(&old).is_err() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                     versions.insert(new, old);
                 }
                 EntityChange::Insert { new } => {
                     if versions.remove(&new).is_none() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                 }
                 EntityChange::Delete { old } => {
                     if versions.contains_key(&old) || archived_ids.binary_search(&old).is_err() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                     versions.insert(old, old);
                 }
@@ -418,11 +450,13 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
             break;
         };
         let Some(&next_ordinal) = by_node.get(&next) else {
-            return false;
+            return ControlFlow::Continue(false);
         };
         ordinal = next_ordinal;
     }
-    visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0)
+    ControlFlow::Continue(
+        visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0),
+    )
 }
 
 /// Framed records of a history stream: the active `RecordTable` and the
@@ -461,6 +495,20 @@ pub fn decode_record_archive(
     )
 }
 
+/// The records that [`crate::sab::frame`] framed from `bytes[start..limit]`
+/// with `width` and no declared entity count.
+#[derive(Debug)]
+pub struct FramedSpan {
+    /// Byte offset of the first record.
+    pub start: usize,
+    /// Byte offset that ends the framing.
+    pub limit: usize,
+    /// Reference width of the framing.
+    pub width: RefWidth,
+    /// The framed records.
+    pub records: Vec<Record>,
+}
+
 /// Variant of [`decode_record_archive`] that reuses already-framed history
 /// records keyed by byte offset when their span and name match the stream,
 /// avoiding redundant lexing of archived records.
@@ -469,15 +517,34 @@ pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
     states: &[DeltaStateView<'_>],
     bytes: &[u8],
     width: RefWidth,
+    preframed: Option<&mut HashMap<usize, Record, S>>,
+) -> Result<Option<RecordArchiveFrames>, CodecError> {
+    decode_record_archive_with_frames(ctx, states, bytes, width, None, preframed)
+}
+
+/// Variant of [`decode_record_archive_with_preframed`] that also takes the
+/// active records of `active` when it frames the same span with the same
+/// width.
+pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
+    ctx: &DecodeContext<'_>,
+    states: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    width: RefWidth,
+    active: Option<FramedSpan>,
     mut preframed: Option<&mut HashMap<usize, Record, S>>,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
     let Some(start) = crate::asm_header::record_stream_start(bytes) else {
         return Ok(None);
     };
     let active_limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-    let mut framed = match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
-        Ok(records) => records,
-        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+    let reused = active
+        .filter(|span| span.start == start && span.limit == active_limit && span.width == width);
+    let mut framed = match reused {
+        Some(span) => span.records,
+        None => match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
+            Ok(records) => records,
+            Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+        },
     };
 
     let insert_only = insert_only_active_record_count(states);
@@ -556,6 +623,110 @@ pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
     }))
 }
 
+/// Assemble a snapshot in revision order. Each span comes directly from
+/// [`frame_state_records`] on this stream. A final unterminated record must
+/// also pass the stricter framing of an individual archived revision.
+pub fn dense_record_archive(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    width: RefWidth,
+    states: &[DeltaStateView<'_>],
+    spans: Vec<StateRecords>,
+    active_count: Option<usize>,
+    archived_count: usize,
+) -> Result<Option<Vec<Record>>, CodecError> {
+    let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+        return Ok(None);
+    };
+    let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
+    let mut records = match crate::sab::frame(ctx, bytes, start, limit, width, None) {
+        Ok(records) => records,
+        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+    };
+    let Some(active) = active_count else {
+        return Ok(None);
+    };
+    if records.len() < active || (archived_count == 0 && records.len() != active) {
+        return Ok(None);
+    }
+    records.truncate(active);
+    records.reserve(archived_count);
+    if archived_count != 0 {
+        for span in spans {
+            let rows = match span {
+                StateRecords::Empty => continue,
+                StateRecords::Unframed { start, limit, .. } => {
+                    if let Err(failure) = crate::sab::frame(ctx, bytes, start, limit, width, None) {
+                        return propagated_error(failure).map_or(Ok(None), Err);
+                    }
+                    return Ok(None);
+                }
+                StateRecords::Framed(rows) => rows,
+            };
+            for row in rows {
+                if row.name == ACTIVE_DATA_END {
+                    continue;
+                }
+                if row.bytes_in(bytes)?.last() == Some(&0x11) {
+                    ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
+                    records.push(row);
+                } else {
+                    let framed = match crate::sab::frame(
+                        ctx,
+                        bytes,
+                        row.offset,
+                        row.offset + row.len,
+                        width,
+                        None,
+                    ) {
+                        Ok(records) => records,
+                        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+                    };
+                    if framed.len() != 1 || framed[0].name != row.name {
+                        return Ok(None);
+                    }
+                    records.extend(framed);
+                }
+            }
+        }
+    }
+    if records.len() - active != archived_count {
+        return Ok(None);
+    }
+    Ok(resolve_revisions(states, active, records))
+}
+
+fn resolve_revisions(
+    states: &[DeltaStateView<'_>],
+    active: usize,
+    mut records: Vec<Record>,
+) -> Option<Vec<Record>> {
+    let mut slots = vec![None; records.len()];
+    for (index, slot) in slots.iter_mut().take(active).enumerate() {
+        *slot = Some(i64::try_from(index).ok()?);
+    }
+    for change in states.iter().flat_map(|state| &state.changes) {
+        let Some(old) = change.old_ref() else {
+            continue;
+        };
+        let slot = slots.get_mut(usize::try_from(old).ok()?)?;
+        if slot.replace(change.new_ref().unwrap_or(old)).is_some() {
+            return None;
+        }
+    }
+    for (slot, record) in slots.iter().zip(&mut records) {
+        record.index = usize::try_from((*slot)?).ok()?;
+        for token in std::sync::Arc::make_mut(&mut record.tokens) {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 {
+                    *reference = (*slots.get(usize::try_from(*reference).ok()?)?)?;
+                }
+            }
+        }
+    }
+    Some(records)
+}
+
 /// Re-key the framed records of a history stream by revision identifier, with
 /// each record's index and each non-negative reference moved from revision
 /// identifiers to entity slots. Returns `None` when a revision identifier
@@ -567,7 +738,10 @@ pub fn historical_record_archive(
 ) -> Option<HashMap<i64, Record>> {
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities = HashMap::with_capacity(total);
+    let mut revision_entities = crate::brep::FastMap::with_capacity_and_hasher(
+        total,
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }
@@ -614,17 +788,7 @@ const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
 pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    let mut search = 0usize;
-    while let Some(relative) = bytes[search..]
-        .windows(DELTA_STATE_MARKER.len())
-        .position(|window| window == DELTA_STATE_MARKER)
-    {
-        let offset = search + relative;
-        offsets.push(offset);
-        search = offset + DELTA_STATE_MARKER.len();
-    }
-    offsets
+    cadmpeg_core::bytes::find_iter(bytes, DELTA_STATE_MARKER).collect()
 }
 
 /// Fixed integer header of one `delta_state` record.
@@ -899,7 +1063,7 @@ fn frame_history_chain_inner(
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };
-    let mut states = Vec::new();
+    let mut states = Vec::with_capacity(offsets.len());
     for (ordinal, &offset) in offsets.iter().enumerate() {
         let header = match read_delta_state_header(bytes, offset, width) {
             DeltaStateHeaderRead::Framed(header) => header,
@@ -927,14 +1091,21 @@ fn frame_history_chain_inner(
         };
         let mut chain_records = Vec::with_capacity(framed.len());
         for record in framed {
-            chain_records.push(ChainRecord {
-                revision_id: None,
-                offset: record.offset,
-                len: record.len,
-                name: record.name.clone(),
-            });
             if let Some(map) = preframed.as_deref_mut() {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name.clone(),
+                });
                 map.insert(record.offset, record);
+            } else {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name,
+                });
             }
         }
         states.push(ChainState {

@@ -7,41 +7,16 @@ use cadmpeg_asm::sab::{Record, Token};
 use super::{Identity, RecordTable};
 use crate::history::binding::FastMap;
 use crate::history::HistoricalRecordArchive;
-use crate::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
-};
+use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-fn state(changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
-    AsmDeltaState {
-        id: "history:state#1".into(),
-        parent: "history".into(),
-        byte_offset: 0,
+fn state(changes: Vec<EntityChange>) -> DeltaStateView<'static> {
+    DeltaStateView {
         state_id: 1,
-        version_flag: 1,
-        state_flag: 0,
+        node_index: 1,
         previous_ref: None,
         next_ref: None,
-        node_index: 1,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: vec![AsmBulletinBoard {
-            id: "history:board#1".into(),
-            parent: "history".into(),
-            byte_offset: 0,
-            owner_ref: 0,
-            number: 0,
-            changes: changes
-                .into_iter()
-                .map(|kind| AsmEntityChange {
-                    id: String::new(),
-                    parent: String::new(),
-                    byte_offset: 0,
-                    kind,
-                })
-                .collect(),
-        }],
+        changes,
         records: Vec::new(),
-        transition: None,
     }
 }
 
@@ -61,8 +36,8 @@ fn record(slot: i64, revision: i64, targets: &[i64]) -> Record {
     }
 }
 
-fn identities(records: Option<&[Record]>) -> Option<Vec<Identity>> {
-    records.map(|records| records.iter().map(Identity::of).collect())
+fn identities(records: Option<&[&Record]>) -> Option<Vec<Identity>> {
+    records.map(|records| records.iter().copied().map(Identity::of).collect())
 }
 
 /// A deterministic sequence in `0..bound`.
@@ -117,24 +92,17 @@ fn walk(seed: u64, rough: bool) -> usize {
             versions.insert(slot, revision);
         }
     }
-    let mut table = RecordTable::default();
-    let mut complete = 0;
-    for step in 0..400 {
-        if step % 3 == 0 {
-            let patched = identities(table.records(&versions, &archive));
-            let fresh =
-                super::super::super::history_bodies::materialize_hashed_table(&versions, &archive);
-            complete += usize::from(patched.is_some());
-            assert_eq!(patched, identities(fresh.as_deref()), "step {step}");
-        }
+    let mut steps = Vec::new();
+    for _ in 0..400 {
+        let before = versions.clone();
         let mut changes = Vec::new();
         for _ in 0..sequence.next(4) {
             let slot = sequence.next(SLOTS);
             if changes.iter().any(|change| {
                 matches!(change,
-                    AsmEntityChangeKind::Insert { new: at }
-                    | AsmEntityChangeKind::Update { new: at, .. }
-                    | AsmEntityChangeKind::Delete { old: at } if *at == slot)
+                    EntityChange::Insert { new: at }
+                    | EntityChange::Update { new: at, .. }
+                    | EntityChange::Delete { old: at } if *at == slot)
             }) {
                 continue;
             }
@@ -142,11 +110,11 @@ fn walk(seed: u64, rough: bool) -> usize {
                 std::collections::hash_map::Entry::Occupied(entry) => {
                     if slot != 0 && sequence.next(2) == 0 {
                         entry.remove();
-                        changes.push(AsmEntityChangeKind::Insert { new: slot });
+                        changes.push(EntityChange::Insert { new: slot });
                     } else {
                         let revision = revise(slot, &mut archive, &mut sequence);
                         *entry.into_mut() = revision;
-                        changes.push(AsmEntityChangeKind::Update {
+                        changes.push(EntityChange::Update {
                             old: revision,
                             new: slot,
                         });
@@ -154,9 +122,21 @@ fn walk(seed: u64, rough: bool) -> usize {
                 }
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(revise(slot, &mut archive, &mut sequence));
-                    changes.push(AsmEntityChangeKind::Delete { old: slot });
+                    changes.push(EntityChange::Delete { old: slot });
                 }
             }
+        }
+        steps.push((before, changes));
+    }
+    let mut table = RecordTable::default();
+    let mut complete = 0;
+    for (step, (versions, changes)) in steps.into_iter().enumerate() {
+        if step % 3 == 0 {
+            let patched = identities(table.records(&versions, &archive));
+            let fresh =
+                super::super::super::history_bodies::materialize_hashed_table(&versions, &archive);
+            complete += usize::from(patched.is_some());
+            assert_eq!(patched, identities(fresh.as_deref()), "step {step}");
         }
         table.undo(&state(changes));
     }
@@ -173,7 +153,7 @@ fn a_table_patched_by_the_boards_walked_equals_the_table_of_its_revisions() {
 
 #[test]
 fn a_table_is_complete_again_once_the_slots_its_records_refer_to_return() {
-    use AsmEntityChangeKind::{Delete, Insert, Update};
+    use EntityChange::{Delete, Insert, Update};
     let mut archive = HistoricalRecordArchive::new();
     archive.insert(10, record(0, 10, &[1]));
     archive.insert(11, record(1, 11, &[0, 1]));
@@ -182,7 +162,7 @@ fn a_table_is_complete_again_once_the_slots_its_records_refer_to_return() {
     let mut versions = FastMap::from_iter([(0, 10), (1, 11)]);
     let mut table = RecordTable::default();
     // Each step changes `versions`, then the walk undoes the board.
-    let steps: [(i64, Option<i64>, AsmEntityChangeKind, bool); 6] = [
+    let steps: [(i64, Option<i64>, EntityChange, bool); 6] = [
         (1, None, Insert { new: 1 }, false),
         (1, Some(11), Delete { old: 1 }, true),
         (0, Some(12), Update { old: 12, new: 0 }, false),

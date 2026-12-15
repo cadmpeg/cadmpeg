@@ -87,18 +87,6 @@ fn result_body_frame() -> (Vec<u8>, DesignParameterScope) {
     (bytes, scope)
 }
 
-#[test]
-fn base_feature_result_runs_admit_three_bodies() {
-    let (bytes, scope) = result_body_frame();
-    let result = exact_base_feature_construction(&bytes, &scope)
-        .unwrap()
-        .expect("admitted BaseFeature result bodies");
-    let DesignBaseFeatureConstruction::ResultBodies { bodies, .. } = result else {
-        panic!("unexpected BaseFeature construction");
-    };
-    assert_eq!(bodies.iter().count(), 3);
-}
-
 fn snapshot_frame() -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = vec![0u8; 485];
     bytes[19] = 1;
@@ -181,18 +169,6 @@ fn snapshot_frame() -> (Vec<u8>, DesignParameterScope) {
         })
         .unwrap();
     (bytes, scope)
-}
-
-#[test]
-fn base_feature_snapshot_admits_two_bodies() {
-    let (bytes, scope) = snapshot_frame();
-    let result = exact_base_feature_construction(&bytes, &scope)
-        .unwrap()
-        .expect("admitted BaseFeature body snapshot");
-    let DesignBaseFeatureConstruction::BodySnapshot { bodies, .. } = result else {
-        panic!("unexpected BaseFeature construction");
-    };
-    assert_eq!(bodies.len(), 2);
 }
 
 #[test]

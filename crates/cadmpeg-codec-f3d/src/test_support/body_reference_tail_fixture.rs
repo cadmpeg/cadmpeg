@@ -14,6 +14,21 @@ fn local(bytes: &mut Vec<u8>, target: u64, inline: bool) {
 }
 
 pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, PrimaryRecordFrame) {
+    frame_with_context(
+        inline,
+        trailer,
+        leading,
+        "66666666-7777-8888-9999-AAAAAAAAAAAA",
+    )
+}
+
+/// A tail frame whose context UUID is stored as the string `context`.
+pub(crate) fn frame_with_context(
+    inline: bool,
+    trailer: u32,
+    leading: usize,
+    context: &str,
+) -> (Vec<u8>, PrimaryRecordFrame) {
     let mut bytes = vec![0; leading];
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"256");
@@ -23,7 +38,7 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     local(&mut bytes, 19, inline);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
-    lp_utf16(&mut bytes, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+    lp_utf16(&mut bytes, context);
     for word in [2u32, 0, 0, 1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }

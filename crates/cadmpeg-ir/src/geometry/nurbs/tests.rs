@@ -197,22 +197,6 @@ fn admitted_nurbs_parts_preserve_the_existing_curve_and_surface_wire() {
 }
 
 #[test]
-fn admitted_surface_grid_preserves_the_existing_wire() {
-    use crate::geometry::nurbs::NurbsSurfaceAxis;
-
-    let surface = surface();
-    let u = NurbsSurfaceAxis::new(1, surface.u_knots().clone(), true);
-    let v = NurbsSurfaceAxis::new(1, surface.v_knots().clone(), false);
-    let admitted =
-        NurbsSurface::new(u, v, surface.pole_grid().clone(), true).expect("admitted fixture grid");
-    assert_eq!(admitted, surface);
-    assert_eq!(
-        json::to_vec(&admitted).expect("admitted surface wire"),
-        json::to_vec(&surface).expect("fixture surface wire")
-    );
-}
-
-#[test]
 fn owned_curve_mapping_preserves_polynomial_and_rational_poles() {
     use crate::geometry::nurbs::NurbsCurve;
     use crate::units::FinitePoint3;

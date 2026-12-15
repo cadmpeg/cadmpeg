@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -24,9 +25,9 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_core::container::ContainerRole;
 
 use crate::native::F3dNative;
-use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
+use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -323,6 +324,9 @@ struct DesignProjectionGaps {
     unresolved_parameter_owners: usize,
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
+    native_equal_ellipses: usize,
+    withheld_equal_ellipse_groups: usize,
+    one_operand_offset_frames: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -397,25 +401,114 @@ fn design_projection_gaps(
         .iter()
         .map(|relation| relation.id.as_str())
         .collect::<std::collections::HashSet<_>>();
+    let ellipses = sketches
+        .entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                crate::design::sketches::SketchGeometry::Curve(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse { .. }
+                )
+            )
+        })
+        .filter_map(|entity| entity.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
+    let mut native_equal_ellipses = 0;
     let mut native_dimensions = 0;
     for constraint in &sketches.constraints {
-        if !matches!(
-            constraint.definition,
-            crate::design::sketches::SketchConstraintDefinition::Native { .. }
-        ) {
+        let crate::design::sketches::SketchConstraintDefinition::Native {
+            native_kind,
+            operands,
+            ..
+        } = &constraint.definition
+        else {
             continue;
-        }
+        };
         if constraint
             .native_ref
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
+            let returned = operands
+                .iter()
+                .filter(|operand| {
+                    operand
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.name.as_str() == "return")
+                })
+                .map(|operand| operand.native_ref.as_deref())
+                .collect::<Vec<_>>();
+            if native_kind.as_str() == "equal"
+                && matches!(returned.as_slice(), [Some(first), Some(second)]
+                    if first != second && ellipses.contains(first) && ellipses.contains(second))
+            {
+                native_equal_ellipses += 1;
+            } else {
+                native_sketch_relations += 1;
+            }
         } else {
             native_dimensions += 1;
         }
     }
+    let elliptical_records = native
+        .sketch_curve_identities
+        .iter()
+        .filter(|curve| ellipses.contains(curve.id.as_str()))
+        .filter_map(|curve| Some((crate::ids::native_stream(&curve.id)?, curve.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let typed_constraint_refs = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            !matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Native { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    let withheld_equal_ellipse_groups = native
+        .design_dimension_locus_groups
+        .iter()
+        .filter(|group| {
+            let Some(stream) = crate::ids::native_stream(&group.id) else {
+                return false;
+            };
+            group.state == 0
+                && crate::records::sketch_relations::constraint_kinds_from_state(u64::from(
+                    group.owner_role,
+                ))
+                .0 == [crate::records::sketch_relations::SketchConstraintKind::Equal]
+                && typed_constraint_refs.contains(group.id.as_str())
+                && group.loci.iter().any(|locus| {
+                    elliptical_records.contains(&(stream, locus.geometry_record_index))
+                })
+        })
+        .count();
+    let one_operand_frames = native
+        .design_dimension_annotation_frames
+        .iter()
+        .filter(|frame| {
+            matches!(frame.operands(), [operand] if operand.geometry_record_index.is_some())
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let one_operand_offset_frames = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Offset { .. }
+            ) && constraint
+                .native_ref
+                .as_deref()
+                .is_some_and(|native_ref| one_operand_frames.contains(native_ref))
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -504,6 +597,9 @@ fn design_projection_gaps(
             &native.design_parameters,
         ),
         native_sketch_relations,
+        native_equal_ellipses,
+        withheld_equal_ellipse_groups,
+        one_operand_offset_frames,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -960,9 +1056,7 @@ fn report_design_projection_gaps(
     for error in native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
-        .flat_map(|state| &state.records)
-        .filter_map(|record| record.framing_error())
+        .flat_map(crate::history_records::AsmHistory::framing_errors)
     {
         push_loss_vec(
             &mut report.losses,
@@ -1112,6 +1206,30 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch relation(s) retain native operands because no unique neutral relation was resolved.",
             gaps.native_sketch_relations
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.native_equal_ellipses,
+        format_args!(
+            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
+            gaps.native_equal_ellipses
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.withheld_equal_ellipse_groups,
+        format_args!(
+            "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
+            gaps.withheld_equal_ellipse_groups
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchOffsetOneOperandAssumed,
+        gaps.one_operand_offset_frames,
+        format_args!(
+            "{} offset dimension(s) come from a `Linear Dimension*` annotation frame with one curve operand and no null locus, read as the single-source offset form.",
+            gaps.one_operand_offset_frames
         ),
     )?;
     push(
@@ -1290,6 +1408,7 @@ fn try_decode_text_model(
             BrepFacts {
                 name: name.to_owned(),
                 uncompressed_len: u64_from_index(bytes.len()),
+                empty_history: true,
                 kernel: Some(crate::container::KernelFraming::Text {
                     header,
                     terminator: stream.terminator,
@@ -1313,33 +1432,6 @@ fn try_decode_text_model(
         }
     }
     Ok(merged)
-}
-
-/// Assemble the complete document result from one decoded model B-rep graph.
-///
-/// Both encodings converge here: the binary candidate loop and the text-stream
-/// decode hand over the merged graph, the facts of the primary carrier, the
-/// resolved body visibilities, and the count of candidates whose decode
-/// produced nothing.
-fn finish_model_decode<'a>(
-    ctx: &DecodeContext<'a>,
-    scan: &ContainerScan<'a>,
-    primary_model_brep: &BrepFacts,
-    brep: Brep,
-    body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
-    undecoded_candidates: usize,
-    session_state: DecodeSessionState,
-) -> Result<AuthoredDecoded, CodecError> {
-    let (session, path) = F3dDecodeSession::from_geometry(
-        ctx,
-        scan,
-        primary_model_brep,
-        brep,
-        body_visibilities,
-        undecoded_candidates,
-        session_state,
-    )?;
-    session.into_result(path)
 }
 
 /// Optional geometry index after a successful B-rep transfer.
@@ -1371,7 +1463,6 @@ struct DeferredBodylessInputs {
 /// Geometry-path inputs carried from construction to product decoding.
 struct GeometrySessionPath {
     index: GeometryIndex,
-    materials: materials::DecodedMaterials,
 }
 
 enum SessionPath {
@@ -1514,7 +1605,10 @@ struct F3dDecodeSession<'a> {
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
+    prefetched_material_assets: Option<materials::DecodedMaterialAssets>,
+    prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -1566,16 +1660,23 @@ impl<'a> F3dDecodeSession<'a> {
             Some(&primary_model_brep.name),
             &brep.asm.body_native_keys,
         )?;
-        let geometry_materials =
-            materials::decode_with_body_bindings(ctx, scan, &design_body_bindings)?;
-        let (mut ir, source_attributes, mut native, asm_remainder) =
-            build_geometry_ir(ctx, scan, primary_model_brep, brep)?;
+        let (prefetched_act, ir_res) = if cadmpeg_core::parallelism() > 1 {
+            crate::scoped::join(
+                true,
+                || Some(crate::act::decode(scan)),
+                || build_geometry_ir(ctx, scan, primary_model_brep, brep),
+            )
+        } else {
+            (None, build_geometry_ir(ctx, scan, primary_model_brep, brep))
+        };
+        let (mut ir, source_attributes, mut native, asm_remainder) = ir_res?;
         crate::design::decode::up_axis::apply(
             crate::design::decode::up_axis::decode_document_up_axis(scan),
             &mut ir.up_axis,
             &mut report.losses,
         );
-        geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        let projected_ends = geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        geometry_admission::record_projected(&mut report.coverage, projected_ends);
         // ASM transfer already charged its delta; keep the running counter in
         // sync so a later admit_entities call cannot double-count those bodies.
         let mut admitted_entities = u64_from_index(ir.entity_count());
@@ -1587,6 +1688,8 @@ impl<'a> F3dDecodeSession<'a> {
             // Each BREP entry gave its withheld records up before the graphs
             // merged.
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         } = asm_remainder;
         let (subds, subd_losses) = crate::tsm::decode(ctx, scan, &mut given_up)?;
         // No v11 form states a `cage` yet (its forms are unresolved), so each
@@ -1637,14 +1740,16 @@ impl<'a> F3dDecodeSession<'a> {
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
+                prefetched_material_assets: None,
+                prefetched_act,
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
                     primary_model_brep_name: primary_model_brep.name.clone(),
                     annotation_records,
                 },
-                materials: geometry_materials,
             })),
         ))
     }
@@ -1703,7 +1808,10 @@ impl<'a> F3dDecodeSession<'a> {
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
+                prefetched_material_assets: None,
+                prefetched_act: None,
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -1728,9 +1836,13 @@ impl<'a> F3dDecodeSession<'a> {
     }
 
     /// Decode design graph, products, annotations, and the report.
-    fn into_result(mut self, path: SessionPath) -> Result<AuthoredDecoded, CodecError> {
+    fn into_result(
+        mut self,
+        path: SessionPath,
+        pending: Option<PendingBeside>,
+    ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
-        let prereqs = self.decode_product_prereqs(&path)?;
+        let prereqs = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
             .extend(prereqs.design_parameter_scope_losses.iter().cloned());
@@ -1796,12 +1908,13 @@ impl<'a> F3dDecodeSession<'a> {
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
-            if self.cuts_design_intent(path, prereqs) {
+            if self.cuts_design_intent(path, prereqs)? {
                 if !self.joints.is_empty() {
                     self.report.source_holds(ArenaClass::Design);
                     self.joints.clear();
                 }
-                self.note_undecoded_design()?;
+                self.note_undecoded_design();
+                self.project_scope_images(prereqs)?;
                 return Ok(DesignState::Absent);
             }
             self.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -1842,7 +1955,7 @@ impl<'a> F3dDecodeSession<'a> {
                 id: crate::ids::DESIGN_INTENT_FAILURE_ID.to_owned(),
                 reason: failure,
             });
-        self.note_undecoded_design()?;
+        self.note_undecoded_design();
         Ok(DesignState::Absent)
     }
 
@@ -1874,12 +1987,9 @@ impl<'a> F3dDecodeSession<'a> {
         }
         for brep in container::history_breps(scan) {
             let bytes = scan.entry_bytes(&brep.name)?;
-            let empty = brep
-                .kernel
-                .as_ref()
-                .and_then(crate::container::KernelFraming::solved_record_limit)
-                .is_some_and(|limit| bytes.get(limit..) == Some(EMPTY_HISTORY_TAIL.as_slice()));
-            let Some(start) = crate::history::partition_start(bytes).filter(|_| !empty) else {
+            let Some(start) =
+                crate::history::partition_start(bytes).filter(|_| !brep.empty_history)
+            else {
                 continue;
             };
             self.given_up.push(scan.give_up_entry_span(
@@ -1894,12 +2004,11 @@ impl<'a> F3dDecodeSession<'a> {
         Ok(())
     }
 
-    fn note_undecoded_design(&mut self) -> Result<(), CodecError> {
-        if source_has_design_records(self.scan)? {
+    fn note_undecoded_design(&mut self) {
+        if source_has_design_records(self.scan) {
             self.untyped
                 .insert(cadmpeg_core::decode::ArenaClass::Design);
         }
-        Ok(())
     }
 
     /// Note design content held in typed native envelopes whose payload the
@@ -1926,24 +2035,82 @@ impl<'a> F3dDecodeSession<'a> {
         }
     }
 
-    /// Whether a decode below full depth can stop before phase 2; see
-    /// [`cuts_design_intent`].
-    fn cuts_design_intent(&self, path: &FinalizePath, prereqs: &prereqs::ProductPrereqs) -> bool {
-        let bodyless_without_body_source = match path {
-            FinalizePath::Geometry(_) => false,
-            FinalizePath::Bodyless(inputs) => {
-                inputs.mesh_projection.count == 0
-                    && container::design_breps(self.scan).next().is_none()
-                    && container::text_brep_names(self.scan).next().is_none()
-                    && prereqs.design_body_bindings.is_empty()
-                    && prereqs.design_body_members.is_empty()
-            }
+    /// Whether a decode below full depth can stop before phase 2 and still
+    /// agree with the full decode on every model arena.
+    ///
+    /// Phase 2 projects Canvas and Decal images into model assets; a decode
+    /// that stops reads those images alone from the phase-1 scopes. A bodyless
+    /// document without a mesh, BREP stream, or declared body that is not an
+    /// assembly classifies itself by the sketch entities and canvas images
+    /// phase 2 projects. An assembly classifies itself by its external
+    /// references alone. An F3Z member whose archive delivers design decodes
+    /// its design.
+    fn cuts_design_intent(
+        &self,
+        path: &FinalizePath,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<bool, CodecError> {
+        if matches!(
+            self.report_scope,
+            crate::report::ReportScope::ArchiveMember { design: true, .. }
+        ) {
+            return Ok(false);
+        }
+        let FinalizePath::Bodyless(inputs) = path else {
+            return Ok(true);
         };
-        cuts_design_intent(
-            &self.report_scope,
-            &prereqs.design_parameter_scopes,
-            bodyless_without_body_source,
+        let has_body_source = inputs.mesh_projection.count != 0
+            || container::design_breps(self.scan).next().is_some()
+            || container::text_brep_names(self.scan).next().is_some()
+            || !prereqs.design_body_bindings.is_empty()
+            || !prereqs.design_body_members.is_empty();
+        if has_body_source {
+            return Ok(true);
+        }
+        crate::xref::is_assembly(
+            self.ctx,
+            self.scan,
+            prereqs.xref_table(),
+            inputs.model_body_maps_empty,
         )
+    }
+
+    /// Add the Canvas and Decal image assets that phase 2 projects into the
+    /// model to a decode that stops before phase 2. Where phase 2 would have
+    /// failed to read them, design intent holds them as undecoded Design
+    /// content, and the model keeps no image.
+    fn project_scope_images(
+        &mut self,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<(), CodecError> {
+        let Ok(timelines) = &prereqs.design_feature_timelines else {
+            return Ok(());
+        };
+        match design_intent::decode_scope_images(
+            self.ctx,
+            self.scan,
+            prereqs,
+            timelines,
+            &self.ir.model.assets,
+        ) {
+            Ok(design_intent::ProjectedImages {
+                assets,
+                losses,
+                decals,
+            }) => {
+                self.native.design_decal_images = decals;
+                self.ir.model.assets.extend(assets);
+                self.report.losses.extend(losses);
+                Ok(())
+            }
+            Err(error)
+                if matches!(error, CodecError::ResourceLimit(_))
+                    || self.ctx.resource_refusal().is_some() =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(()),
+        }
     }
 
     /// Phase 1: take the geometry body bindings and decode the other product
@@ -1951,6 +2118,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_product_prereqs(
         &mut self,
         path: &SessionPath,
+        pending: Option<PendingBeside>,
     ) -> Result<prereqs::ProductPrereqs, CodecError> {
         let design_body_bindings = match path {
             SessionPath::Geometry(_) => std::mem::take(&mut self.native.design_body_bindings),
@@ -1963,7 +2131,24 @@ impl<'a> F3dDecodeSession<'a> {
                 )?
             }
         };
-        let mut prereqs = prereqs::decode(self.ctx, self.scan, design_body_bindings)?;
+        let allowance = self.ctx.retained_allowance();
+        let mode = prereq_mode(self.ctx, self.scan, &self.report_scope);
+        let mut prereqs = match pending {
+            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => {
+                self.prefetched_material_assets = Some(fork.value.material_assets);
+                fork.value.prereqs
+            }
+            Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
+                SingleBrepSlot::Beside(beside) => {
+                    self.prefetched_material_assets = Some(beside.material_assets);
+                    beside.prereqs
+                }
+                SingleBrepSlot::Stream(_) => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+            },
+            _ => prereqs::decode_with_mode(self.ctx, self.scan, mode)?,
+        };
+        prereqs.history_retained_allowance = allowance;
+        prereqs.design_body_bindings = design_body_bindings;
         self.given_up.append(&mut prereqs.given_up);
         Ok(prereqs)
     }
@@ -1977,6 +2162,15 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<design_intent::DesignOutputs, CodecError> {
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
+        if self.ctx.depth() == DecodeDepth::Design && !self.ctx.wants(Product::ModelingHistory) {
+            return design_intent::decode_non_history_design_intent(
+                self.ctx,
+                self.scan,
+                prereqs,
+                timelines,
+                &model.assets,
+            );
+        }
         let outputs = design_intent::decode(&design_intent::DesignInputs {
             ctx: self.ctx,
             scan: self.scan,
@@ -1987,6 +2181,7 @@ impl<'a> F3dDecodeSession<'a> {
                 definitions: &model.product_definitions,
             },
             geometry: design_intent::DesignGeometry {
+                body_keys: &self.native.body_native_keys,
                 primary_brep: match path {
                     FinalizePath::Geometry(index) => Some(&index.primary_model_brep_name),
                     FinalizePath::Bodyless(_) => None,
@@ -2021,6 +2216,7 @@ impl<'a> F3dDecodeSession<'a> {
         let design_intent::DesignOutputs {
             native,
             assets,
+            tail_nodes,
             sketches,
             losses,
             mut given_up,
@@ -2029,6 +2225,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.given_up.append(&mut given_up);
         self.ir.model.assets.extend(assets);
         self.sketches = sketches;
+        self.tail_nodes = tail_nodes;
         native
     }
 
@@ -2038,21 +2235,10 @@ impl<'a> F3dDecodeSession<'a> {
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
-        let act = crate::act::decode(scan)?;
-        let unresolved_links = act
-            .component_links
-            .iter()
-            .filter(|link| link.references.tracked_entity != 3)
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
+        let act = match self.prefetched_act.take() {
+            Some(result) => result?,
+            None => crate::act::decode(scan)?,
+        };
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2061,7 +2247,18 @@ impl<'a> F3dDecodeSession<'a> {
 
         let finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
-                let GeometrySessionPath { index, materials } = *geometry_path;
+                let GeometrySessionPath { index } = *geometry_path;
+                let material_assets = match self.prefetched_material_assets.take() {
+                    Some(assets) => assets,
+                    None => materials::decode_assets(self.ctx, scan)?,
+                };
+                let materials = materials::bind_with_body_bindings(
+                    self.ctx,
+                    scan,
+                    material_assets,
+                    &prereqs.design_material_assignments,
+                    &prereqs.design_body_bindings,
+                )?;
                 if materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2072,6 +2269,8 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(materials.given_up);
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
+                self.ir.model.physical_materials = materials.physical_materials;
+                self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
@@ -2119,6 +2318,9 @@ impl<'a> F3dDecodeSession<'a> {
                 self.given_up.extend(decoded_materials.given_up);
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
+                self.ir.model.physical_materials = decoded_materials.physical_materials;
+                self.ir.model.mass_properties = decoded_materials.mass_properties;
+                self.report.losses.extend(decoded_materials.losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 if let Some(table) = prereqs.xref_table() {
                     report_xref_placement_failures(&mut self.report, table);
@@ -2198,6 +2400,39 @@ impl<'a> F3dDecodeSession<'a> {
             external,
         );
         self.report.losses.extend(external_losses);
+        let has_assembly = self.ir.model.product_definitions.len() > 1
+            || self.ir.model.occurrences.len() > 1
+            || !prereqs.design_component_occurrences.is_empty()
+            || self.native.act_component_links.len() > 1
+            || local_components
+                .values()
+                .map(|components| components.roots.len())
+                .sum::<usize>()
+                > 1;
+        let unresolved_links = self
+            .native
+            .act_component_links
+            .iter()
+            .filter(|link| {
+                !act_roles::resolved(
+                    link.stream(),
+                    link.references.tracked_entity,
+                    &local_components,
+                    &prereqs.design_component_occurrences,
+                    has_assembly,
+                )
+            })
+            .count();
+        if unresolved_links != 0 {
+            push_loss_vec(
+                &mut self.report.losses,
+                F3dLossCode::ActComponentLinkUnresolved,
+                format_args!(
+                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
+                ),
+            );
+        }
+
         crate::xref::api_export::state_file_identity(
             &mut self.ir.model,
             prereqs.xref_table(),
@@ -2251,6 +2486,9 @@ impl<'a> F3dDecodeSession<'a> {
             .occurrences
             .extend(unresolved_component_inserts);
         self.report.losses.extend(component_inserts.losses());
+        if geometry_only(self.ctx, self.scan, &self.report_scope) {
+            return Ok(finalize_path);
+        }
         let mut joints = crate::design::assembly::project_assembly_joints_with_paths(
             &prereqs.design_parameter_scopes,
             &prereqs.design_component_occurrences,
@@ -2301,9 +2539,10 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<AuthoredDecoded, CodecError> {
         let scan = self.scan;
         let ctx = self.ctx;
+        let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
         let geometry = match path {
             FinalizePath::Geometry(index) => {
-                if let DesignState::Projected(design) = &design {
+                if let (true, DesignState::Projected(design)) = (history, &design) {
                     report_unresolved_dimension_companions(
                         &mut self.report,
                         unresolved_dimension_companion_count(
@@ -2343,17 +2582,20 @@ impl<'a> F3dDecodeSession<'a> {
                             &tails,
                             &self.ir.model.product_definitions,
                         ));
-                    report_design_projection_gaps(
-                        &mut self.report,
-                        ctx,
-                        &self.native,
-                        &self.sketches,
-                    )?;
+                    if history {
+                        report_design_projection_gaps(
+                            &mut self.report,
+                            ctx,
+                            &self.native,
+                            &self.sketches,
+                        )?;
+                    }
                 }
-                index
+                Some(index)
             }
             FinalizePath::Bodyless(inputs) => {
                 let unresolved_companions = match &design {
+                    _ if !history => 0,
                     DesignState::Projected(design) => unresolved_dimension_companion_count(
                         &DimensionCompanionSources::new(&prereqs, design),
                         &self.sketches,
@@ -2384,7 +2626,7 @@ impl<'a> F3dDecodeSession<'a> {
                 };
                 reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
                 let mesh_projection = inputs.mesh_projection;
-                if projected {
+                if projected && history {
                     report_design_projection_gaps(
                         &mut self.report,
                         ctx,
@@ -2454,92 +2696,64 @@ impl<'a> F3dDecodeSession<'a> {
                     Ok(None) => {}
                     Err(failure) => self.given_up.extend(failure.give_up(self.ctx, self.scan)?),
                 }
-                self.note_uninterpreted_design();
-                self.native.store(
-                    ctx,
-                    self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
-                )?;
-                let annotations = populate_annotations(
-                    &self.ir,
-                    &self.sketches,
-                    scan,
-                    &self.native,
-                    None,
-                    &self.unknowns,
-                )?;
-                let source_image = preserve_source_image(scan);
-                let mut admitted_entities = self.admitted_entities;
-                return decode_result(
-                    ctx,
-                    scan,
-                    self.report_scope,
-                    self.ir,
-                    self.report,
-                    RetainedArtifacts {
-                        given_up: self.given_up,
-                        annotations,
-                        unknowns: self.unknowns,
-                        source_image,
-                        untyped: self.untyped,
-                        source_attributes: self.source_attributes,
-                        scope_histories: self.scope_histories,
-                        parameters: self.parameters,
-                        history_owners: self.history_owners,
-                        sketches: self.sketches,
-                        joints: self.joints,
-                        records: self.native.into(),
-                    },
-                    &mut admitted_entities,
-                );
+                None
             }
         };
 
-        ctx.admit_entities(
-            u64_from_index(self.ir.entity_count() + self.joints.len()),
-            &mut self.admitted_entities,
-            "admit F3D entities",
-        )?;
+        if geometry.is_some() {
+            ctx.admit_entities(
+                u64_from_index(self.ir.entity_count() + self.joints.len()),
+                &mut self.admitted_entities,
+                "admit F3D entities",
+            )?;
+        }
         self.note_uninterpreted_design();
-        let mut f3d_namespace =
-            std::mem::take(self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")));
-        let (store_res, annotations_res) = crate::scoped::scope(|scope| {
-            let ir = &self.ir;
-            let sketches = &self.sketches;
-            let native = &self.native;
-            let unknowns = &self.unknowns;
-            let brep_name = &geometry.primary_model_brep_name;
-            let brep_records = &geometry.annotation_records;
-            let ann_handle = scope.spawn(move || {
+        let records = geometry
+            .as_ref()
+            .map(|index| index.annotation_records.as_slice());
+        let namespace = self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let annotations = if ctx.wants_native("f3d") {
+            let mut f3d_namespace = std::mem::take(namespace);
+            let annotate = || {
                 populate_annotations(
-                    ir,
-                    sketches,
-                    scan,
-                    native,
-                    Some((brep_name, brep_records)),
-                    unknowns,
-                )
-            });
-            let store_res = self.native.store(ctx, &mut f3d_namespace);
-            let annotations_res = match ann_handle.join() {
-                Ok(res) => res,
-                Err(_) => populate_annotations(
                     &self.ir,
                     &self.sketches,
                     scan,
                     &self.native,
-                    Some((
-                        &geometry.primary_model_brep_name,
-                        &geometry.annotation_records,
-                    )),
+                    records,
                     &self.unknowns,
-                ),
+                )
             };
-            (store_res, annotations_res)
-        });
-        *self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")) = f3d_namespace;
-        store_res?;
-        let annotations = annotations_res?;
-        let source_image = preserve_source_image(scan);
+            let (stored, annotations) = crate::scoped::scope(|scope| {
+                let handle = scope.spawn(annotate);
+                let stored = self.native.store(ctx, &mut f3d_namespace);
+                (stored, handle.join().unwrap_or_else(|_| annotate()))
+            });
+            stored?;
+            *self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")) = f3d_namespace;
+            annotations?
+        } else {
+            self.native.store_projection_inputs(
+                ctx,
+                namespace,
+                matches!(
+                    self.report_scope,
+                    crate::report::ReportScope::ArchiveMember { .. }
+                ),
+                !self.joints.is_empty()
+                    || !self.ir.model.occurrences.is_empty()
+                    || self
+                        .ir
+                        .model
+                        .assets
+                        .iter()
+                        .any(|asset| asset.native_ref.is_some()),
+            )?;
+            if geometry.is_none() {
+                self.unknowns.clear();
+            }
+            derived_only_annotations(&self.ir, &self.sketches, scan, &self.native, records)?
+        };
         let mut admitted_entities = self.admitted_entities;
         decode_result(
             ctx,
@@ -2551,13 +2765,13 @@ impl<'a> F3dDecodeSession<'a> {
                 given_up: self.given_up,
                 annotations,
                 unknowns: self.unknowns,
-                source_image,
                 untyped: self.untyped,
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 parameters: self.parameters,
                 history_owners: self.history_owners,
                 sketches: self.sketches,
+                tail_nodes: self.tail_nodes,
                 joints: self.joints,
                 records: self.native.into(),
             },
@@ -2566,155 +2780,228 @@ impl<'a> F3dDecodeSession<'a> {
     }
 }
 
-/// Whether a decode below full depth can stop before phase 2 and still agree
-/// with the full decode on every model arena and loss.
-///
-/// Phase 2 projects Canvas and Decal images into model assets. A bodyless
-/// document without a mesh, BREP stream, or declared body classifies itself
-/// by the sketch entities and canvas images phase 2 projects. An F3Z member
-/// merges into one document with the rest of its archive, so no member decides
-/// the archive's depth alone.
-fn cuts_design_intent(
-    report_scope: &crate::report::ReportScope,
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    bodyless_without_body_source: bool,
-) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind;
-    matches!(report_scope, crate::report::ReportScope::Standalone)
-        && !bodyless_without_body_source
-        && !scopes.iter().any(|scope| {
-            matches!(
-                scope.kind(),
-                DesignFeatureKind::Canvas | DesignFeatureKind::Decal
-            )
-        })
-}
-
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
     entry.rsplit('/').next()?.strip_prefix("BREP.")
 }
 
 /// Decode an F3D or F3Z reader.
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
-    let scan = crate::f3z::observer::scan(ctx, root)?;
-    decode_scanned(ctx, &scan)
+    let design = cadmpeg_core::decode::DecodeArena::new();
+    let history = cadmpeg_core::decode::DecodeArena::new();
+    let mut buffers = container::ProjectionBuffers {
+        design: &design,
+        history: &history,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let scan = crate::f3z::observer::phase(crate::f3z::F3zPhase::Scan, || {
+        ctx.with_arena(&history, |local| {
+            container::scan_for_projection(local, root, &mut buffers)
+        })
+    })?;
+    if matches!(scan.kind, container::F3dContainerKind::MultiDocument { .. }) {
+        return crate::f3z::decode(ctx, &scan);
+    }
+    let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, &scan)?;
+    let body_tails = projection_tails(ctx, &scan, &mut decoded);
+    let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
+        crate::design_v11::states::HistoryBreps::from_scan(&scan, &buffers.breps, &decoded.records)
+    } else {
+        Ok(crate::design_v11::states::HistoryBreps::default())
+    };
+    drop(scan);
+    drop(buffers);
+    drop(design);
+    let mut decoded = project_document(
+        ctx,
+        decoded,
+        body_tails,
+        crate::design_v11::states::HistorySource::Standalone(&histories),
+    )?;
+    drop(histories);
+    drop(history);
+    decoded.retain_image(root.window())?;
+    Ok(decoded.into_decoded())
 }
 
 pub(crate) fn decode_scanned(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
 ) -> Result<Decoded, CodecError> {
-    match &scan.kind {
-        container::F3dContainerKind::MultiDocument { .. } => crate::f3z::decode(ctx, scan),
-        container::F3dContainerKind::Document { .. } => {
-            let mut decoded =
-                decode_scanned_document(ctx, scan, crate::report::ReportScope::Standalone)?;
-            crate::f3z::merge::bind_standalone_joints(
-                ctx,
-                &mut decoded.ir,
-                &mut decoded.joints,
-                &mut decoded.body.losses,
-            )?;
-            let poses = crate::xref::operation_pose::collect(
-                ctx,
-                scan,
-                &decoded.ir,
-                &mut decoded.body.losses,
-            )?;
-            crate::xref::operation_pose::project(
-                ctx,
-                &mut decoded.ir,
-                &poses,
-                &std::collections::BTreeSet::new(),
-                &mut decoded.body.losses,
-            )?;
-            let has_scene =
-                crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
-            if has_scene {
-                let sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
-                crate::scene::bind(
-                    ctx,
-                    &mut decoded.ir,
-                    &sources,
-                    &std::collections::BTreeMap::new(),
-                    &mut decoded.body.losses,
-                )?;
-            }
-            let owned = crate::tree::own_once(
-                ctx,
-                &mut decoded.ir,
-                &mut decoded.joints,
-                &mut decoded.records.design_parameter_scopes,
-                &std::collections::BTreeMap::new(),
-            )?;
-            decoded.body.losses.extend(owned);
-            let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
-            decoded.body.losses.extend(root_identity);
-            crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
-            let depth = decoded.body.transfer.depth();
-            let mut projected = crate::design_v11::Projected::default();
-            let sources = crate::design_v11::Sources {
-                records: &decoded.records,
-                sketches: &decoded.sketches,
-                parameters: &decoded.parameters,
-            };
-            let walk = crate::design_v11::Walk {
-                scan,
-                scope_histories: &decoded.scope_histories,
-                history_owners: &decoded.history_owners,
-                fidelity: &decoded.source_fidelity,
-            };
-            cadmpeg_ir::design::projection::project_layer(
-                ctx,
-                "f3d",
-                &mut decoded.ir,
-                &mut decoded.body.losses,
-                |ir, losses| {
-                    projected = crate::design_v11::project(
-                        ctx,
-                        ir,
-                        depth,
-                        &decoded.joints,
-                        &std::collections::HashMap::new(),
-                        crate::design_v11::Reads {
-                            document: Some(&sources),
-                            walk: Some(&walk),
-                        },
-                        losses,
-                    )?;
-                    Ok(())
-                },
-            )?;
-            refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
-            decoded.source_fidelity.attach_native_unknown_records(
-                &mut decoded.ir,
-                "f3d",
-                projected.carried,
-                ctx,
-            )?;
-            crate::design_v11::exactness::annotate(
-                &decoded.ir,
-                &mut decoded.source_fidelity.annotations,
-                projected.marks,
-            )?;
-            decoded.ir.finalize();
-            Ok(decoded.into_decoded())
-        }
+    if matches!(scan.kind, container::F3dContainerKind::MultiDocument { .. }) {
+        return crate::f3z::decode(ctx, scan);
     }
+    let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
+    let body_tails = projection_tails(ctx, scan, &mut decoded);
+    let mut decoded = project_document(
+        ctx,
+        decoded,
+        body_tails,
+        crate::design_v11::states::HistorySource::Member(scan),
+    )?;
+    decoded.retain_image(scan.source_image)?;
+    Ok(decoded.into_decoded())
 }
 
-/// Decode one already-scanned F3Z member under archive-owned identity.
+fn standalone(
+    solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+) -> Result<AuthoredDecoded, CodecError> {
+    let mut decoded =
+        decode_scanned_document(ctx, scan, crate::report::ReportScope::Standalone, solved)?;
+    crate::f3z::merge::bind_standalone_joints(
+        ctx,
+        &mut decoded.ir,
+        &mut decoded.joints,
+        &mut decoded.body.losses,
+    )?;
+    let poses =
+        crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
+    crate::xref::operation_pose::project(
+        ctx,
+        &mut decoded.ir,
+        &poses,
+        &std::collections::BTreeSet::new(),
+        &mut decoded.body.losses,
+    )?;
+    crate::design::assembly::rigid_group_poses::state_member_poses(
+        ctx,
+        &mut decoded.ir,
+        &decoded.joints,
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeMap::new(),
+        &mut decoded.body.losses,
+    )?;
+    let has_scene = crate::scene::collect(ctx, scan, &mut decoded.ir, &mut decoded.body.losses)?;
+    if has_scene {
+        let sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
+        crate::scene::bind(
+            ctx,
+            &mut decoded.ir,
+            &sources,
+            &std::collections::BTreeMap::new(),
+            &mut decoded.body.losses,
+        )?;
+    }
+    let owned = crate::tree::own_once(
+        ctx,
+        &mut decoded.ir,
+        &mut decoded.joints,
+        &mut decoded.records.design_parameter_scopes,
+        &std::collections::BTreeMap::new(),
+    )?;
+    decoded.body.losses.extend(owned);
+    let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
+    decoded.body.losses.extend(root_identity);
+    crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
+    Ok(decoded)
+}
+
+type ProjectionTails =
+    Result<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>, CodecError>;
+
+fn projection_tails(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    decoded: &mut AuthoredDecoded,
+) -> ProjectionTails {
+    if decoded.body.transfer.depth() < DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
+        return Ok(Vec::new());
+    }
+    if let Some(nodes) = decoded.tail_nodes.take() {
+        return Ok(nodes);
+    }
+    crate::design::decode::body_reference_tails::decode(ctx, scan).map(|tails| tails.nodes)
+}
+
+fn project_document(
+    ctx: &DecodeContext<'_>,
+    mut decoded: AuthoredDecoded,
+    body_tails: ProjectionTails,
+    histories: crate::design_v11::states::HistorySource<'_>,
+) -> Result<AuthoredDecoded, CodecError> {
+    let depth = decoded.body.transfer.depth();
+    let mut projected = crate::design_v11::Projected::default();
+    let sources = crate::design_v11::Sources {
+        body_tails,
+        records: &decoded.records,
+        sketches: &decoded.sketches,
+        parameters: &decoded.parameters,
+    };
+    let walk = crate::design_v11::Walk {
+        histories,
+        scope_histories: &decoded.scope_histories,
+        history_owners: &decoded.history_owners,
+        fidelity: &decoded.source_fidelity,
+    };
+    cadmpeg_ir::design::projection::project_layer(
+        ctx,
+        "f3d",
+        &mut decoded.ir,
+        &mut decoded.body.losses,
+        |ir, losses| {
+            projected = crate::design_v11::project(
+                ctx,
+                ir,
+                depth,
+                &decoded.joints,
+                &std::collections::HashMap::new(),
+                crate::design_v11::Reads {
+                    document: Some(sources),
+                    walk: Some(&walk),
+                    retain_member_scopes: false,
+                    member_scope_histories: None,
+                },
+                losses,
+            )?;
+            Ok(())
+        },
+    )?;
+    if projected.modeling_history_omitted {
+        decoded.body.omit(Product::ModelingHistory);
+    }
+    if projected.states_omitted {
+        decoded
+            .body
+            .omit(cadmpeg_core::decode::Product::StoredStates);
+    }
+    geometry_admission::record_projected(&mut decoded.body.coverage, projected.line_endpoints);
+    refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
+    decoded.source_fidelity.attach_native_unknown_records(
+        &mut decoded.ir,
+        "f3d",
+        projected.carried,
+        ctx,
+    )?;
+    crate::design_v11::exactness::annotate(
+        &decoded.ir,
+        &mut decoded.source_fidelity.annotations,
+        projected.marks,
+    )?;
+    release_projection_inputs(ctx, &mut decoded.ir);
+    decoded.ir.finalize();
+    Ok(decoded)
+}
+
+/// Decode one already-scanned F3Z member under archive-owned identity. With
+/// `design`, the member decodes its design intent at every depth.
 pub(crate) fn decode_archive_member<'a>(
     ctx: &DecodeContext<'a>,
     scan: &'a ContainerScan<'a>,
     dialects: &cadmpeg_core::dialect::DialectLayers,
+    design: bool,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut decoded = decode_scanned_document(
         ctx,
         scan,
-        crate::report::ReportScope::ArchiveMember(dialects.clone()),
+        crate::report::ReportScope::ArchiveMember {
+            layers: dialects.clone(),
+            design,
+        },
+        std::collections::BTreeMap::new(),
     )?;
-    decoded.records = crate::design_v11::records::Records::default();
+    decoded.retain_image(scan.source_image)?;
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -2725,6 +3012,7 @@ fn decode_scanned_document<'a>(
     ctx: &DecodeContext<'a>,
     scan: &'a ContainerScan<'a>,
     report_scope: crate::report::ReportScope,
+    solved: std::collections::BTreeMap<String, Box<[u8]>>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut admitted_entities = 0_u64;
     ctx.charge_entities(
@@ -2739,7 +3027,7 @@ fn decode_scanned_document<'a>(
         {
             untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
         }
-        if source_has_design_records(scan)? {
+        if source_has_design_records(scan) {
             untyped.insert(cadmpeg_core::decode::ArenaClass::Design);
         }
         let MetadataIr {
@@ -2756,7 +3044,6 @@ fn decode_scanned_document<'a>(
             None,
             &unknowns,
         )?;
-        let source_image = preserve_source_image(scan);
         let mut report = crate::report::build_decode_report(
             scan,
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
@@ -2790,13 +3077,13 @@ fn decode_scanned_document<'a>(
                 given_up,
                 annotations,
                 unknowns,
-                source_image,
                 untyped,
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 sketches: crate::design::sketches::Sketches::default(),
+                tail_nodes: None,
                 joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
             },
@@ -2844,147 +3131,34 @@ fn decode_scanned_document<'a>(
                 binding.asm_body_key,
             );
         }
-        for &candidate in &model_breps {
-            // A stream that fails to frame is reported even when another
-            // selected stream decoded with no geometry.
-            let Some(mut part) = try_decode_brep(ctx, scan, candidate)? else {
-                let (cause, reason) = match candidate.kernel {
-                    Some(crate::container::KernelFraming::Asm { .. }) => (
-                        Cause::Unreadable,
-                        "F3D BREP entry: its ASM record stream does not frame",
-                    ),
-                    Some(crate::container::KernelFraming::Acis(_)) => (
-                        Cause::Undecoded,
-                        "F3D BREP entry: the decoder reads no ACIS binary record stream",
-                    ),
-                    Some(crate::container::KernelFraming::Text { .. }) => (
-                        Cause::Undecoded,
-                        "F3D BREP entry: the decoder reads no text kernel stream",
-                    ),
-                    None => (
-                        Cause::Unreadable,
-                        "F3D BREP entry: it stores no kernel stream header",
-                    ),
-                };
-                brep_given_up.extend(scan.give_up_entry(
-                    ctx,
-                    &candidate.name,
-                    cause,
-                    crate::design::decode::record::give_up_error(cause, reason),
-                )?);
-                brep_outcome = ModelBrepOutcome::Failed {
-                    stream: candidate.name.clone(),
-                };
-                continue;
-            };
-            let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
-            part.sketch_region_bodies_omitted = part.omit_sketch_region_bodies(
-                ctx,
-                selected_body_keys
-                    .get(blob_name)
-                    .map_or(0, std::collections::HashSet::len),
-            )?;
-            let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
-            let holds_geometry = !part.asm.surfaces.is_empty()
-                || !part.asm.points.is_empty()
-                || !part.asm.faces.is_empty();
-            if let Some(keys) = selected_body_keys
-                .get(blob_name)
-                .filter(|_| !no_bodies && holds_geometry)
+        let selected = SelectedBreps {
+            solved,
+            prereq_mode: prereq_mode(ctx, scan, &report_scope),
+            selected_body_keys,
+            all_body_visibility,
+            qualify_ids,
+            only_history_bodies,
+        };
+        let (streams, pending) =
+            selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
+        for (&candidate, stream) in model_breps.iter().zip(streams) {
+            let stream = stream?;
+            brep_given_up.extend(stream.given_up);
+            if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
             {
-                part.retain_body_keys(ctx, keys)?;
+                brep_outcome = stream.outcome;
             }
-            // The give-up follows the body selection, so that each shell it
-            // marks is a shell the document keeps.
-            brep_given_up.extend(
-                part.give_up_withheld(
-                    ctx,
-                    scan,
-                    &candidate.name,
-                    qualify_ids
-                        .then(|| brep_identity_namespace(&candidate.name))
-                        .flatten(),
-                )?,
-            );
-            if no_bodies {
-                if !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                    brep_outcome = ModelBrepOutcome::NoPhysicalModel;
-                }
-                continue;
+            if let Some(part) = stream.part {
+                primary_model_brep.get_or_insert(candidate);
+                body_visibilities.extend(stream.visibilities);
+                brep.append(part);
+                decoded_brep_count += 1;
             }
-            if only_history_bodies && !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                brep_outcome = ModelBrepOutcome::NoPhysicalModel;
-            } else if !matches!(brep_outcome, ModelBrepOutcome::Failed { .. }) {
-                brep_outcome = ModelBrepOutcome::Empty {
-                    stream: candidate.name.clone(),
-                };
-            }
-            if part.asm.surfaces.is_empty()
-                && part.asm.points.is_empty()
-                && part.asm.faces.is_empty()
-            {
-                continue;
-            }
-            primary_model_brep.get_or_insert(candidate);
-            let mut body_selectors = match selected_body_keys.get(blob_name) {
-                Some(keys) => part.body_selectors_for(keys)?,
-                None => part.body_selectors(),
-            };
-            for body in &mut part.asm.bodies {
-                if let Some(visibility) = body_selectors.get(&body.id).and_then(|selector| {
-                    body_visibility_for(&all_body_visibility, blob_name, *selector)
-                }) {
-                    body.visible = Some(visibility.visible);
-                }
-            }
-            if qualify_ids {
-                let namespace = brep_identity_namespace(&candidate.name).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "BREP entry has no stable blob identity: {}",
-                        candidate.name
-                    ))
-                })?;
-                part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
-                body_selectors = match selected_body_keys.get(blob_name) {
-                    Some(keys) => part.body_selectors_for(keys)?,
-                    None => part.body_selectors(),
-                };
-            }
-            for body in &part.asm.bodies {
-                if let Some((body_selector, visibility)) =
-                    body_selectors.get(&body.id).and_then(|selector| {
-                        body_visibility_for(&all_body_visibility, blob_name, *selector)
-                            .map(|visibility| (*selector, visibility))
-                    })
-                {
-                    let id = crate::ids::native_scoped_id(
-                        &candidate.name,
-                        "body-visibility",
-                        body_selector,
-                    );
-
-                    let visibility = crate::records::bodies::BodyVisibility::try_from(
-                        crate::records::bodies::BodyVisibilityWire {
-                            id,
-                            body: body.id.clone(),
-                            stream: visibility.stream.clone(),
-                            byte_offset: visibility.byte_offset,
-                            asm_body_key_offset: visibility.asm_body_key_offset,
-                            asm_body_key: body_selector,
-                            entity_suffix: visibility.entity_suffix,
-                            browser_node_entity: visibility.browser_node_entity,
-                            visible: visibility.visible,
-                        },
-                    )
-                    .map_err(CodecError::Malformed)?;
-                    body_visibilities.push(visibility);
-                }
-            }
-            brep.append(part);
-            decoded_brep_count += 1;
         }
+        drop(selected);
         if let Some(primary_model_brep) = primary_model_brep {
-            return finish_model_decode(
+            let (session, path) = F3dDecodeSession::from_geometry(
                 ctx,
                 scan,
                 primary_model_brep,
@@ -2997,14 +3171,15 @@ fn decode_scanned_document<'a>(
                     model_selection_losses: model_selection.losses,
                     given_up: brep_given_up,
                 },
-            );
+            )?;
+            return session.into_result(path, pending);
         }
     }
 
     // No binary stream decoded: the model may be carried only in the text
     // encoding.
     if let Some((text_facts, text_brep)) = try_decode_text_model(ctx, scan, &mut brep_given_up)? {
-        return finish_model_decode(
+        let (session, path) = F3dDecodeSession::from_geometry(
             ctx,
             scan,
             &text_facts,
@@ -3017,7 +3192,8 @@ fn decode_scanned_document<'a>(
                 model_selection_losses: model_selection.losses,
                 given_up: brep_given_up,
             },
-        );
+        )?;
+        return session.into_result(path, None);
     }
 
     // Keep the selected physical carrier outcome through metadata projection.
@@ -3032,7 +3208,7 @@ fn decode_scanned_document<'a>(
         },
         &brep_outcome,
     )?;
-    session.into_result(path)
+    session.into_result(path, None)
 }
 
 /// Projected mesh geometry and the Design records that own it.
@@ -3251,11 +3427,6 @@ fn project_mesh_bodies(
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_wrapper_tail_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_body_identity_losses(
             &native.design_mesh_features,
         ));
     report
@@ -3637,6 +3808,18 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    for source in table
+        .references
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+    {
+        for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            report.losses.push(code.note(format!(
+                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                source.carrier_record_index
+            )));
+        }
+    }
     let native_metadata = table
         .references
         .iter()
@@ -3648,7 +3831,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefPlacementMetadataNative,
             format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator and ordinal in native source frames"
+                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements and ordinal in native source frames"
             ),
         );
     }
@@ -3956,6 +4139,7 @@ impl std::fmt::Display for XrefPropertyNote<'_> {
 
 /// A decoded member whose authored source remains available to archive composition.
 pub(crate) struct AuthoredDecoded {
+    untyped: std::collections::BTreeSet<ArenaClass>,
     pub(crate) scene_sources: crate::scene::Sources,
     pub(crate) operation_poses:
         std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
@@ -3971,6 +4155,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
     /// The joints of the assembly scopes, in order of their ids.
@@ -3978,6 +4163,16 @@ pub(crate) struct AuthoredDecoded {
 }
 
 impl AuthoredDecoded {
+    fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+        self.source_fidelity
+            .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
+        self.source_fidelity.mark_untyped(
+            crate::ids::FILE_SOURCE_IMAGE_ID,
+            std::mem::take(&mut self.untyped),
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn into_decoded(mut self) -> Decoded {
         self.ir.source = Some(self.source);
         Decoded {
@@ -3992,7 +4187,6 @@ struct RetainedArtifacts {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     annotations: cadmpeg_ir::Annotations,
     unknowns: Vec<UnknownRecord>,
-    source_image: UnknownRecord,
     /// Classes of the content the source image holds that no arena carries.
     untyped: std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
     source_attributes: std::collections::BTreeMap<String, String>,
@@ -4003,6 +4197,7 @@ struct RetainedArtifacts {
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     sketches: crate::design::sketches::Sketches,
+    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     records: crate::design_v11::records::Records,
     joints: Vec<ScopeJoint>,
@@ -4024,6 +4219,15 @@ fn decode_result(
         admitted_entities,
         "admit F3D entities",
     )?;
+    if ctx.depth() == DecodeDepth::Design
+        && !ctx.wants(Product::StoredStates)
+        && source_has_history_records(scan)
+    {
+        report.omit(Product::StoredStates);
+        if !ctx.wants(Product::ModelingHistory) {
+            report.omit(Product::ModelingHistory);
+        }
+    }
     cam::capture(ctx, scan, &mut ir)?;
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
@@ -4031,7 +4235,6 @@ fn decode_result(
         cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image),
     );
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", retained.unknowns, ctx)?;
-    source_fidelity.retain_unknown_records("f3d", [retained.source_image])?;
     // `header_losses` reported the losses of the scan's parts.
     commit_parts(
         ctx,
@@ -4045,16 +4248,17 @@ fn decode_result(
         &mut ir,
         &mut source_fidelity,
     )?);
-    if !retained.untyped.is_empty() {
-        source_fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, retained.untyped)?;
-    }
-    let archive_member = matches!(report_scope, crate::report::ReportScope::ArchiveMember(_));
+    let archive_member = matches!(
+        report_scope,
+        crate::report::ReportScope::ArchiveMember { .. }
+    );
     if archive_member {
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
         crate::design::decode::units::state_document_units(scan, &mut ir);
     }
+    crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(
         scan,
         report_scope,
@@ -4065,6 +4269,7 @@ fn decode_result(
     let mut joints = retained.joints;
     joints.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(AuthoredDecoded {
+        untyped: retained.untyped,
         scene_sources: crate::scene::Sources::new(),
         operation_poses: std::collections::BTreeMap::new(),
         ir,
@@ -4075,6 +4280,7 @@ fn decode_result(
         parameters: retained.parameters,
         history_owners: retained.history_owners,
         sketches: retained.sketches,
+        tail_nodes: retained.tail_nodes,
         records: retained.records,
         joints,
     })
@@ -4170,11 +4376,11 @@ fn file_definition(
     }
 }
 
-pub(crate) fn preserve_source_image(scan: &ContainerScan) -> UnknownRecord {
+pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
     UnknownRecord::retained(
         crate::ids::file_source_image_id(),
         0,
-        scan.source_image.to_vec(),
+        bytes.to_vec(),
         Vec::new(),
     )
 }
@@ -4218,12 +4424,60 @@ fn note_source_annotation(
     }
 }
 
+fn mark_planar_z_noise_fields(
+    annotations: &mut AnnotationBuilder,
+    projected: &cadmpeg_ir::design::ids::SketchEntityId,
+    planar_z_noise: Option<[f64; 3]>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    // Admitted z noise is read as zero, so the projected endpoints are
+    // derived rather than byte-exact.
+    if planar_z_noise.is_some() {
+        for field in ["geometry.start", "geometry.end"] {
+            annotations.derived(projected, field)?;
+        }
+    }
+    Ok(())
+}
+
+fn derived_only_annotations(
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    for record in brep.unwrap_or_default() {
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
+        }
+    }
+    if native
+        .sketch_curve_identities
+        .iter()
+        .any(|entity| entity.planar_z_noise.is_some())
+    {
+        let mut entities_by_native = std::collections::HashMap::new();
+        for entity in &sketches.entities {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                entities_by_native.entry(native_ref).or_insert(entity.id());
+            }
+        }
+        for entity in &native.sketch_curve_identities {
+            if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
+                mark_planar_z_noise_fields(&mut annotations, projected, entity.planar_z_noise)?;
+            }
+        }
+    }
+    Ok(appearance_annotations(ir, scan, annotations)?.build())
+}
+
 fn populate_annotations(
     ir: &CadIr,
     sketches: &crate::design::sketches::Sketches,
     scan: &ContainerScan,
     native: &F3dNative,
-    brep: Option<(&str, &[cadmpeg_asm::brep::annotations::AnnotationRecord])>,
+    brep: Option<&[cadmpeg_asm::brep::annotations::AnnotationRecord]>,
     unknowns: &[UnknownRecord],
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
@@ -4239,15 +4493,35 @@ fn populate_annotations(
             (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
-    if let Some((stream_name, records)) = brep {
-        let stream = annotation_stream(stream_name)?;
+    if let Some(records) = brep {
+        let chunk = records
+            .len()
+            .div_ceil(cadmpeg_core::parallelism())
+            .max(4096);
+        let parts = crate::scoped::ordered(records.len().div_ceil(chunk), |index| {
+            let mut local = AnnotationBuilder::new();
+            let rows = &records[index * chunk..records.len().min((index + 1) * chunk)];
+            for run in rows.chunk_by(|left, right| left.stream == right.stream) {
+                let stream = annotation_stream(&run[0].stream)?;
+                for record in run {
+                    local.note(
+                        &record.id,
+                        &stream,
+                        record.offset,
+                        Some(record.tag.as_str()),
+                    );
+                }
+            }
+            Ok::<_, CodecError>(local.build().provenance)
+        });
+        let mut tables = cadmpeg_ir::Annotations::default();
+        let mut provenance = Vec::with_capacity(records.len());
+        for part in parts {
+            provenance.extend(part?);
+        }
+        tables.provenance = provenance.into_iter().collect();
+        annotations = AnnotationBuilder::resume(tables);
         for record in records {
-            annotations.note(
-                &record.id,
-                &stream,
-                record.offset,
-                Some(record.tag.as_str()),
-            );
             for field in &record.derived_fields {
                 annotations.derived(&record.id, field)?;
             }
@@ -4281,6 +4555,26 @@ fn populate_annotations(
         .map(|sketch| sketch.id.as_str())
         .collect::<std::collections::HashSet<_>>();
 
+    macro_rules! note_family {
+        ($family:expr, $tag:literal) => {{
+            let rows = &$family;
+            let chunk = rows.len().div_ceil(cadmpeg_core::parallelism()).max(4096);
+            let parts = crate::scoped::ordered(rows.len().div_ceil(chunk), |index| {
+                let mut local = AnnotationBuilder::new();
+                for entity in &rows[index * chunk..rows.len().min((index + 1) * chunk)] {
+                    let key = cadmpeg_ir::ids::Identity::new(&entity.id)
+                        .map_err(CodecError::malformed)?;
+                    note_source_annotation(&mut local, &streams, key, &entity.id, $tag);
+                }
+                Ok::<_, CodecError>(local.build().provenance)
+            });
+            let mut tables = annotations.build();
+            for part in parts {
+                tables.provenance.extend(part?);
+            }
+            annotations = AnnotationBuilder::resume(tables);
+        }};
+    }
     macro_rules! note {
         ($id:expr, $tag:expr $(,)?) => {{
             note_source_annotation(
@@ -4292,18 +4586,28 @@ fn populate_annotations(
             );
         }};
     }
+    // A history record's annotation key shares the text of its id.
+    macro_rules! note_shared {
+        ($id:expr, $tag:expr $(,)?) => {{
+            let id: &crate::history_records::SharedText = $id;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::from_shared(id.shared())
+                    .map_err(CodecError::malformed)?,
+                id,
+                $tag,
+            );
+        }};
+    }
     macro_rules! note_projected {
         ($id:expr, $source:expr, $tag:expr $(,)?) => {{
             note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
         }};
     }
     {
-        for entity in &native.construction_recipes {
-            note!(&entity.id, "construction_recipe");
-        }
-        for entity in &native.persistent_references {
-            note!(&entity.id, "persistent_reference");
-        }
+        note_family!(native.construction_recipes, "construction_recipe");
+        note_family!(native.persistent_references, "persistent_reference");
         for entity in &native.lost_edge_references {
             note!(&entity.id, "EDGE_REFERENCE_LOST");
         }
@@ -4328,18 +4632,23 @@ fn populate_annotations(
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
+        let mut companions = crate::history::binding::FastMap::default();
+        for companion in &native.design_parameter_companions {
+            if let Some(projected) = constraints_by_native.get(companion.id()) {
+                companions
+                    .entry((
+                        crate::ids::native_stream(companion.id()),
+                        companion.record_index(),
+                    ))
+                    .or_insert(*projected);
+            }
+        }
         for entity in &native.design_dimension_presentation_frames {
             note!(&entity.id, "design_dimension_presentation_frame");
-            let projected = native
-                .design_parameter_companions
-                .iter()
-                .find_map(|companion| {
-                    (crate::ids::native_stream(companion.id())
-                        == crate::ids::native_stream(&entity.id)
-                        && companion.record_index() == entity.governing_companion_record_index)
-                        .then(|| constraints_by_native.get(companion.id()))
-                        .flatten()
-                });
+            let projected = companions.get(&(
+                crate::ids::native_stream(&entity.id),
+                entity.governing_companion_record_index,
+            ));
             if let Some(projected) = projected {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
@@ -4407,18 +4716,20 @@ fn populate_annotations(
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_entity");
             }
+            if constraints_by_native.contains_key(entity.id.as_str()) {
+                let constraint =
+                    crate::ids::neutral_sketch_constraint_id(&entity.id, entity.record_index);
+                note_projected!(&constraint, &entity.id, "sketch_constraint");
+            }
         }
         for entity in &native.sketch_curve_identities {
             note!(&entity.id, "sketch_curve");
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_entity");
-                // Admitted z noise is read as zero, so the projected
-                // endpoints are derived rather than byte-exact.
-                if entity.planar_z_noise.is_some() {
-                    for field in ["geometry.start", "geometry.end"] {
-                        annotations.derived(*projected, field)?;
-                    }
-                }
+                mark_planar_z_noise_fields(&mut annotations, projected, entity.planar_z_noise)?;
+            }
+            if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
+                note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.sketch_surfaces {
@@ -4427,15 +4738,14 @@ fn populate_annotations(
         for entity in &native.sketch_geometry_groups {
             note!(&entity.id, "sketch_geometry_group");
         }
-        for entity in &native.sketch_curve_links {
-            note!(&entity.id, "sketch_curve_link");
+        for entity in &native.sketch_derivations {
+            note!(&entity.id, "sketch_derivation");
         }
+        note_family!(native.sketch_curve_links, "sketch_curve_link");
         for entity in &native.persistent_design_links {
             note!(&entity.id, "persistent_design_link");
         }
-        for entity in &native.persistent_subentity_tags {
-            note!(&entity.id, "persistent_subentity_tag");
-        }
+        note_family!(native.persistent_subentity_tags, "persistent_subentity_tag");
         for entity in &native.act_entities {
             note!(entity.id(), "ACTEntity");
         }
@@ -4456,18 +4766,35 @@ fn populate_annotations(
             for state in history.states() {
                 note!(&state.id, "delta_state");
                 for board in &state.bulletin_boards {
-                    note!(&board.id, "BulletinBoard");
+                    note_shared!(&board.id, "BulletinBoard");
                     for change in &board.changes {
-                        note!(&change.id, "entity_change");
+                        note_shared!(&change.id, "entity_change");
                     }
                 }
                 for record in &state.records {
-                    note!(&record.id, record.name());
+                    note_shared!(&record.id, record.name());
                 }
             }
         }
     }
 
+    let mut annotations = appearance_annotations(ir, scan, annotations)?;
+    if brep.is_none() {
+        if let Some(fallback) = container::select_fallback_brep(scan) {
+            let stream = annotation_stream(&fallback.name)?;
+            for unknown in unknowns {
+                annotations.note(unknown.id(), &stream, unknown.offset(), Some("opaque_brep"));
+            }
+        }
+    }
+    Ok(annotations.build())
+}
+
+fn appearance_annotations(
+    ir: &CadIr,
+    scan: &ContainerScan<'_>,
+    mut annotations: AnnotationBuilder,
+) -> Result<AnnotationBuilder, CodecError> {
     let appearance_stream = scan
         .entries
         .iter()
@@ -4485,44 +4812,368 @@ fn populate_annotations(
             cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
         }
     }
-    if brep.is_none() {
-        if let Some(fallback) = container::select_fallback_brep(scan) {
-            let stream = annotation_stream(&fallback.name)?;
-            for unknown in unknowns {
-                annotations.note(unknown.id(), &stream, unknown.offset(), Some("opaque_brep"));
-            }
-        }
-    }
-    Ok(annotations.build())
+    Ok(annotations)
 }
 
-fn source_has_design_records(scan: &ContainerScan<'_>) -> Result<bool, CodecError> {
-    Ok(scan.entries.iter().any(|entry| {
+pub(crate) fn release_projection_inputs(ctx: &DecodeContext<'_>, ir: &mut CadIr) {
+    if ctx.wants_native("f3d") {
+        return;
+    }
+    // A neutral record's native_ref must resolve even when the caller
+    // does not otherwise read the namespace (Part 10, Scope and linkage).
+    let linked = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|row| &row.native_ref)
+        .chain(ir.model.assets.iter().map(|row| &row.native_ref))
+        .chain(ir.design.features.iter().map(|row| &row.native_ref))
+        .chain(ir.design.parameters.iter().map(|row| &row.native_ref))
+        .chain(ir.design.configurations.iter().map(|row| &row.native_ref))
+        .flatten()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .collect::<std::collections::HashSet<_>>();
+    let history = ctx.wants(Product::ModelingHistory);
+    let Some(namespace) = ir.native.0.get_mut("f3d") else {
+        return;
+    };
+    namespace.arenas_mut().retain(|name, records| {
+        if name.as_str() != "unknowns" && !history {
+            records.retain(|record| linked.contains(record.id()));
+        }
+        !records.is_empty()
+    });
+    if namespace.arenas().is_empty() {
+        ir.native.0.remove("f3d");
+    }
+}
+
+fn source_has_design_records(scan: &ContainerScan<'_>) -> bool {
+    scan.entries.iter().any(|entry| {
         scan.is_design_stream(entry, ContainerRole::Bulkstream)
             || scan.is_design_asset_entry(entry, ContainerRole::DesignConfig)
-    }) || source_has_history_records(scan)?)
+    }) || source_has_history_records(scan)
 }
 
-/// The bare EOF delta-state identifier: an empty history partition.
-const EMPTY_HISTORY_TAIL: &[u8; 13] = b"\x0d\x0bdelta_state";
+fn geometry_only(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    report_scope: &crate::report::ReportScope,
+) -> bool {
+    ctx.depth() == DecodeDepth::Geometry
+        && !ctx.wants_native("f3d")
+        && !matches!(
+            report_scope,
+            crate::report::ReportScope::ArchiveMember { design: true, .. }
+        )
+        && (container::design_breps(scan).next().is_some()
+            || container::text_brep_names(scan).next().is_some())
+}
+
+fn prereq_mode(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    report_scope: &crate::report::ReportScope,
+) -> prereqs::PrereqMode {
+    if geometry_only(ctx, scan, report_scope) {
+        prereqs::PrereqMode::GeometryOnly
+    } else if ctx.depth() == DecodeDepth::Design
+        && !ctx.wants(Product::ModelingHistory)
+        && !ctx.wants(Product::StoredStates)
+        && !ctx.wants_native("f3d")
+        && !matches!(
+            report_scope,
+            crate::report::ReportScope::ArchiveMember { design: true, .. }
+        )
+    {
+        prereqs::PrereqMode::NonHistoryDesign
+    } else {
+        prereqs::PrereqMode::FullDesign
+    }
+}
 
 /// A bare EOF delta-state identifier is an empty partition boundary, not a
 /// historical record. Every other declared history tail remains conservative.
-fn source_has_history_records(scan: &ContainerScan<'_>) -> Result<bool, CodecError> {
-    for brep in container::history_breps(scan) {
-        let Some(limit) = brep
-            .kernel
-            .as_ref()
-            .and_then(crate::container::KernelFraming::solved_record_limit)
-        else {
-            return Ok(true);
-        };
-        let bytes = scan.entry_bytes(&brep.name)?;
-        if bytes.get(limit..) != Some(EMPTY_HISTORY_TAIL.as_slice()) {
-            return Ok(true);
+pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
+    container::history_breps(scan).any(|brep| !brep.empty_history)
+}
+
+struct BesidePrereqs {
+    prereqs: prereqs::ProductPrereqs,
+    material_assets: materials::DecodedMaterialAssets,
+}
+
+enum SingleBrepSlot {
+    Stream(ModelStream),
+    Beside(BesidePrereqs),
+}
+
+enum PendingBeside {
+    Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
+    Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
+}
+
+fn decode_beside<'a>(
+    ctx: &DecodeContext<'a>,
+    scan: &ContainerScan<'a>,
+    mode: prereqs::PrereqMode,
+) -> Result<BesidePrereqs, CodecError> {
+    let prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+    let material_assets = materials::decode_assets(ctx, scan)?;
+    Ok(BesidePrereqs {
+        prereqs,
+        material_assets,
+    })
+}
+
+struct ModelStream {
+    outcome: ModelBrepOutcome,
+    given_up: Vec<GivenUpPart>,
+    part: Option<Brep>,
+    visibilities: Vec<crate::records::bodies::BodyVisibility>,
+}
+
+#[cfg_attr(test, derive(Default))]
+struct SelectedBreps {
+    solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    prereq_mode: prereqs::PrereqMode,
+    selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
+    all_body_visibility: std::collections::HashMap<
+        (String, u64),
+        crate::design::decode::body::DecodedBodyVisibility,
+    >,
+    qualify_ids: bool,
+    only_history_bodies: bool,
+}
+
+impl SelectedBreps {
+    fn decode<'a>(
+        &'a self,
+        ctx: &'a DecodeContext<'a>,
+        scan: &'a ContainerScan<'a>,
+        breps: &'a [&'a BrepFacts],
+        workers: usize,
+    ) -> (Vec<Result<ModelStream, CodecError>>, Option<PendingBeside>) {
+        if breps.len() == 1 && workers >= 2 {
+            let slots = [true, false];
+            let forks = ctx.fork_each_with(
+                cadmpeg_core::decode::ForkOptions {
+                    workers,
+                    max_inflight_weight: None,
+                },
+                &slots,
+                |&is_brep| if is_brep { 2 } else { 1 },
+                |local, &is_brep| {
+                    if is_brep {
+                        self.stream(local, scan, breps[0])
+                            .ok()
+                            .map(SingleBrepSlot::Stream)
+                    } else {
+                        decode_beside(local, scan, self.prereq_mode)
+                            .ok()
+                            .map(SingleBrepSlot::Beside)
+                    }
+                },
+            );
+            let mut iter = forks.into_iter();
+            if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
+                if ctx.commit_fork(&stream_fork) {
+                    if let SingleBrepSlot::Stream(stream) = stream_fork.value {
+                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
+                    }
+                }
+            }
+            return (vec![self.stream(ctx, scan, breps[0])], None);
         }
+        let (forks, pending) = ctx.fork_each_with_beside(
+            cadmpeg_core::decode::ForkOptions {
+                workers,
+                max_inflight_weight: None,
+            },
+            breps,
+            |candidate| candidate.uncompressed_len,
+            |local, candidate| self.stream(local, scan, candidate).ok(),
+            Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
+        );
+        let mut streams = forks
+            .into_iter()
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
+            .collect::<Vec<_>>();
+        let done = streams.len();
+        let remaining = &breps[done..];
+        for candidate in remaining {
+            streams.push(self.stream(ctx, scan, candidate));
+        }
+        (
+            streams,
+            if remaining.is_empty() {
+                pending.map(PendingBeside::Direct)
+            } else {
+                None
+            },
+        )
     }
-    Ok(false)
+
+    /// Keep the selection and identity charges in the same transaction as framing.
+    fn stream(
+        &self,
+        ctx: &DecodeContext<'_>,
+        scan: &ContainerScan<'_>,
+        candidate: &BrepFacts,
+    ) -> Result<ModelStream, CodecError> {
+        let Self {
+            selected_body_keys,
+            all_body_visibility,
+            qualify_ids,
+            only_history_bodies,
+            ..
+        } = self;
+        let Some(mut part) = try_decode_brep(
+            ctx,
+            scan,
+            candidate,
+            self.solved.get(&candidate.name).map(AsRef::as_ref),
+        )?
+        else {
+            let (cause, reason) = match candidate.kernel {
+                Some(crate::container::KernelFraming::Asm { .. }) => (
+                    Cause::Unreadable,
+                    "F3D BREP entry: its ASM record stream does not frame",
+                ),
+                Some(crate::container::KernelFraming::Acis(_)) => (
+                    Cause::Undecoded,
+                    "F3D BREP entry: the decoder reads no ACIS binary record stream",
+                ),
+                Some(crate::container::KernelFraming::Text { .. }) => (
+                    Cause::Undecoded,
+                    "F3D BREP entry: the decoder reads no text kernel stream",
+                ),
+                None => (
+                    Cause::Unreadable,
+                    "F3D BREP entry: it stores no kernel stream header",
+                ),
+            };
+            let given_up = scan.give_up_entry(
+                ctx,
+                &candidate.name,
+                cause,
+                crate::design::decode::record::give_up_error(cause, reason),
+            )?;
+            return Ok(ModelStream {
+                outcome: ModelBrepOutcome::Failed {
+                    stream: candidate.name.clone(),
+                },
+                given_up: given_up.into_iter().collect(),
+                part: None,
+                visibilities: Vec::new(),
+            });
+        };
+        let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
+        part.sketch_region_bodies_omitted = part.omit_sketch_region_bodies(
+            ctx,
+            selected_body_keys
+                .get(blob_name)
+                .map_or(0, std::collections::HashSet::len),
+        )?;
+        let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
+        let holds_geometry = !part.asm.surfaces.is_empty()
+            || !part.asm.points.is_empty()
+            || !part.asm.faces.is_empty();
+        if let Some(keys) = selected_body_keys
+            .get(blob_name)
+            .filter(|_| !no_bodies && holds_geometry)
+        {
+            part.retain_body_keys(ctx, keys)?;
+        }
+        // The give-up follows the body selection, so that each shell it
+        // marks is a shell the document keeps.
+        let given_up = part.give_up_withheld(
+            ctx,
+            scan,
+            &candidate.name,
+            qualify_ids
+                .then(|| brep_identity_namespace(&candidate.name))
+                .flatten(),
+        )?;
+        let outcome = if no_bodies || *only_history_bodies {
+            ModelBrepOutcome::NoPhysicalModel
+        } else {
+            ModelBrepOutcome::Empty {
+                stream: candidate.name.clone(),
+            }
+        };
+        let mut visibilities = Vec::new();
+        if no_bodies
+            || (part.asm.surfaces.is_empty()
+                && part.asm.points.is_empty()
+                && part.asm.faces.is_empty())
+        {
+            return Ok(ModelStream {
+                outcome,
+                given_up,
+                part: None,
+                visibilities,
+            });
+        }
+        let mut body_selectors = match selected_body_keys.get(blob_name) {
+            Some(keys) => part.body_selectors_for(keys)?,
+            None => part.body_selectors(),
+        };
+        for body in &mut part.asm.bodies {
+            if let Some(visibility) = body_selectors
+                .get(&body.id)
+                .and_then(|selector| body_visibility_for(all_body_visibility, blob_name, *selector))
+            {
+                body.visible = Some(visibility.visible);
+            }
+        }
+        if *qualify_ids {
+            let namespace = brep_identity_namespace(&candidate.name).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "BREP entry has no stable blob identity: {}",
+                    candidate.name
+                ))
+            })?;
+            part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+            body_selectors = match selected_body_keys.get(blob_name) {
+                Some(keys) => part.body_selectors_for(keys)?,
+                None => part.body_selectors(),
+            };
+        }
+        for body in &part.asm.bodies {
+            if let Some((body_selector, visibility)) =
+                body_selectors.get(&body.id).and_then(|selector| {
+                    body_visibility_for(all_body_visibility, blob_name, *selector)
+                        .map(|visibility| (*selector, visibility))
+                })
+            {
+                let id =
+                    crate::ids::native_scoped_id(&candidate.name, "body-visibility", body_selector);
+
+                let visibility = crate::records::bodies::BodyVisibility::try_from(
+                    crate::records::bodies::BodyVisibilityWire {
+                        id,
+                        body: body.id.clone(),
+                        stream: visibility.stream.clone(),
+                        byte_offset: visibility.byte_offset,
+                        asm_body_key_offset: visibility.asm_body_key_offset,
+                        asm_body_key: body_selector,
+                        entity_suffix: visibility.entity_suffix,
+                        browser_node_entity: visibility.browser_node_entity,
+                        visible: visibility.visible,
+                    },
+                )
+                .map_err(CodecError::Malformed)?;
+                visibilities.push(visibility);
+            }
+        }
+        Ok(ModelStream {
+            outcome,
+            given_up,
+            part: Some(part),
+            visibilities,
+        })
+    }
 }
 
 /// Frame and decode one Design-selected or explicit fallback BREP SAB stream.
@@ -4532,6 +5183,7 @@ fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
+    solved: Option<&[u8]>,
 ) -> Result<Option<Brep>, CodecError> {
     let Some(crate::container::KernelFraming::Asm {
         header,
@@ -4542,7 +5194,10 @@ fn try_decode_brep(
     };
     let width = header.width;
 
-    let bytes = scan.entry_bytes(&brep_entry.name)?;
+    let bytes = match solved {
+        Some(bytes) => bytes,
+        None => scan.entry_bytes(&brep_entry.name)?,
+    };
     let Some(start) = asm_header::record_stream_start(bytes) else {
         return Ok(None);
     };
@@ -4604,12 +5259,26 @@ fn build_geometry_ir(
         creation_timestamps,
         sketch_region_bodies_omitted: _,
     } = brep;
-    let (namespace, remainder) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("f3d"), asm)?;
-    let mut native = F3dNative::load_inner(ctx, namespace)?;
-    native.sketch_curve_links = sketch_curve_links;
-    native.persistent_design_links = persistent_design_links;
-    native.persistent_subentity_tags = persistent_subentity_tags;
-    native.creation_timestamps = creation_timestamps;
+    let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
+    let native = F3dNative {
+        edge_continuities: records.edge_continuities,
+        edge_ownerships: records.edge_ownerships,
+        vertex_ownerships: records.vertex_ownerships,
+        face_sidedness: records.face_sidedness,
+        face_native_keys: records.face_native_keys,
+        tolerant_coedge_parameters: records.tolerant_coedge_parameters,
+        tolerant_edge_tails: records.tolerant_edge_tails,
+        tolerant_vertex_tails: records.tolerant_vertex_tails,
+        mesh_surface_sentinels: records.mesh_surface_sentinels,
+        transform_hints: records.transform_hints,
+        body_native_keys: records.body_native_keys,
+        wire_topologies: records.wire_topologies,
+        sketch_curve_links,
+        persistent_design_links,
+        persistent_subentity_tags,
+        creation_timestamps,
+        ..F3dNative::default()
+    };
     Ok((ir, source_attributes, native, remainder))
 }
 
@@ -4761,9 +5430,8 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             F3dLossCode::SurfaceShapeNotDecoded,
             format_args!(
                 "{} face(s) rest on spline/procedural surfaces whose shape was not decoded into a \
-             typed carrier (no inline cached B-spline block: the cache is reached through a \
-             subtype reference, or the record is a procedural form this codec does not \
-             evaluate); the face, its loops, and trims are emitted with an unknown-geometry \
+             typed carrier (the resolved subtype has no supported solved B-spline cache \
+             or evaluable construction); the face, its loops, and trims are emitted with an unknown-geometry \
              surface linking to the preserved record bytes. Topology is transferred; the \
              underlying surface shape is not. Native kinds: {}.",
                 s.unknown_surface_faces(),
@@ -4782,15 +5450,55 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         );
     }
     if s.procedural_curve_edges() > 0 {
+        let mut edge_ids = decoded
+            .asm
+            .undecoded_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.edge.as_str())
+            .collect::<Vec<_>>();
+        edge_ids.sort_unstable();
+        edge_ids.dedup();
+        let edges_suffix = if edge_ids.is_empty() {
+            String::new()
+        } else {
+            format!(" Edges: {}.", edge_ids.join(", "))
+        };
         push_loss_vec(
             &mut losses,
             F3dLossCode::ProceduralCurveUndecoded,
             format_args!(
                 "{} edge(s) reference a procedural intcurve/spline 3D curve with no decodable inline \
              B-spline cache; the edge was emitted with its vertices and parameter range but no \
-             attributed curve carrier. Native kinds: {}.",
+             attributed curve carrier. Native kinds: {}.{}",
                 s.procedural_curve_edges(),
-                KindCounts(&s.procedural_curve_kinds)
+                KindCounts(&s.procedural_curve_kinds),
+                edges_suffix,
+            ),
+        );
+    }
+    if !decoded.asm.approximated_procedural_curve_edges.is_empty() {
+        let max_residual = decoded
+            .asm
+            .approximated_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.max_residual)
+            .fold(0.0_f64, f64::max);
+        let mut edge_ids = decoded
+            .asm
+            .approximated_procedural_curve_edges
+            .iter()
+            .map(|edge| edge.edge.as_str())
+            .collect::<Vec<_>>();
+        edge_ids.sort_unstable();
+        edge_ids.dedup();
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::ProceduralCurveApproximated,
+            format_args!(
+                "{} cacheless procedural intcurve edge(s) recovered with a fitted cubic B-spline \
+             approximation along adjacent surfaces (max residual {max_residual:.3e} mm): {}.",
+                decoded.asm.approximated_procedural_curve_edges.len(),
+                edge_ids.join(", "),
             ),
         );
     }
@@ -5212,6 +5920,7 @@ pub(crate) fn resolve_face_appearance_bindings(
         let id = face.id.as_str().to_owned();
         face_indices.insert(id, index);
     }
+    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
     for (face_guid, assignment) in assignments_by_guid {
@@ -5219,7 +5928,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         };
         let appearance = if let Some(token) = assignment.visual_guid {
-            materials::appearance_for_visual_token(&ir.model.appearances, token, None)?
+            appearance_index.visual_token(&ir.model.appearances, token, None)?
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \

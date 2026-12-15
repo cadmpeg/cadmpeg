@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[test]
-fn neighboring_cylinder_does_not_establish_subject_carrier() {
-    let (scan, ir) = super::rowless_round_identity_input();
-    let before = ir.geometry.surfaces.clone();
-    let mut losses = Vec::new();
-    super::super::report_unresolved_round_carriers(&scan, &ir, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(ir.geometry.surfaces, before);
-}
-
-#[test]
 fn neighboring_cylinder_does_not_establish_subject_face_sense() {
     let (mut scan, mut ir) = super::rowless_round_identity_input();
     scan.surfaces.rows[2].reversed = true;

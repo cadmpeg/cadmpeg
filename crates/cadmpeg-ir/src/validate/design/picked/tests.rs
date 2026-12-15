@@ -59,6 +59,7 @@ fn pick(key: u32, entity: EntityRef) -> Picked {
         domain: None,
         witness: None,
         resolved: Some(vec![entity]),
+        resolution: None,
     }
 }
 
@@ -884,18 +885,50 @@ fn a_guide_path_is_one_connected_chain() {
     assert_eq!(ruled(&ir, rule).len(), 1);
     with(&mut ir, |ir| loft(ir, &[0, apart(ir)]));
     assert_eq!(ruled(&ir, rule).len(), 1);
+
+    with(&mut ir, |ir| loft(ir, &[]));
+    assert!(ruled(&ir, rule).is_empty());
+    let FeatureOperation::Loft(loft) = &mut ir.design.features[0].definition.operation else {
+        panic!("a loft");
+    };
+    loft.guides[0].path.picks = Picks::Unread;
+    assert!(ruled(&ir, rule).is_empty());
+
+    let face_selection = current(vec![face(&ir, 0)]);
+    let FeatureOperation::Loft(loft) = &mut ir.design.features[0].definition.operation else {
+        panic!("a loft");
+    };
+    loft.guides[0].path = face_selection;
+    assert!(ruled(&ir, rule).is_empty());
+
+    let mut contextual: Vec<_> = star
+        .iter()
+        .enumerate()
+        .map(|(key, index)| pick(u32::try_from(key).unwrap(), edge(&ir, *index)))
+        .collect();
+    contextual[0].context = Some(crate::design::selection::PickContext::Occurrence(
+        crate::design::selection::OccurrencePath(Vec::new()),
+    ));
+    let FeatureOperation::Loft(loft) = &mut ir.design.features[0].definition.operation else {
+        panic!("a loft");
+    };
+    loft.guides[0].path = Selection {
+        at: Anchor::Current,
+        picks: Picks::Named(Members::new(contextual).unwrap()),
+        native: None,
+    };
+    assert!(ruled(&ir, rule).is_empty());
 }
 
 #[test]
 fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     let revolve = |ir: &CadIr, profile: &[usize], side: WallSide, corners: Option<CornerRound>| {
         let wall = ThinWall {
-            thickness: Thickness::OneSide {
+            corner_round: corners,
+            ..ThinWall::new(Thickness::OneSide {
                 value: Some(positive(1.0)),
                 side: Some(side),
-            },
-            ends: None,
-            corner_round: corners,
+            })
         };
         FeatureOperation::Revolve(Box::new(Revolve {
             profile: current(edges(ir, profile)),

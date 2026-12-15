@@ -142,6 +142,47 @@ class MeasurementDependencyTests(TempSourceCase):
         self.assertEqual(self.findings("measurement_use"), [])
 
 
+class CodecDependencyTests(TempSourceCase):
+    def manifest(self, crate: str, tables: str) -> None:
+        self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n\n{tables}')
+
+    def test_unlisted_production_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-creo", "[dependencies]\ncadmpeg-codec-iges.workspace = true\n")
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-creo/Cargo.toml", 5)])
+
+    def test_ironcad_sldprt_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-ironcad",
+                      "[dependencies]\ncadmpeg-codec-sldprt.workspace = true\n")
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-ironcad/Cargo.toml", 5)])
+
+    def test_dev_dependency_passes(self) -> None:
+        self.manifest("cadmpeg-codec-f3d", "[dev-dependencies]\ncadmpeg-codec-step.workspace = true\n")
+        self.assertEqual(self.findings("codec_dependency"), [])
+
+    def test_target_table_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-iges",
+                      "[target.'cfg(unix)'.dependencies]\ncadmpeg-codec-step.workspace = true\n")
+        self.assertEqual([item.line for item in self.findings("codec_dependency")], [5])
+
+    def test_renamed_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-nx",
+                      '[dependencies]\nstep = { package = "cadmpeg-codec-step", version = "0" }\n')
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-nx/Cargo.toml", 5)])
+
+    def test_stale_allowance_fails(self) -> None:
+        self.manifest("cadmpeg-codec-ironcad", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+        allowance = {("cadmpeg-codec-ironcad", "cadmpeg-codec-sldprt")}
+        with patch.object(policy, "CODEC_DEPENDENCY_ALLOWLIST", allowance):
+            findings = self.findings("codec_dependency")
+        self.assertEqual([item.message[:6] for item in findings], ["Stale "])
+
+
 class ForeignNativeNamespaceTests(TempSourceCase):
     def codec(self, name: str = "step", format_id: str = "step") -> str:
         root = f"crates/cadmpeg-codec-{name}/src"
@@ -1100,6 +1141,15 @@ class AuthoringPaths(TempSourceCase):
                 self.assertEqual([(f.path, f.line) for f in findings], [(name, 1)])
                 self.assertIn("/home/author/", findings[0].message)
                 path.unlink()
+
+    def test_work_and_side_prefixes(self) -> None:
+        for prefix in ("/work/", "/side", "/side2/"):
+            with self.subTest(prefix=prefix):
+                path = prefix + "synthetic/template.svg"
+                self.write("docs/synthetic.md", f'<File name="{path}"/>\n')
+                self.assertEqual(len(self.findings("authoring_path")), 1)
+                self.write("docs/synthetic.md", f"https://example.invalid{path}\n")
+                self.assertEqual(self.findings("authoring_path"), [])
 
     def test_a_relative_path_and_a_url_segment_are_not_authoring_paths(self) -> None:
         self.write(

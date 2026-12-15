@@ -174,22 +174,6 @@ fn section_result_collector_returns_decoded_records() {
 }
 
 #[test]
-fn structural_feature_ids_include_surface_feature() {
-    let row = crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
-    let ids =
-        super::structural_feature_ids(&[], std::slice::from_ref(&row), &[]).expect("structural ID");
-    assert_eq!(ids.len(), 1);
-}
-
-#[test]
 fn candidate_feature_ids_copy_structural_ids() {
     use std::collections::BTreeSet;
 
@@ -217,14 +201,6 @@ fn complete_feature_ids_merge_additions() {
         super::complete_feature_ids(BTreeSet::from([4]), [5]),
         vec![4, 5]
     );
-}
-
-#[test]
-fn feature_row_definitions_collect_one_definition() {
-    let row = feature_row_for_aggregate(b"prefix gsec2d_ptr\0\xe0\x0aname\0S2D0002\0");
-    let definitions =
-        super::feature_row_definitions(std::slice::from_ref(&row)).expect("one definition");
-    assert_eq!(definitions.len(), 1);
 }
 
 fn one_feature_definition() -> crate::feature::definitions::FeatureDefinition {

@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
-use crate::brep::{ShapePayloadRecord, Tables, TextShapeKind};
+use crate::brep::{Tables, TextShapeKind};
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
@@ -50,12 +50,7 @@ fn assert_incidence(shape: &str, free_vertices: usize, vertices: usize, losses: 
     let decoded = decode(shape);
     let ir = decoded.ir();
     assert_valid_document(ir);
-    let payloads = ir
-        .native
-        .namespace("fcstd")
-        .expect("native shapes")
-        .arena_as::<ShapePayloadRecord>("shape_payloads")
-        .expect("shape payloads");
+    let payloads = crate::test_support::shape_payloads(ir);
     let tables = Tables::from_payload(&payloads[0]).expect("shape tables");
     let compound = tables
         .tshapes

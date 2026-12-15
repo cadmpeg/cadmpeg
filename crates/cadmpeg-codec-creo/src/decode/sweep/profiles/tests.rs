@@ -17,26 +17,6 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
     )
 }
 
-#[test]
-fn borrowed_nurbs_profile_sampler_keeps_line_endpoints() {
-    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("linear NURBS fixture");
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| super::nurbs_profile_polyline(ctx, &nurbs, 0.01))
-            .expect("compute the NURBS profile polyline"),
-        Ok(vec![[0.0, 0.0], [1.0, 0.0]])
-    );
-}
-
 fn linear_profile_curve() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
         1,

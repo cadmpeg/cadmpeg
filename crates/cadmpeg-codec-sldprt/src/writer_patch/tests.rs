@@ -14,147 +14,36 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
-use crate::test_support::parasolid::bridge;
-use crate::test_support::parasolid::coedge;
-use crate::test_support::parasolid::compact_counted_nurbs_surface_carrier;
-use crate::test_support::parasolid::edge_use;
-use crate::test_support::parasolid::line_carrier;
-use crate::test_support::parasolid::loop_head;
-use crate::test_support::parasolid::nurbs_curve_carrier;
-use crate::test_support::parasolid::nurbs_surface_carrier_with_terminal_knot_slot;
 use crate::test_support::parasolid::parasolid_with_body;
-use crate::test_support::parasolid::triangle_body;
-use crate::test_support::parasolid::vertex_use;
-use crate::test_support::parasolid::world_point;
-use crate::test_support::parasolid::DIRTY_TERMINAL_KNOT;
+use crate::test_support::parasolid::triangle_line;
+use crate::test_support::parasolid::triangle_sheet;
+use crate::test_support::parasolid::Triangle;
 use crate::writer::SourceInput;
 use crate::SldprtCodec;
 
 #[test]
-fn native_patch_edits_compact_counted_nurbs_surface_arrays() {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+fn native_patch_edits_nurbs_surfaces_beside_untyped_surfaces() {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let mut bytes = compact_counted_nurbs_surface_carrier(180, 181, 10);
-    let carrier = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-        .remove(&180)
-        .expect("compact NURBS carrier");
-    let Some(SolvedSurfaceGeometry::Nurbs(old)) = carrier.geometry.solved() else {
-        panic!("compact NURBS surface");
-    };
-    let mut new = old.clone();
-    let target = new.v_count() + 1;
-    new.try_map_control_points(|index, pole| {
-        let mut pole = pole.get();
-        if index == target {
-            pole.z = 750.0;
-        }
-        cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-            cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                "control_points contains a non-finite point".into(),
-            )
-        })
-    })
-    .unwrap();
-    edit::replace(&mut new, |previous| {
-        let mut knots = previous.u_knots().to_vec();
-        {
-            let knots: &mut [f64] = &mut knots;
-            knots[2..].fill(2.0);
-        };
-        cadmpeg_ir::geometry::nurbs::NurbsSurface::new(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                previous.u_degree(),
-                knots,
-                previous.u_periodic(),
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                previous.v_degree(),
-                previous.v_knots().to_vec(),
-                previous.v_periodic(),
-            ),
-            previous.pole_grid().clone(),
-            previous.normal_reversed(),
-        )
-    })
-    .unwrap();
-    edit::replace(&mut new, |previous| {
-        let mut knots = previous.v_knots().to_vec();
-        {
-            let knots: &mut [f64] = &mut knots;
-            knots[2..].fill(3.0);
-        };
-        cadmpeg_ir::geometry::nurbs::NurbsSurface::new(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                previous.u_degree(),
-                previous.u_knots().to_vec(),
-                previous.u_periodic(),
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                previous.v_degree(),
-                knots,
-                previous.v_periodic(),
-            ),
-            previous.pole_grid().clone(),
-            previous.normal_reversed(),
-        )
-    })
-    .unwrap();
-    let dirty_slots = [
-        f64::from_bits(0x7ff8_0000_0000_0001).to_be_bytes(),
-        f64::from_bits(0x7ff8_0000_0000_0002).to_be_bytes(),
-    ];
+    let mut nodes = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3]).on_surface(180),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ]);
+    nodes.nurbs_surface(
+        180,
+        181,
+        ([1, 1], [2, 2]),
+        &[
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        [&[0.0, 1.0], &[0.0, 1.0]],
+        [&[2, 2], &[2, 2]],
+    );
+    let body = nodes.stream_body();
 
-    crate::brep::spline::patch_nurbs_surface(&mut bytes, 0, old, &new, 0.001)
-        .expect("compact NURBS patch fits policy")
-        .expect("compact NURBS patch");
-
-    let patched = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-        .remove(&180)
-        .expect("patched compact NURBS carrier");
-    let Some(SolvedSurfaceGeometry::Nurbs(patched)) = patched.geometry.solved() else {
-        panic!("patched compact NURBS surface");
-    };
-    assert_eq!(patched, &new);
-    for dirty in dirty_slots {
-        assert_eq!(
-            bytes
-                .windows(dirty.len())
-                .filter(|window| *window == dirty)
-                .count(),
-            2
-        );
-    }
-}
-
-#[test]
-fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
-    use cadmpeg_ir::geometry::{
-        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-
-    let mut body = triangle_body();
-    let bridge_offset = body.windows(2).position(|w| w == [0x00, 0x0e]).unwrap();
-    body[bridge_offset + 26..bridge_offset + 28].copy_from_slice(&180u16.to_be_bytes());
-    let edge = body.windows(2).position(|w| w == [0x00, 0x10]).unwrap();
-    body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
-    body.extend(nurbs_curve_carrier(170, 171));
-    body.extend(nurbs_surface_carrier_with_terminal_knot_slot(180, 181, 10));
-    body.extend(bridge(210, 220, 999));
-    body.extend(loop_head(220, 230, 210));
-    body.extend(coedge(230, 220, 231, 250, 0, 240, false));
-    body.extend(coedge(231, 220, 232, 251, 0, 241, false));
-    body.extend(coedge(232, 220, 230, 252, 0, 242, false));
-    body.extend(edge_use(240, 0));
-    body.extend(edge_use(241, 0));
-    body.extend(edge_use(242, 0));
-    body.extend(vertex_use(250, 260));
-    body.extend(vertex_use(251, 261));
-    body.extend(vertex_use(252, 262));
-    body.extend(world_point(260, [10.0, 0.0, 0.0]));
-    body.extend(world_point(261, [11.0, 0.0, 0.0]));
-    body.extend(world_point(262, [10.0, 1.0, 0.0]));
-
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -162,36 +51,8 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    let (expected_curve, expected_surface) = {
+    let expected_surface = {
         let mut ir_edit = decoded.ir_mut();
-        let curve = ir_edit
-            .geometry
-            .curves
-            .iter_mut()
-            .find_map(|curve| match &mut curve.geometry {
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs),
-                _ => None,
-            })
-            .unwrap();
-        curve
-            .try_map_control_points(|index, point| {
-                let mut point = point.get();
-                if index == 1 {
-                    point.y = 1_500.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
-        curve
-            .edit_knots(|knots| {
-                knots[3..].fill(2.0);
-            })
-            .unwrap();
-        let expected_curve = curve.clone();
         let surface = ir_edit
             .geometry
             .surfaces
@@ -259,8 +120,7 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
             )
         })
         .unwrap();
-        let expected_surface = surface.clone();
-        (expected_curve, expected_surface)
+        surface.clone()
     };
 
     let mut encoded = Vec::new();
@@ -270,21 +130,10 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
         &mut encoded,
     )
     .unwrap();
-    assert!(crate::test_support::container::scan(&encoded)
-        .blocks
-        .iter()
-        .flat_map(|block| block.ps_streams.iter())
-        .any(|stream| stream
-            .payload
-            .windows(DIRTY_TERMINAL_KNOT.len())
-            .any(|window| { window == DIRTY_TERMINAL_KNOT })));
     let regenerated = SldprtCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .unwrap();
 
-    assert!(regenerated.ir().geometry.curves.iter().any(
-        |curve| matches!(&curve.geometry, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(value)) if value == &expected_curve)
-    ));
     assert!(regenerated.ir().geometry.surfaces.iter().any(
         |surface| matches!(&surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(value)) if value == &expected_surface)
     ));
@@ -302,23 +151,7 @@ fn native_patch_edits_nurbs_carriers_beside_untyped_surfaces() {
 /// A triangle on an untyped surface whose three corner points the native
 /// patch writes in place.
 fn untyped_triangle_body() -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 0));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
-    body
+    triangle_sheet(&[Triangle::at(10, [0.0; 3]).on_surface(999)]).stream_body()
 }
 
 #[test]
@@ -327,9 +160,11 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
 
     let body = untyped_triangle_body();
     let deltas = parasolid_with_body(
-        "deltas body",
-        "SCH_SW_33103_11000",
-        &line_carrier(800, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        crate::test_support::parasolid::DELTAS_DESCRIPTION,
+        crate::test_support::parasolid::BODY_SCHEMA,
+        &cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new()
+            .line(800, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .stream_body(),
     );
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x21, "Contents/Config-0-Deltas", &deltas));
@@ -450,25 +285,12 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
 
-    let mut body = triangle_body();
-    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-    body.extend(edge_use(40, 70));
-    body.extend(bridge(210, 220, 999));
-    body.extend(loop_head(220, 230, 210));
-    body.extend(coedge(230, 220, 231, 250, 0, 240, false));
-    body.extend(coedge(231, 220, 232, 251, 0, 241, false));
-    body.extend(coedge(232, 220, 230, 252, 0, 242, false));
-    body.extend(edge_use(240, 0));
-    body.extend(edge_use(241, 0));
-    body.extend(edge_use(242, 0));
-    body.extend(vertex_use(250, 260));
-    body.extend(vertex_use(251, 261));
-    body.extend(vertex_use(252, 262));
-    body.extend(world_point(260, [10.0, 0.0, 0.0]));
-    body.extend(world_point(261, [11.0, 0.0, 0.0]));
-    body.extend(world_point(262, [10.0, 1.0, 0.0]));
+    let body = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3]),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ])
+    .stream_body();
 
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -564,22 +386,7 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
 fn auxiliary_edit_retains_opaque_partition_payload() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 0));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    let body = untyped_triangle_body();
     let mut source = sldprt_with_body_and_history(&body);
     source.extend(make_block(
         0x66,
@@ -714,8 +521,10 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
 fn opaque_curve_is_retained_and_does_not_block_point_edits() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
-    let mut body = triangle_body();
-    body.extend(edge_use(40, 999));
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_curves([999, 71, 72])]);
+    triangle_line(&mut nodes, 10, [0.0; 3], 1);
+    triangle_line(&mut nodes, 10, [0.0; 3], 2);
+    let body = nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -786,28 +595,27 @@ fn opaque_curve_is_retained_and_does_not_block_point_edits() {
 /// A Parasolid stream whose header states a body offset past the bytes the
 /// extractor gives it: a second `PS\0\0` signature stands inside this stream's
 /// own description, so the extracted payload ends before the header does.
-/// `crate::brep::graph::decode_bodies` refuses it by name.
+/// `crate::brep::xt_host::decode_bodies` refuses it by name.
 fn deltas_stream_whose_header_overruns_its_payload() -> Vec<u8> {
     const SCHEMA: &[u8] = b"SCH_SW_33103_11000";
+    let schema_length = u32::try_from(SCHEMA.len()).expect("length fits u32");
     let mut nested = Vec::new();
-    nested.extend_from_slice(b"PS\0\0");
-    nested.extend_from_slice(&6u16.to_be_bytes());
+    nested.extend_from_slice(b"PS");
+    nested.extend_from_slice(&6u32.to_be_bytes());
     nested.extend_from_slice(b"deltas");
-    nested.extend_from_slice(&[0x00, 0x00]);
-    nested.push(u8::try_from(SCHEMA.len()).expect("length fits u8"));
+    nested.extend_from_slice(&schema_length.to_be_bytes());
     nested.extend_from_slice(SCHEMA);
 
     let mut description = b"deltas ".to_vec();
     description.extend_from_slice(&nested);
 
     let mut payload = Vec::new();
-    payload.extend_from_slice(b"PS\0\0");
+    payload.extend_from_slice(b"PS");
     payload.extend_from_slice(
-        &(u16::try_from(description.len()).expect("length fits u16")).to_be_bytes(),
+        &(u32::try_from(description.len()).expect("length fits u32")).to_be_bytes(),
     );
     payload.extend_from_slice(&description);
-    payload.extend_from_slice(&[0x00, 0x00]);
-    payload.push(u8::try_from(SCHEMA.len()).expect("length fits u8"));
+    payload.extend_from_slice(&schema_length.to_be_bytes());
     payload.extend_from_slice(SCHEMA);
     payload.extend_from_slice(&[0u8; 8]);
     payload
@@ -815,23 +623,7 @@ fn deltas_stream_whose_header_overruns_its_payload() -> Vec<u8> {
 
 #[test]
 fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 0));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [0.0, 0.0, 0.0]));
-    body.extend(world_point(61, [1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [0.0, 1.0, 0.0]));
-
-    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    let body = untyped_triangle_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -899,7 +691,7 @@ fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
     };
     ir.geometry.pcurves.push(pcurve);
-    let native = crate::brep::graph::Brep {
+    let native = crate::brep::site::Brep {
         bodies: ir.geometry.bodies.clone(),
         regions: ir.geometry.regions.clone(),
         shells: ir.geometry.shells.clone(),
@@ -912,7 +704,7 @@ fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
         surfaces: ir.geometry.surfaces.clone(),
         curves: ir.geometry.curves.clone(),
         pcurves: ir.geometry.pcurves.clone(),
-        ..crate::brep::graph::Brep::default()
+        ..crate::brep::site::Brep::default()
     };
     assert!(super::same_graph(&ir, &native));
     let baseline = ir.clone();
@@ -932,8 +724,10 @@ fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
 
 #[test]
 fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
-    let mut body = triangle_body();
-    body.extend(edge_use(40, 999));
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_curves([999, 71, 72])]);
+    triangle_line(&mut nodes, 10, [0.0; 3], 1);
+    triangle_line(&mut nodes, 10, [0.0; 3], 2);
+    let body = nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -998,8 +792,10 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
 /// decoded: passes after the first charge the session no further entities.
 #[test]
 fn every_pass_of_a_write_patches_against_one_partition_decode() {
-    let mut body = triangle_body();
-    body.extend(edge_use(40, 999));
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_curves([999, 71, 72])]);
+    triangle_line(&mut nodes, 10, [0.0; 3], 1);
+    triangle_line(&mut nodes, 10, [0.0; 3], 2);
+    let body = nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

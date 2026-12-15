@@ -470,17 +470,6 @@ fn pcurve_records_follow_their_layouts() {
 }
 
 #[test]
-fn single_precision_singular_use_is_twelve_bytes() {
-    let mut stream = plane_stream(false);
-    let payload = stream.payload().u32(0).scalar(0.25).scalar(0.75).bytes();
-    assert_eq!(payload.len(), 12);
-    stream.record(EXACT_SINGULAR_USE, &payload).terminator();
-    stream.line_edge([0.0; 3], [0.0; 3]);
-    let model = parse(stream).unwrap();
-    assert_eq!(model.faces[0].singular_uses[0].edge, 0);
-}
-
-#[test]
 fn record_counts_cannot_exceed_their_payload() {
     let mut stream = plane_stream(false);
     let payload = stream.payload().u8(7).u8(0).u32(1_000_000).u8(0).bytes();

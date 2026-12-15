@@ -59,7 +59,11 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: picks::selected_in(source, "surfacesAndFaces", context.state(source).as_deref())?,
+            faces: picks::selected_in(
+                source,
+                "surfacesAndFaces",
+                context.state(source).as_deref(),
+            )?,
             distance: Some(distance),
         }],
         result: OffsetResult::Copy(output(Boolean::NewBody)),

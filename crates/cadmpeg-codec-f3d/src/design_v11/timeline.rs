@@ -9,7 +9,8 @@
 //! envelope bound to it. A reverse-normal linked scope that is no item is a
 //! member of its own before the item that follows it. An item with no such
 //! scope is a feature of the family its record type establishes, or a native
-//! feature named by that type.
+//! feature named by that type. A timeline group item is no feature: each
+//! group is a folder over the run of its member items.
 //!
 //! The rolled-back flags of the items' scope tails place the rollback marker
 //! of a timeline before its first rolled-back item. A timeline whose items
@@ -19,7 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -37,6 +38,7 @@ use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 /// The containers and features of one document's timelines.
 #[derive(Default)]
@@ -50,6 +52,72 @@ pub(super) struct Projected {
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
 }
 
+impl Projected {
+    /// Keep the authored order and the built prefix of the delivered joints.
+    /// Returns whether this removed any modeling features.
+    pub(super) fn retain_assembly(&mut self) -> bool {
+        let count = self.features.len();
+        self.features.retain(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Joint(_) | FeatureOperation::RigidGroup(_)
+            )
+        });
+
+        let kept = self.features.iter().map(|f| &f.id).collect::<HashSet<_>>();
+        for container in &mut self.containers {
+            let keep = |member: &Member| matches!(member, Member::Feature(id) if kept.contains(id));
+            match container {
+                Container::Ordered {
+                    members,
+                    rollback,
+                    folders,
+                    ..
+                } => {
+                    if let Some(Rollback::Before(marker)) = rollback {
+                        *rollback = Some(
+                            members
+                                .iter()
+                                .skip_while(|m| *m != marker)
+                                .find(|m| keep(m))
+                                .cloned()
+                                .map_or(Rollback::End, Rollback::Before),
+                        );
+                    }
+                    members.retain(keep);
+                    folders.clear();
+                }
+                Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                    members.retain(keep);
+                }
+            }
+        }
+        count != self.features.len()
+    }
+
+    pub(super) fn roots(&self) -> Vec<ContainerId> {
+        let nested = self
+            .containers
+            .iter()
+            .flat_map(|container| match container {
+                Container::Ordered { members, .. } => members.iter().collect::<Vec<_>>(),
+                Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                    members.iter().collect()
+                }
+            })
+            .filter_map(|member| match member {
+                Member::Container(id) => Some(id),
+                Member::Feature(_) => None,
+            })
+            .collect::<HashSet<_>>();
+        self.containers
+            .iter()
+            .filter(|container| !nested.contains(container.id()))
+            .map(|container| container.id().clone())
+            .collect()
+    }
+}
+
 /// The timeline containers and item features of every document of the
 /// decode, keyed by the document's identity prefix (empty for the root
 /// document, the definition key and `@` for a referenced design). A timeline
@@ -60,6 +128,7 @@ pub(super) fn project(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
     types: &[SegmentType],
+    groups: &[DesignTimelineGroup],
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
     let mut streams = BTreeMap::<&str, Vec<&DesignFeatureTimeline>>::new();
@@ -80,10 +149,20 @@ pub(super) fn project(
             stored_of.entry(stream).or_default().push(feature);
         }
     }
+    let mut groups_of = HashMap::<&str, Vec<&DesignTimelineGroup>>::new();
+    for group in groups {
+        if let Some(stream) = native_stream(&group.id) {
+            groups_of.entry(stream).or_default().push(group);
+        }
+    }
+    for groups in groups_of.values_mut() {
+        groups.sort_by_key(|group| group.record_index);
+    }
     let mut documents = BTreeMap::<String, Projected>::new();
     for (stream, mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
         let item_types = ItemTypes::new(types, stream);
+        let stream_groups = groups_of.get(stream).map_or(&[][..], Vec::as_slice);
         let run = records
             .iter()
             .flat_map(|timeline| timeline.frame().items().iter().map(|item| item.value))
@@ -103,11 +182,19 @@ pub(super) fn project(
                 .or_default();
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
+            let mut positions = HashMap::<u64, usize>::new();
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
             for entry in entries {
                 ctx.charge_entities(1, "project F3D v11 timeline item")?;
                 let record = entry.record();
+                if matches!(entry, Entry::Item(_)) && item_types.is_group(record) {
+                    continue;
+                }
                 let scope = order.scope(record);
+                let stored = match entry {
+                    Entry::Follower(record) => order.features.get(&record).copied(),
+                    Entry::Item(record) => order.feature(record),
+                };
                 let feature = match entry {
                     Entry::Follower(record) => match order.features.get(&record) {
                         Some(stored) => resolved_item(stored),
@@ -125,21 +212,33 @@ pub(super) fn project(
                         .and_then(|scope| scope.tail_flags)
                         .map(|flags| flags.rolled_back),
                 );
+                if let Entry::Item(record) = entry {
+                    positions.insert(record, members.len());
+                }
                 members.push(Member::Feature(feature.id.clone()));
-                projected
-                    .items
-                    .insert(feature.id.clone(), (stream.to_owned(), record));
+                let tail_key = stored.map_or_else(
+                    || (stream.to_owned(), record),
+                    |stored| {
+                        (
+                            native_stream(&stored.scope.id).unwrap_or(stream).to_owned(),
+                            u64::from(stored.scope.record_index),
+                        )
+                    },
+                );
+                projected.items.insert(feature.id.clone(), tail_key);
                 projected.features.push(feature);
             }
             ctx.charge_entities(1, "project F3D v11 timeline")?;
             let id = container_id(timeline.id());
             let rollback = rollback(&id, &members, &rolled_back, losses);
+            let listed = items.iter().map(|item| item.value).collect::<HashSet<_>>();
+            let folders = folders(&id, stream_groups, &positions, &listed, losses);
             projected.containers.push(Container::Ordered {
                 name: None,
                 id,
                 kind: OrderedKind::Timeline,
                 members,
-                folders: Vec::new(),
+                folders,
                 rollback: Some(rollback),
                 placement: None,
             });
@@ -198,6 +297,69 @@ fn rollback(
         .get(first)
         .cloned()
         .map_or(Rollback::End, Rollback::Before)
+}
+
+/// The folders of the timeline `id` whose member of each item record is at
+/// `positions`: one per group of `groups` whose members are items of this
+/// timeline, outermost first. A group whose members are not one run of the
+/// timeline, or whose run crosses the run of another group, charges a loss
+/// and has no folder. A group that no item of the timeline (`listed`) names
+/// charges the nesting assumption.
+fn folders(
+    id: &ContainerId,
+    groups: &[&DesignTimelineGroup],
+    positions: &HashMap<u64, usize>,
+    listed: &HashSet<u64>,
+    losses: &mut Vec<LossNote>,
+) -> Vec<Folder> {
+    let mut runs = Vec::new();
+    for group in groups {
+        let placed = group
+            .members
+            .iter()
+            .filter_map(|member| positions.get(&u64::from(*member)).copied())
+            .collect::<Vec<_>>();
+        let (Some(&first), Some(&last)) = (placed.iter().min(), placed.iter().max()) else {
+            continue;
+        };
+        let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
+            continue;
+        };
+        if placed.len() != group.members.len()
+            || usize::try_from(last - first).ok() != Some(placed.len() - 1)
+        {
+            losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
+                "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
+                group.record_index
+            )));
+            continue;
+        }
+        if !listed.contains(&u64::from(group.record_index)) {
+            losses.push(F3dLossCode::HistoryTimelineGroupNestingAssumed.note(format!(
+                "timeline {id}: group {} is no item; its folder is stated nested in the folder of its containing group",
+                group.record_index
+            )));
+        }
+        let name = (!group.label.trim().is_empty() && !group.label.chars().any(char::is_control))
+            .then(|| group.label.clone());
+        runs.push(Folder { name, first, last });
+    }
+    runs.sort_by_key(|folder| (folder.first, std::cmp::Reverse(folder.last)));
+    let mut folders = Vec::<Folder>::with_capacity(runs.len());
+    for folder in runs {
+        if folders
+            .iter()
+            .any(|kept| kept.last >= folder.first && kept.last < folder.last)
+        {
+            losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
+                "timeline {id}: the group run {}..={} crosses another group run; it stands in no folder",
+                folder.first, folder.last
+            )));
+            continue;
+        }
+        folders.push(folder);
+    }
+    folders
 }
 
 /// One entry of a timeline's member run: an item, or a reverse-normal linked
@@ -406,8 +568,10 @@ struct ItemTypes<'a>(HashMap<u64, &'a str>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
+        let prefix = document_prefix(stream);
         let Some(entry) = stream
             .strip_prefix("f3d:")
+            .and_then(|local| local.strip_prefix(prefix))
             .and_then(crate::ids::decode_identity_key_component)
         else {
             return Self(HashMap::new());
@@ -415,7 +579,16 @@ impl<'a> ItemTypes<'a> {
         let mut guids = HashMap::new();
         for design_type in types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, &entry)
+                document_prefix(scope) == prefix
+                    && scope
+                        .strip_prefix("f3d:")
+                        .and_then(|local| local.strip_prefix(prefix))
+                        .is_some_and(|local| {
+                            crate::design::decode::meta::meta_scope_matches_bulk(
+                                &format!("f3d:{local}"),
+                                &entry,
+                            )
+                        })
             })
         }) {
             for &entity in design_type.entities.values() {
@@ -427,6 +600,13 @@ impl<'a> ItemTypes<'a> {
 
     fn guid(&self, record: u64) -> Option<&'a str> {
         self.0.get(&record).copied()
+    }
+
+    /// Whether `record` is a timeline group.
+    fn is_group(&self, record: u64) -> bool {
+        self.guid(record).is_some_and(|guid| {
+            guid.eq_ignore_ascii_case(crate::design::decode::timeline_group::GROUP_TYPE)
+        })
     }
 }
 
@@ -460,4 +640,98 @@ fn container_id(native: &str) -> ContainerId {
             .then(cadmpeg_ir::identity_key!(":"))
             .with_tail(&native),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::entity_header::DesignTimelineFrame;
+    use crate::records::feature::scope::DesignFeatureKind;
+    use crate::records::identity::Located;
+
+    #[test]
+    fn member_base_features_use_their_scope_record_for_state_tails() {
+        let streams = [
+            "f3d:first@Design/BulkStream.dat",
+            "f3d:second@Design/BulkStream.dat",
+        ];
+        let scopes = streams.map(|stream| {
+            DesignParameterScope::empty(
+                &format!("{stream}:design-parameter-scope#20"),
+                DesignFeatureKind::BaseFeature,
+                20,
+            )
+        });
+        let stored = scopes
+            .iter()
+            .map(|scope| Stored {
+                scope,
+                id: crate::ids::neutral_feature_id(scope),
+                ordinal: 0,
+                name: "Base Feature".to_owned(),
+                suppressed: false,
+                sketch: None,
+            })
+            .collect::<Vec<_>>();
+        let timelines = streams.map(|stream| {
+            DesignFeatureTimeline::try_new(
+                format!("{stream}:design-feature-timeline#0"),
+                DesignTimelineFrame::test_items(
+                    0,
+                    vec![Located {
+                        value: 10,
+                        offset: 0,
+                    }],
+                ),
+                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+                std::num::NonZeroU64::new(1).unwrap(),
+                0,
+                std::num::NonZeroU64::new(1).unwrap(),
+            )
+            .unwrap()
+        });
+        let documents = crate::test_support::with_decode_context(|ctx| {
+            project(ctx, &stored, &scopes, &timelines, &[], &[], &mut Vec::new())
+        })
+        .unwrap();
+        for (index, prefix) in ["first@", "second@"].iter().enumerate() {
+            let projected = &documents[*prefix];
+            let feature = &stored[index].id;
+            assert_eq!(projected.items[feature], (streams[index].to_owned(), 20));
+        }
+    }
+    #[test]
+    fn member_item_types_do_not_use_another_members_registration() {
+        use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+        use crate::records::identity::ReferenceRun;
+        let types = [
+            ("first", "54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
+            ("second", "BA3059E4-4B23-4D02-9D18-E7BB95C991F3"),
+        ]
+        .map(|(member, guid)| {
+            SegmentType::try_new(
+                format!("f3d:{member}@Design/MetaStream.dat:design-type#0"),
+                SegmentTypeData {
+                    byte_offset: 0,
+                    type_guid: guid.to_owned().try_into().unwrap(),
+                    type_guid_offset: 0,
+                    base_type_guid: BaseTypeGuid::Absent,
+                    version: 1,
+                    version_offset: 0,
+                    module: "Fusion".into(),
+                    entities: ReferenceRun::unlocated(vec![10]),
+                },
+            )
+            .unwrap()
+        });
+        for (member, expected) in [("first", "NewComponent"), ("second", "CopyPasteBodies")] {
+            let stream = format!("f3d:{member}@Design/BulkStream.dat");
+            let types = ItemTypes::new(&types, &stream);
+            assert_eq!(
+                operation::type_family(types.guid(10).unwrap()),
+                Family::Native(expected.to_owned())
+            );
+            assert!(types.guid(20).is_none());
+        }
+    }
 }

@@ -430,9 +430,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         .expect("shape");
     assert_eq!(shape.family, crate::native::PropertyFamily::Geometry);
     assert_eq!(shape.side_entries(), vec!["Shape.brp"]);
-    let shape_payloads = namespace
-        .arena_as::<crate::brep::ShapePayloadRecord>("shape_payloads")
-        .expect("shape payloads");
+    let shape_payloads = crate::test_support::shape_payloads(result.ir());
     assert_eq!(shape_payloads.len(), 1);
     assert_eq!(shape_payloads[0].payload.topology_version(), Some(1));
     assert!(result.report().geometry_transferred());
@@ -918,7 +916,7 @@ fn only_the_direct_part_entry_of_an_exact_shape_must_resolve() {
                 let result = super::resolve_side_entries(
                     ctx,
                     &mut graph.properties,
-                    &entries,
+                    &|name: &str| entries.contains_key(name),
                     &std::collections::BTreeSet::new(),
                     &mut losses,
                 );
@@ -963,7 +961,7 @@ fn a_missing_optional_side_entry_is_noted_once_with_a_floor() {
             super::resolve_side_entries(
                 ctx,
                 &mut graph.properties,
-                &entries,
+                &|name: &str| entries.contains_key(name),
                 &unreadable,
                 &mut losses,
             )
@@ -1035,7 +1033,7 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
                 )
                 .expect("bounded geometry property");
                 let payload = b"payload".to_vec();
-                let present = [
+                let present: std::collections::BTreeMap<String, _> = [
                     "Box.Shape.brp",
                     "MeshKernel.bms",
                     "PointKernel.bin",
@@ -1053,7 +1051,7 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
                 let resolves = super::resolve_side_entries(
                     ctx,
                     &mut absent.properties,
-                    &present,
+                    &|name: &str| present.contains_key(name),
                     &std::collections::BTreeSet::new(),
                     &mut Vec::new(),
                 )

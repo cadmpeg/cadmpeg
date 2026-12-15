@@ -11,6 +11,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -26,15 +27,21 @@ pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
 /// The operation of `feature`, a node of `history` that is a feature.
 ///
-/// A family whose operands this unit does not read is `Unresolved`. A base
-/// body is `Stored` with origin `Base` once the state after it names its
-/// bodies; until then its bodies are typed with the carrier unread, so it is
-/// `Native`. A node of no established class is `Native`.
+/// A family whose operands this unit does not read is `Unresolved`. Base
+/// bodies enter the stored-geometry projection as `Native`. A node of no
+/// established class is `Native`.
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
     by_source: &HashMap<FeatureSource, &Feature>,
 ) -> FeatureOperation {
+    if feature.input_class.as_deref() == Some("moFlatPattern_c") {
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::FlatPattern { fixed: None },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     if feature.input_class.as_deref() == Some(BASE_BODY_CLASS) {
         return native(feature);
     }
@@ -95,6 +102,7 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let input = ConstructionInput {
         role: Some(InputRole {

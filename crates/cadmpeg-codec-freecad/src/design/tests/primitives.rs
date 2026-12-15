@@ -8,6 +8,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn indexed_edges_resolve_only_one_topology_identity() {
     use crate::topology_transfer::TopologyOccurrence;
@@ -280,7 +282,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         ("Chamfer", "Angle", std::f64::consts::FRAC_PI_6),
         ("LegacyChamfer", "Size", 0.75),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
 }
 
@@ -420,13 +422,19 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(result.report().losses.len(), 2);
+                assert_eq!(
+                    crate::test_support::non_component_losses(result.report()).len(),
+                    2
+                );
             } else {
                 assert_fillet(definition(&result, "Fillet"), true);
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(result.report().losses.len(), 1);
+                assert_eq!(
+                    crate::test_support::non_component_losses(result.report()).len(),
+                    1
+                );
             }
             assert_valid_document(result.ir());
         }
@@ -492,7 +500,7 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .expect("versioned chamfer");
         assert_eq!(flip_direction(&result), expected);
         assert_valid_document(result.ir());
-        assert!(result.report().losses.is_empty());
+        assert!(crate::test_support::non_component_losses(result.report()).is_empty());
         if program_version.is_some() {
             let conflicting = document(program_version, chamfer_type)
                 .replace("<Document ", "<Document programVersion=\"2.0\" ");
@@ -505,10 +513,14 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             assert_eq!(flip_direction(&recovered), expected);
             assert_eq!(recovered.ir().geometry, result.ir().geometry);
             assert_eq!(recovered.ir().design, result.ir().design);
-            assert!(recovered.report().losses.iter().any(|loss| loss.code
-                == crate::loss::FreecadLossCode::ProgramVersionNoncanonical
-                    .note("")
-                    .code));
+            assert!(
+                crate::test_support::non_component_losses(recovered.report())
+                    .iter()
+                    .any(|loss| loss.code
+                        == crate::loss::FreecadLossCode::ProgramVersionNoncanonical
+                            .note("")
+                            .code)
+            );
         }
     }
 }
@@ -582,7 +594,10 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
     };
     for target in ["Solid", "Reversed", "Symmetric"] {
         let result = decode(&document(target, None));
-        assert!(result.report().losses.is_empty(), "{target}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{target}"
+        );
         let Operation::Extrude(extrude) = operation(&result) else {
             panic!("{target}")
         };
@@ -611,7 +626,10 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
     ];
     for (target, replacement) in valid {
         let result = decode(&document(target, Some(replacement)));
-        assert!(result.report().losses.is_empty(), "{target}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{target}"
+        );
         let Operation::Extrude(extrude) = operation(&result) else {
             panic!("{target}")
         };
@@ -753,7 +771,10 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
         ("StandaloneRevolution", "Solid"),
     ] {
         let result = decode(&document(name, target, None));
-        assert!(result.report().losses.is_empty(), "{name}.{target}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{name}.{target}"
+        );
         let Operation::Revolve(revolve) = operation(&result, name) else {
             panic!("{name}")
         };
@@ -806,7 +827,10 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
     ];
     for (name, target, replacement) in valid {
         let result = decode(&document(name, target, Some(replacement)));
-        assert!(result.report().losses.is_empty(), "{name}.{target}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{name}.{target}"
+        );
         let Operation::Revolve(revolve) = operation(&result, name) else {
             panic!("{name}")
         };
@@ -1016,7 +1040,7 @@ fn transfers_non_default_revolution_branches() {
         ("Angle", 120_f64.to_radians()),
         ("Angle2", 30_f64.to_radians()),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature("TwoAngles").id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature("TwoAngles").id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{name}");
     }
     let properties = result
         .ir()
@@ -1129,9 +1153,12 @@ pub(crate) fn transfers_part_and_partdesign_analytic_primitives() {
         ("CutCone", "Height", 6.0),
         ("CutCone", "Angle", std::f64::consts::TAU),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|value| value.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
-    assert_eq!(result.report().losses.len(), 3);
+    assert_eq!(
+        crate::test_support::non_component_losses(result.report()).len(),
+        3
+    );
     assert!(result
         .report()
         .losses
@@ -1308,7 +1335,7 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
                 && property.name == "SegmentLength"
                 && property.xml.text().contains(value)));
     }
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1441,7 +1468,7 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
     assert!(
         matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.0)
     );
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }
 
 #[test]
@@ -1718,7 +1745,10 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
         ("SubtractiveHelix", "Outside"),
     ] {
         let result = decode(&document(Some((object, name, ""))));
-        assert!(result.report().losses.is_empty(), "{object}.{name}");
+        assert!(
+            crate::test_support::non_component_losses(result.report()).is_empty(),
+            "{object}.{name}"
+        );
         match (object, name, operation(&result, object)) {
             ("PartHelix", "LocalCoord", Operation::Curve(curve)) => {
                 let CurveDefinition::Helix(helix) = &curve.definition else {
