@@ -192,6 +192,22 @@ pub(super) fn referenced_revolve_reference_loss(
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
+    if matches!(
+        (length, scope.reference_members().len()),
+        (350, 6) | (372, 8)
+    ) && construction.second_side.is_none()
+        && construction.opposite_angle.is_none()
+        && matches!(
+            &construction.travel,
+            path_features::DesignRevolveTravel::Angle(_)
+        )
+        && usize::try_from(operation).ok() == Some(referenced_revolve::OPERATION)
+    {
+        return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+            "Revolve scope {} reads its {length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
+            scope.id
+        )));
+    }
     let base_length = match (length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
@@ -234,8 +250,9 @@ fn referenced_angle_revolve_construction(
                     count,
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION)
                 ),
-                (351, 6, Some(4))
-            ) || referenced_boolean_revolve_frame(length, count)
+                (350 | 351, 6, Some(4))
+            ) || (referenced_boolean_revolve_frame(length, count)
+                || (length, count) == (372, 8))
                 && matches!(
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION),
                     Some(1..=3)
