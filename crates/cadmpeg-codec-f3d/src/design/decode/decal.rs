@@ -7,7 +7,7 @@ use crate::bytes::typed_local_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::next_indexed_record_offset;
+use crate::metastream::next_indexed_record_offset;
 
 use crate::ids;
 use crate::layout::design_decal_image_asset_record as decal_asset;

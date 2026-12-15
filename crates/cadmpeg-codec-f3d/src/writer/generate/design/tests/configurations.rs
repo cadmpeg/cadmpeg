@@ -368,7 +368,7 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
     assert_eq!(
         b.overrides
             .features
-            .get(&crate::ids::neutral_feature_id(sketch))
+            .get(&crate::record_ids::neutral_feature_id(sketch))
             .and_then(|state| state.suppressed),
         Some(true)
     );

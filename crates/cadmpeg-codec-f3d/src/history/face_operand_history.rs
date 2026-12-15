@@ -13,11 +13,11 @@ use super::face_resolution::{
     resolve_split_tool_face, resolve_thread_face_by_transition,
     select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
-use super::history_states::StateLookup;
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -248,7 +248,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .collect::<std::collections::HashMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut ids = super::binding::FastSet::default();
+    let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
@@ -401,7 +401,7 @@ fn bind_offset_face_motion(
                     cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0),
                     held.topology(history, state),
                 ) {
-                    operand.resolved_face_slots = crate::design_v11::offset_face_selection(
+                    operand.resolved_face_slots = super::face_motion::offset_face_selection(
                         distance,
                         history,
                         (state, previous),
