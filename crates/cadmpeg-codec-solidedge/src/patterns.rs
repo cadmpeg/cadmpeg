@@ -346,7 +346,10 @@ fn read_pattern(
             });
             Ok(Read {
                 operation: pattern(seeds, layout),
-                sense_unread: extent < std::f64::consts::TAU - EPS_FULL_TURN,
+                sense_unread: (extent
+                    - (extent / std::f64::consts::TAU).round() * std::f64::consts::TAU)
+                    .abs()
+                    > EPS_FULL_TURN,
             })
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
