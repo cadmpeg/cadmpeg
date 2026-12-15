@@ -23,7 +23,6 @@ const MAX_FOOT_BYTES: usize = 2 * 1024 * 1024;
 // resource-cap: MAX_REGISTRY_BYTES = N
 const MAX_REGISTRY_BYTES: usize = MAX_FOOT_BYTES / 2;
 const SHARD_COUNT: usize = 64;
-// resource-cap: SHARD_FOOT_BYTES = N
 const SHARD_FOOT_BYTES: usize = MAX_FOOT_BYTES / SHARD_COUNT;
 
 static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
