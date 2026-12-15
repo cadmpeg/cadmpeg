@@ -1451,11 +1451,8 @@ const EPS_CONTAINMENT_DISTANCE: f64 = 1.0e-9;
 mod loop_containment;
 
 #[test]
-fn arrangement_cycle_work_admits_cubic_ring_bound() {
-    assert_eq!(
-        super::arrangement_cycle_work(1_000, 1_000),
-        Some(1_002_001_000)
-    );
+fn arrangement_cycle_work_admits_linear_ring_bound() {
+    assert_eq!(super::arrangement_cycle_work(1_000, 1_000), Some(2_001));
 }
 
 #[test]
