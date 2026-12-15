@@ -21,8 +21,8 @@ use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
 mod history;
-mod step_twins;
 mod selections;
+mod step_twins;
 
 pub(crate) mod assembly;
 mod mates;

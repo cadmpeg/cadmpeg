@@ -80,10 +80,7 @@ fn every_corpus_part_matches_its_step_twin() {
                 (actual - expected).abs() <= allowed,
                 "volume {actual} versus {expected}; allowance {allowed}"
             );
-            let actual = part
-                .bbox()
-                .measured()
-                .expect("Alibre box must be measured");
+            let actual = part.bbox().measured().expect("Alibre box must be measured");
             let expected = twin.bbox().measured().expect("STEP box must be measured");
             for (a, b) in [
                 (&actual.value().min, &expected.value().min),
@@ -101,8 +98,5 @@ fn every_corpus_part_matches_its_step_twin() {
             failures.push(name.to_owned());
         }
     }
-    assert!(
-        failures.is_empty(),
-        "STEP twin disagreements: {failures:?}"
-    );
+    assert!(failures.is_empty(), "STEP twin disagreements: {failures:?}");
 }
