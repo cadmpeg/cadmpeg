@@ -463,27 +463,7 @@ fn plan_output<E: EncoderBackend>(
         losses.extend(unhomed_members::<E>(input.ir));
     }
     if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
-        use crate::design::evaluation::EvaluationStatus;
-        use crate::design::refs::{Member, Position};
-        let states = input.ir.design.scopes.iter().flat_map(|scope| {
-            scope.current.iter().filter_map(|state| {
-                if state.status == EvaluationStatus::Current
-                    || (state.bodies.is_empty() && state.poses.is_empty())
-                {
-                    return None;
-                }
-                let id = match &state.at {
-                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                    Position::After(Member::Feature(id)) => id.as_str(),
-                };
-                Some(id.to_owned())
-            })
-        });
-        losses.extend(evaluation_stale(
-            E::NAME,
-            "writes the current geometry of these stale or failed states without a stale mark",
-            states,
-        ));
+        losses.extend(stale_current_geometry(input.ir, E::NAME));
     }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
     losses.extend(native.omission_losses(input.ir, E::NAME));
@@ -702,9 +682,7 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. Where one written output
-/// reports a lowering and another reports none, the report keeps the reported
-/// rows and notes each output that reports none. The encode refuses where no
+/// `target.*` loss names the output it charges. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -734,7 +712,6 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
-    let mut unreported_lowering = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -773,7 +750,6 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
-        let reports_no_lowering = report.lowering.is_none();
         match &mut planned {
             None => {
                 let mut report = report;
@@ -781,15 +757,6 @@ fn plan_encode_set<E: EncoderBackend>(
                 planned = Some((report, coverage));
             }
             Some((merged, _)) => merge_output(merged, &output, report)?,
-        }
-        if reports_no_lowering {
-            unreported_lowering.push(
-                output
-                    .name
-                    .as_ref()
-                    .map_or("", NonBlankString::as_str)
-                    .to_owned(),
-            );
         }
         if output.definition == root {
             root_annotations = annotations;
@@ -803,14 +770,6 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
-    if report.lowering.is_some() {
-        for name in unreported_lowering {
-            report.notes.push(format!(
-                "the output {name:?} reports no lowering, and the lowering states the rows of \
-                 the outputs that report one"
-            ));
-        }
-    }
     report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
@@ -874,7 +833,7 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
 
 /// Adds the report of `output`, an output other than the root's, to
 /// `merged`: its losses and notes, its census where both count on one basis,
-/// its lowering rows, and a note naming the output and its write path.
+/// and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -887,7 +846,6 @@ fn merge_output(
             .notes
             .push(format!("the output {name:?} was synthesized: {cause}"));
     }
-    let lowering = report.lowering;
     if merged.census.basis == report.census.basis {
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
@@ -905,15 +863,35 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
-    if let Some(lowering) = lowering {
-        if let Some(kept) = &mut merged.lowering {
-            kept.features.extend(lowering.features);
-            kept.freeze_boundaries.extend(lowering.freeze_boundaries);
-        } else {
-            merged.lowering = Some(lowering);
-        }
-    }
     Ok(())
+}
+
+/// `export:evaluation.stale` naming each current state of `ir` whose status
+/// is `Stale` or `Failed` and that holds bodies or poses, for a `format`
+/// write that writes that geometry without a stale mark.
+#[must_use]
+pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::refs::{Member, Position};
+    let states = ir.design.scopes.iter().flat_map(|scope| {
+        scope.current.iter().filter_map(|state| {
+            if state.status == EvaluationStatus::Current
+                || (state.bodies.is_empty() && state.poses.is_empty())
+            {
+                return None;
+            }
+            let id = match &state.at {
+                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                Position::After(Member::Feature(id)) => id.as_str(),
+            };
+            Some(id.to_owned())
+        })
+    });
+    evaluation_stale(
+        format,
+        "writes the current geometry of these stale or failed states without a stale mark",
+        states,
+    )
 }
 
 /// `export:definition.placed` for a payload that carries bodies and no
@@ -1545,13 +1523,6 @@ impl ExportBody {
             coverage,
             native,
         )
-    }
-
-    /// Reports `lowering` on the export.
-    #[must_use]
-    pub fn with_lowering(mut self, lowering: LoweringReport) -> Self {
-        self.lowering = Some(lowering);
-        self
     }
 }
 

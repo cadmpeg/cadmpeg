@@ -773,3 +773,116 @@ fn both_tiers_stop_at_the_earliest_uncommitted_item() {
         assert_eq!(entities(&ctx), weights.iter().sum::<u64>());
     }
 }
+
+#[test]
+fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let pool = worker_pool(3);
+    // Each heavy item waits for a normal item to start, and each normal
+    // item for a heavy item: neither tier can wait for the other to end.
+    let started = Mutex::new((0, 0));
+    let changed = std::sync::Condvar::new();
+    let meet = |heavy: bool| {
+        let mut count = started.lock().unwrap();
+        if heavy {
+            count.0 += 1;
+        } else {
+            count.1 += 1;
+        }
+        changed.notify_all();
+        let (count, _) = changed
+            .wait_timeout_while(count, Duration::from_secs(5), |count| {
+                if heavy {
+                    count.1 == 0
+                } else {
+                    count.0 == 0
+                }
+            })
+            .unwrap();
+        assert!(count.0 > 0 && count.1 > 0);
+    };
+    let weights = [10, 1, 11, 2];
+    let forks = fan_out(
+        &ctx,
+        &pool,
+        options(4, Some(2))
+            .with_heavy_weight(10)
+            .with_concurrent_heavy(),
+        &weights,
+        |&weight| weight,
+        |ctx, &weight| {
+            meet(weight >= 10);
+            if weight == 11 {
+                let inner = fan_out(
+                    ctx,
+                    &pool,
+                    options(3, None),
+                    &[0, 1, 2],
+                    |_| 0,
+                    |ctx, _| ctx.charge_entities(1, "nested entity").ok(),
+                );
+                assert_eq!(inner.len(), 3);
+                assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
+            }
+            Some(weight)
+        },
+    );
+    assert_eq!(forks.iter().map(|f| f.value).collect::<Vec<_>>(), weights);
+    assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
+    assert_eq!(entities(&ctx), 3);
+}
+
+#[test]
+fn concurrent_heavy_tiers_stop_at_the_earliest_uncommitted_item() {
+    let weights = [10, 1, 11, 2, 10];
+    for heavy_concurrent in 0..3 {
+        for stop in 0..=weights.len() {
+            let arena = DecodeArena::new();
+            let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+            let items: Vec<_> = weights.iter().enumerate().collect();
+            let mut schedule = options(4, Some(2))
+                .with_heavy_weight(10)
+                .with_concurrent_heavy();
+            schedule.max_heavy_concurrent = heavy_concurrent;
+            let forks = fan_out(
+                &ctx,
+                &worker_pool(2),
+                schedule,
+                &items,
+                |&(_, &w)| w,
+                |ctx, &(at, &w)| {
+                    ctx.charge_entities(w, "item").ok()?;
+                    (at != stop).then_some(w)
+                },
+            );
+            assert_eq!(forks.len(), stop);
+            let values = commit_in_order(&ctx, forks, &items, |ctx, &(_, &w)| {
+                ctx.charge_entities(w, "item").unwrap();
+                w
+            });
+            assert_eq!(values, weights);
+            assert_eq!(entities(&ctx), weights.iter().sum::<u64>());
+        }
+    }
+}
+
+#[test]
+fn fork_each_with_beside_commits_like_the_serial_order() {
+    let weights = [1_u64, 30, 2, 20];
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let (forks, beside) = ctx.fork_each_with_beside(
+        options(2, None),
+        &weights,
+        |&weight| weight,
+        |ctx, &weight| ctx.charge_entities(weight, "item").ok().map(|()| weight),
+        Some(|ctx: &DecodeContext<'_>| ctx.charge_entities(5, "beside").ok().map(|()| 5)),
+    );
+    let beside = beside.unwrap();
+    assert!(ctx.commit_fork(&beside));
+    assert_eq!(beside.value, 5);
+    assert_eq!(forks.iter().map(|f| f.value).collect::<Vec<_>>(), weights);
+    assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
+    assert_eq!(entities(&ctx), 5 + weights.iter().sum::<u64>());
+}

@@ -1452,4 +1452,55 @@ fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
 }
 
+#[test]
+fn shell_group_accepts_independent_empty_tail_record() {
+    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::ROLE_0X10] {
+        let scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:scope#0",
+            crate::records::feature::scope::DesignFeatureKind::Shell,
+            12,
+        );
+        let header = RecordFrame {
+            record_index: 100,
+            byte_offset: 0,
+            class_tag: "291".to_owned().try_into().unwrap(),
+        };
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"291", header.record_index);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        push_marked_reference(&mut bytes, 121);
+        bytes.extend_from_slice(&[0; 2]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        push_marked_reference(&mut bytes, 131);
+        bytes.extend_from_slice(&role.raw().to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0.0f64.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        push_marked_reference(&mut bytes, 180);
+        bytes.extend_from_slice(&[0; 2]);
+        push_marked_reference(&mut bytes, header.record_index + 1);
+        bytes.push(0);
+        push_marked_reference(&mut bytes, scope.record_index);
+        indexed_header(&mut bytes, *b"262", header.record_index);
+        indexed_header(&mut bytes, *b"256", 180);
+        bytes.extend_from_slice(&[0; 18]);
+        indexed_header(&mut bytes, *b"256", 181);
+
+        let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
+            &bytes,
+            &scope,
+            0,
+            &header,
+            Some(&std::cell::OnceCell::new()),
+            None,
+        )
+        .complete()
+        .expect("shell independent empty marker");
+        assert_eq!(group.role(), role);
+        assert_eq!(group.members()[0].value, 121);
+    }
+}
+
 mod roles;

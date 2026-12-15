@@ -157,6 +157,7 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
         member_slots: vec![None],
         slots: vec![7, 9],
         inferred: false,
+        member_evidence: Vec::new(),
     };
     let whole = PlanarProfileRef::Sketch(sketch(1).id);
     let profiled = bound(faces, None, sketch(1), &[]);

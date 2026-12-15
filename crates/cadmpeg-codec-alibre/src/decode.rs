@@ -256,6 +256,8 @@ fn from_kernel(
             annotation_records,
             unbounded_faces,
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?;
     for face in &unbounded_faces {

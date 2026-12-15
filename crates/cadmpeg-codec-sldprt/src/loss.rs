@@ -451,6 +451,8 @@ pub(crate) enum SldprtLossCode {
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
+    /// A shell edge has fewer or more than two coedge uses.
+    TopologyShellEdgeUnpaired,
     /// Referenced FIN records have conflicting complete frames.
     TopologyFinRecordAmbiguous,
     /// A canonical edge whose FIN record is an unwalked boundary dummy lacks
@@ -1028,6 +1030,7 @@ impl SldprtLossCode {
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
+            Self::TopologyShellEdgeUnpaired => "topology.shell-edge-unpaired",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
@@ -1408,6 +1411,7 @@ impl SldprtLossCode {
             | Self::TopologyBodyHierarchyDerived
             | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
+            | Self::TopologyShellEdgeUnpaired
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
@@ -1719,7 +1723,8 @@ impl SldprtLossCode {
             Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved => LossTaxonomy::MaterialNotTransferred,
-            Self::TessellationFaceOwnershipUnresolved
+            Self::TopologyShellEdgeUnpaired
+            | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry => LossTaxonomy::ReferenceGraphNotClosed,
@@ -2174,6 +2179,7 @@ mod tests {
                 "topology.ownership-withheld",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
+                "topology.shell-edge-unpaired",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
                 "topology.fin-link-unpaired-assumed",

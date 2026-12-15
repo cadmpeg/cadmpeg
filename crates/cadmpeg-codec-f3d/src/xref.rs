@@ -916,6 +916,29 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
     Ok(occurrences)
 }
 
+/// The container reference that places the `Component Insert` `scope`: the one
+/// its construction selects, else the one whose placement source is the
+/// carrier that the relation of its unbound placement names in the same Design
+/// stream, when exactly one reference has that source.
+pub(crate) fn component_insert_scope_reference<'a>(
+    references: &'a [XrefReference],
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> Option<&'a XrefReference> {
+    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    if let Some(construction) = scope.component_insert_construction() {
+        return component_insert_reference(references, stream, construction);
+    }
+    let carrier = u64::from(scope.component_insert_placement()?.carrier_record_index?);
+    let mut matches = references.iter().filter(|reference| {
+        reference
+            .placement_source
+            .as_ref()
+            .is_some_and(|source| source.stream == stream && source.carrier_record_index == carrier)
+    });
+    let reference = matches.next()?;
+    matches.next().is_none().then_some(reference)
+}
+
 /// Return the occurrence bound to a construction carrier in its Design stream.
 /// A carrier that stores no equal matrix keeps its own placement, so only an
 /// equal repeated matrix requires the reference to carry the scope transform.
@@ -1103,7 +1126,12 @@ fn bind_occurrences(
                     .iter()
                     .filter(|pose| {
                         pose.placement_record_index == placement.carrier_record_index
-                            && pose.role == reference.neutron_role.as_str()
+                            && cross_document_carrier_matches(
+                                &pose.role,
+                                pose.legacy_identity,
+                                reference.neutron_role.as_str(),
+                                &placement.frame_bytes,
+                            )
                     })
                     .filter_map(|pose| {
                         Some(crate::records::xref::XrefContainedPose {
@@ -1123,7 +1151,12 @@ fn bind_occurrences(
                     .iter()
                     .filter(|pose| {
                         pose.placement_record_index == placement.carrier_record_index
-                            && pose.role == reference.neutron_role.as_str()
+                            && cross_document_carrier_matches(
+                                &pose.role,
+                                pose.legacy_identity,
+                                reference.neutron_role.as_str(),
+                                &placement.frame_bytes,
+                            )
                     })
                     .filter_map(|pose| {
                         Some(crate::records::xref::XrefOwnedPose {
@@ -2765,7 +2798,19 @@ fn placement_matrix_and_tail(
     at: usize,
     serializer_magic: Option<u32>,
 ) -> Option<ClosedPlacement> {
-    placement_matrix_and_tail_with(body, at, serializer_magic, decode_rigid_matrix)
+    placement_matrix_and_tail_with(body, at, serializer_magic, decode_rigid_matrix, false)
+}
+
+fn cross_document_carrier_matches(
+    role: &str,
+    legacy_identity: Option<u64>,
+    reference_role: &str,
+    placement_frame: &[u8],
+) -> bool {
+    match legacy_identity {
+        Some(identity) => legacy_source_occurrence_identity(placement_frame) == Some(identity),
+        None => role == reference_role,
+    }
 }
 
 /// The closing of a component-path record. A stream with the current
@@ -2777,9 +2822,19 @@ fn component_path_closing(
     serializer_magic: Option<u32>,
     decode_matrix: MatrixDecoder,
 ) -> Option<ClosedPlacement> {
-    [serializer_magic, None]
-        .into_iter()
-        .find_map(|magic| placement_matrix_and_tail_with(body, at, magic, decode_matrix))
+    component_path_closing_with(body, at, serializer_magic, decode_matrix, false)
+}
+
+fn component_path_closing_with(
+    body: &[u8],
+    at: usize,
+    serializer_magic: Option<u32>,
+    decode_matrix: MatrixDecoder,
+    allow_legacy_closing: bool,
+) -> Option<ClosedPlacement> {
+    [serializer_magic, None].into_iter().find_map(|magic| {
+        placement_matrix_and_tail_with(body, at, magic, decode_matrix, allow_legacy_closing)
+    })
 }
 
 /// Reads a 4x4 matrix at an offset and admits or refuses its linear block.
@@ -2791,6 +2846,7 @@ fn placement_matrix_and_tail_with(
     at: usize,
     serializer_magic: Option<u32>,
     decode_matrix: MatrixDecoder,
+    allow_legacy_closing: bool,
 ) -> Option<ClosedPlacement> {
     // The identity marker is absent in the oldest container generation, which
     // always stores the matrix. Both readings start with a zero byte when the
@@ -2817,7 +2873,7 @@ fn placement_matrix_and_tail_with(
             transform = Some(matrix);
             cursor += 128;
         }
-        if placement_tail(body, cursor, serializer_magic).is_some() {
+        if placement_tail_with(body, cursor, serializer_magic, allow_legacy_closing).is_some() {
             return Some(ClosedPlacement {
                 transform,
                 tail_offset: cursor,
@@ -2840,7 +2896,7 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     let placement = [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
         .into_iter()
         .find_map(|magic| {
-            placement_matrix_and_tail_with(body, at + 1, magic, decode_orthonormal_matrix)
+            placement_matrix_and_tail_with(body, at + 1, magic, decode_orthonormal_matrix, false)
         })?;
     let mut view = View::over_retained(body);
     view.seek(placement.tail_offset)?;
@@ -3014,21 +3070,20 @@ fn legacy_root_component_path_order(
 /// The entity and source occurrence identity of the legacy target that opens a
 /// legacy attributed occurrence-placement record.
 pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
-    let lead = legacy_external_placement_details(body)?.lead;
-    let mut at = legacy_prefix::TARGET_REFERENCE + lead;
-    let target = take_legacy_occurrence_reference(body, &mut at)?;
-    Some((target.entity, target.source_occurrence_identity))
+    if let Some(lead) = legacy_external_placement_details(body).map(|details| details.lead) {
+        let mut at = legacy_prefix::TARGET_REFERENCE + lead;
+        let target = take_legacy_occurrence_reference(body, &mut at)?;
+        return Some((target.entity, target.source_occurrence_identity));
+    }
+    legacy_occurrence_placement_details(body)?;
+    let (_, target) = legacy_occurrence_prefix(body, false)?;
+    target
 }
 
 /// The source occurrence identity of the legacy target references of a
 /// legacy attributed, compact, or typed occurrence-placement record.
 pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
-    if let Some((_, identity)) = legacy_placement_target(body) {
-        return Some(identity);
-    }
-    legacy_occurrence_placement_details(body)?;
-    let (_, target) = legacy_occurrence_prefix(body, false)?;
-    target.map(|(_, identity)| identity)
+    legacy_placement_target(body).map(|(_, identity)| identity)
 }
 
 /// Type-table identity of a Design root-component aggregate, which a
@@ -3042,8 +3097,11 @@ const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 pub(crate) struct ContainedPathPose {
     /// The carrier's own indexed record.
     pub(crate) carrier_record_index: u64,
-    /// The occurrence role of the contained occurrence's placement.
+    /// The occurrence role of the contained occurrence's placement, or empty
+    /// for a legacy target element.
     pub(crate) role: String,
+    /// The source occurrence identity of a legacy contained element.
+    pub(crate) legacy_identity: Option<u64>,
     /// The root component record of the design that the contained occurrence places.
     pub(crate) component_record_index: u64,
     /// The contained occurrence's placement record in the referenced design.
@@ -3065,26 +3123,238 @@ pub(crate) struct ContainedPathPose {
 /// component of a design that the referenced design places, this document's
 /// occurrence placement, and that nested occurrence's placement in the
 /// referenced design, with the document placement before or after the root
-/// component.
+/// component. Legacy target elements are also admitted in locals-first,
+/// document-first, nested, and multi-occurrence forms.
 pub(crate) fn contained_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<ContainedPathPose> {
-    let (members, at) = occurrence_path_members(body)?;
-    let elements =
-        ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))?;
+    if let Some((members, at)) = occurrence_path_members(body) {
+        let elements =
+            ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))?;
+        if body.get(at) != Some(&0) {
+            return None;
+        }
+        let ClosedPlacement { transform, .. } =
+            component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        return Some(ContainedPathPose {
+            carrier_record_index: View::u64_le_at(body, 7)?,
+            role: elements.role.to_owned(),
+            legacy_identity: None,
+            component_record_index: elements.component_record_index,
+            contained_record_index: elements.contained_record_index,
+            placement_record_index: elements.placement_record_index,
+            owner_record_indices: elements.owner_record_indices,
+            transform,
+            frame_bytes: body.to_vec(),
+        });
+    }
+    legacy_contained_component_path_pose(body, serializer_magic)
+}
+
+#[derive(Clone, Copy)]
+enum LegacyPathMember<'a> {
+    Local(u64),
+    Legacy(LegacyOccurrenceTarget<'a>),
+}
+
+/// Read a non-zero legacy cross-document occurrence target reference.
+fn take_nonzero_legacy_reference<'a>(
+    body: &'a [u8],
+    at: &mut usize,
+) -> Option<LegacyOccurrenceTarget<'a>> {
+    let mut cursor = *at;
+    let target = take_legacy_occurrence_reference(body, &mut cursor)?;
+    if target.entity == 0 || target.source_occurrence_identity == 0 {
+        return None;
+    }
+    *at = cursor;
+    Some(target)
+}
+
+/// Read the path members and end offset of a legacy component-path carrier
+/// mixing local occurrence placements and legacy cross-document targets.
+fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
+    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
+    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    if body.get(at) != Some(&1) {
+        return None;
+    }
+    let count = usize::try_from(View::u32_le_at(body, at + 1)?).ok()?;
+    if !(2..=4096).contains(&count) {
+        return None;
+    }
+    at += 5;
+    let mut members = Vec::with_capacity(count);
+    let mut has_legacy = false;
+    for _ in 0..count {
+        if let Some(target) = take_nonzero_legacy_reference(body, &mut at) {
+            has_legacy = true;
+            members.push(LegacyPathMember::Legacy(target));
+        } else {
+            let local = typed_local_placement(&take_owned_reference(body, &mut at)?)?;
+            members.push(LegacyPathMember::Local(local));
+        }
+        View::u32_le_at(body, at)?;
+        at += 4;
+    }
+    has_legacy.then_some((members, at))
+}
+
+/// Read the leading local occurrence records of a closing occurrence chain.
+fn legacy_closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
+    let count = usize::try_from(View::u32_le_at(body, tail_offset)?).ok()?;
+    if count == 0 || count > 256 {
+        return None;
+    }
+    let mut at = tail_offset + 4;
+    let mut locals = Vec::new();
+    let mut seen_legacy = false;
+    for _ in 0..count {
+        if take_nonzero_legacy_reference(body, &mut at).is_some() {
+            seen_legacy = true;
+        } else {
+            let local = typed_local_placement(&take_owned_reference(body, &mut at)?)?;
+            if seen_legacy {
+                return None;
+            }
+            locals.push(local);
+        }
+    }
+    Some(locals)
+}
+
+/// Split local path records into `(placement_record_index, owners_innermost_first)`.
+fn resolve_legacy_local_chain(
+    locals: &[u64],
+    closing_locals: Option<&[u64]>,
+) -> Option<(u64, Vec<u64>)> {
+    let (&first, rest) = locals.split_first()?;
+    if rest.is_empty() {
+        return Some((first, Vec::new()));
+    }
+    match closing_locals {
+        Some(chain) if chain.len() == locals.len() => {
+            let mut expected = locals.to_vec();
+            let mut actual = chain.to_vec();
+            expected.sort_unstable();
+            actual.sort_unstable();
+            if expected != actual {
+                return None;
+            }
+            let (&placement, owners_outer_first) = chain.split_last()?;
+            let owners = owners_outer_first.iter().rev().copied().collect();
+            Some((placement, owners))
+        }
+        Some(&[only]) => (only == first).then(|| (first, rest.to_vec())),
+        None => Some((first, rest.to_vec())),
+        Some(_) => None,
+    }
+}
+
+struct LegacyContainedSummary {
+    local_targets: Vec<u64>,
+    component_record_index: u64,
+    contained_record_index: u64,
+    legacy_identity: u64,
+    nested: bool,
+}
+
+fn parse_legacy_contained_members(
+    members: &[LegacyPathMember<'_>],
+) -> Option<LegacyContainedSummary> {
+    if members.len() < 3 {
+        return None;
+    }
+    let mut local_targets = Vec::new();
+    let mut xdocs = Vec::new();
+    let mut phase = 0u8;
+    for &member in members {
+        match member {
+            LegacyPathMember::Local(id) => {
+                local_targets.push(id);
+                phase = match phase {
+                    0 | 1 => 1,
+                    2 | 3 => 3,
+                    _ => return None,
+                };
+            }
+            LegacyPathMember::Legacy(target) => {
+                phase = match phase {
+                    0 | 2 => 2,
+                    1 | 4 => 4,
+                    3 if xdocs.len() == 1 => 4,
+                    _ => return None,
+                };
+                xdocs.push(target);
+            }
+        }
+    }
+    if local_targets.is_empty() || xdocs.len() < 2 {
+        return None;
+    }
+    let root = xdocs[0];
+    if !root
+        .type_guid
+        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
+        || !xdocs[1..].iter().all(|xdoc| {
+            xdoc.type_guid
+                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
+        })
+    {
+        return None;
+    }
+    let (nested, legacy_identity) = if xdocs.len() == 2 {
+        let nested = root.source_occurrence_identity != xdocs[1].source_occurrence_identity;
+        if nested
+            && !matches!(members.first(), Some(LegacyPathMember::Local(_)))
+            && !matches!(members.get(1), Some(LegacyPathMember::Local(_)))
+        {
+            return None;
+        }
+        (nested, xdocs[1].source_occurrence_identity)
+    } else {
+        if !xdocs[1..]
+            .iter()
+            .all(|xdoc| xdoc.source_occurrence_identity == root.source_occurrence_identity)
+        {
+            return None;
+        }
+        (false, root.source_occurrence_identity)
+    };
+    Some(LegacyContainedSummary {
+        local_targets,
+        component_record_index: root.entity,
+        contained_record_index: xdocs[1].entity,
+        legacy_identity,
+        nested,
+    })
+}
+
+fn legacy_contained_component_path_pose(
+    body: &[u8],
+    serializer_magic: Option<u32>,
+) -> Option<ContainedPathPose> {
+    let (members, at) = legacy_occurrence_path_members(body)?;
+    let summary = parse_legacy_contained_members(&members)?;
     if body.get(at) != Some(&0) {
         return None;
     }
-    let ClosedPlacement { transform, .. } =
-        component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+    let ClosedPlacement {
+        transform,
+        tail_offset,
+    } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
+    let closing_locals = legacy_closing_local_prefix(body, tail_offset)?;
+    let (placement_record_index, owner_record_indices) =
+        resolve_legacy_local_chain(&summary.local_targets, Some(&closing_locals))?;
     Some(ContainedPathPose {
         carrier_record_index: View::u64_le_at(body, 7)?,
-        role: elements.role.to_owned(),
-        component_record_index: elements.component_record_index,
-        contained_record_index: elements.contained_record_index,
-        placement_record_index: elements.placement_record_index,
-        owner_record_indices: elements.owner_record_indices,
+        role: String::new(),
+        legacy_identity: Some(summary.legacy_identity),
+        component_record_index: summary.component_record_index,
+        contained_record_index: summary.contained_record_index,
+        placement_record_index,
+        owner_record_indices,
         transform,
         frame_bytes: body.to_vec(),
     })
@@ -3107,8 +3377,7 @@ pub(crate) struct ContainedPath {
 /// Read a record whose occurrence path, after its indexed header and an
 /// LP-ASCII name, has one of the forms by which component-path carriers name
 /// an occurrence inside an external occurrence. The cross-document elements
-/// are qualified references, or legacy targets of one source occurrence
-/// identity.
+/// are qualified references, or legacy targets.
 pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
     if let Some((members, _)) = occurrence_path_members(body) {
         let (elements, nested) = match ordered_contained_elements(&members) {
@@ -3124,48 +3393,29 @@ pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
     legacy_contained_component_path(body)
 }
 
-/// The ordered contained path with legacy cross-document elements: the
-/// referenced design's root component, the contained occurrence's placement
-/// in that design, both of one source occurrence identity, then this
-/// document's occurrence placement and its local owners, innermost first.
+/// Contained path with legacy cross-document elements (locals-first,
+/// document-first, nested, or multi-occurrence).
 fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
-    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
-    if body.get(at) != Some(&1) {
-        return None;
-    }
-    let count = usize::try_from(View::u32_le_at(body, at + 1)?).ok()?;
-    if !(3..=4096).contains(&count) {
-        return None;
-    }
-    at += 5;
-    let mut legacy = |type_guid: &str| {
-        let target = take_legacy_occurrence_reference(body, &mut at)?;
-        View::u32_le_at(body, at)?;
-        at += 4;
-        (target.entity != 0
-            && target.source_occurrence_identity != 0
-            && target.type_guid.eq_ignore_ascii_case(type_guid))
-        .then_some((target.entity, target.source_occurrence_identity))
-    };
-    let (_, component_identity) = legacy(ROOT_COMPONENT_TYPE_GUID)?;
-    let (contained, identity) = legacy(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
-    if identity != component_identity {
-        return None;
-    }
-    let mut locals = Vec::with_capacity(count - 2);
-    for _ in 2..count {
-        locals.push(typed_local_placement(&take_owned_reference(
-            body, &mut at,
-        )?)?);
-        View::u32_le_at(body, at)?;
-        at += 4;
-    }
-    let (&placement_record_index, owners) = locals.split_first()?;
+    let (members, at) = legacy_occurrence_path_members(body)?;
+    let summary = parse_legacy_contained_members(&members)?;
+    let closing_locals = (body.get(at) == Some(&0))
+        .then(|| {
+            component_path_closing_with(
+                body,
+                at + 1,
+                Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
+                decode_rigid_matrix,
+                true,
+            )
+            .and_then(|closed| legacy_closing_local_prefix(body, closed.tail_offset))
+        })
+        .flatten();
+    let (placement_record_index, owner_record_indices) =
+        resolve_legacy_local_chain(&summary.local_targets, closing_locals.as_deref())?;
     Some(ContainedPath {
-        contained_record_index: Some(contained),
+        contained_record_index: (!summary.nested).then_some(summary.contained_record_index),
         placement_record_index,
-        owner_record_indices: owners.to_vec(),
+        owner_record_indices,
     })
 }
 
@@ -3173,6 +3423,9 @@ fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
 pub(crate) fn contained_pose_is_nested(pose: &crate::records::xref::XrefContainedPose) -> bool {
     occurrence_path_members(&pose.frame_bytes)
         .is_some_and(|(members, _)| nested_contained_elements(&members).is_some())
+        || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
+            parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
+        })
 }
 
 pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
@@ -3284,8 +3537,11 @@ fn cross_document_target<'a>(
 pub(crate) struct OwnedPathPose {
     /// The carrier's own indexed record.
     pub(crate) carrier_record_index: u64,
-    /// The occurrence role of the cross-document element.
+    /// The occurrence role of the cross-document element, or empty for a
+    /// legacy target element.
     pub(crate) role: String,
+    /// The source occurrence identity of a legacy target element.
+    pub(crate) legacy_identity: Option<u64>,
     /// This document's occurrence-placement record of the external occurrence.
     pub(crate) placement_record_index: u64,
     /// The local occurrence carriers that hold it, innermost first.
@@ -3297,40 +3553,93 @@ pub(crate) struct OwnedPathPose {
 }
 
 /// Parse a component-path carrier whose path is the referenced design's root
-/// component (a cross-document element), this document's occurrence placement
-/// of that role, and one or more of its local owners.
+/// component (a cross-document element or legacy target element), this
+/// document's occurrence placement, and one or more of its local owners.
 pub(crate) fn owned_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<OwnedPathPose> {
-    let (members, at) = occurrence_path_members(body)?;
-    let [(component, _), (placement, _), owners @ ..] = members.as_slice() else {
-        return None;
-    };
-    let (component, placement, owners) = if component.local().is_some() {
-        if placement.local().is_some() {
-            let (root, _) = members.last()?;
-            (root, component, members.get(1..members.len() - 1)?)
+    if let Some((members, at)) = occurrence_path_members(body) {
+        let [(component, _), (placement, _), owners @ ..] = members.as_slice() else {
+            return None;
+        };
+        let (component, placement, owners) = if component.local().is_some() {
+            if placement.local().is_some() {
+                let (root, _) = members.last()?;
+                (root, component, members.get(1..members.len() - 1)?)
+            } else {
+                (placement, component, owners)
+            }
         } else {
-            (placement, component, owners)
+            (component, placement, owners)
+        };
+        let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
+        let placement_record_index = typed_local_placement(placement)?;
+        if owners.is_empty() || placement_record_index == 0 || body.get(at) != Some(&0) {
+            return None;
         }
-    } else {
-        (component, placement, owners)
-    };
-    let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
-    let placement_record_index = typed_local_placement(placement)?;
-    if owners.is_empty() || placement_record_index == 0 || body.get(at) != Some(&0) {
+        let owner_record_indices = owners
+            .iter()
+            .map(|(owner, _)| typed_local_placement(owner))
+            .collect::<Option<Vec<_>>>()?;
+        let ClosedPlacement { transform, .. } =
+            component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        return Some(OwnedPathPose {
+            carrier_record_index: View::u64_le_at(body, 7)?,
+            role: role.to_owned(),
+            legacy_identity: None,
+            placement_record_index,
+            owner_record_indices,
+            transform,
+            frame_bytes: body.to_vec(),
+        });
+    }
+    legacy_owned_component_path_pose(body, serializer_magic)
+}
+
+fn legacy_owned_component_path_pose(
+    body: &[u8],
+    serializer_magic: Option<u32>,
+) -> Option<OwnedPathPose> {
+    let (members, at) = legacy_occurrence_path_members(body)?;
+    if members.len() < 3 {
         return None;
     }
-    let owner_record_indices = owners
+    let (root, local_members) = match members.as_slice() {
+        [LegacyPathMember::Legacy(root), rest @ ..] => (*root, rest),
+        [rest @ .., LegacyPathMember::Legacy(root)] => (*root, rest),
+        _ => return None,
+    };
+    if !root
+        .type_guid
+        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
+    {
+        return None;
+    }
+    let local_targets = local_members
         .iter()
-        .map(|(owner, _)| typed_local_placement(owner))
+        .map(|member| match member {
+            LegacyPathMember::Local(id) => Some(*id),
+            LegacyPathMember::Legacy(_) => None,
+        })
         .collect::<Option<Vec<_>>>()?;
-    let ClosedPlacement { transform, .. } =
-        component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+    if local_targets.len() < 2 || body.get(at) != Some(&0) {
+        return None;
+    }
+    let ClosedPlacement {
+        transform,
+        tail_offset,
+    } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
+    let closing_locals = legacy_closing_local_prefix(body, tail_offset)?;
+    let (placement_record_index, owner_record_indices) =
+        resolve_legacy_local_chain(&local_targets, Some(&closing_locals))?;
+    if owner_record_indices.is_empty() {
+        return None;
+    }
     Some(OwnedPathPose {
         carrier_record_index: View::u64_le_at(body, 7)?,
-        role: role.to_owned(),
+        role: String::new(),
+        legacy_identity: Some(root.source_occurrence_identity),
         placement_record_index,
         owner_record_indices,
         transform,
@@ -3354,7 +3663,12 @@ pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
             .any(|pose| {
                 pose.carrier_record_index == retained.carrier_record_index
                     && pose.placement_record_index == source.carrier_record_index
-                    && pose.role == reference.neutron_role.as_str()
+                    && cross_document_carrier_matches(
+                        &pose.role,
+                        pose.legacy_identity,
+                        reference.neutron_role.as_str(),
+                        &source.frame_bytes,
+                    )
                     && pose.owner_record_indices == retained.owner_record_indices
                     && pose.transform
                         == retained
@@ -3380,7 +3694,12 @@ pub(crate) fn contained_poses_match(reference: &XrefReference) -> bool {
             .any(|pose| {
                 pose.carrier_record_index == retained.carrier_record_index
                     && pose.placement_record_index == source.carrier_record_index
-                    && pose.role == reference.neutron_role.as_str()
+                    && cross_document_carrier_matches(
+                        &pose.role,
+                        pose.legacy_identity,
+                        reference.neutron_role.as_str(),
+                        &source.frame_bytes,
+                    )
                     && pose.contained_record_index == retained.contained_record_index
                     && pose.owner_record_indices == retained.owner_record_indices
                     && pose.transform
@@ -3862,6 +4181,7 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
     ))
 }
 
+#[derive(Clone, Copy)]
 struct LegacyOccurrenceTarget<'a> {
     entity: u64,
     source_occurrence_identity: u64,
@@ -3957,13 +4277,21 @@ fn occurrence_path_members(body: &[u8]) -> Option<(PathMembers, usize)> {
 
 /// Consume the three reference runs that close a placement, returning `Some`
 /// only when they end exactly at the record end.
-fn placement_tail(body: &[u8], mut at: usize, serializer_magic: Option<u32>) -> Option<()> {
+fn placement_tail_with(
+    body: &[u8],
+    mut at: usize,
+    serializer_magic: Option<u32>,
+    allow_legacy: bool,
+) -> Option<()> {
     let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
     if count > 256 {
         return None;
     }
     at += 4;
     for _ in 0..count {
+        if allow_legacy && take_nonzero_legacy_reference(body, &mut at).is_some() {
+            continue;
+        }
         take_reference(body, &mut at)?;
     }
     // Only the modern MetaStream serializer magic admits the tagged run. Its

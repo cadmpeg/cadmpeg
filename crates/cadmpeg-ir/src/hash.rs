@@ -550,6 +550,9 @@ impl PrettyRecords<'_, '_> {
     }
 }
 
+/// The most bytes of stored text of a record that formats on a worker.
+const LARGEST_CHUNK_RECORD: usize = 64 << 20;
+
 /// The pretty text of consecutive native records, as the elements of their
 /// arena, and the deepest nesting of one of them.
 struct NativeChunk {
@@ -561,7 +564,7 @@ impl NativeChunk {
     /// The chunk of `records`; `None` where one of them nests too deep for
     /// [`DigestNativeRecord`] to write its stored text.
     fn format<R: std::borrow::Borrow<NativeRecord>>(records: &[R]) -> Option<Self> {
-        if records.first()?.borrow().text_len() > 1 << 20 {
+        if records.first()?.borrow().text_len() > LARGEST_CHUNK_RECORD {
             return None;
         }
         let reserve: usize = records
@@ -578,11 +581,8 @@ impl NativeChunk {
                 text.push_str(",\n");
                 text.extend(std::iter::repeat_n(' ', 2 * NATIVE_RECORD_INDENT_LEVEL));
             }
-            let record = pretty_format_compact_json(
-                &record.borrow().full_text(),
-                NATIVE_RECORD_INDENT_LEVEL,
-                &mut text,
-            );
+            let record =
+                pretty_format_record(record.borrow(), NATIVE_RECORD_INDENT_LEVEL, &mut text);
             if record.levels + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
                 return None;
             }
@@ -761,105 +761,150 @@ fn pretty_format_compact_json<T: PrettyText>(
     base_indent: usize,
     out: &mut T,
 ) -> Nesting {
-    let bytes = compact.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-    let mut depth = 0_usize;
-    let mut max_depth = 1_usize;
-    let mut containers = 0_usize;
-    while i < len {
-        match bytes[i] {
-            b'"' => {
-                let start = i;
-                i += 1;
-                let mut closed = false;
-                while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
-                    let hit = i + offset;
-                    if bytes[hit] == b'"' {
-                        i = hit + 1;
-                        closed = true;
-                        break;
-                    }
-                    i = (hit + 2).min(len);
-                }
-                if !closed {
-                    i = len;
-                }
-                out.push_str(&compact[start..i]);
-                max_depth = max_depth.max(depth + 1);
-            }
-            b'{' => {
-                if bytes.get(i + 1) == Some(&b'}') {
-                    out.push_str("{}");
-                    max_depth = max_depth.max(depth + 1);
-                    containers = containers.max(depth + 1);
-                    i += 2;
-                } else {
-                    depth += 1;
-                    max_depth = max_depth.max(depth);
-                    containers = containers.max(depth);
-                    out.push('{');
-                    out.push_line(false, base_indent + depth);
-                    i += 1;
-                }
-            }
-            b'[' => {
-                if bytes.get(i + 1) == Some(&b']') {
-                    out.push_str("[]");
-                    max_depth = max_depth.max(depth + 1);
-                    containers = containers.max(depth + 1);
-                    i += 2;
-                } else {
-                    depth += 1;
-                    max_depth = max_depth.max(depth);
-                    containers = containers.max(depth);
-                    out.push('[');
-                    out.push_line(false, base_indent + depth);
-                    i += 1;
-                }
-            }
-            b'}' => {
-                depth = depth.max(1) - 1;
-                out.push_line(false, base_indent + depth);
-                out.push('}');
-                i += 1;
-            }
-            b']' => {
-                depth = depth.max(1) - 1;
-                out.push_line(false, base_indent + depth);
-                out.push(']');
-                i += 1;
-            }
-            b',' => {
-                out.push_line(true, base_indent + depth);
-                i += 1;
-            }
-            b':' => {
-                out.push_str(": ");
-                i += 1;
-            }
-            b'-' if bytes.get(i..i + 4) == Some(b"-0.0")
-                && matches!(bytes.get(i + 4), None | Some(b',' | b'}' | b']')) =>
-            {
-                out.push_str("0.0");
-                max_depth = max_depth.max(depth + 1);
-                i += 4;
-            }
-            _ => {
-                let start = i;
-                i += 1;
-                while i < len && !matches!(bytes[i], b'"' | b'{' | b'}' | b'[' | b']' | b',' | b':')
-                {
-                    i += 1;
-                }
-                out.push_str(&compact[start..i]);
-                max_depth = max_depth.max(depth + 1);
-            }
+    let mut pretty = Pretty {
+        depth: 0,
+        max_depth: 1,
+        containers: 0,
+    };
+    pretty.feed(compact, base_indent, out);
+    pretty.nesting()
+}
+
+/// [`pretty_format_compact_json`] of the canonical text of `record`, read
+/// from its stored parts.
+fn pretty_format_record<T: PrettyText>(
+    record: &NativeRecord,
+    base_indent: usize,
+    out: &mut T,
+) -> Nesting {
+    let (id, fields) = record.format_parts();
+    let Some(id) = id else {
+        return pretty_format_compact_json(fields, base_indent, out);
+    };
+    out.push('{');
+    out.push_line(false, base_indent + 1);
+    out.push_str("\"id\": \"");
+    out.push_str(id);
+    out.push('"');
+    if fields != "}" {
+        out.push_line(true, base_indent + 1);
+    }
+    let mut pretty = Pretty {
+        depth: 1,
+        max_depth: 2,
+        containers: 1,
+    };
+    pretty.feed(fields, base_indent, out);
+    pretty.nesting()
+}
+
+/// The bytes that end an unquoted run of compact JSON.
+const STRUCTURAL: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut at = 0;
+    while at < table.len() {
+        // `"`, `{`, `}`, `[`, `]`, `,` and `:`.
+        table[at] = matches!(at, 0x22 | 0x7B | 0x7D | 0x5B | 0x5D | 0x2C | 0x3A);
+        at += 1;
+    }
+    table
+};
+
+/// The nesting that [`pretty_format_compact_json`] has read so far.
+struct Pretty {
+    depth: usize,
+    max_depth: usize,
+    containers: usize,
+}
+
+impl Pretty {
+    const fn nesting(&self) -> Nesting {
+        Nesting {
+            levels: self.max_depth,
+            containers: self.containers,
         }
     }
-    Nesting {
-        levels: max_depth,
-        containers,
+
+    /// Formats `compact`, which continues the text read so far at a token
+    /// boundary.
+    fn feed<T: PrettyText>(&mut self, compact: &str, base_indent: usize, out: &mut T) {
+        let bytes = compact.as_bytes();
+        let len = bytes.len();
+        let mut i = 0;
+        let Self {
+            depth,
+            max_depth,
+            containers,
+        } = self;
+        while i < len {
+            match bytes[i] {
+                b'"' => {
+                    let start = i;
+                    i += 1;
+                    let mut closed = false;
+                    while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
+                        let hit = i + offset;
+                        if bytes[hit] == b'"' {
+                            i = hit + 1;
+                            closed = true;
+                            break;
+                        }
+                        i = (hit + 2).min(len);
+                    }
+                    if !closed {
+                        i = len;
+                    }
+                    out.push_str(&compact[start..i]);
+                    *max_depth = (*max_depth).max(*depth + 1);
+                }
+                open @ (b'{' | b'[') => {
+                    let close = if open == b'{' { b'}' } else { b']' };
+                    if bytes.get(i + 1) == Some(&close) {
+                        out.push_str(if open == b'{' { "{}" } else { "[]" });
+                        *max_depth = (*max_depth).max(*depth + 1);
+                        *containers = (*containers).max(*depth + 1);
+                        i += 2;
+                    } else {
+                        *depth += 1;
+                        *max_depth = (*max_depth).max(*depth);
+                        *containers = (*containers).max(*depth);
+                        out.push(char::from(open));
+                        out.push_line(false, base_indent + *depth);
+                        i += 1;
+                    }
+                }
+                close @ (b'}' | b']') => {
+                    *depth = (*depth).max(1) - 1;
+                    out.push_line(false, base_indent + *depth);
+                    out.push(char::from(close));
+                    i += 1;
+                }
+                b',' => {
+                    out.push_line(true, base_indent + *depth);
+                    i += 1;
+                }
+                b':' => {
+                    out.push_str(": ");
+                    i += 1;
+                }
+                b'-' if bytes.get(i..i + 4) == Some(b"-0.0")
+                    && matches!(bytes.get(i + 4), None | Some(b',' | b'}' | b']')) =>
+                {
+                    out.push_str("0.0");
+                    *max_depth = (*max_depth).max(*depth + 1);
+                    i += 4;
+                }
+                _ => {
+                    let start = i;
+                    i += 1;
+                    while i < len && !STRUCTURAL[usize::from(bytes[i])] {
+                        i += 1;
+                    }
+                    out.push_str(&compact[start..i]);
+                    *max_depth = (*max_depth).max(*depth + 1);
+                }
+            }
+        }
     }
 }
 
@@ -933,9 +978,8 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             PRETTY_SCRATCH.with(|scratch| {
                 let mut buf = scratch.borrow_mut();
                 buf.clear();
-                let text = self.record.full_text();
-                buf.reserve(text.len() + 128);
-                pretty_format_compact_json(&text, NATIVE_RECORD_INDENT_LEVEL, &mut *buf);
+                buf.reserve(self.record.text_len() + 128);
+                pretty_format_record(self.record, NATIVE_RECORD_INDENT_LEVEL, &mut *buf);
                 let result = write(&buf);
                 if buf.capacity() > 64 * 1024 {
                     *buf = String::new();
@@ -1065,6 +1109,7 @@ mod tests {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }),
         });
         assert_ne!(local(&publications), base_local);
@@ -1970,6 +2015,36 @@ mod tests {
             );
             let canonical = crate::hash::finite_json::to_canonical_json_string(sample).unwrap();
             assert_eq!(formatted, canonical, "mismatch for {compact}");
+        }
+    }
+
+    #[test]
+    fn pretty_format_parts_matches_full_text_and_handles_large_records() {
+        let records = [
+            cadmpeg_core::json!({"id": "test:scope:kind#0"}),
+            cadmpeg_core::json!({
+                "id": "test:scope:kind#1",
+                "nested": {"k": [1, -0.0, {"x": []}]},
+                "text": "a\"b{}[],:"
+            }),
+            cadmpeg_core::json!({
+                "id": "test:scope:kind#2",
+                "large": "x".repeat(3 << 20)
+            }),
+        ];
+        for value in &records {
+            let record = crate::native::NativeRecord::from_typed(value).unwrap();
+            assert!(record.format_parts().0.is_some());
+            for indent in [0, super::NATIVE_RECORD_INDENT_LEVEL] {
+                let mut parts = String::new();
+                let nesting = super::pretty_format_record(&record, indent, &mut parts);
+                let mut full = String::new();
+                let expected =
+                    super::pretty_format_compact_json(&record.full_text(), indent, &mut full);
+                assert_eq!(parts, full);
+                assert_eq!(nesting.levels, expected.levels);
+                assert_eq!(nesting.containers, expected.containers);
+            }
         }
     }
 

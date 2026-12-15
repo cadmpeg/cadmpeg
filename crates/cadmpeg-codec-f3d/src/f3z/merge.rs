@@ -279,7 +279,8 @@ impl MergeSession<'_, '_> {
             references: qualified,
             ..Default::default()
         };
-        let mut left_identity = place_contained_poses_in_members(
+        let mut pose_index = None;
+        let mut left_identity = place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             &legacy_table,
@@ -290,6 +291,7 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
         crate::xref::operation_pose::project_in_members(
             self.ctx,
@@ -299,15 +301,16 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
-        left_identity += place_member_boundary_poses(
+        left_identity += place_member_boundary_poses_cached(
             self.ctx,
             parent_ir,
             &self.component_path_tables,
             &mut parent_report.losses,
             &mut self.operation_protected,
             self.instance_scopes,
+            &mut pose_index,
         )?;
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             &qualified_table,
@@ -318,6 +321,7 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
         crate::xref::operation_pose::project_in_members(
             self.ctx,
@@ -327,7 +331,7 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             table,
@@ -338,6 +342,7 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
         crate::design::assembly::rigid_group_poses::state_member_poses(
             self.ctx,
@@ -1770,12 +1775,7 @@ fn place_contained_poses_with_protected(
     )
 }
 
-/// Places the occurrences inside each archive member placement by the
-/// component-path carriers of the member's own design (`tables`, each with
-/// the occurrence that places the member). A carrier states its pose in the
-/// frame of that placement. The occurrences of a nested member that several
-/// occurrences place sit in the placement whose instance scope
-/// (`instance_scopes`) they are in.
+#[cfg(test)]
 fn place_member_boundary_poses(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1784,9 +1784,36 @@ fn place_member_boundary_poses(
     protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     instance_scopes: &InstanceScopes,
 ) -> Result<usize, CodecError> {
+    let mut cached = None;
+    place_member_boundary_poses_cached(
+        ctx,
+        ir,
+        tables,
+        losses,
+        protected,
+        instance_scopes,
+        &mut cached,
+    )
+}
+
+/// Places the occurrences inside each archive member placement by the
+/// component-path carriers of the member's own design (`tables`, each with
+/// the occurrence that places the member). A carrier states its pose in the
+/// frame of that placement. The occurrences of a nested member that several
+/// occurrences place sit in the placement whose instance scope
+/// (`instance_scopes`) they are in.
+fn place_member_boundary_poses_cached(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    tables: &[(cadmpeg_ir::ids::OccurrenceId, XrefTable)],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    instance_scopes: &InstanceScopes,
+    cached: &mut Option<MemberPoseIndex>,
+) -> Result<usize, CodecError> {
     let mut left_identity = 0usize;
     for (boundary, table) in tables {
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             ctx,
             ir,
             table,
@@ -1797,9 +1824,93 @@ fn place_member_boundary_poses(
                 boundary: Some(boundary),
                 instance_scopes,
             },
+            cached,
         )?;
     }
     Ok(left_identity)
+}
+
+struct MemberPoseIndex {
+    records: std::collections::HashMap<String, u64, cadmpeg_ir::index::FastBuildHasher>,
+    index: std::collections::HashMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    >,
+    parent_positions: Vec<Option<usize>>,
+    children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    by_native_ref:
+        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+}
+
+impl MemberPoseIndex {
+    fn build(
+        ctx: &DecodeContext<'_>,
+        ir: &cadmpeg_ir::CadIr,
+        namespace: &cadmpeg_ir::NativeNamespace,
+        instance_scopes: &InstanceScopes,
+    ) -> Result<Self, CodecError> {
+        use crate::records::feature::assembly_features::DesignComponentOccurrence;
+        use std::collections::HashMap;
+        let mut records = namespace
+            .arena_iter_as_for_decode::<DesignComponentOccurrence>(
+                ctx,
+                "design_component_occurrences",
+            )
+            .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
+            .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
+        for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
+        {
+            let reference = reference?;
+            if let Some(source) = &reference.placement_source {
+                records.insert(reference.id, source.carrier_record_index);
+            }
+        }
+        let mut index = HashMap::with_capacity_and_hasher(
+            ir.model.occurrences.len(),
+            cadmpeg_ir::index::FastBuildHasher::default(),
+        );
+        let mut by_native_ref: HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        for (position, occurrence) in ir.model.occurrences.iter().enumerate() {
+            index.insert(occurrence.id.clone(), position);
+            if let Some(native_ref) = &occurrence.native_ref {
+                by_native_ref
+                    .entry(native_ref.as_str().to_owned())
+                    .or_default()
+                    .push(position);
+            }
+        }
+        let parents = crate::tree::parent_ids_in_members(
+            &ir.model.product_definitions,
+            &ir.model.occurrences,
+            instance_scopes,
+        );
+        let parent_positions = ir
+            .model
+            .occurrences
+            .iter()
+            .map(|o| {
+                parents
+                    .get(&o.id)
+                    .and_then(|occurrence| index.get(occurrence).copied())
+            })
+            .collect::<Vec<_>>();
+        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        for (position, parent) in parent_positions.iter().enumerate() {
+            if let Some(parent) = *parent {
+                children.entry(parent).or_default().push(position);
+            }
+        }
+        Ok(Self {
+            records,
+            index,
+            parent_positions,
+            children,
+            by_native_ref,
+        })
+    }
 }
 
 /// Which carriers one placement pass reads and how it resolves the placement
@@ -1813,9 +1924,7 @@ struct PoseScope<'a> {
     instance_scopes: &'a InstanceScopes,
 }
 
-/// [`place_contained_poses_with_protected`] for a model that places archive
-/// member instances, whose `instance_scopes` name the placement each member
-/// occurrence sits in.
+#[cfg(test)]
 fn place_contained_poses_in_members(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1824,7 +1933,22 @@ fn place_contained_poses_in_members(
     protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     scope: PoseScope<'_>,
 ) -> Result<usize, CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
+    let mut cached = None;
+    place_contained_poses_in_members_cached(ctx, ir, table, losses, protected, scope, &mut cached)
+}
+
+/// [`place_contained_poses_with_protected`] for a model that places archive
+/// member instances, whose `instance_scopes` name the placement each member
+/// occurrence sits in.
+fn place_contained_poses_in_members_cached(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    table: &XrefTable,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    scope: PoseScope<'_>,
+    cached: &mut Option<MemberPoseIndex>,
+) -> Result<usize, CodecError> {
     use cadmpeg_ir::transform::Transform;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1844,41 +1968,16 @@ fn place_contained_poses_in_members(
     let Some(namespace) = ir.native.namespace("f3d") else {
         return Ok(0);
     };
-    // The record index of each local carrier, and of each placed external
-    // reference, by native identity. Members' records are scoped below their
-    // first instance, so a record index names one only within its scope.
-    let mut records = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
-        .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
-        let reference = reference?;
-        if let Some(source) = &reference.placement_source {
-            records.insert(reference.id, source.carrier_record_index);
+    let pose_index = match cached {
+        Some(existing) => existing,
+        None => {
+            let built = MemberPoseIndex::build(ctx, ir, namespace, instance_scopes)?;
+            cached.insert(built)
         }
-    }
-    let index = ir
-        .model
-        .occurrences
-        .iter()
-        .enumerate()
-        .map(|(position, occurrence)| (occurrence.id.clone(), position))
-        .collect::<BTreeMap<_, _>>();
-    let parents = crate::tree::parent_ids_in_members(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        instance_scopes,
-    );
-    let parent_positions = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|o| {
-            parents
-                .get(&o.id)
-                .and_then(|occurrence| index.get(occurrence).copied())
-        })
-        .collect::<Vec<_>>();
+    };
+    let records = &pose_index.records;
+    let index = &pose_index.index;
+    let parent_positions = &pose_index.parent_positions;
     let parent_of = |position: usize| parent_positions.get(position).copied().flatten();
     let boundary_index = boundary
         .map(|id| {
@@ -1935,12 +2034,7 @@ fn place_contained_poses_in_members(
                     .map(|(scope, _)| scope)
             })
     });
-    let mut children = BTreeMap::<usize, Vec<usize>>::new();
-    for position in 0..ir.model.occurrences.len() {
-        if let Some(parent) = parent_of(position) {
-            children.entry(parent).or_default().push(position);
-        }
-    }
+    let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
     let owners_of = |instance: usize| {
         let mut owners = Vec::new();
@@ -1995,20 +2089,13 @@ fn place_contained_poses_in_members(
         .iter()
         .filter(|reference| pass.places(reference))
     {
-        let instances = ir
-            .model
-            .occurrences
-            .iter()
-            .enumerate()
-            .filter(|(position, occurrence)| {
-                in_scope(*position)
-                    && occurrence
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str)
-                        == Some(reference.id.as_str())
-            })
-            .map(|(position, _)| position)
+        let instances = pose_index
+            .by_native_ref
+            .get(reference.id.as_str())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&position| in_scope(position))
             .collect::<Vec<_>>();
         let instance_owners = instances
             .iter()
@@ -2702,10 +2789,17 @@ fn extend_native(
     mut component: Native,
     occurrence: &str,
 ) -> Result<(), CodecError> {
+    struct Chunk {
+        arena_pos: usize,
+        name: &'static str,
+        start: usize,
+        end: usize,
+    }
     let Some(mut source) = component.0.remove("f3d") else {
         return Ok(());
     };
     let target = root.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let mut arenas = Vec::new();
     for name in crate::native::F3D_ARENA_NAMES
         .iter()
         .copied()
@@ -2714,11 +2808,68 @@ fn extend_native(
         let Some((key, records)) = source.arenas_mut().remove_entry(name) else {
             continue;
         };
-        if records.is_empty() {
-            continue;
+        if !records.is_empty() {
+            arenas.push((name, key, records));
         }
-        let arena = target.arenas_mut().entry(key).or_default();
+    }
+    let workers = cadmpeg_core::parallelism();
+    let total: usize = arenas.iter().map(|(_, _, records)| records.len()).sum();
+    if workers > 1 && total >= 16 {
+        let chunk_size = (total / workers).clamp(16, 128);
+        let mut chunks = Vec::new();
+        for (arena_pos, &(name, _, ref records)) in arenas.iter().enumerate() {
+            let mut start = 0;
+            while start < records.len() {
+                let end = (start + chunk_size).min(records.len());
+                chunks.push(Chunk {
+                    arena_pos,
+                    name,
+                    start,
+                    end,
+                });
+                start = end;
+            }
+        }
+        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+            arenas[chunk.arena_pos].2[chunk.start..chunk.end]
+                .iter()
+                .map(|record| {
+                    rescope_record(local, record, chunk.name, &|text| rescope(text, occurrence))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        });
+        let mut out_arenas: Vec<Vec<NativeRecord>> = arenas
+            .iter()
+            .map(|(_, _, records)| Vec::with_capacity(records.len()))
+            .collect();
+        let mut committed = 0usize;
+        for (chunk, fork) in chunks.iter().zip(forks) {
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            out_arenas[chunk.arena_pos].extend(fork.value);
+            committed += 1;
+        }
+        for chunk in &chunks[committed..] {
+            for record in &arenas[chunk.arena_pos].2[chunk.start..chunk.end] {
+                out_arenas[chunk.arena_pos].push(rescope_record(
+                    ctx,
+                    record,
+                    chunk.name,
+                    &|text| rescope(text, occurrence),
+                )?);
+            }
+        }
+        for ((_, key, _), rescoped) in arenas.into_iter().zip(out_arenas) {
+            let arena = target.arenas_mut().entry(key).or_default();
+            arena.extend(rescoped);
+        }
+        return Ok(());
+    }
 
+    for (name, key, records) in arenas {
+        let arena = target.arenas_mut().entry(key).or_default();
         for record in records {
             arena.push(rescope_record(ctx, &record, name, &|text| {
                 rescope(text, occurrence)

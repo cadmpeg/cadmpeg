@@ -222,7 +222,7 @@ fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
     cadmpeg()
         .arg("measure")
         .arg(&cyclic_path)
-        .args(["--instances", "-o"])
+        .args(["--instances", "--report"])
         .arg(&saved)
         .assert()
         .success();

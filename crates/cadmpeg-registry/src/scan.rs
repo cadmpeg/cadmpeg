@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry dispatch for bounded feature-only scans.
 
-use cadmpeg_container::compound::scan::ScanCompound;
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
 use cadmpeg_core::scan::{DesignScan, ScanBudget, ScanClock, ScanLimits, ScanReader, StopReason};
@@ -91,20 +90,9 @@ fn detect(
         .window()
         .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
     {
-        let container = ScanCompound::new(input, budget)?;
-        let mut selected = None;
-        for descriptor in catalog.descriptors() {
-            budget.check()?;
-            if descriptor.scan_compound_match(container.entries(), budget)? {
-                if selected.is_some() {
-                    return Err(StopReason::Unrecognized);
-                }
-                selected = Some(descriptor.format_id().as_str().to_owned());
-            }
-        }
-        return selected.ok_or_else(|| {
-            StopReason::Unsupported("compound reader has no bounded feature scan".into())
-        });
+        return Err(StopReason::Unsupported(
+            "compound reader has no bounded feature scan".into(),
+        ));
     }
     if head.window().starts_with(b"PK\x03\x04") || head.window().starts_with(b"PK\x05\x06") {
         return detect_zip(catalog, input, budget);

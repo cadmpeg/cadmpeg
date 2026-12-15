@@ -443,6 +443,57 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
 }
 
 #[test]
+fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
+    use cadmpeg_ir::{math::Vector3, units::UnitVector3};
+    let fixture = Fixture::new();
+    // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
+    // with first along +Y, normal x (+Y) = -X.
+    let run = |first: UnitVector3, second: Vector3| {
+        plate(
+            &fixture.plate,
+            Some(&fixture.style),
+            |r| fixture.property(r),
+            Fixture::length,
+            |r| match r.index() {
+                2 => Some(first.reversed()),
+                33 => Some(first),
+                34 => UnitVector3::normalized(second),
+                _ => Fixture::direction(r),
+            },
+            UnitVector3::Z_AXIS,
+            UnitVector3::X_AXIS,
+        )
+    };
+    let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
+    assert_eq!(
+        run(y.reversed(), *x.as_raw())
+            .expect("rotated -v frame")
+            .side,
+        PlateSide::Forward
+    );
+    assert_eq!(
+        run(y, *x.reversed().as_raw())
+            .expect("rotated +v frame")
+            .side,
+        PlateSide::Forward
+    );
+    let (sin, cos) = (60.0_f64.to_radians().sin(), 60.0_f64.to_radians().cos());
+    assert!(run(y, Vector3::new(-sin, 0.0, cos)).is_ok());
+    assert_eq!(
+        run(y, *x.as_raw()).expect_err("mirrored +v frame"),
+        PlateRefusal::SecondDirection
+    );
+    assert_eq!(
+        run(y.reversed(), *x.reversed().as_raw()).expect_err("mirrored -v frame"),
+        PlateRefusal::SecondDirection
+    );
+    assert_eq!(
+        run(y, *UnitVector3::Z_AXIS.as_raw()).expect_err("perpendicular to U"),
+        PlateRefusal::SecondDirection
+    );
+}
+
+#[test]
 fn construction_wire_edge_collection_and_corner_controls_are_gated() {
     use crate::test_support::sheet_metal::list;
     assert!(projected(&Fixture::new()).is_ok());

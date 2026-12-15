@@ -6,7 +6,7 @@ use crate::records::feature::thread::{
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"form":"standard", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"form":"standard", "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -157,14 +157,15 @@ fn compact_owned_thread_forms_preserve_wire_identity_and_reference_shape() {
     ] {
         let mut wire = thread_wire();
         wire["form"] = cadmpeg_core::json!(name);
+        wire["class"] = cadmpeg_core::json!("6H");
         wire["designation_offset"] = cadmpeg_core::json!(46);
         let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
         assert_eq!(construction.form, form);
-        assert_eq!(construction.class(), Some("6H"));
+        assert_eq!(construction.class.as_str(), "6H");
         assert_eq!(construction.external(), None);
         assert_eq!(json::to_value(&construction).unwrap(), wire);
-        assert!(form.designation_offset_holds(46, 0));
-        assert!(!form.designation_offset_holds(42, 0));
+        assert!(form.designation_offset_holds(46, 0, "6H"));
+        assert!(!form.designation_offset_holds(42, 0, "6H"));
         assert!(form.reference_count_holds(4));
         assert!(!form.reference_count_holds(2));
         assert_eq!(form.face_groups(&references), [101]);
@@ -175,19 +176,28 @@ fn compact_owned_thread_forms_preserve_wire_identity_and_reference_shape() {
 }
 
 #[test]
-fn thread_class_follows_the_prefix_token() {
+fn every_form_states_its_thread_class() {
     for (form, class) in [
         ("standard", "6g"),
-        ("standard_legacy", "6g"),
-        ("standard_compact", "6g"),
-        ("compact", "6H"),
+        ("standard_legacy", "2A"),
+        ("standard_compact", "4g6g"),
+        ("compact", "3B"),
         ("compact_legacy", "6H"),
     ] {
         let mut wire = thread_wire();
         wire["form"] = cadmpeg_core::json!(form);
-        let construction: DesignThreadConstruction = json::from_value(wire).unwrap();
-        assert_eq!(construction.class(), Some(class));
+        wire["class"] = cadmpeg_core::json!(class);
+        let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+        assert_eq!(construction.class.as_str(), class);
+        assert_eq!(construction.external(), None);
+        assert_eq!(json::to_value(&construction).unwrap(), wire);
     }
+    let mut blank = thread_wire();
+    blank["class"] = cadmpeg_core::json!("");
+    assert!(json::from_value::<DesignThreadConstruction>(blank).is_err());
+    let mut absent = thread_wire();
+    absent.as_object_mut().unwrap().remove("class");
+    assert!(json::from_value::<DesignThreadConstruction>(absent).is_err());
 }
 
 #[test]

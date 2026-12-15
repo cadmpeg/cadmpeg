@@ -746,6 +746,22 @@ fn edge_group_with_transition_chain(
             None => Ok(GroupEdges::Unread),
         };
     }
+    if let Some(identity_matches) = identity_matches.as_ref().filter(|operands| {
+        !operands.is_empty()
+            && !has_standard_recipe_operands
+            && (!has_recipe_operands || !has_concrete_recipe_evidence)
+    }) {
+        if let Some(previous_state_id) = previous_state_id {
+            if let Some(selection) = partial_edges(
+                identity_matches
+                    .iter()
+                    .map(|operand| (operand.id.as_str(), operand.resolved_edge_slot)),
+                previous_state_id,
+            ) {
+                return Ok(selection);
+            }
+        }
+    }
     let mut matched_operands = Vec::new();
     let mut member_identities = HashSet::new();
     for member in members.iter().map(|member| &member.value) {
@@ -785,24 +801,35 @@ fn edge_group_with_transition_chain(
         };
     };
     let lost_selection = || unmatched_selection(Some(previous_state_id));
-    let mut exact_slots = Some(Vec::new());
-    for operand in &matched_operands {
-        let Some(slot) = resolved_edge_operand(operand) else {
-            exact_slots = None;
-            break;
-        };
-        if let Some(slots) = exact_slots.as_mut() {
+    let has_member_conflict = identity_matches.as_ref().is_some_and(|identities| {
+        matched_operands
+            .iter()
+            .zip(identities)
+            .any(|(operand, identity)| {
+                matches!(
+                    (resolved_edge_operand(operand), identity.resolved_edge_slot),
+                    (Some(recipe), Some(id)) if recipe != id
+                )
+            })
+    });
+    let mut exact_slots = (!has_member_conflict).then(Vec::new);
+    if let Some(slots) = exact_slots.as_mut() {
+        for operand in &matched_operands {
+            let Some(slot) = resolved_edge_operand(operand) else {
+                exact_slots = None;
+                break;
+            };
             slots.push(slot);
         }
     }
-    if exact_slots.is_none() {
+    if !has_member_conflict && exact_slots.is_none() {
         exact_slots = unique_edge_group_assignment(&matched_operands, ctx)?;
     }
-    if exact_slots.is_none() && allow_edge_treatment_transition_chain {
+    if !has_member_conflict && exact_slots.is_none() && allow_edge_treatment_transition_chain {
         exact_slots = first_side_pair_edge_group_assignment(&matched_operands, ctx)?;
         assumptions.first_side_pair = exact_slots.is_some();
     }
-    if exact_slots.is_none() {
+    if !has_member_conflict && exact_slots.is_none() {
         exact_slots = changed_reference_edge_group_candidates(&matched_operands, ctx)?;
     }
     let mut transition_slots = || -> Result<Option<Vec<i64>>, CodecError> {
@@ -875,7 +902,9 @@ fn edge_group_with_transition_chain(
         _ => None,
     };
     let resolved_slots = exact_slots.or(transition_complete_slots);
-    let resolved_slots = if resolved_slots.is_some() || transition_state_id.is_none() {
+    let resolved_slots = if has_member_conflict {
+        None
+    } else if resolved_slots.is_some() || transition_state_id.is_none() {
         resolved_slots
     } else if has_standard_recipe_operands {
         // Standard recipes resolve member by member; their group may also
@@ -904,17 +933,17 @@ fn edge_group_with_transition_chain(
             .unwrap_or(GroupEdges::Unread));
         }
         let mut combined_edges = Vec::new();
+        let mut conflicts = Vec::with_capacity(matched_operands.len());
         for (index, operand) in matched_operands.iter().enumerate() {
             let recipe = resolved_edge_operand(operand);
             let identity = identity_matches
                 .as_ref()
                 .and_then(|identities| identities[index].resolved_edge_slot);
-            let combined = match (recipe, identity) {
-                (Some(recipe), Some(identity)) if recipe != identity => {
-                    return unmatched_selection(Some(previous_state_id));
-                }
-                (recipe, identity) => recipe.or(identity),
+            let (combined, conflict) = match (recipe, identity) {
+                (Some(recipe), Some(identity)) if recipe != identity => (None, true),
+                (recipe, identity) => (recipe.or(identity), false),
             };
+            conflicts.push(conflict);
             combined_edges.push(combined);
         }
         if combined_edges.iter().all(Option::is_some) {
@@ -927,17 +956,19 @@ fn edge_group_with_transition_chain(
             return Ok(GroupEdges::state(previous_state_id, edges));
         }
         let mut partial_members = Vec::new();
-        for (operand, resolved) in matched_operands.iter().zip(combined_edges) {
+        for ((operand, resolved), conflict) in
+            matched_operands.iter().zip(combined_edges).zip(conflicts)
+        {
             let carries_transition_evidence = identity_matches.is_some()
                 || transition_state_id.is_none()
                 || !operand.changed_boundary_edge_slots.is_empty();
-            if resolved.is_some() || carries_transition_evidence {
+            if resolved.is_some() || carries_transition_evidence || conflict {
                 partial_members.push((operand.id.as_str(), resolved));
             }
         }
         return match partial_edges(partial_members, previous_state_id) {
             Some(selection) => Ok(selection),
-            None => Ok(GroupEdges::Unread),
+            None => unmatched_selection(Some(previous_state_id)),
         };
     };
     let mut edges = Vec::new();
@@ -1284,7 +1315,7 @@ fn unique_deleted_reference_assignment(
 }
 
 #[derive(Debug, PartialEq)]
-enum EdgeAssignmentCandidates {
+pub(super) enum EdgeAssignmentCandidates {
     Context,
     Edges(Vec<i64>),
 }
@@ -1292,7 +1323,7 @@ enum EdgeAssignmentCandidates {
 // `None` means the record claims an edge operand but its proofs do not admit a
 // candidate. `Context` means the recipe has no edge-assignment proof and the
 // record only contributes topology context to its neighboring operands.
-fn edge_group_assignment_candidates<'a>(
+pub(super) fn edge_group_assignment_candidates<'a>(
     selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     reference_edge_sets: impl IntoIterator<Item = &'a [i64]>,
 ) -> Option<EdgeAssignmentCandidates> {

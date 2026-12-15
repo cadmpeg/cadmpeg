@@ -295,7 +295,10 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    let mut by_node = HashMap::with_capacity(states.len());
+    let mut by_node = crate::brep::FastMap::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for (ordinal, state) in states.iter().enumerate() {
         by_node.insert(state.node_index, ordinal);
     }
@@ -318,7 +321,10 @@ pub fn walk_entity_versions_until(
     for id in 0..active_count {
         versions.insert(id, id);
     }
-    let mut visited = HashSet::with_capacity(states.len());
+    let mut visited = crate::brep::FastSet::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     loop {
         let state = &states[ordinal];
         if !visited.insert(state.node_index) {
@@ -369,13 +375,31 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &HashMap<i64, i64, S>),
 ) -> bool {
+    matches!(
+        try_walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
+            visit(ordinal, versions);
+            ControlFlow::Continue(())
+        }),
+        ControlFlow::Continue(true)
+    )
+}
+
+/// [`walk_entity_versions_hashed`] that stops when `visit` breaks. Returns
+/// `Break` for a stopped walk, before the changes of the state that broke
+/// apply, and `Continue` with the result of the full walk otherwise.
+pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
+    states: &[DeltaStateView<'_>],
+    active_count: i64,
+    archived_ids: &[i64],
+    mut visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
+) -> ControlFlow<(), bool> {
     let mut by_node =
         HashMap::<i64, usize, S>::with_capacity_and_hasher(states.len(), S::default());
     for (ordinal, state) in states.iter().enumerate() {
         by_node.insert(state.node_index, ordinal);
     }
     if by_node.len() != states.len() {
-        return false;
+        return ControlFlow::Continue(false);
     }
     let mut heads = states
         .iter()
@@ -383,10 +407,10 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
         .filter(|(_, state)| state.previous_ref.is_none())
         .map(|(ordinal, _)| ordinal);
     let Some(mut ordinal) = heads.next() else {
-        return false;
+        return ControlFlow::Continue(false);
     };
     if heads.next().is_some() {
-        return false;
+        return ControlFlow::Continue(false);
     }
 
     let initial_cap = usize::try_from(active_count).unwrap_or(0);
@@ -398,25 +422,25 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     loop {
         let state = &states[ordinal];
         if !visited.insert(state.node_index) {
-            return false;
+            return ControlFlow::Continue(false);
         }
-        visit(ordinal, &versions);
+        visit(ordinal, &versions)?;
         for change in &state.changes {
             match *change {
                 EntityChange::Update { old, new } => {
                     if !versions.contains_key(&new) || archived_ids.binary_search(&old).is_err() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                     versions.insert(new, old);
                 }
                 EntityChange::Insert { new } => {
                     if versions.remove(&new).is_none() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                 }
                 EntityChange::Delete { old } => {
                     if versions.contains_key(&old) || archived_ids.binary_search(&old).is_err() {
-                        return false;
+                        return ControlFlow::Continue(false);
                     }
                     versions.insert(old, old);
                 }
@@ -426,11 +450,13 @@ pub fn walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
             break;
         };
         let Some(&next_ordinal) = by_node.get(&next) else {
-            return false;
+            return ControlFlow::Continue(false);
         };
         ordinal = next_ordinal;
     }
-    visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0)
+    ControlFlow::Continue(
+        visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0),
+    )
 }
 
 /// Framed records of a history stream: the active `RecordTable` and the
@@ -624,6 +650,7 @@ pub fn dense_record_archive(
         return Ok(None);
     }
     records.truncate(active);
+    records.reserve(archived_count);
     if archived_count != 0 {
         for span in spans {
             let rows = match span {
@@ -711,7 +738,10 @@ pub fn historical_record_archive(
 ) -> Option<HashMap<i64, Record>> {
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities = HashMap::with_capacity(total);
+    let mut revision_entities = crate::brep::FastMap::with_capacity_and_hasher(
+        total,
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }
@@ -1033,7 +1063,7 @@ fn frame_history_chain_inner(
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };
-    let mut states = Vec::new();
+    let mut states = Vec::with_capacity(offsets.len());
     for (ordinal, &offset) in offsets.iter().enumerate() {
         let header = match read_delta_state_header(bytes, offset, width) {
             DeltaStateHeaderRead::Framed(header) => header,
@@ -1061,14 +1091,21 @@ fn frame_history_chain_inner(
         };
         let mut chain_records = Vec::with_capacity(framed.len());
         for record in framed {
-            chain_records.push(ChainRecord {
-                revision_id: None,
-                offset: record.offset,
-                len: record.len,
-                name: record.name.clone(),
-            });
             if let Some(map) = preframed.as_deref_mut() {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name.clone(),
+                });
                 map.insert(record.offset, record);
+            } else {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name,
+                });
             }
         }
         states.push(ChainState {

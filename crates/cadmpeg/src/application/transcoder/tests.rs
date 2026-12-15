@@ -132,7 +132,11 @@ fn convert_file_destination_discards_binary_stdout_at_clap_admission() {
     ])
     .unwrap()
     .command;
-    let crate::Command::Convert { destinations, .. } = command else {
+    let crate::Command::Convert {
+        write: crate::WriteArgs { destinations, .. },
+        ..
+    } = command
+    else {
         panic!("expected convert command");
     };
     assert_eq!(
@@ -584,8 +588,12 @@ fn reject_lossy_cli_preserves_omission_and_rejects_allow_spelling() {
         let mut args = vec!["cadmpeg", "convert", "input.step"];
         args.extend(flag);
         let crate::Command::Convert {
-            reject_lossy,
-            reject_lossy_floor,
+            write:
+                crate::WriteArgs {
+                    reject_lossy,
+                    reject_lossy_floor,
+                    ..
+                },
             ..
         } = crate::Cli::try_parse_from(args).unwrap().command
         else {
@@ -604,8 +612,12 @@ fn reject_lossy_cli_preserves_omission_and_rejects_allow_spelling() {
 fn missing_states_and_reject_empty_parse() {
     use clap::Parser;
     let crate::Command::Convert {
-        missing_states,
-        reject_empty,
+        write:
+            crate::WriteArgs {
+                missing_states,
+                refusals: crate::WriteRefusals { reject_empty, .. },
+                ..
+            },
         ..
     } = crate::Cli::try_parse_from(["cadmpeg", "convert", "input.step"])
         .unwrap()
@@ -616,8 +628,12 @@ fn missing_states_and_reject_empty_parse() {
     assert_eq!(missing_states, crate::MissingStates::GeometryTrue);
     assert!(!reject_empty);
     let crate::Command::Convert {
-        missing_states,
-        reject_empty,
+        write:
+            crate::WriteArgs {
+                missing_states,
+                refusals: crate::WriteRefusals { reject_empty, .. },
+                ..
+            },
         ..
     } = crate::Cli::try_parse_from([
         "cadmpeg",
@@ -647,7 +663,10 @@ fn missing_states_and_reject_empty_parse() {
 fn reject_lossy_floor_names_a_severity_and_needs_reject_lossy() {
     use clap::Parser;
     let crate::Command::Convert {
-        reject_lossy_floor, ..
+        write: crate::WriteArgs {
+            reject_lossy_floor, ..
+        },
+        ..
     } = crate::Cli::try_parse_from([
         "cadmpeg",
         "convert",
@@ -705,7 +724,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
         .expect("plan the mutated CADIR document")
         .write_to(&mut std::fs::File::create(path).expect("create CADIR input"))
         .expect("write the mutated CADIR document");
-    super::prepare(
+    prepare(
         &InputCatalog::with_builtins(),
         &super::SourceRequest {
             path,
@@ -721,7 +740,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
-            write_codes: &[],
+            dry_run: false,
         },
     )
     .expect("prepare must retain validation errors for the export plan gate")
@@ -1172,7 +1191,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     .expect("write the CADIR input");
     let output = directory.path().join("out.cadir.json");
     let selection = TargetSelection::resolve(Some("cadir"), Some(&output)).expect("select CADIR");
-    let prepared = super::prepare(
+    let prepared = prepare(
         &cadmpeg_registry::InputCatalog::with_builtins(),
         &super::SourceRequest {
             path: &input,
@@ -1185,10 +1204,13 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
         &super::ConversionPolicy {
             strictness: StrictnessFlags::default(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
-            destination: DestinationPolicy::DryRun {
-                target_path: Some(output.clone()),
-            },
-            write_codes: &[],
+            destination: DestinationPolicy::File(
+                crate::application::artifact_store::FileDestination {
+                    path: output.clone(),
+                    overwrite: false,
+                },
+            ),
+            dry_run: true,
         },
     )
     .expect("prepare a dry-run");
@@ -1200,8 +1222,9 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     assert_eq!(names, vec![std::ffi::OsString::from("input.cadir.json")]);
     assert!(matches!(
         prepared.destination,
-        ResolvedDestination::DryRun { ref target_path } if target_path.as_deref() == Some(output.as_path())
+        ResolvedDestination::File(ref path) if path == &output
     ));
+    assert!(prepared.spool.is_none());
 }
 
 /// A writer that stores one definition per file.
@@ -1260,24 +1283,40 @@ fn two_file_assembly() -> CadIr {
 }
 
 #[test]
-fn a_dry_run_without_an_output_path_asks_for_a_file_name() {
+fn an_encode_set_to_standard_output_asks_for_a_file_name() {
     let mut conversion = prepared(
         two_file_assembly(),
         Format::Cadir,
         Box::new(PerFile),
         StrictnessFlags::default(),
     );
-    conversion.destination = ResolvedDestination::DryRun { target_path: None };
-    let error = conversion.output_names().unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "the cadir encode writes 2 files; pass -o FILE to name the planned outputs"
-    );
-
     conversion.destination = ResolvedDestination::Stdout;
     let error = conversion.output_names().unwrap_err();
     assert_eq!(
         error.to_string(),
         "the cadir encode writes 2 files, and standard output takes one; name an output file"
     );
+}
+
+/// Opens and prepares a conversion, as `commands::convert` does without an
+/// edit.
+fn prepare(
+    inputs: &cadmpeg_registry::InputCatalog,
+    source: &super::SourceRequest<'_>,
+    target: super::ExportTarget,
+    policy: &super::ConversionPolicy,
+) -> Result<PreparedConversion, crate::application::refusal::ApplicationError> {
+    let opened = super::open_conversion(inputs, source, &target, policy)?;
+    super::prepare_opened(opened, inputs, source, target, policy)
+}
+
+#[cfg(feature = "xt")]
+#[test]
+fn a_read_only_output_extension_names_the_written_extension() {
+    let error = TargetSelection::resolve(None, Some(Path::new("part.x_t")))
+        .expect_err("x_t is not a written extension");
+    let message = error.to_string();
+    assert!(message.contains("reads .x_t as xt"), "{message}");
+    assert!(message.contains("only as .x_b"), "{message}");
+    assert!(message.contains("--to xt"), "{message}");
 }

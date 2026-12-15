@@ -139,12 +139,12 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     let thread = |record: u32, owner: u32| {
         let mut construction: DesignThreadConstruction =
             cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "designation_offset": 100,
+                "form": "standard_extended", "class": "6H", "designation_offset": 100,
                 "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
                 "profile": "ISO Metric profile", "major_diameter": 0.4,
                 "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
                 "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"class": "6H", "external": false, "right_handed": true}
+                "extended": {"external": false, "right_handed": true}
             }))
             .unwrap();
         construction.form = DesignThreadForm::CompactExtended(Located {

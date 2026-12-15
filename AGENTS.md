@@ -55,9 +55,11 @@ Build and run:
 
 Inspecting:
 
-- Do byte-level work with `cadmpeg inspect` (`hex`, `read`, `find`, `strings`, `struct`, `cmp`, `container`, `extract`), not `xxd`, `od`, `strings`, or `unzip`. `inspect extract` matches a ZIP member name byte for byte; `unzip` reads `[…]` as a glob.
-- Read report and CADIR JSON with `cadmpeg query` before `jq`. `query summary FILE` names the artifact kind. Take arena names from `query counts` and field paths from `query schema`. `crates/cadmpeg/README.md` documents the views and `docs/jq-recipes.md` the `jq` shapes.
-- Check decoded geometry with `cadmpeg measure`, and compare two decodes with `cadmpeg diff A B --geometry`, not with hand-written oracle scripts. `docs/measurement.md` states the contract.
+- Do byte-level work with `cadmpeg inspect` (`hex`, `read`, `find`, `strings`, `struct`, `cmp`, `container`, `extract`), not `xxd`, `od`, `strings`, or `unzip`. `inspect extract` matches a ZIP member name byte for byte; `unzip` reads `[…]` as a glob. `inspect cmp` compares the members of two ZIP or two CFB files; `--bytes` compares raw bytes.
+- Read report and CADIR JSON with `cadmpeg query` before `jq`. `query` also reads a native CAD file at design depth. `query summary FILE` names the artifact kind. Take arena names from `query counts` and field paths from `query schema`. `crates/cadmpeg/README.md` documents the views and `docs/jq-recipes.md` the `jq` shapes.
+- Read design history with `query params`, `query features`, `query history`, `query assembly`, and `query dependents`, and the feature lowering of a `convert` or `edit` report with `query lowering`. `inspect features` scans Fusion files only.
+- Change parameters or the active configuration with `cadmpeg edit FILE --set PARAM=VALUE` or `--config CONFIG`; it checks and writes as `convert` does.
+- Check decoded geometry with `cadmpeg measure`, and compare two decodes with `cadmpeg diff A B --geometry`, not with hand-written oracle scripts. Compare resolved parameters and features with `cadmpeg diff A B --design`. `docs/measurement.md` states the contract.
 
 Pull requests:
 
