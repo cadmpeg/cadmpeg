@@ -667,8 +667,9 @@ impl VisitedMarks {
 
     #[inline]
     pub(super) fn next_epoch(&mut self) {
-        self.gen = self.gen.wrapping_add(1);
-        if self.gen == 0 {
+        if let Some(next) = self.gen.checked_add(1) {
+            self.gen = next;
+        } else {
             self.marks.fill(0);
             self.gen = 1;
         }
