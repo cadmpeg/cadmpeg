@@ -31,6 +31,13 @@ pub fn parallelism() -> usize {
     })
 }
 
+/// Runs `caller` on the calling thread while up to `helpers` workers of the
+/// process's pool each run `task` once, returning what `caller` returned once
+/// every started run of `task` has returned.
+pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnce() -> R) -> R {
+    WorkerPool::global().join(helpers, task, caller)
+}
+
 /// Time the items of one [`Schedule::ordered`] call run on the calling thread
 /// before the rest start worker threads, so that a short call starts none.
 const SERIAL_SPAN: Duration = Duration::from_millis(5);

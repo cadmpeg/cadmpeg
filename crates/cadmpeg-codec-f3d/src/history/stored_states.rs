@@ -29,9 +29,9 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_asm::brep::units::{Decoded, Origins, Source, StreamUnits, NEW};
 use cadmpeg_asm::brep::AsmBrep;
 
-use super::binding::{FastMap, FastSet};
 use crate::brep::Brep;
-use crate::decode::geometry_admission::{self, Note};
+use crate::geometry_admission::{self, Note};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 pub(crate) mod patch;
@@ -505,7 +505,7 @@ impl StateReader {
             revs: Option<(i64, std::sync::Arc<Revisions>)>,
         }
         struct PlannedSegment {
-            start_versions: super::binding::FastMap<i64, i64>,
+            start_versions: crate::history_records::fast_map::FastMap<i64, i64>,
             first_seq: u64,
             items: Vec<PlannedItem>,
         }
@@ -571,7 +571,8 @@ impl StateReader {
         let mut next_seq = 0u64;
         let mut pending_undos = Vec::new();
         let mut segments: Vec<PlannedSegment> = Vec::new();
-        let mut current_start_versions = None::<super::binding::FastMap<i64, i64>>;
+        let mut current_start_versions =
+            None::<crate::history_records::fast_map::FastMap<i64, i64>>;
         let mut current_items: Vec<PlannedItem> = Vec::new();
         let mut current_first_seq = 0u64;
         let mut post_stop: Vec<PostStop> = Vec::new();
@@ -1152,7 +1153,10 @@ struct ParallelInput<'a, 'b> {
     subtypes: &'b cadmpeg_asm::nurbs::toks::SubtypeTable,
 }
 
-fn undo_versions(versions: &mut super::binding::FastMap<i64, i64>, state: &DeltaStateView<'_>) {
+fn undo_versions(
+    versions: &mut crate::history_records::fast_map::FastMap<i64, i64>,
+    state: &DeltaStateView<'_>,
+) {
     for change in &state.changes {
         match *change {
             EntityChange::Update { old, new } => {
@@ -1199,7 +1203,7 @@ struct StateDecoder<'a> {
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
-    archive: &'a super::HistoricalRecordArchive,
+    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
     /// The record table of the last state the walk decoded.
@@ -1235,7 +1239,7 @@ impl StateDecoder<'_> {
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &crate::history_records::fast_map::FastMap<i64, i64>,
         held: &HeadBodies<'_>,
     ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let current = held.current;
@@ -1302,7 +1306,7 @@ impl StateDecoder<'_> {
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &crate::history_records::fast_map::FastMap<i64, i64>,
         held: &HeadBodies<'_>,
         head: &Head,
         consumed: &BTreeSet<u64>,
@@ -1355,7 +1359,7 @@ impl StateDecoder<'_> {
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &super::binding::FastMap<i64, i64>,
+        versions: &crate::history_records::fast_map::FastMap<i64, i64>,
         charge: bool,
     ) -> Result<Result<(AsmBrep, Option<Origins>), String>, CodecError> {
         #[cfg(test)]

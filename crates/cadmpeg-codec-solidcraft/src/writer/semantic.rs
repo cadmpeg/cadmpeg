@@ -301,6 +301,7 @@ mod tests {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -428,7 +429,10 @@ mod tests {
             .iter()
             .find(|parameter| parameter.id == depth)
             .unwrap();
-        assert!(driven.value.is_none(), "driven cache: {:?}", driven.value);
+        assert_eq!(
+            driven.value,
+            Some(ParameterValue::Number(FiniteReal::new(65.0).unwrap()))
+        );
         let sketch = ir
             .design
             .features

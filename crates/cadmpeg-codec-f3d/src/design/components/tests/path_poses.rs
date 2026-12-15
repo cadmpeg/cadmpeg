@@ -127,12 +127,13 @@ fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComp
 /// The instance of `record` below the chain of records `outer`, outermost first.
 fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> OccurrenceId {
     let (first, rest) = chain.split_first().unwrap();
-    let mut id =
-        crate::ids::neutral_component_occurrence_id(&by_record(carriers, *first).occurrence_guid);
+    let mut id = crate::record_ids::neutral_component_occurrence_id(
+        &by_record(carriers, *first).occurrence_guid,
+    );
     for record in rest {
         id = crate::ids::nested_occurrence_id(
             &id,
-            &crate::ids::neutral_component_occurrence_id(
+            &crate::record_ids::neutral_component_occurrence_id(
                 &by_record(carriers, *record).occurrence_guid,
             ),
         );

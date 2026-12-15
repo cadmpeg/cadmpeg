@@ -55,7 +55,7 @@ fn blend_member_order_requires_a_bijection_with_the_edge_set() {
 
 #[test]
 fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
-    use super::{bind, GroupEdges};
+    use super::{bind, BindInputs, GroupEdges};
     use crate::records::topology::construction::DesignConstructionOperandGroup;
     let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group-2",
@@ -81,7 +81,20 @@ fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
         };
         let mut groups = [group.clone()];
         let mut losses = Vec::new();
-        bind(&mut groups, &selected, &[], &[], &allowed, &mut losses);
+        let scope_histories = std::collections::HashMap::default();
+        bind(
+            &mut groups,
+            &BindInputs {
+                scopes: &[],
+                histories: &[],
+                scope_histories: &scope_histories,
+                selected: &selected,
+                operands: &[],
+                identities: &[],
+                equal_radius_blend_groups: &allowed,
+            },
+            &mut losses,
+        );
         let bound = groups[0].selected.as_ref().expect("selection");
         assert_eq!(bound.slots, [7, 5]);
         if eligible {

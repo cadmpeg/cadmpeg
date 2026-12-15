@@ -4,7 +4,7 @@
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 
-use crate::history::binding::FastMap;
+use crate::history_records::fast_map::FastMap;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -278,42 +278,6 @@ fn linked_component_binding(
     Some((component_record_index, context_uuid, uuid_offset))
 }
 
-/// A run of records after a Design `BulkStream`'s last indexed record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UnindexedRecordRun {
-    /// Offset of the run's first indexed header, where the indexed extent ends.
-    pub(crate) start: usize,
-    /// Record index of the run's first header.
-    pub(crate) first_record_index: u32,
-    /// Indexed headers in the run.
-    pub(crate) headers: usize,
-}
-
-/// The unindexed suffix whose first header has a lower record index than
-/// the header at the greatest offset in either `MetaStream` index.
-pub(crate) fn unindexed_record_run(
-    bulk: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Option<UnindexedRecordRun> {
-    let last_indexed = usize::try_from(
-        meta.records
-            .iter()
-            .chain(&meta.secondary_records)
-            .map(|record| record.bulk_offset)
-            .max()?,
-    )
-    .ok()?;
-    let preceding = super::sketch::indexed_record_header_at(bulk, last_indexed)?;
-    let tail_start = last_indexed.checked_add(1)?;
-    let mut headers = super::sketch::indexed_record_offsets(bulk.get(tail_start..)?);
-    let first = headers.next()?;
-    (first.record_index < preceding.record_index).then(|| UnindexedRecordRun {
-        start: tail_start + first.offset,
-        first_record_index: first.record_index,
-        headers: 1 + headers.count(),
-    })
-}
-
 /// Component naming spaces decoded from one document, with the count of
 /// registered component entities that bind no context UUID in this document.
 /// A component registered locally whose binding lives in another document
@@ -363,7 +327,7 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let bulk_name = paired_bulk_entry_name(scan, meta_entry.prefix)?;
         let bytes = scan.entry_bytes(bulk_name)?;
-        let headers = super::sketch::indexed_record_offsets(bytes)
+        let headers = crate::metastream::indexed_record_offsets(bytes)
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
@@ -672,12 +636,25 @@ pub(super) fn design_primary_frames<'a>(
         .map(|(frames, _)| frames)
 }
 
+pub(super) fn scan_cached_primary_frames(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> Result<Option<std::sync::Arc<Vec<CachedDesignPrimaryFrame>>>, CodecError> {
+    scan.cached_optional(bulk_entry_name, || {
+        let Some(meta) = metadata_for_bulk_stream(scan, bulk_entry_name)? else {
+            return Ok(None);
+        };
+        let bytes = scan.entry_bytes(bulk_entry_name)?;
+        collect_cached_design_primary_frames(bytes, &meta).map(Some)
+    })
+}
+
 pub(super) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
 ) -> Result<Vec<DesignPrimaryFrame<'a>>, CodecError> {
-    let Some(cached) = scan.design_primary_frames(bulk_entry_name)? else {
+    let Some(cached) = scan_cached_primary_frames(scan, bulk_entry_name)? else {
         return Ok(Vec::new());
     };
     cached

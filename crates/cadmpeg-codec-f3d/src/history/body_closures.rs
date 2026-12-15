@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body intersection, touching, and closure walks.
 
-use super::binding::{FastMap, FastSet};
 use super::topology_rows::{KeyedRows, ShellRanks};
-use super::{EPS_HISTORY_SAME_AXIS_LINE_E8, EPS_HISTORY_SAME_AXIS_LINE_E9};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation, AsmHistoricalRowDelta,
@@ -19,18 +18,6 @@ pub(crate) fn stable_ref(id: &str) -> Option<i64> {
         .next()?
         .parse::<i64>()
         .ok()
-}
-
-pub(crate) fn same_axis_line(
-    left: (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
-    right: (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
-) -> bool {
-    let direction_dot = left.1.dot(right.1);
-    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
-        return false;
-    }
-    let distance = right.0.vector_from(left.0).cross(left.1).norm();
-    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
 }
 
 pub(crate) fn changed_topology_family_refs(
@@ -84,7 +71,7 @@ pub(super) fn bodies_touching(
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
     let mut touched = vec![Vec::new(); queries.len()];
-    let mut queried = super::binding::FastMap::<i64, Vec<usize>>::default();
+    let mut queried = crate::history_records::fast_map::FastMap::<i64, Vec<usize>>::default();
     for (query, entities) in queries.iter().enumerate() {
         for &entity in *entities {
             queried.entry(entity).or_default().push(query);

@@ -88,8 +88,8 @@ use std::sync::{
 };
 
 use crate::container::ContainerScan;
-use crate::decode::geometry_admission::Note;
 use crate::design::components::HistoryPairOwner;
+use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::loss::F3dLossCode;
@@ -2825,7 +2825,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
     for (mut blob, states) in blobs.into_iter().zip(ids) {
         let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);
         if qualified {
-            let Some(namespace) = crate::decode::brep_identity_namespace(blob.stream) else {
+            let Some(namespace) = crate::brep::brep_identity_namespace(blob.stream) else {
                 return Ok(Err(format!(
                     "the model blob {} has no namespace",
                     blob.stream

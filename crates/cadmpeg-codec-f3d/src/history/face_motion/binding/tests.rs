@@ -3,7 +3,7 @@ use super::{
     agreed_selection, moved_face_selection, moved_faces, recipe_face_selection, selection_among,
     shared_surface_selection, FaceChanges,
 };
-use crate::design_v11::move_faces::FaceMotion;
+use crate::history::face_motion::FaceMotion;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
@@ -895,7 +895,7 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
     );
     let operand = member(21, "bounded_face", &[]);
     assert_eq!(
-        crate::design_v11::offset_face_selection(
+        crate::history::face_motion::offset_face_selection(
             Length::new(2.0).unwrap(),
             &history,
             (&history.states()[1], &history.states()[0]),

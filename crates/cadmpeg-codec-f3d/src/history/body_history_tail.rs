@@ -2,6 +2,7 @@
 //! The body changes after the last feature that states a result.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -10,11 +11,11 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::BodyClosures;
-use super::history_states::PlacedState;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::states::PlacedState;
+use crate::history_records::tail::TailRecord;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
-
-pub(crate) mod records;
 
 /// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
@@ -137,8 +138,6 @@ pub(crate) fn collect(
     collect_with_work(changes, histories, primary_brep, &work)
 }
 
-type HistoryTailGroups<'a> = Vec<(usize, Vec<(usize, &'a BodyId, &'a Change<'a>)>)>;
-
 fn collect_with_work(
     changes: &[Change<'_>],
     histories: &[AsmHistory],
@@ -179,52 +178,57 @@ fn collect_with_work(
     }
     let workers = cadmpeg_core::parallelism();
     if workers > 1 && jobs.len() > 1 {
-        let mut by_history: BTreeMap<usize, Vec<(usize, &BodyId, &Change<'_>)>> = BTreeMap::new();
-        for (job_index, &(history_index, body, change)) in jobs.iter().enumerate() {
-            by_history
-                .entry(history_index)
-                .or_default()
-                .push((job_index, body, change));
+        let mut shared_histories = HashMap::<usize, SharedHistoryTouch<'_>>::new();
+        for &(history_index, _, _) in &jobs {
+            shared_histories.entry(history_index).or_insert_with(|| {
+                let history = &histories[history_index];
+                // discarded-value: pre-warm validated oldest-first chain before spawning per-body jobs.
+                let _ = history.states_oldest_first();
+                let states = crate::history_records::states::history_state_index(history);
+                let state_indices = history
+                    .states()
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, state)| (std::ptr::from_ref(state).addr(), idx))
+                    .collect();
+                let touch_slots = (0..history.states().len() * 2)
+                    .map(|_| OnceLock::new())
+                    .collect();
+                SharedHistoryTouch {
+                    states,
+                    state_indices,
+                    touch_slots,
+                }
+            });
         }
-        let groups: HistoryTailGroups<'_> = by_history.into_iter().collect();
         let limit = work.remaining();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
-        let results = crate::scoped::ordered(groups.len(), |gi| {
-            let (history_index, ref group) = groups[gi];
+        let results = crate::scoped::ordered(jobs.len(), |i| {
+            let (history_index, body, change) = jobs[i];
             let local = WorkBudget::drawing_from(&pool, limit);
             let history = &histories[history_index];
-            let states = super::history_states::history_state_index(history);
-            let mut touch_cache = HashMap::new();
-            let mut touch_store = TouchStore::Local(&mut touch_cache, std::marker::PhantomData);
+            let shared = &shared_histories[&history_index];
             let mut revisions = None;
-            let mut out = Vec::with_capacity(group.len());
-            for &(job_index, body, change) in group {
-                let tail = eval_job(
-                    changes,
-                    histories,
-                    (history_index, history, body, change),
-                    &local,
-                    &states,
-                    &mut touch_store,
-                    &mut revisions,
-                );
-                if local.exhausted() {
-                    history.clear_topologies();
-                    return None;
-                }
-                out.push((job_index, tail));
-            }
-            history.clear_topologies();
-            Some(out)
+            let mut fallback = HashMap::new();
+            let tail = eval_job(
+                changes,
+                histories,
+                (history_index, history, body, change),
+                &local,
+                &shared.states,
+                &mut TouchStore::Shared {
+                    shared,
+                    fallback: &mut fallback,
+                },
+                &mut revisions,
+            );
+            (!local.exhausted()).then_some(tail)
         });
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
-            let mut ordered: Vec<Option<BodyHistoryTail>> = (0..jobs.len()).map(|_| None).collect();
-            for group in results.into_iter().flatten() {
-                for (job_index, tail) in group {
-                    ordered[job_index] = tail;
-                }
+            let tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+            for history in histories {
+                history.clear_topologies();
             }
-            let tails = ordered.into_iter().flatten().collect::<Vec<_>>();
             return BodyHistoryTails { tails, unread };
         }
     }
@@ -235,8 +239,18 @@ fn collect_with_work(
     BodyHistoryTails { tails, unread }
 }
 
+struct SharedHistoryTouch<'h> {
+    states: HashMap<i64, Option<&'h AsmDeltaState>>,
+    state_indices: HashMap<usize, usize>,
+    touch_slots: Vec<OnceLock<CachedStateTouch>>,
+}
+
 enum TouchStore<'a, 'h> {
-    Local(&'a mut TouchCache, std::marker::PhantomData<&'h ()>),
+    Local(&'a mut TouchCache),
+    Shared {
+        shared: &'a SharedHistoryTouch<'h>,
+        fallback: &'a mut TouchCache,
+    },
 }
 
 impl TouchStore<'_, '_> {
@@ -247,9 +261,17 @@ impl TouchStore<'_, '_> {
         init: impl FnOnce() -> CachedStateTouch,
     ) -> &CachedStateTouch {
         match self {
-            TouchStore::Local(cache, _) => cache
+            TouchStore::Local(cache) => cache
                 .entry((std::ptr::from_ref(state), deleted))
                 .or_insert_with(init),
+            TouchStore::Shared { shared, fallback } => {
+                if let Some(&idx) = shared.state_indices.get(&std::ptr::from_ref(state).addr()) {
+                    return shared.touch_slots[idx * 2 + usize::from(deleted)].get_or_init(init);
+                }
+                fallback
+                    .entry((std::ptr::from_ref(state), deleted))
+                    .or_insert_with(init)
+            }
         }
     }
 }
@@ -268,8 +290,8 @@ fn collect_group(
         let history = &histories[history_index];
         let states = state_maps
             .entry(history_index)
-            .or_insert_with(|| super::history_states::history_state_index(history));
-        let mut touch_store = TouchStore::Local(&mut touch_cache, std::marker::PhantomData);
+            .or_insert_with(|| crate::history_records::states::history_state_index(history));
+        let mut touch_store = TouchStore::Local(&mut touch_cache);
         let mut revisions = revision_maps.remove(&history_index);
         if let Some(tail) = eval_job(
             changes,
@@ -463,7 +485,7 @@ fn changed_after(
     body: i64,
     work: &WorkBudget,
 ) -> bool {
-    let states = super::history_states::history_state_index(history);
+    let states = crate::history_records::states::history_state_index(history);
     let mut touch_cache = HashMap::new();
     changed_after_with_cache(
         history,
@@ -486,7 +508,7 @@ fn changed_after_with_cache<'a>(
     work: &WorkBudget,
     (touch_cache, revisions): (&mut TouchCache, &mut Revisions<'a>),
 ) -> bool {
-    let mut touch_store = TouchStore::Local(touch_cache, std::marker::PhantomData);
+    let mut touch_store = TouchStore::Local(touch_cache);
     let mut lazy = None;
     let changed = changed_after_with_store(
         history,
@@ -762,7 +784,7 @@ fn sorted_rows_equal<T: PartialEq>(
 struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
-    archive: &'s super::binding::FastMap<i64, records::TailRecord>,
+    archive: &'s FastMap<i64, TailRecord>,
     /// The slots of both topologies.
     cost: Option<usize>,
     left: &'s AsmHistoricalTopology,

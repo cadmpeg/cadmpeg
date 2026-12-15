@@ -1240,15 +1240,15 @@ fn standalone_joint_of_a_complete_scope_keeps_its_joint() {
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let children = std::collections::BTreeMap::new();
     let mut losses = Vec::new();
-    super::super::rebind_joints(
-        &mut super::super::JointRows {
+    crate::decode::joint_descent::rebind_joints(
+        &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
         },
         &children,
         &children,
         &complete,
-        super::super::JointRebind::CompleteScopes,
+        crate::decode::joint_descent::JointRebind::CompleteScopes,
         &mut losses,
     );
     assert!(losses.is_empty());
@@ -1266,15 +1266,15 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let children = std::collections::BTreeMap::new();
     let mut losses = Vec::new();
-    super::super::rebind_joints(
-        &mut super::super::JointRows {
+    crate::decode::joint_descent::rebind_joints(
+        &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
         },
         &children,
         &children,
         &complete,
-        super::super::JointRebind::CompleteScopes,
+        crate::decode::joint_descent::JointRebind::CompleteScopes,
         &mut losses,
     );
     assert_eq!(losses.len(), 1);
@@ -1306,15 +1306,15 @@ fn standalone_joint_with_an_unknown_merged_child_key_keeps_its_decoded_operand()
         Some(&child),
     )]);
     let mut losses = Vec::new();
-    super::super::rebind_joints(
-        &mut super::super::JointRows {
+    crate::decode::joint_descent::rebind_joints(
+        &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
             joints: &mut joints,
         },
         &children,
         &children,
         &complete,
-        super::super::JointRebind::CompleteScopes,
+        crate::decode::joint_descent::JointRebind::CompleteScopes,
         &mut losses,
     );
     assert_eq!(joints, decoded);
@@ -1358,11 +1358,11 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
         };
         let mut joint = make_joint(vec![FIRST.to_ascii_uppercase(), SECOND.to_owned()]);
         let mut losses = Vec::new();
-        assert!(super::super::retain_complete_joint(
+        assert!(crate::decode::joint_descent::retain_complete_joint(
             &mut joint,
             &children,
             &instances,
-            super::super::JointRebind::All,
+            crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
         let operand = &joint.connectors[0].operand;
@@ -1382,11 +1382,11 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
         let mut external = make_joint(Vec::new());
         external.connectors[0].operand = Operand::external(None, FIRST.to_owned(), Vec::new());
         let mut losses = Vec::new();
-        assert!(!super::super::retain_complete_joint(
+        assert!(!crate::decode::joint_descent::retain_complete_joint(
             &mut external,
             &children,
             &instances,
-            super::super::JointRebind::All,
+            crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
         assert_eq!(
@@ -1406,11 +1406,11 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             Vec::new(),
         );
         let mut losses = Vec::new();
-        assert!(!super::super::retain_complete_joint(
+        assert!(!crate::decode::joint_descent::retain_complete_joint(
             &mut absent,
             &children,
             &instances,
-            super::super::JointRebind::All,
+            crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
         assert_eq!(
@@ -1427,11 +1427,11 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                 missing.insert((middles[insertion].clone(), SECOND.to_owned()), None);
             }
             let mut losses = Vec::new();
-            assert!(!super::super::retain_complete_joint(
+            assert!(!crate::decode::joint_descent::retain_complete_joint(
                 &mut invalid,
                 &missing,
                 &instances,
-                super::super::JointRebind::All,
+                crate::decode::joint_descent::JointRebind::All,
                 &mut losses
             ));
             assert_eq!(losses.len(), 1);
@@ -1459,14 +1459,14 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
     let children = std::collections::BTreeMap::new();
     for mode in [
-        super::super::JointRebind::CompleteScopes,
-        super::super::JointRebind::All,
+        crate::decode::joint_descent::JointRebind::CompleteScopes,
+        crate::decode::joint_descent::JointRebind::All,
     ] {
         let model = model.clone();
         let mut joints = joints.clone();
         let mut losses = Vec::new();
-        super::super::rebind_joints(
-            &mut super::super::JointRows {
+        crate::decode::joint_descent::rebind_joints(
+            &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
                 joints: &mut joints,
             },

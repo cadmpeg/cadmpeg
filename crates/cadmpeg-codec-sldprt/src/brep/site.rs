@@ -431,6 +431,9 @@ pub(crate) struct Brep {
     pub(crate) curves: Vec<Curve>,
     pub(crate) procedural_curves: Vec<ProceduralCurve>,
     pub(crate) pcurves: Vec<Pcurve>,
+    /// Shaded meshes emitted by the Parasolid XT driver (such as decoded MESH
+    /// BREP bodies).
+    pub(crate) tessellations: Vec<cadmpeg_ir::tessellation::Tessellation>,
     /// Attributes and groups the driver transfers from the streams.
     pub(crate) attributes: Vec<cadmpeg_ir::attributes::SourceAttribute>,
     /// Records whose carrier kind this codec does not type, retained as
@@ -489,6 +492,7 @@ impl Brep {
             curves: geometry.curves,
             procedural_curves: geometry.procedural_curves,
             pcurves: geometry.pcurves,
+            tessellations: ir.model.tessellations,
             attributes: ir.model.attributes,
             unknowns: extras.unknowns,
             face_colors: extras.face_colors,
@@ -818,6 +822,38 @@ impl Brep {
         }
         for identity in &mut self.native_body_identities {
             identity.target = qualified(&identity.target, &tail)?;
+        }
+        let existing_tessellations = std::mem::take(&mut self.tessellations);
+        for mut mesh in existing_tessellations {
+            mesh.id = qualified(&mesh.id, &tail)?;
+            match &mut mesh.of {
+                cadmpeg_ir::tessellation::Meshed::Body { body, faces } => {
+                    *body = qualified(body, &tail)?;
+                    for face in faces {
+                        *face = qualified(face, &tail)?;
+                    }
+                }
+                cadmpeg_ir::tessellation::Meshed::Definition { definition, .. }
+                | cadmpeg_ir::tessellation::Meshed::Display { definition } => {
+                    *definition = qualified(definition, &tail)?;
+                }
+                cadmpeg_ir::tessellation::Meshed::Presentation { presentation } => {
+                    *presentation = qualified(presentation, &tail)?;
+                }
+                cadmpeg_ir::tessellation::Meshed::Unresolved => {}
+            }
+            if !mesh.triangle_groups().is_empty() {
+                let mut groups = mesh.triangle_groups().to_vec();
+                for group in &mut groups {
+                    if let Some(face) = &mut group.face {
+                        *face = qualified(face, &tail)?;
+                    }
+                }
+                mesh = mesh
+                    .with_triangle_groups(groups)
+                    .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
+            }
+            self.tessellations.push(mesh);
         }
         for modifier in &mut self.body_modifiers {
             if let Some(target) = &mut modifier.target {

@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
-use super::binding::{FastMap, FastSet};
-use super::body_closures::{same_axis_line, stable_ref};
+use super::body_closures::stable_ref;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
-use super::history_states::{
-    bound_scope_history, effective_scope_previous_history_state_id, history_state_reaches,
-    unique_history_state_pair,
-};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
@@ -15,7 +10,13 @@ use super::{
     EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9,
 };
 use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
+    fast_map::{FastMap, FastSet},
+    same_axis_line,
+    states::{
+        bound_scope_history, effective_scope_previous_history_state_id, history_state_reaches,
+        unique_history_state_pair,
+    },
+    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
@@ -507,30 +508,6 @@ pub(super) fn bind_face_selection(
             faces,
             native: native.to_owned(),
         };
-    }
-}
-
-/// Membership in one topology family. Replayed families are in slot order and
-/// are searched in place; any other family is hashed.
-pub(crate) enum FamilySlots<'a> {
-    Sorted(&'a [i64]),
-    Hashed(HashSet<i64>),
-}
-
-impl<'a> FamilySlots<'a> {
-    pub(crate) fn new(family: &'a [i64]) -> Self {
-        if family.is_sorted() {
-            Self::Sorted(family)
-        } else {
-            Self::Hashed(family.iter().copied().collect())
-        }
-    }
-
-    pub(crate) fn contains(&self, slot: i64) -> bool {
-        match self {
-            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
-            Self::Hashed(family) => family.contains(&slot),
-        }
     }
 }
 
@@ -1240,7 +1217,7 @@ pub(super) fn historical_pattern_identity_axes(
     identities: &HistoricalIdentityIndex,
     history: &AsmHistory,
     input_state_id: Option<i64>,
-) -> Vec<crate::records::feature::patterns::DesignAxis> {
+) -> Vec<crate::records::recipes::DesignAxis> {
     if let Some((kind, entity_ref, state_ids)) = identities.selection_identity_kind(identity) {
         let state_ids = if let Some(input_state_id) = input_state_id {
             if !state_ids.contains(&input_state_id) {
@@ -1284,7 +1261,7 @@ pub(super) fn snapshot_edge_identity_revision(identity: u64, history: &AsmHistor
 pub(super) fn historical_pattern_identity_axes_for_selection(
     selected: Option<(AsmHistoricalEntityKind, i64, &[i64])>,
     history: &AsmHistory,
-) -> Vec<crate::records::feature::patterns::DesignAxis> {
+) -> Vec<crate::records::recipes::DesignAxis> {
     let Some((kind, entity_ref, state_ids)) = selected else {
         return Vec::new();
     };
@@ -1401,7 +1378,7 @@ pub(crate) fn bind_mirror_selection_planes(
         // A scope that stores no preceding state takes it from its history
         // state.
         let previous_history_state_id =
-            crate::history::history_states::effective_scope_previous_history_state_id(
+            crate::history_records::states::effective_scope_previous_history_state_id(
                 scope, histories,
             );
         let Some(construction) = scope.mirror_construction_mut() else {
@@ -2491,9 +2468,7 @@ pub(crate) fn bind_edge_identity_history(
         };
         if let Some((kind, entity_ref, states)) = scoped_identities
             .selection_identity_kind(operand.local_id)
-            .filter(|(_, _, states)| {
-                !lineage_scopes.contains(&scope.id) && states.contains(&previous_state_id)
-            })
+            .filter(|_| !lineage_scopes.contains(&scope.id))
         {
             operand.historical = Some(crate::records::topology::fillet::HistoricalBinding {
                 kind,

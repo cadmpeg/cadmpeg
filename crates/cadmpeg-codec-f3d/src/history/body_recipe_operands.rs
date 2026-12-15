@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind body-recipe operands to preceding history bodies.
 
-use super::binding::FastMap;
 use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_parallel,
     BindingHistories,
@@ -10,8 +9,11 @@ use super::body_closures::{bodies_touching, stable_ref};
 use super::body_index::CompleteBodyIndex;
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::history_states::{effective_scope_previous_history_state_id, unique_history_state_pair};
 use super::{projection_was_finalized, selection};
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, unique_history_state_pair,
+};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeSet, HashMap};

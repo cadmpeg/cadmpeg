@@ -120,9 +120,16 @@ pub(in crate::validate) fn visit_states<'a>(
             .map(Stored::Evaluation)
             .chain(states.iter().map(Stored::Process))
     };
-    let holders: HashMap<*const Topology, &'a str, FastBuildHasher> = records()
-        .filter_map(|record| Some((std::ptr::from_ref(&record.delta()?.records), record.id())))
-        .collect();
+    let total_records = evaluations.len() + states.len();
+    let holders: HashMap<*const Topology, &'a str, FastBuildHasher> = {
+        let mut map = HashMap::with_capacity_and_hasher(total_records, FastBuildHasher::default());
+        for record in records() {
+            if let Some(delta) = record.delta() {
+                map.insert(std::ptr::from_ref(&delta.records), record.id());
+            }
+        }
+        map
+    };
     if holders.is_empty() {
         return Ok(());
     }
@@ -136,7 +143,7 @@ pub(in crate::validate) fn visit_states<'a>(
         Err(_) => return Ok(()),
     };
     let resolver = Resolver::new(index, &graph);
-    let mut seen = HashSet::with_hasher(FastBuildHasher::default());
+    let mut seen = HashSet::with_capacity_and_hasher(total_records, FastBuildHasher::default());
     let firsts: Vec<bool> = records()
         .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
         .collect();
@@ -144,28 +151,81 @@ pub(in crate::validate) fn visit_states<'a>(
         (Forest::of_evaluations(evaluations), false),
         (Forest::of_process_states(evaluations, states, &scope), true),
     ] {
-        let walked = forest.walk(
-            |bottom| Ok(resolver.bottom(false, bottom)),
-            |at, record, state| {
-                let Some(delta) = record.delta() else {
-                    return Ok(());
+        let (bottoms, children) = forest.branches();
+        let resolved_bottoms: Vec<(_, Option<State<'_>>)> =
+            if bottoms.len() >= 2 && cadmpeg_core::parallelism() >= 2 {
+                let jobs: Vec<_> = bottoms.into_iter().collect();
+                let out = std::sync::Mutex::new(
+                    std::iter::repeat_with(|| None)
+                        .take(jobs.len())
+                        .collect::<Vec<Option<Option<State<'_>>>>>(),
+                );
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let workers = cadmpeg_core::parallelism().min(jobs.len());
+                let work = || {
+                    let worker_index = DesignRecords::new(ir);
+                    let worker_resolver = Resolver::new(&worker_index, &graph);
+                    let mut local = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((below, _)) = jobs.get(at) else {
+                            break;
+                        };
+                        local.push((at, worker_resolver.bottom(false, *below)));
+                    }
+                    if !local.is_empty() {
+                        let mut out = out
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        for (at, state) in local {
+                            out[at] = Some(state);
+                        }
+                    }
                 };
-                let applied = state.apply(false, delta, None)?;
-                let holder = record.id();
-                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
-                    return Ok(());
-                }
-                visit(StateView {
-                    holder,
-                    forest: &forest,
-                    at,
-                    state,
-                    applied: &applied,
-                    holders: &holders,
+                cadmpeg_core::parallelism::join_pool(workers - 1, &work, work);
+                let out = out
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                jobs.into_iter()
+                    .zip(out)
+                    .map(|((_, roots), state)| (roots, state.flatten()))
+                    .collect()
+            } else {
+                bottoms
+                    .into_iter()
+                    .map(|(below, roots)| (roots, resolver.bottom(false, below)))
+                    .collect()
+            };
+        let mut walked = Ok(());
+        for (roots, state) in resolved_bottoms {
+            let Some(state) = state else {
+                continue;
+            };
+            if let Err(error) =
+                forest.walk_roots(state, &roots, &children, true, |at, record, state| {
+                    let Some(delta) = record.delta() else {
+                        return Ok(());
+                    };
+                    let applied = state.apply(false, delta, None)?;
+                    let holder = record.id();
+                    if process != matches!(record, Stored::Process(_)) || !firsts[at] {
+                        return Ok(());
+                    }
+                    visit(StateView {
+                        holder,
+                        forest: &forest,
+                        at,
+                        state,
+                        applied: &applied,
+                        holders: &holders,
+                    })
+                    .map_err(CodecError::from)
                 })
-                .map_err(CodecError::from)
-            },
-        );
+            {
+                walked = Err(error);
+                break;
+            }
+        }
         if let Err(CodecError::ResourceLimit(limit)) = walked {
             return Err(limit);
         }

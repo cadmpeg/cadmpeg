@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
-use super::binding::{FastMap, FastSet};
 use super::body_closures::{bodies_touching, changed_topology_family_refs, EntityBodyCache};
 use super::face_resolution::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
-use super::history_states::{
+use crate::design::stored_results::Producer;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
-use crate::design::stored_results::Producer;
 use crate::history_records::AsmHistory;
 use std::collections::HashMap;
 
@@ -174,7 +174,8 @@ pub(crate) fn bind_source_outputs(
         let order = history
             .states_oldest_first()
             .unwrap_or_else(|| (0..history.states().len()).collect());
-        let keep_materialized = history.states().len() <= super::KEEP_MATERIALIZED_MAX_STATES;
+        let keep_materialized =
+            history.states().len() <= crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
         let mut walked_deletions: Option<(usize, Option<Vec<i64>>)> = None;
         let mut body_cache: Option<(usize, EntityBodyCache)> = None;
         for (position, &index) in order.iter().enumerate() {

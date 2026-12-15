@@ -368,7 +368,7 @@ impl MemberKeys {
             .into_iter()
             .map(|joint| rewrite.rewrite(joint))
             .collect::<Result<_, _>>()?;
-        crate::scene::rename_bound(ctx, ir, &occurrences)?;
+        crate::tree::rename_bound(ctx, ir, &occurrences)?;
 
         let files = ir
             .model

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sorted historical row diffs and lazy chain materialization.
+use super::archive::{HistoricalRecordArchive, KEEP_MATERIALIZED_MAX_STATES};
+use super::fast_map::{FastBuildHasher, FastMap};
+use super::tail::{compact, TailRecord};
 use super::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalEntityDelta,
     AsmHistoricalEntityTags, AsmHistoricalEnvelopeCache, AsmHistoricalOptionalCarrierBinding,
@@ -8,13 +11,36 @@ use super::{
     AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
     AsmTransitionError,
 };
-use crate::history::binding::FastMap;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 mod membership;
 use membership::Memberships;
+
+/// Membership in one topology family. Replayed families are in slot order and
+/// are searched in place; any other family is hashed.
+pub(crate) enum FamilySlots<'a> {
+    Sorted(&'a [i64]),
+    Hashed(HashSet<i64>),
+}
+
+impl<'a> FamilySlots<'a> {
+    pub(crate) fn new(family: &'a [i64]) -> Self {
+        if family.is_sorted() {
+            Self::Sorted(family)
+        } else {
+            Self::Hashed(family.iter().copied().collect())
+        }
+    }
+
+    pub(crate) fn contains(&self, slot: i64) -> bool {
+        match self {
+            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
+            Self::Hashed(family) => family.contains(&slot),
+        }
+    }
+}
 
 /// One complete state as the diff reads it.
 #[derive(Clone, Copy)]
@@ -34,14 +60,13 @@ pub(crate) struct AsmIdentityMemberships {
 /// Cached decoded ASM record archive and subtype table reused between
 /// historical topology binding and historical body extraction.
 pub(crate) struct CachedRecordArchive {
-    pub(crate) archive: crate::history::HistoricalRecordArchive,
+    pub(crate) archive: HistoricalRecordArchive,
     pub(crate) active_count: i64,
     pub(crate) archived_ids: Vec<i64>,
     pub(crate) subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable,
 }
 
-type TailRecords =
-    crate::history::binding::FastMap<i64, crate::history::body_history_tail::records::TailRecord>;
+type TailRecords = FastMap<i64, TailRecord>;
 
 /// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
@@ -82,7 +107,7 @@ const CHECKPOINT_SPACING: usize = 32;
 /// The materialized member states. A state stays materialized while a caller
 /// holds it, while it is among the latest materializations, or while it is a
 /// checkpoint of a long history. A history of at most
-/// [`crate::history::KEEP_MATERIALIZED_MAX_STATES`] states keeps every
+/// [`KEEP_MATERIALIZED_MAX_STATES`] states keeps every
 /// materialization.
 #[derive(Default)]
 struct StateCache {
@@ -122,7 +147,7 @@ impl StateCache {
         }
         self.recent.retain(|&(recent, _)| recent != index);
         self.recent.push_back((index, Arc::clone(topology)));
-        let kept = if self.held.len() <= crate::history::KEEP_MATERIALIZED_MAX_STATES {
+        let kept = if self.held.len() <= KEEP_MATERIALIZED_MAX_STATES {
             self.held.len()
         } else {
             RECENT_TOPOLOGIES
@@ -1603,7 +1628,7 @@ impl AsmHistory {
                 .unwrap_or((None, order.len()))
         };
         let checkpointed = |at: usize| {
-            self.states.len() > crate::history::KEEP_MATERIALIZED_MAX_STATES
+            self.states.len() > KEEP_MATERIALIZED_MAX_STATES
                 && (order.len() - 1 - at).is_multiple_of(CHECKPOINT_SPACING)
         };
         let mut checkpoints = Vec::new();
@@ -1736,7 +1761,6 @@ impl AsmHistory {
         requested: &std::collections::HashSet<i64>,
         entities: &std::collections::HashSet<i64>,
     ) -> AsmIdentityMemberships {
-        use crate::history::binding::{FastBuildHasher, FastMap};
         type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [
             AsmHistoricalEntityKind::Body,
@@ -1914,9 +1938,7 @@ impl AsmHistory {
     /// revisions of the same slot still need the decoded records.
     pub(crate) fn compact_record_archive(&mut self) {
         if let Some(cached) = self.materialized.record_archive.take() {
-            self.materialized.tail_records = Some(
-                crate::history::body_history_tail::records::compact(cached.archive),
-            );
+            self.materialized.tail_records = Some(compact(cached.archive));
         }
     }
 

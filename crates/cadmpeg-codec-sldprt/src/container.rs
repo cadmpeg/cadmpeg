@@ -366,7 +366,7 @@ impl ContainerScan<'_> {
 }
 
 pub(crate) const COMPOUND_FILE_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
+pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
 
 pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
     haystack
@@ -509,9 +509,69 @@ pub(crate) const WRAPPED_MEMBER_PART: &str = "wrapped-member";
 /// The classes of content a `SolidWorks` section's bytes can hold.
 const SECTION_HOLDS: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
-fn walk_native_markers(
+enum ForkedBlock {
+    Ready(RawBlock),
+    Skip,
+}
+
+fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
+    let bytes = root.window();
+    let (frame, payload_start, payload_end) = read_block_frame(bytes, off)?;
+    if index_from_u32(frame.uncomp_sz) > MAX_UNCOMP {
+        return Some(ForkedBlock::Skip);
+    }
+    let abs_start = root.start().checked_add(payload_start)?;
+    let abs_end = root.start().checked_add(payload_end)?;
+    let payload_view = root.child(abs_start, abs_end)?;
+    let inflated = match inflate_deflate_owned(
+        ctx,
+        payload_view,
+        ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
+    ) {
+        Ok(view) => view,
+        Err(CodecError::ResourceLimit(_)) => return None,
+        Err(_) => return Some(ForkedBlock::Skip),
+    };
+    if inflated.len() != index_from_u32(frame.uncomp_sz) || crc32fast::hash(&inflated) != frame.crc
+    {
+        return Some(ForkedBlock::Skip);
+    }
+    let preamble_len = index_from_u32(frame.pre_sz);
+    let preamble = bytes
+        .get(off + block_hdr::LEN..payload_start)
+        .unwrap_or(&[]);
+    let section = nibble_swap_name(preamble);
+    let extracted = ctx
+        .run_part(|| {
+            crate::parasolid::extract_streams_in_section(&inflated, section.as_deref(), ctx)
+        })
+        .ok()?
+        .ok()?;
+    if !extracted.unread.is_empty() {
+        return None;
+    }
+    let family = if extracted.streams.is_empty() {
+        payload_family(&inflated)
+    } else {
+        PayloadFamily::Parasolid
+    };
+    Some(ForkedBlock::Ready(RawBlock {
+        offset: off,
+        type_id: frame.type_id,
+        comp_sz: frame.comp_sz,
+        preamble_len,
+        section,
+        family,
+        payload: inflated,
+        ps_streams: extracted.streams,
+        ps_probe_capped: extracted.probe_capped,
+    }))
+}
+
+fn walk_native_markers_with_workers(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
+    max_workers: usize,
 ) -> Result<NativeMarkers, CodecError> {
     let bytes = root.window();
     let mut blocks = Vec::new();
@@ -519,47 +579,150 @@ fn walk_native_markers(
     let mut cache_cells = Vec::new();
     let mut given_up = Vec::new();
     let mut unreadable_frames = Vec::new();
-    let mut i = outer_hdr::LEN;
-    while i + MARKER.len() <= bytes.len() {
-        if bytes[i..i + MARKER.len()] != MARKER {
-            i += 1;
+    let offsets: Vec<usize> = if bytes.len() > outer_hdr::LEN {
+        memchr::memmem::find_iter(&bytes[outer_hdr::LEN..], &MARKER)
+            .map(|rel| outer_hdr::LEN + rel)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut cands = Vec::new();
+    let mut cand_end = outer_hdr::LEN;
+    for (off_idx, &off) in offsets.iter().enumerate() {
+        if off < cand_end {
             continue;
         }
-        match ctx.run_part(|| try_block(ctx, root, i, &mut given_up))? {
-            Ok(Some(block)) => {
-                i = block.offset
+        if let Some((frame, _, payload_end)) = read_block_frame(bytes, off) {
+            if index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP {
+                cands.push((off_idx, off));
+                cand_end = payload_end;
+            }
+        }
+    }
+    let workers = max_workers.min(cands.len());
+    let mut forks = if workers > 1 && cands.len() >= 4 {
+        ctx.fork_each(workers, &cands, |fork_ctx, &(_, off)| {
+            fork_ctx
+                .run_part(|| Ok(try_block_fork(fork_ctx, root, off)))
+                .ok()?
+                .ok()?
+        })
+        .into_iter()
+    } else {
+        Vec::new().into_iter()
+    };
+    let mut cursor = outer_hdr::LEN;
+    let mut cand_pos = 0usize;
+    let mut fallback_from: Option<usize> = None;
+    for (off_idx, &off) in offsets.iter().enumerate() {
+        if off < cursor {
+            if cands.get(cand_pos).is_some_and(|&(ci, _)| ci == off_idx) {
+                // Skip speculative fork whose offset fell inside an earlier valid block.
+                cand_pos += 1;
+                // discarded-value: speculative fork inside an earlier valid block has no reader
+                let _ = forks.next();
+            }
+            continue;
+        }
+        if cands.get(cand_pos).is_some_and(|&(ci, _)| ci == off_idx) {
+            cand_pos += 1;
+            let Some(fork) = forks.next() else {
+                fallback_from = Some(off);
+                break;
+            };
+            if !ctx.commit_fork(&fork) {
+                fallback_from = Some(off);
+                break;
+            }
+            if let ForkedBlock::Ready(block) = fork.value {
+                cursor = block.offset
                     + block_hdr::LEN
                     + block.preamble_len
                     + index_from_u32(block.comp_sz);
                 blocks.push(block.into_block());
                 continue;
             }
-            Ok(None) => {}
-            Err(error) => {
-                if let Some((_, _, end)) = read_block_frame(bytes, i) {
-                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                    let part = native_block_part(bytes, i, end);
-                    given_up.push(ctx.give_up_part(part, cause, error)?);
-                    i = end;
+        } else {
+            match ctx.run_part(|| try_block(ctx, root, off, &mut given_up))? {
+                Ok(Some(block)) => {
+                    cursor = block.offset
+                        + block_hdr::LEN
+                        + block.preamble_len
+                        + index_from_u32(block.comp_sz);
+                    blocks.push(block.into_block());
                     continue;
                 }
-                return Err(error);
+                Ok(None) => {}
+                Err(error) => {
+                    if let Some((_, _, end)) = read_block_frame(bytes, off) {
+                        let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                        let part = native_block_part(bytes, off, end);
+                        given_up.push(ctx.give_up_part(part, cause, error)?);
+                        cursor = end;
+                        continue;
+                    }
+                    return Err(error);
+                }
             }
         }
-        if let Some(cell) = try_cache_cell(bytes, i) {
+        if let Some(cell) = try_cache_cell(bytes, off) {
             cache_cells.push(cell);
-        } else if let Some(entry) = try_directory_entry(bytes, i) {
+        } else if let Some(entry) = try_directory_entry(bytes, off) {
             directory.push(entry);
-        } else if let Some((_, _, end)) = read_block_frame(bytes, i).filter(|(frame, start, _)| {
-            index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP
-                && bytes
-                    .get(i + block_hdr::LEN..*start)
-                    .and_then(nibble_swap_name)
-                    .is_some()
-        }) {
-            unreadable_frames.push((i, end));
+        } else if let Some((_, _, end)) =
+            read_block_frame(bytes, off).filter(|(frame, start, _)| {
+                index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP
+                    && bytes
+                        .get(off + block_hdr::LEN..*start)
+                        .and_then(nibble_swap_name)
+                        .is_some()
+            })
+        {
+            unreadable_frames.push((off, end));
         }
-        i += 1;
+        cursor = off + 1;
+    }
+    if let Some(mut i) = fallback_from {
+        while let Some(rel) = memchr::memmem::find(&bytes[i..], &MARKER) {
+            i += rel;
+            match ctx.run_part(|| try_block(ctx, root, i, &mut given_up))? {
+                Ok(Some(block)) => {
+                    i = block.offset
+                        + block_hdr::LEN
+                        + block.preamble_len
+                        + index_from_u32(block.comp_sz);
+                    blocks.push(block.into_block());
+                    continue;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if let Some((_, _, end)) = read_block_frame(bytes, i) {
+                        let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                        let part = native_block_part(bytes, i, end);
+                        given_up.push(ctx.give_up_part(part, cause, error)?);
+                        i = end;
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+            if let Some(cell) = try_cache_cell(bytes, i) {
+                cache_cells.push(cell);
+            } else if let Some(entry) = try_directory_entry(bytes, i) {
+                directory.push(entry);
+            } else if let Some((_, _, end)) =
+                read_block_frame(bytes, i).filter(|(frame, start, _)| {
+                    index_from_u32(frame.uncomp_sz) <= MAX_UNCOMP
+                        && bytes
+                            .get(i + block_hdr::LEN..*start)
+                            .and_then(nibble_swap_name)
+                            .is_some()
+                })
+            {
+                unreadable_frames.push((i, end));
+            }
+            i += 1;
+        }
     }
     let tail_start = native_layout::validate(
         bytes,
@@ -704,8 +867,16 @@ pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'_>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
+    scan_with_workers(ctx, root, cadmpeg_core::parallelism())
+}
+
+pub(crate) fn scan_with_workers<'a>(
+    ctx: &DecodeContext<'_>,
+    root: View<'a>,
+    max_workers: usize,
+) -> Result<ContainerScan<'a>, CodecError> {
     if root.window().starts_with(&COMPOUND_FILE_MAGIC) {
-        let compound = compound_streams(ctx, root)?;
+        let compound = compound_streams_with_workers(ctx, root, max_workers)?;
         return completed_scan(ctx, root.window(), None, NativeMarkers::default(), compound);
     }
     let bytes = root.window();
@@ -716,7 +887,7 @@ pub(crate) fn scan<'a>(
     // discarded-value: the file ID precedes the required version field
     let _ = header.req_take(outer_hdr::VERSION)?;
     let version = header.req_u32_be()?;
-    let native = walk_native_markers(ctx, root)?;
+    let native = walk_native_markers_with_workers(ctx, root, max_workers)?;
     completed_scan(
         ctx,
         bytes,
@@ -738,9 +909,10 @@ struct CompoundStreams {
 /// CFB directory/FAT/open is [`CompoundSnapshot`]; ZLB unwrap and Parasolid
 /// extract stay codec-local because they are `SolidWorks` payload semantics, not
 /// CFB.
-fn compound_streams(
+fn compound_streams_with_workers(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
+    max_workers: usize,
 ) -> Result<CompoundStreams, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     let mut compound = CompoundStreams::default();
@@ -759,10 +931,66 @@ fn compound_streams(
                 .push(deviation.description().to_owned()),
         }
     }
-    for entry in snapshot.entries() {
-        let CompoundEntry::Stream(entry) = entry else {
-            continue;
-        };
+    let stream_entries: Vec<_> = snapshot
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            CompoundEntry::Stream(entry) => Some(entry),
+            CompoundEntry::Storage(_) => None,
+        })
+        .collect();
+    let workers = max_workers.min(stream_entries.len());
+    let start_serial = if workers > 1 && stream_entries.len() >= 4 {
+        let forked = ctx.fork_prefix(workers, &stream_entries, |fork_ctx, &entry| {
+            let opened = fork_ctx
+                .run_part(|| {
+                    let view = snapshot.open(fork_ctx, entry)?;
+                    fork_ctx.retain_bytes(
+                        u64_from_index(view.window().len()),
+                        "retain SolidWorks CFB stream",
+                    )?;
+                    Ok((
+                        view.window().to_vec(),
+                        decode_wrapped_payload(fork_ctx, view)?,
+                    ))
+                })
+                .ok()?;
+            let Ok((payload, decoded_bytes)) = opened else {
+                return None;
+            };
+            let path = entry.path();
+            let directory_id = entry.id().directory_id();
+            let semantic_payload = decoded_bytes.as_deref().unwrap_or(&payload);
+            let extracted = fork_ctx
+                .run_part(|| {
+                    crate::parasolid::extract_streams_in_section(
+                        semantic_payload,
+                        Some(path),
+                        fork_ctx,
+                    )
+                })
+                .ok()?
+                .ok()?;
+            if !extracted.unread.is_empty() {
+                return None;
+            }
+            Some(CompoundStream {
+                path: compound_stream_name(path, directory_id),
+                directory_id,
+                start_sector: entry.start_sector(),
+                payload,
+                decoded_payload: decoded_bytes,
+                ps_streams: extracted.streams,
+                ps_probe_capped: extracted.probe_capped,
+            })
+        });
+        let count = forked.len();
+        compound.streams.extend(forked);
+        count
+    } else {
+        0
+    };
+    for &entry in &stream_entries[start_serial..] {
         let opened = ctx.run_part(|| {
             let view = snapshot.open(ctx, entry)?;
             ctx.retain_bytes(
@@ -1276,9 +1504,16 @@ impl<'a> ActiveParasolidSite<'a> {
             .with_suffix(format_args!("@{}", self.offset))
     }
 
+    /// The `: MESH FILE` stream immediately following this stream in the same
+    /// section, if one is present.
+    pub(crate) fn mesh_file(&self) -> Option<&'a [u8]> {
+        crate::parasolid::following_mesh_file(self.section.ps_streams(), self.offset)
+    }
+
     /// The stream as the shared XT decode reads it.
     pub(crate) fn body_stream(&self) -> crate::brep::xt_host::BodyStream<'a> {
-        (self.payload, self.header, self.part_stream())
+        crate::brep::xt_host::BodyStream::new(self.payload, self.header, self.part_stream())
+            .with_mesh_file(self.mesh_file())
     }
 }
 

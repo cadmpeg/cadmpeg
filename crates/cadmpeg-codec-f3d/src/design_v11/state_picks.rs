@@ -12,7 +12,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
-use crate::history::binding::FastMap;
+use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -41,8 +41,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, Ordered, PickTarget, Picked, Picks, Selection, SelectionRule,
-    Witness,
+    Anchor, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks, Selection,
+    SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
@@ -65,7 +65,10 @@ use crate::design::unique;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
+    DesignUnresolvedMember, DesignUnresolvedMemberReason,
+};
 
 mod tail_slots;
 
@@ -209,11 +212,8 @@ fn resolve_inner(
             loft_losses: Vec::new(),
         };
         walker.operation(&mut feature.definition.operation);
-        for reason in std::mem::take(&mut walker.unresolved) {
-            losses.push(
-                F3dLossCode::FeatureExtrudeLimitFaceUnresolved
-                    .note(format!("feature {}: {reason}.", feature.id)),
-            );
+        for (code, reason) in std::mem::take(&mut walker.unresolved) {
+            losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
         }
         for (code, reason) in std::mem::take(&mut walker.loft_losses) {
             losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
@@ -390,6 +390,8 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     group_selected: HashMap<OperandKey<'a>, GroupSelected>,
+    member_aliases: HashSet<OperandKey<'a>>,
+    member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
     /// Every face operand, with the complete face boundaries that its recipe
     /// binds where it selects no face.
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
@@ -463,6 +465,8 @@ impl<'a> OperandSlots<'a> {
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();
+        let mut member_aliases: HashSet<OperandKey<'a>> = HashSet::new();
+        let mut member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember> = HashMap::new();
         for group in &records.design_construction_operand_groups {
             let Some(selected) = &group.selected else {
                 continue;
@@ -478,7 +482,29 @@ impl<'a> OperandSlots<'a> {
                     inferred: selected.inferred,
                 });
             }
-            for (member, slot) in group.members().iter().zip(&selected.member_slots) {
+            for (ordinal, (member, slot)) in group
+                .members()
+                .iter()
+                .zip(&selected.member_slots)
+                .enumerate()
+            {
+                let key = (stream, group.scope_record_index, member.value);
+                if let Some(evidence) = selected
+                    .member_evidence
+                    .get(ordinal)
+                    .and_then(Option::as_ref)
+                {
+                    match evidence {
+                        DesignMemberEvidence::Alias => {
+                            member_aliases.insert(key);
+                        }
+                        DesignMemberEvidence::Unresolved(unresolved) => {
+                            member_unresolved
+                                .entry(key)
+                                .or_insert_with(|| unresolved.clone());
+                        }
+                    }
+                }
                 let Some(slot) = *slot else {
                     continue;
                 };
@@ -608,6 +634,8 @@ impl<'a> OperandSlots<'a> {
             edges,
             vertices,
             group_selected,
+            member_aliases,
+            member_unresolved,
             face_operands,
             vertex_operands,
         }
@@ -1794,6 +1822,69 @@ impl<'a> ScopeStates<'a> {
         };
         Some(matched)
     }
+
+    fn edge_slot_candidates(
+        &self,
+        stored: &[&LiveState],
+        prefix: &str,
+        brep_source: Option<&str>,
+        slot: i64,
+    ) -> Vec<EntityRef> {
+        let Some((&first, rest)) = stored.split_first() else {
+            return Vec::new();
+        };
+        let mut out = first
+            .edges
+            .iter()
+            .copied()
+            .filter(|&idx| {
+                entity_matches_slot(self.pool.edges[idx].as_str(), prefix, brep_source, slot)
+                    && rest.iter().all(|state| state.edges.contains(&idx))
+            })
+            .map(|idx| EntityRef::Edge(self.pool.edges[idx].clone()))
+            .collect::<Vec<_>>();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn edge_slot_in_other_state(
+        &self,
+        stored: &[&LiveState],
+        prefix: &str,
+        brep_source: Option<&str>,
+        slot: i64,
+    ) -> bool {
+        self.pool.edges.iter().enumerate().any(|(idx, id)| {
+            entity_matches_slot(id.as_str(), prefix, brep_source, slot)
+                && !stored.iter().any(|state| state.edges.contains(&idx))
+        })
+    }
+}
+
+fn integer_native_record(pick: &Picked) -> Option<u32> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    let &[value] = values.as_slice() else {
+        return None;
+    };
+    u32::try_from(value).ok()
+}
+
+fn map_unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
+    match reason {
+        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
+        DesignUnresolvedMemberReason::ConflictingIdentities => {
+            UnresolvedPickReason::ConflictingIdentities
+        }
+        DesignUnresolvedMemberReason::MultipleCandidates => {
+            UnresolvedPickReason::MultipleCandidates
+        }
+        DesignUnresolvedMemberReason::DifferentEvaluation => {
+            UnresolvedPickReason::DifferentEvaluation
+        }
+    }
 }
 
 /// Clears the resolved entities of `picks`. Where the picks that a rule
@@ -1834,12 +1925,26 @@ fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
 
 fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     let mut picks = members.as_slice().to_vec();
-    let cleared = picks
-        .iter_mut()
-        .filter(|pick| pick.context.is_none())
-        .filter_map(|pick| pick.resolved.take())
-        .count();
-    if cleared == 0 {
+    let mut cleared = 0usize;
+    let mut changed = false;
+    for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
+        if pick.resolved.take().is_some() {
+            cleared += 1;
+            changed = true;
+        }
+        match &mut pick.resolution {
+            Some(PickResolution::Alias) => {
+                pick.resolution = None;
+                changed = true;
+            }
+            Some(PickResolution::Unresolved(unresolved)) if unresolved.candidates.is_some() => {
+                unresolved.candidates = None;
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    if !changed {
         return 0;
     }
     match Members::new(picks) {
@@ -2386,57 +2491,96 @@ struct FeatureWalker<'a, 'b> {
     /// state gives up.
     unstored: usize,
     marks: &'a mut Vec<Mark>,
-    /// Why each Extrude start or end pick keeps its native identity.
-    unresolved: Vec<String>,
+    /// Why each Extrude extent or Shell removed-face pick keeps its native identity.
+    unresolved: Vec<(F3dLossCode, String)>,
     /// Loft-specific section/point ambiguity and unresolved state losses.
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
 impl FeatureWalker<'_, '_> {
-    /// Record why each native pick of `selection`, the Extrude extent that
-    /// `end` names, selects no entity of its anchored state.
-    fn unresolved_end<O: MemberOrder>(&mut self, end: &str, selection: &Selection<O>) {
-        let Picks::Named(members) = &selection.picks else {
-            return;
-        };
+    /// Record why each native pick of `selection` keeps its native identity
+    /// instead of resolving to an entity of its anchored state.
+    fn unresolved_picks<O: MemberOrder>(
+        &mut self,
+        code: F3dLossCode,
+        role: &str,
+        expected: ExpectedKind,
+        selection: &Selection<O>,
+    ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
-        for pick in members.as_slice() {
-            if pick.resolved.is_some()
-                || pick.context.is_some()
-                || pick.target != (PickTarget::Native { within: None })
-            {
-                continue;
+        let mut seen = HashSet::new();
+        let record_pick =
+            |pick: &Picked, seen: &mut HashSet<u32>, out: &mut Vec<(F3dLossCode, String)>| {
+                if pick.resolved.is_some()
+                    || pick.context.is_some()
+                    || pick.target != (PickTarget::Native { within: None })
+                {
+                    return;
+                }
+                let Some(NativeNameValue::Integers(values)) =
+                    pick.native.as_ref().map(|native| &native.value)
+                else {
+                    return;
+                };
+                let Some(record) = (match values.as_slice() {
+                    &[value] => u32::try_from(value).ok(),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                if !seen.insert(record) {
+                    return;
+                }
+                let reason = self.unresolved_reason(&stored, record, expected);
+                out.push((
+                    code,
+                    format!("its {role} pick {record} keeps its native identity: {reason}"),
+                ));
+            };
+        let mut out = Vec::new();
+        match &selection.picks {
+            Picks::Unread => {}
+            Picks::Named(members) => {
+                for pick in members.as_slice() {
+                    record_pick(pick, &mut seen, &mut out);
+                }
             }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                continue;
-            };
-            let Some(record) = (match values.as_slice() {
-                &[value] => u32::try_from(value).ok(),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let reason = self.unresolved_reason(&stored, record);
-            self.unresolved.push(format!(
-                "its {end} pick {record} keeps its native identity: {reason}"
-            ));
+            Picks::Rule {
+                terms, resolved, ..
+            } => {
+                for pick in terms.iter().flat_map(|term| term.seeds.as_slice()) {
+                    record_pick(pick, &mut seen, &mut out);
+                }
+                for pick in resolved.iter().flat_map(Members::as_slice) {
+                    record_pick(pick, &mut seen, &mut out);
+                }
+            }
         }
+        self.unresolved.extend(out);
     }
 
-    fn unresolved_reason(&self, stored: &[&LiveState], record: u32) -> String {
+    fn unresolved_reason(
+        &self,
+        stored: &[&LiveState],
+        record: u32,
+        expected: ExpectedKind,
+    ) -> String {
         if stored.is_empty() {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
-        if let Some((kind, slots, _)) = self.slots.resolve(key, ExpectedKind::Any) {
+        if let Some((kind, slots, _)) = self.slots.resolve(key, expected) {
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
                 EntityKind::Edge => "edge",
                 EntityKind::Vertex => "vertex",
             };
+            if slots.len() > 1 {
+                return format!(
+                    "{entity} slots {slots:?} select multiple {entity}s rather than one {entity} of the input state"
+                );
+            }
             for &slot in &slots {
                 let count =
                     self.states
@@ -2575,18 +2719,59 @@ impl FeatureWalker<'_, '_> {
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
-            let Some((entities, exactness)) =
+            if let Some((entities, exactness)) =
                 self.resolve_pick_entity(stored, pick, expected, asm_slot_direct)
+            {
+                pick.resolved = Some(entities);
+                if matches!(pick.resolution, Some(PickResolution::Unresolved(_))) {
+                    pick.resolution = None;
+                }
+                any = true;
+                new_marks.push(Mark {
+                    feature: self.feature.clone(),
+                    field: format!("{path_prefix}.{index}.resolved"),
+                    exactness,
+                });
+                continue;
+            }
+            if let Some(resolution) =
+                self.unresolved_pick_resolution(stored, pick, expected, asm_slot_direct)
+            {
+                if pick.resolution.as_ref() != Some(&resolution) {
+                    pick.resolution = Some(resolution);
+                    any = true;
+                }
+            }
+        }
+        for index in 0..picks.len() {
+            let Some(record) = integer_native_record(&picks[index]) else {
+                continue;
+            };
+            if !self
+                .slots
+                .member_aliases
+                .contains(&(self.stream, self.scope_record_index, record))
+            {
+                continue;
+            }
+            let Some(resolved) = picks[index].resolved.as_ref().filter(|ids| !ids.is_empty())
             else {
                 continue;
             };
-            pick.resolved = Some(entities);
-            any = true;
-            new_marks.push(Mark {
-                feature: self.feature.clone(),
-                field: format!("{path_prefix}.{index}.resolved"),
-                exactness,
+            let has_canonical = picks.iter().enumerate().any(|(other_index, other)| {
+                let valid_position = if O::SORTED {
+                    other_index != index
+                } else {
+                    other_index < index
+                };
+                valid_position
+                    && !matches!(&other.resolution, Some(PickResolution::Alias))
+                    && other.resolved.as_ref() == Some(resolved)
             });
+            if has_canonical && !matches!(picks[index].resolution, Some(PickResolution::Alias)) {
+                picks[index].resolution = Some(PickResolution::Alias);
+                any = true;
+            }
         }
         if any {
             if let Ok(rebuilt) = Members::new(picks) {
@@ -2595,6 +2780,73 @@ impl FeatureWalker<'_, '_> {
                 self.marks.extend(new_marks);
             }
         }
+    }
+
+    fn unresolved_pick_resolution(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        expected: ExpectedKind,
+        asm_slot_direct: bool,
+    ) -> Option<PickResolution> {
+        if asm_slot_direct
+            || pick.resolved.is_some()
+            || pick.context.is_some()
+            || !matches!(pick.target, PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let record = integer_native_record(pick)?;
+        let key = (self.stream, self.scope_record_index, record);
+        if let Some(unresolved) = self.slots.member_unresolved.get(&key) {
+            let mut candidates = Vec::new();
+            for &slot in &unresolved.candidate_slots {
+                if let Some(entity) = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    self.brep_source,
+                    EntityKind::Edge,
+                    slot,
+                ) {
+                    if !candidates.contains(&entity) {
+                        candidates.push(entity);
+                    }
+                }
+            }
+            return Some(PickResolution::Unresolved(UnresolvedPick {
+                reason: map_unresolved_reason(unresolved.reason),
+                candidates: (!candidates.is_empty()).then_some(candidates),
+            }));
+        }
+        let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
+            return None;
+        };
+        if stored.is_empty() {
+            return None;
+        }
+        let candidates =
+            self.states
+                .edge_slot_candidates(stored, self.prefix, self.brep_source, slots[0]);
+        if candidates.len() > 1 {
+            return Some(PickResolution::Unresolved(UnresolvedPick {
+                reason: UnresolvedPickReason::MultipleCandidates,
+                candidates: Some(candidates),
+            }));
+        }
+        if candidates.is_empty()
+            && self
+                .states
+                .edge_slot_in_other_state(stored, self.prefix, self.brep_source, slots[0])
+        {
+            return Some(PickResolution::Unresolved(UnresolvedPick {
+                reason: UnresolvedPickReason::DifferentEvaluation,
+                candidates: None,
+            }));
+        }
+        Some(PickResolution::Unresolved(UnresolvedPick {
+            reason: UnresolvedPickReason::NotFound,
+            candidates: None,
+        }))
     }
 
     fn resolve_together<O: MemberOrder>(
@@ -3117,12 +3369,22 @@ impl FeatureWalker<'_, '_> {
                     self.span("span", span);
                 }
                 if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {
-                    self.unresolved_end("start face", faces);
+                    self.unresolved_picks(
+                        F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                        "start face",
+                        ExpectedKind::FaceOrBody,
+                        faces,
+                    );
                 }
                 if let Some(Span::Between { start, end }) = &extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
                         if let Limit::ToGeometry { target, .. } = limit.as_ref() {
-                            self.unresolved_end(name, target);
+                            self.unresolved_picks(
+                                F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                                name,
+                                ExpectedKind::FaceOrBody,
+                                target,
+                            );
                         }
                     }
                 }
@@ -3378,6 +3640,12 @@ impl FeatureWalker<'_, '_> {
                     self.selection("bodies", bodies, ExpectedKind::Body);
                 }
                 self.selection("removed", &mut shell.removed, ExpectedKind::Face);
+                self.unresolved_picks(
+                    F3dLossCode::FeatureShellRemovedFaceUnresolved,
+                    "removed face",
+                    ExpectedKind::Face,
+                    &shell.removed,
+                );
                 self.native_options(&mut shell.native_options);
             }
             FeatureOperation::Draft(draft) => {
@@ -4013,7 +4281,7 @@ impl FeatureWalker<'_, '_> {
                 );
             }
         }
-        self.unresolved_reason(stored, record)
+        self.unresolved_reason(stored, record, ExpectedKind::Any)
     }
 }
 
@@ -4171,6 +4439,7 @@ impl NativePlaceholder for Picked {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }
     }
 }

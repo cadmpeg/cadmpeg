@@ -87,7 +87,7 @@ fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
     let scopes = vec![stated, bound, extrude(12)];
     let expected = scopes[..2]
         .iter()
-        .map(crate::ids::neutral_feature_id)
+        .map(crate::record_ids::neutral_feature_id)
         .collect();
     let native = crate::native::F3dNative {
         design_feature_timelines: synthetic_feature_timelines(&scopes),

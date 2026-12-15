@@ -1636,9 +1636,9 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
                 &[899],
             ),
             (
-                crate::design::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::design::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::design::presentation::BROWSER_NODE_TYPE_VERSION,
+                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 crate::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],
             ),

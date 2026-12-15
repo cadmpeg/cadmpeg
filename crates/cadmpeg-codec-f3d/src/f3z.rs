@@ -20,11 +20,56 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
-pub(crate) mod observer;
 mod session;
 
-pub use observer::{observe_f3z_members, F3zMemberObserver, F3zPhase};
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
+
+/// Decodes an F3D or F3Z reader.
+pub(crate) fn decode_input<'a>(
+    ctx: &DecodeContext<'a>,
+    root: cadmpeg_core::decode::View<'a>,
+) -> Result<Decoded, CodecError> {
+    let design = cadmpeg_core::decode::DecodeArena::new();
+    let history = cadmpeg_core::decode::DecodeArena::new();
+    let mut buffers = crate::container::ProjectionBuffers {
+        design: &design,
+        history: &history,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let scan = crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::Scan, || {
+        ctx.with_arena(&history, |local| {
+            crate::container::scan_for_projection(local, root, &mut buffers)
+        })
+    })?;
+    if matches!(
+        scan.kind,
+        crate::container::F3dContainerKind::MultiDocument { .. }
+    ) {
+        return decode(ctx, &scan);
+    }
+    let prepared = crate::decode::start_standalone(ctx, &scan, &mut buffers)?;
+    drop(scan);
+    drop(buffers);
+    drop(design);
+    let decoded = crate::decode::finish_standalone(ctx, root.window(), prepared)?;
+    drop(history);
+    Ok(decoded)
+}
+
+/// Decodes an already-scanned F3D or F3Z container.
+pub(crate) fn decode_scanned(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+) -> Result<Decoded, CodecError> {
+    if matches!(
+        scan.kind,
+        crate::container::F3dContainerKind::MultiDocument { .. }
+    ) {
+        return decode(ctx, scan);
+    }
+    crate::decode::decode_scanned_single(ctx, scan)
+}
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
     losses.push(code.note(args.to_string()));
@@ -589,10 +634,7 @@ fn finalize_result(
         body.omit(Product::StoredStates);
     }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
-    crate::decode::geometry_admission::record_projected(
-        &mut body.coverage,
-        projected.line_endpoints,
-    );
+    crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;

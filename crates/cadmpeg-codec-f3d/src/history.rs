@@ -11,7 +11,10 @@
 )]
 
 use crate::bytes::int_at;
+#[cfg(test)]
+use crate::history_records::archive::HistoricalRecordArchive;
 use crate::history_records::{
+    fast_map::{FastBuildHasher, FastMap},
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
     AsmHistoryRecord, AsmPreamble,
 };
@@ -21,7 +24,6 @@ use cadmpeg_asm::history::{
     DeltaStateView, EntityChange, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 #[cfg(test)]
@@ -32,17 +34,21 @@ pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
+pub(crate) mod face_motion;
 pub(crate) mod face_operand_history;
 pub(crate) mod face_resolution;
 pub(crate) mod face_selections;
 pub(crate) mod feature_outputs;
-mod hem_gap_forms;
+pub(crate) mod fragment_fallback;
+pub(crate) mod hem_gap_forms;
 mod historical_index;
-pub(crate) mod history_states;
 pub(crate) mod input_states;
+pub(crate) mod owners;
 mod profile_face_groups;
+pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
 pub(crate) mod stored_states;
+pub(crate) mod swept_selections;
 pub(crate) mod topology_rows;
 mod treatment_candidates;
 pub(crate) mod vertex_recipes;
@@ -94,8 +100,6 @@ const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;
 const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
-const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
-const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
 const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
 const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8: f64 = 1.0e-8;
@@ -813,9 +817,9 @@ fn walk_entity_versions_hashed(
     states: &[DeltaStateView<'_>],
     active_count: i64,
     archived_ids: &[i64],
-    visit: impl FnMut(usize, &binding::FastMap<i64, i64>),
+    visit: impl FnMut(usize, &FastMap<i64, i64>),
 ) -> bool {
-    cadmpeg_asm::history::walk_entity_versions_hashed::<binding::FastBuildHasher>(
+    cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
         states,
         active_count,
         archived_ids,
@@ -839,56 +843,6 @@ pub(crate) fn decode_record_archive(
         cadmpeg_asm::history::historical_record_archive(&views, frames)
             .map(|rows| rows.into_iter().collect()),
     )
-}
-
-pub(crate) struct HistoricalRecordArchive(Vec<Option<Record>>);
-
-impl HistoricalRecordArchive {
-    fn get(&self, revision: i64) -> Option<&Record> {
-        self.0.get(usize::try_from(revision).ok()?)?.as_ref()
-    }
-    fn iter(&self) -> impl Iterator<Item = (i64, &Record)> {
-        (0_i64..)
-            .zip(&self.0)
-            .filter_map(|(id, row)| Some((id, row.as_ref()?)))
-    }
-
-    #[cfg(test)]
-    fn values(&self) -> impl Iterator<Item = &Record> {
-        self.0.iter().flatten()
-    }
-}
-
-#[cfg(test)]
-impl HistoricalRecordArchive {
-    fn new() -> Self {
-        Self(Vec::new())
-    }
-    fn insert(&mut self, id: i64, row: Record) {
-        let index = usize::try_from(id).unwrap();
-        if index >= self.0.len() {
-            self.0.resize_with(index + 1, || None);
-        }
-        self.0[index] = Some(row);
-    }
-}
-
-#[cfg(test)]
-impl FromIterator<(i64, Record)> for HistoricalRecordArchive {
-    fn from_iter<T: IntoIterator<Item = (i64, Record)>>(iter: T) -> Self {
-        let mut archive = Self::new();
-        for (id, row) in iter {
-            archive.insert(id, row);
-        }
-        archive
-    }
-}
-
-#[cfg(test)]
-impl<const N: usize> From<[(i64, Record); N]> for HistoricalRecordArchive {
-    fn from(rows: [(i64, Record); N]) -> Self {
-        rows.into_iter().collect()
-    }
 }
 
 #[cfg(test)]
@@ -928,9 +882,6 @@ pub(crate) fn projection_was_finalized(histories: &[AsmHistory]) -> bool {
         })
 }
 
-/// Maximum delta-state count for which `AsmHistory` keeps materialized state
-/// topologies cached across sequential oldest-first history passes.
-pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 16;
 #[cfg(test)]
 pub(crate) fn materialize_record_table(
     versions: &BTreeMap<i64, i64>,
