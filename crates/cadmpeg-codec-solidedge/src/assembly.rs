@@ -2,8 +2,8 @@
 //! Assembly occurrences (`docs/formats/solidedge.md` §9): the placements of
 //! the documents an assembly references.
 //!
-//! Each `CLSID_JAsmReference` object listed by the `References Collection
-//! Object` becomes one occurrence of the external definition of its
+//! Each reference-class object selected by the `References Collection
+//! Object` or the object-table fallback becomes one occurrence of the external definition of its
 //! `CLSID_JSite` object. The definition's path is the drive-absolute path of
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
@@ -16,10 +16,11 @@
 //! so. Without the list, `IOT/Default` (§9.5) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
-//! occurrence is grounded, so it states no suppression; a value that §9.2 does
-//! not give adds `assembly.grounding-unread`. A space map or type table stream
-//! that does not open adds `assembly.storage-unread`. A document with no
-//! references collection adds nothing.
+//! occurrence is grounded, so it states no suppression; the relations of the
+//! document (`relations`) state the grounded joints and agree with it. A value
+//! that §9.2 does not give adds `assembly.grounding-unread`. A space map or
+//! type table stream that does not open adds `assembly.storage-unread`. A
+//! document with no references collection adds nothing.
 //!
 //! Stored lengths are metres and CADIR states millimetres. The stored rotation
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
@@ -27,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -40,18 +41,20 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_reference, file_moniker, file_moniker_extension, occurrence_structure_entry,
-    occurrence_structure_header, references_collection,
+    assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
+    occurrence_structure_entry, occurrence_structure_header, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 
+mod relations;
+
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
+const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
-const SITE_CLASS: &str = "CLSID_JSite";
+const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// Offset of the first file moniker in a site's link stream, after its 12-byte
 /// header (§9.3).
 const FIRST_MONIKER_AT: usize = 12;
@@ -78,6 +81,10 @@ const EXTENSION_FIXED: usize = 6;
 const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
 /// The flag of a structure entry that marks a hidden occurrence (§9.4).
 const HIDDEN_FLAG: u32 = 0x2;
+/// The state words of a grounded occurrence and of an occurrence that is not
+/// grounded (§9.2).
+const STATE_GROUNDED: u32 = 2;
+const STATE_FREE: u32 = 4;
 
 /// Largest deviation of a rotation entry from an orthonormal matrix.
 const EPS_ORTHO: f64 = 1e-6;
@@ -140,6 +147,8 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Listing> {
 /// One occurrence as stored.
 struct Stored {
     site: u32,
+    shifted_tail: bool,
+    /// Whether the state word says the occurrence is grounded.
     grounded: Option<bool>,
     /// The placement, or the reason it is not stated.
     transform: Result<Transform, String>,
@@ -174,11 +183,16 @@ fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     (det - 1.0).abs() <= EPS_DET
 }
 
-fn placement(bytes: &[u8]) -> Result<Transform, String> {
+fn placement(
+    bytes: &[u8],
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+) -> Result<Transform, String> {
     let (Some(flat), Some(t), Some([unit])) = (
-        reals::<9>(bytes, assembly_reference::ROTATION),
-        reals::<3>(bytes, assembly_reference::TRANSLATION),
-        reals::<1>(bytes, assembly_reference::UNIT),
+        reals::<9>(bytes, rotation),
+        reals::<3>(bytes, translation),
+        reals::<1>(bytes, unit),
     ) else {
         return Err("the rotation or translation holds a value that is not finite".into());
     };
@@ -202,35 +216,69 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
         .object(id)
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
     match types.class_name(object.form, object.flags) {
-        Some(REFERENCE_CLASS) => {}
+        Some(name) if REFERENCE_CLASSES.contains(&name) => {}
         Some(other) => return Err(format!("the object is of class {other}")),
         None => return Err("the object has no class".into()),
     }
     let bytes = object.bytes;
-    if bytes.len() < assembly_reference::LEN {
+    if bytes.len() < assembly_reference_early_tail::LEN {
         return Err(format!(
             "the object has {} bytes, fewer than the {} of an occurrence",
             bytes.len(),
-            assembly_reference::LEN
+            assembly_reference_early_tail::LEN
         ));
     }
     let site = View::u32_le_at(bytes, assembly_reference::SITE)
         .ok_or_else(|| "the site identifier is unreadable".to_owned())?;
-    let site_object = cluster
-        .object(site)
-        .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-    if types.class_name(site_object.form, site_object.flags) != Some(SITE_CLASS) {
-        return Err(format!("the object {site:#x} is not a {SITE_CLASS}"));
-    }
+    let site_check = |site| {
+        let object = cluster
+            .object(site)
+            .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
+        if types
+            .class_name(object.form, object.flags)
+            .is_some_and(|name| SITE_CLASSES.contains(&name))
+        {
+            Ok(())
+        } else {
+            Err(format!("the object {site:#x} is not a site"))
+        }
+    };
+    let (site, transform, shifted_tail) = match site_check(site) {
+        Ok(()) => (
+            site,
+            placement(
+                bytes,
+                assembly_reference::ROTATION,
+                assembly_reference::TRANSLATION,
+                assembly_reference::UNIT,
+            ),
+            false,
+        ),
+        Err(reason) => {
+            let early_site = View::u32_le_at(bytes, assembly_reference_early_tail::SITE)
+                .filter(|site| site_check(*site).is_ok());
+            let early_transform = placement(
+                bytes,
+                assembly_reference_early_tail::ROTATION,
+                assembly_reference_early_tail::TRANSLATION,
+                assembly_reference_early_tail::UNIT,
+            );
+            match (early_site, early_transform) {
+                (Some(site), Ok(transform)) => (site, Ok(transform), true),
+                _ => return Err(reason),
+            }
+        }
+    };
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
-        Some(2) => Some(true),
-        Some(4) => Some(false),
+        Some(STATE_GROUNDED) => Some(true),
+        Some(STATE_FREE) => Some(false),
         _ => None,
     };
     Ok(Stored {
         site,
+        shifted_tail,
         grounded,
-        transform: placement(bytes),
+        transform,
     })
 }
 
@@ -374,6 +422,35 @@ fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
 
+/// The number of `JSite<N>` root storages, each the site of a referenced
+/// document.
+fn storage_sites(snapshot: &CompoundSnapshot<'_>) -> usize {
+    snapshot
+        .entries()
+        .iter()
+        .filter(|entry| {
+            matches!(entry, CompoundEntry::Storage(_))
+                && entry.path().strip_prefix("JSite").is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        .count()
+}
+
+/// Charge the occurrences of an assembly whose cluster does not open.
+pub(crate) fn cluster_unread(
+    snapshot: &CompoundSnapshot<'_>,
+    reason: &str,
+    losses: &mut Vec<LossNote>,
+) {
+    let storage_sites = storage_sites(snapshot);
+    if storage_sites > 0 {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "{reason}; {storage_sites} JSite root storage(s) hold references; no occurrences are transferred"
+        )));
+    }
+}
+
 /// State the occurrences of an assembly on the root definition.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
@@ -383,10 +460,15 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (Some(map), Some(types)) = (
-        snapshot.stream(SPACE_MAP_STREAM),
-        snapshot.stream(TYPE_TABLE_STREAM),
-    ) else {
+    let storage_sites = storage_sites(snapshot);
+    let unread =
+        |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
+    let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
+        unread(losses, "the space map stream is absent");
+        return Ok(());
+    };
+    let Some(types) = snapshot.stream(TYPE_TABLE_STREAM) else {
+        unread(losses, "the type table stream is absent");
         return Ok(());
     };
     let (map, types) = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
@@ -400,32 +482,70 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
     };
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(map.window()),
-        TypeTable::parse(types.window()),
-    ) else {
+    let Some(map) = SpaceMap::parse(map.window()) else {
+        unread(losses, "the space map does not parse");
+        return Ok(());
+    };
+    let Some(types) = TypeTable::parse(types.window()) else {
+        unread(losses, "the type table does not parse");
         return Ok(());
     };
     let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
+        unread(losses, "the cluster does not parse");
         return Ok(());
     };
-    let Some(listing) = listing(&cluster, &types) else {
-        return Ok(());
-    };
-    if listing.ids.len() < listing.declared {
+    let sites = cluster
+        .objects()
+        .filter(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| SITE_CLASSES.contains(&name))
+        })
+        .count();
+    let listing = listing(&cluster, &types);
+    if (sites > 0 || storage_sites > 0)
+        && listing.as_ref().is_none_or(|listing| listing.declared == 0)
+    {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-            "the references collection states {} occurrence(s) and holds the identifiers of {}; \
-             the others are not transferred",
-            listing.declared,
-            listing.ids.len()
+            "the cluster holds {sites} site object(s), but the references collection states no \
+             occurrences or does not read; no occurrences are transferred"
         )));
     }
+    let Some(listing) = listing else {
+        return Ok(());
+    };
+    let use_collection = listing.ids.len() == listing.declared
+        && listing.ids.iter().all(|id| {
+            cluster.object(*id).is_some_and(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+        });
+    let ids = if use_collection {
+        listing.ids
+    } else {
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceOrderAssumed.note(
+            "the collection identifiers do not all resolve to reference objects; all reference \
+             objects are read as occurrences in object-table order",
+        ));
+        cluster
+            .objects()
+            .filter(|object| {
+                types
+                    .class_name(object.form, object.flags)
+                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+            })
+            .map(|object| object.id)
+            .collect()
+    };
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
+    let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
-    for id in listing.ids {
+    for id in ids {
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
@@ -441,6 +561,11 @@ pub(crate) fn project<'a>(
                 continue;
             }
         };
+        if stored.shifted_tail {
+            losses.push(SolidEdgeLossCode::AssemblyReferenceTailShifted.note(format!(
+                "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
+            )));
+        }
         if stored.grounded.is_none() {
             losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
                 "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
@@ -494,6 +619,14 @@ pub(crate) fn project<'a>(
                 None
             }
         };
+        placements.insert(
+            id,
+            relations::Placed {
+                occurrence: occurrence_id(id),
+                transform,
+                grounded: stored.grounded,
+            },
+        );
         occurrences.push((id, Occurrence::new(occurrence_id(id), prototype, transform)));
     }
     if occurrences.is_empty() {
@@ -561,7 +694,7 @@ pub(crate) fn project<'a>(
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
-    Ok(())
+    relations::project(ctx, &cluster, &types, &placements, root, ir, losses)
 }
 
 #[cfg(test)]
