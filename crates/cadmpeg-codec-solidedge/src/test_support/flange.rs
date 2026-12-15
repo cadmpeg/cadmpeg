@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Synthetic flange documents (`docs/formats/solidedge.md` §10.3).
+//! Synthetic flange documents (`docs/formats/solidedge.md` §15.3).
 
 use super::{
     cluster_and_map, document, navigator_body, part_body, put_reals, put_words, slot_object,
@@ -136,7 +136,7 @@ fn relation_body(own: u32, variable: u32) -> Vec<u8> {
 
 /// A document whose cluster 0 holds one `JMMultiFlangeFunction` feature per
 /// spec, in order, from object 10. Each flange names the flange before it at
-/// slot 40. The slots follow §10.3 and shift by 24 bytes from offset 492 for
+/// slot 40. The slots follow §15.3 and shift by 24 bytes from offset 492 for
 /// extent kind 135 and by 44 bytes for extent kinds 138, 139 and 140. The streams `streams` stand beside the cluster.
 pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut objects = Vec::new();

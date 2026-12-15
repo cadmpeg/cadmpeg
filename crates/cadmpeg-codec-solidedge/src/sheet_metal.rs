@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Sheet-metal rule and base tab (`docs/formats/solidedge.md` §10): the
+//! Sheet-metal rule and base tab (`docs/formats/solidedge.md` §15): the
 //! document variable table states one rule, and a `JMBaseTabFunction`
 //! feature states a flat wall of the rule's thickness over its profile.
 //!
@@ -41,7 +41,7 @@ const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
 /// Bytes from the end of a function name to the thickness variable object.
 const THICKNESS_AFTER_NAME: usize = 100;
 
-/// The variable indices of §10.1.
+/// The variable indices of §15.1.
 const THICKNESS: usize = 4;
 const BEND_RADIUS: usize = 5;
 const RELIEF_WIDTH: usize = 6;
@@ -53,7 +53,7 @@ const BEND_DEDUCTION: usize = 11;
 const BEND_ALLOWANCE: usize = 12;
 const BEND_METHOD: usize = 13;
 /// The key of index `i` is `(i - 1) << 24 | 2` from this index up to
-/// [`KEY_GROUP_LIMIT`], and `i << 24` for the other indices (§10.1).
+/// [`KEY_GROUP_LIMIT`], and `i << 24` for the other indices (§15.1).
 const KEY_GROUP_FIRST: u32 = 2;
 /// The first index past the low key group.
 const KEY_GROUP_LIMIT: u32 = 4;
@@ -66,11 +66,11 @@ const KEY_ORDINAL_MAX: u32 = 0xFF;
 /// The number of index slots the reader keeps.
 const SLOTS: usize = BEND_METHOD + 1;
 
-/// The unit types of §10.1: length, density and unitless.
+/// The unit types of §15.1: length, density and unitless.
 const UNIT_TYPES: [u16; 3] = [1, 16, 58];
 /// The integral bend-method codes the reader states as an integer.
 const METHOD_CODE_MAX: i32 = 255;
-/// The bend-method codes of §10.1.
+/// The bend-method codes of §15.1.
 const METHOD_NEUTRAL_FACTOR: f64 = 0.0;
 const METHOD_BEND_DEDUCTION: f64 = 1.0;
 const METHOD_BEND_ALLOWANCE: f64 = 2.0;
@@ -85,7 +85,7 @@ fn rule_id() -> SheetMetalRuleId {
     ))
 }
 
-/// The key §10.1 states for `index`; `None` for index 0 or an index above
+/// The key §15.1 states for `index`; `None` for index 0 or an index above
 /// [`KEY_ORDINAL_MAX`].
 fn expected_key(index: u32) -> Option<u32> {
     if index == 0 {
@@ -215,7 +215,7 @@ fn rule(
         }
         (Some(code), _) => {
             losses.push(SolidEdgeLossCode::SheetMetalBendMethodUnread.note(format!(
-                "the bend method {code} is not a method of §10.1; the rule states no bend \
+                "the bend method {code} is not a method of §15.1; the rule states no bend \
                  allowance"
             )));
             None

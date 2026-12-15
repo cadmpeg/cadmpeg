@@ -116,9 +116,9 @@ fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     body
 }
 
-/// Bytes before the count of the visibility table (§9.5).
+/// Bytes before the count of the visibility table (§9.12).
 const VISIBILITY_HEADER_LEN: usize = 104;
-/// The first word of a hidden-occurrence record (§9.5).
+/// The first word of a hidden-occurrence record (§9.12).
 const HIDDEN_RECORD_WORD: u32 = 0x4000_0002;
 
 /// The `IOT/Default` stream that states `hidden` as the hidden occurrences.
