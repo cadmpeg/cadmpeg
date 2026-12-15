@@ -479,23 +479,23 @@ pub(crate) mod file_moniker_extension {
 
 /// Byte offsets for the `asm_pattern` record.
 ///
-/// Spec §9.5. Record length 24 B.
+/// Spec §9.14. Record length 24 B.
 pub(crate) mod asm_pattern {
-    /// Offset of `seed` (`u32`, little-endian). Spec §9.5.
+    /// Offset of `seed` (`u32`, little-endian). Spec §9.14.
     pub(crate) const SEED: usize = 16;
-    /// Offset of `layout` (`u32`, little-endian). Spec §9.5.
+    /// Offset of `layout` (`u32`, little-endian). Spec §9.14.
     pub(crate) const LAYOUT: usize = 20;
 }
 
 /// Byte offsets for the `asm_pattern_occurrence` record.
 ///
-/// Spec §9.5. Record length 40 B.
+/// Spec §9.14. Record length 40 B.
 pub(crate) mod asm_pattern_occurrence {
-    /// Offset of `second_index` (`u32`, little-endian). Spec §9.5.
+    /// Offset of `second_index` (`u32`, little-endian). Spec §9.14.
     pub(crate) const SECOND_INDEX: usize = 12;
-    /// Offset of `first_index` (`u32`, little-endian). Spec §9.5.
+    /// Offset of `first_index` (`u32`, little-endian). Spec §9.14.
     pub(crate) const FIRST_INDEX: usize = 16;
-    /// Offset of `reference` (`u32`, little-endian). Spec §9.5.
+    /// Offset of `reference` (`u32`, little-endian). Spec §9.14.
     pub(crate) const REFERENCE: usize = 36;
 }
 
@@ -531,20 +531,20 @@ pub(crate) mod parts_lite_body_name {
 
 /// Byte offsets for the `assembly_copy_header` record.
 ///
-/// Spec §9.7. Record length 16 B.
+/// Spec §9.16. Record length 16 B.
 pub(crate) mod assembly_copy_header {
-    /// Record length in bytes. Spec §9.7.
+    /// Record length in bytes. Spec §9.16.
     pub(crate) const LEN: usize = 16;
-    /// Offset of `name_units` (`u32`, little-endian). Spec §9.7.
+    /// Offset of `name_units` (`u32`, little-endian). Spec §9.16.
     pub(crate) const NAME_UNITS: usize = 12;
 }
 
 /// Byte offsets for the `assembly_copy_links` record.
 ///
-/// Spec §9.7. Record length 12 B.
+/// Spec §9.16. Record length 12 B.
 pub(crate) mod assembly_copy_links {
-    /// Offset of `reference` (`u32`, little-endian). Spec §9.7.
+    /// Offset of `reference` (`u32`, little-endian). Spec §9.16.
     pub(crate) const REFERENCE: usize = 4;
-    /// Offset of `plane` (`u32`, little-endian). Spec §9.7.
+    /// Offset of `plane` (`u32`, little-endian). Spec §9.16.
     pub(crate) const PLANE: usize = 8;
 }

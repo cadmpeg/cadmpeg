@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Assembly patterns (`docs/formats/solidedge.md` §9.5): the pattern of an
+//! Assembly patterns (`docs/formats/solidedge.md` §9.14): the pattern of an
 //! occurrence along a layout sketch, stated as a component pattern of the
 //! assembly's design.
 //!
@@ -45,7 +45,7 @@ const PATTERN_CLASS: &str = "CLSID_JAsmPattern";
 /// The class of one copy of an assembly pattern.
 const COPY_CLASS: &str = "CLSID_JAsmPatternOcc";
 /// The text that ends before the parameters of an assembly layout's
-/// pattern-2d object (§9.5).
+/// pattern-2d object (§9.14).
 const PARAMETER_ANCHOR: &[u8] = b"JPattern2dGeomsFunction\0";
 /// Bytes from the end of [`PARAMETER_ANCHOR`] to the offset `E` of §8.1.
 const PARAMETER_BASE_AFTER_ANCHOR: usize = 84;
@@ -53,7 +53,7 @@ const PARAMETER_BASE_AFTER_ANCHOR: usize = 84;
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
 /// The classes of a layout sketch's profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
-/// Bytes of one item of a pattern's copy list (§9.5) besides the identifier's
+/// Bytes of one item of a pattern's copy list (§9.14) besides the identifier's
 /// decimal digits: the identifier, the byte `0x10` and a zero byte.
 const LIST_ITEM_FIXED: usize = 6;
 /// Bytes after the copy list.
@@ -168,7 +168,7 @@ fn native_key(name: &str) -> Result<CodecName, String> {
         .ok_or_else(|| format!("the option name {name} is invalid"))
 }
 
-/// The layout of the pattern object `object` (§9.5).
+/// The layout of the pattern object `object` (§9.14).
 fn pattern_layout(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -299,7 +299,7 @@ const COPY_ROLE: u8 = 0x40;
 /// The class of an occurrence.
 const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
 
-/// The reference objects that are not occurrences (§9.5): the references with
+/// The reference objects that are not occurrences (§9.14): the references with
 /// the copy role that no copy object, the first of its index in its pattern,
 /// names.
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {

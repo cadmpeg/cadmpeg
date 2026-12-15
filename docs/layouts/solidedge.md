@@ -628,7 +628,7 @@ Parsed by:
 
 ## `asm_pattern`
 
-Spec §9.5 · layout: byte offsets · size: 24 B
+Spec §9.14 · layout: byte offsets · size: 24 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/assembly/pattern.rs`
@@ -640,11 +640,11 @@ Parsed by:
 
 Unstated regions:
 
-- `0..16` (16 B): §9.5 states no field before the seed.
+- `0..16` (16 B): §9.14 states no field before the seed.
 
 ## `asm_pattern_occurrence`
 
-Spec §9.5 · layout: byte offsets · size: 40 B
+Spec §9.14 · layout: byte offsets · size: 40 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/assembly/pattern.rs`
@@ -658,9 +658,9 @@ Parsed by:
 
 Unstated regions:
 
-- `0..12` (12 B): §9.5 states no field before the second index.
-- `20..24` (4 B): §9.5 states no field between the first index and the seed.
-- `28..36` (8 B): §9.5 states no field between the seed and the copy.
+- `0..12` (12 B): §9.14 states no field before the second index.
+- `20..24` (4 B): §9.14 states no field between the first index and the seed.
+- `28..36` (8 B): §9.14 states no field between the seed and the copy.
 
 ## `parts_lite_body_entry`
 
@@ -697,7 +697,7 @@ Unstated regions:
 
 ## `assembly_copy_header`
 
-Spec §9.7 · layout: byte offsets · size: 16 B
+Spec §9.16 · layout: byte offsets · size: 16 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/features.rs`
@@ -712,7 +712,7 @@ Unstated regions:
 
 ## `assembly_copy_links`
 
-Spec §9.7 · layout: byte offsets · size: 12 B
+Spec §9.16 · layout: byte offsets · size: 12 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/features.rs`

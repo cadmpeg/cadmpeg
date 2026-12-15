@@ -738,7 +738,7 @@ does not list among its `n` items is suppressed. Its `CLSID_JAsmReference`
 object and the references collection are the same as for an active
 occurrence. A hidden occurrence keeps its entry.
 
-### 9.5 Assembly patterns
+### 9.14 Assembly patterns
 
 A pattern of an occurrence along a layout sketch is a `CLSID_JAsmPattern`
 object. Its copies are `CLSID_JAsmReference` objects of the same document
@@ -777,7 +777,7 @@ and the reference of a repeated copy are not occurrences. The occurrences of
 a pattern are its seed and the references of its copies that are the first of
 their index.
 
-### 9.6 Mirrored occurrences
+### 9.15 Mirrored occurrences
 
 A mirrored component is an occurrence (§9.2) whose rotation has determinant
 `+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
@@ -790,7 +790,7 @@ does not list is suppressed. Its `CLSID_JAsmReference` object and the
 references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry.
 
-### 9.7 Assembly copy definitions
+### 9.16 Assembly copy definitions
 
 `CLSID_JAssemblyCopyFeature` stores an assembly copy definition independently
 of the part feature navigator. Its header has this layout:
