@@ -768,7 +768,7 @@ A second file moniker of the same layout follows in the stream. Its up-level
 count is `1` and its path is relative to the folder of the assembly
 document.
 
-### 9.4 Occurrence visibility
+### 9.12 Occurrence visibility
 
 The stream `IOT/Default` of an assembly states which occurrences are hidden.
 It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
