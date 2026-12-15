@@ -445,6 +445,60 @@
                       "size": {
                         "kind": "variable",
                         "value": {
+                          "chain_start": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "meeting",
+                                      "value": {
+                                        "faces": [
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "start"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 2,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "kind": "generated",
+                                            "value": {
+                                              "feature": "alibre:step:feature#198",
+                                              "index": 3,
+                                              "kind": "face",
+                                              "role": {
+                                                "kind": "side"
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
                           "points": [
                             {
                               "at": {
@@ -5210,12 +5264,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.variable-fillet-direction-assumed",
+            "code": "history.direction-flag-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "variable fillet(s) VarFillet3 take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
+        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
         "severity": "warning"
       },
       {
@@ -6186,7 +6240,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8b508fe6072cf32539bef74d6e82454f5297806f01b90f77bfd79934ee559d41",
+    "content_digest": "d0a9f13e6c723c7996c56298531b531a42e301f48eac2fd9f5d4a55ec25a5062",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},

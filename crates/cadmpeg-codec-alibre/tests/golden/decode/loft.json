@@ -409,6 +409,9 @@
                 "guides": [],
                 "native_options": {},
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -7981,7 +7984,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "11e69d822b4ebbc3bf442ecbf9249ffaeb90b47d107481173e330cafceb4218e",
+    "content_digest": "60ea32f46d4aed5d15741dcbadfa248a8d8f8fe6315d238ff02f60cabcb2b0fc",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {
