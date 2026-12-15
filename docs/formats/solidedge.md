@@ -343,6 +343,8 @@ A profile is a group of cluster-0 objects with consecutive identifiers: a
 `CLSID_JProfileSet` object `S`, the `CLSID_JProfile` object `S` + 1, and
 the `CLSID_JProfile2d` object `S` + 2. A profile is stored only when a
 feature consumes it. All lengths are metres and all angles are radians.
+In some documents the `CLSID_JProfile2d` object has another identifier; the
+identifier at offset 127 of the `CLSID_JProfile` object names it.
 
 A `CLSID_JProfile` object stores the sketch frame:
 
