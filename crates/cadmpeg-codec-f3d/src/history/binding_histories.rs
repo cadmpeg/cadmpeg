@@ -46,7 +46,7 @@ impl BindingHistories<'_> {
     }
 }
 
-use super::binding::FastMap;
+use crate::history_records::fast_map::FastMap;
 use crate::records::feature::scope::DesignParameterScope;
 
 pub(super) fn scope_index(
@@ -130,7 +130,9 @@ pub(super) fn visit_histories_parallel<J: Send, R: Send + Default>(
             if chunks.len() > 1 {
                 for (h, max_rank) in checkpoint_warm {
                     if let Some(history) = all.get(h) {
-                        if history.states().len() > super::KEEP_MATERIALIZED_MAX_STATES {
+                        if history.states().len()
+                            > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES
+                        {
                             let ckpt_rank = (max_rank / CHUNK_SPACING) * CHUNK_SPACING;
                             if let Some(order) = history.states_oldest_first() {
                                 if let Some(&idx) = order.get(ckpt_rank) {

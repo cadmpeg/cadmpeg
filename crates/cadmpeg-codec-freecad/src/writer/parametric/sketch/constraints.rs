@@ -13,6 +13,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::planar::orientation;
 
+use super::super::local_settings;
 use super::super::parameters::{LengthValue, Parameters};
 use super::{refuse, Curve};
 use crate::builder::FcstdPropertyValue;
@@ -230,7 +231,7 @@ pub(super) fn lower(
         Some(Dimension::Literal(value)) => value,
         _ => return Err(refuse("parameterized constraint activity")),
     };
-    for (key, option) in &record.source_settings {
+    for (key, option) in local_settings(&record.source_settings) {
         match (key.as_str(), option) {
             ("fcstd:label_distance", NativeOption::Real(Dimension::Literal(v))) => {
                 out.label_distance = v.get();

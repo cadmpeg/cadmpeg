@@ -5528,7 +5528,7 @@ pub(super) fn profile_loops_are_independent(
     Ok(true)
 }
 
-pub(super) fn profile_nesting(
+pub(crate) fn profile_nesting(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,

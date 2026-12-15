@@ -17,7 +17,7 @@ use cadmpeg_ir::drawings::{
     View as DrawingView, ViewDerivation,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
@@ -155,7 +155,10 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
 }
 
-use crate::layout::{drawing_view_header as header, drawing_view_numeric as numeric};
+use crate::layout::{
+    drawing_view_header as header, drawing_view_numeric as numeric,
+    drawing_view_orientation as orientation,
+};
 
 fn view_prefix(body: &[u8]) -> Option<[usize; 6]> {
     let label_count = View::u32_le_at(body, header::LABEL_BYTES)?;
@@ -190,6 +193,14 @@ fn view_prefix(body: &[u8]) -> Option<[usize; 6]> {
         base.checked_add(numeric::Y)?,
         base.checked_add(numeric::SCALE)?,
     ])
+}
+
+fn view_rotation(body: &[u8], x_offset: usize) -> Option<Angle> {
+    let base = x_offset.checked_sub(numeric::X)?;
+    if base != orientation::NUMERIC_BASE {
+        return None;
+    }
+    View::f64_le_at(body, orientation::ROTATION).and_then(Angle::new)
 }
 
 fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
@@ -346,6 +357,7 @@ fn views(
             );
         }
         let mut position = None;
+        let mut rotation = None;
         view.derivation = view_derivation(body);
         if view.derivation.is_none() {
             losses.push(Loss::DrawingViewDerivationUnread.note("view derivation is unread"));
@@ -356,6 +368,12 @@ fn views(
                 Loss::DrawingViewPrefixAssumed
                     .note("identity diagonal selects the view numeric prefix"),
             );
+            rotation = view_rotation(body, x);
+            if rotation.is_none() {
+                losses.push(
+                    Loss::DrawingViewRotationUnread.note("view rotation is unread or invalid"),
+                );
+            }
             view.scale = View::f64_le_at(body, scale).and_then(PositiveReal::new);
             position = View::f64_le_at(body, x)
                 .zip(View::f64_le_at(body, y))
@@ -382,7 +400,7 @@ fn views(
                 sheet.items.push(Placed {
                     drawing: drawing.clone(),
                     position,
-                    rotation: None,
+                    rotation,
                 });
             }
         } else {

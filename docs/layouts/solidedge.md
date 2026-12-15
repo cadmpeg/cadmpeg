@@ -1119,6 +1119,23 @@ Unstated regions:
 - `40..64` (24 B): Unresolved numeric fields.
 - `88..96` (8 B): Unresolved numeric fields.
 
+## `drawing_view_orientation`
+
+Spec §14.4 · layout: byte offsets · size: 373 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `numeric_base` | `f64` | little | spec | the numeric base is at body offset 50 |
+| 365 | 8 | `rotation` | `f64` | little | spec | body offset 365, in radians |
+
+Unstated regions:
+
+- `0..50` (50 B): View prefix.
+- `58..365` (307 B): Numeric prefix and unresolved view fields.
+
 ## `drawing_dimension_header`
 
 Spec §14.5 · layout: byte offsets · size: 156 B

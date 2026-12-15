@@ -647,16 +647,21 @@ const REFINED_PCURVE_CHECK_SAMPLES: usize = 4 * REFINED_PCURVE_NODES;
 /// Gauss-Newton steps that move a refined pcurve node to the surface point
 /// nearest its chart point.
 const REFINED_PCURVE_FOOT_STEPS: usize = 16;
+/// Squared residual threshold (mm^2) below which surface-foot iteration stops.
+const REFINED_PCURVE_FOOT_RESIDUAL_SQ_MM2: f64 = 1.0e-18;
+/// Distance threshold (mm) below which a nearest-chart-parameter search stops.
+const REFINED_CHART_NEAR_MM: f64 = 1.0e-9;
 
-/// Restates each pcurve that a coedge on a refined chart uses.
+/// Restates each pcurve with a stated fit tolerance that a coedge on a solved
+/// surface uses along a refined chart.
 ///
-/// A degree-one pcurve with a stated fit tolerance that one coedge uses is
-/// refined onto the refined chart: its nodes are the surface parameters of
-/// the chart points at evenly spaced parameters of its range, from the
-/// stored pcurve's parameters. The refined pcurve replaces the stored one
-/// when its departure from the chart is less than the stored pcurve's and
-/// at most the stated tolerance, and states that departure plus the linear
-/// resolution, at most the stated tolerance.
+/// A line or degree-one polynomial pcurve with a stated fit tolerance that one
+/// coedge uses is refined onto the refined chart: its nodes are the surface
+/// parameters of the chart points at evenly spaced parameters of its range,
+/// from the stored pcurve's parameters. The refined pcurve replaces the stored
+/// one when its departure from the chart is less than the stored pcurve's, and
+/// states that departure plus the linear resolution, capped at the stored
+/// tolerance when the stored departure already obeyed that tolerance.
 ///
 /// Any other pcurve keeps its geometry, and its fit tolerance rises to the
 /// largest distance of its image from the refined chart, plus the linear
@@ -737,52 +742,62 @@ fn restate_refined_chart_pcurves(
         else {
             continue;
         };
+        if matches!(
+            surface,
+            cadmpeg_ir::geometry::SurfaceGeometry::Procedural { cache: None, .. }
+        ) {
+            continue;
+        }
         for pcurve_use in &coedge.pcurves {
             let Some(&index) = pcurves.get(&pcurve_use.pcurve) else {
                 continue;
             };
-            candidates.push((index, *surface, geometry, domain));
+            let pcurve = &brep.pcurves[index];
+            if pcurve.metadata.fit_tolerance().is_none() {
+                continue;
+            }
+            let Some(pcurve_range) = pcurve_use_parameter_range(pcurve, pcurve_use, edge) else {
+                continue;
+            };
+            candidates.push((index, pcurve_range, *surface, geometry, domain));
         }
     }
     let restatements = ordered_fits(
         ctx,
         solves,
         &candidates,
-        |ctx, &(index, surface, geometry, domain)| {
+        |ctx, &(index, pcurve_range, surface, geometry, domain)| {
             let pcurve = &brep.pcurves[index];
-            let Some(departure) = chart_departure(
+            let departure = chart_departure(
                 ctx,
                 &pcurve.geometry,
+                pcurve_range,
                 surface,
                 geometry,
                 domain,
                 REFINED_PCURVE_SAMPLES,
-            )?
-            else {
-                return Ok(None);
-            };
+            )?;
             let mut replacement = None;
-            if let Some(stated) = pcurve
-                .metadata
-                .fit_tolerance()
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
-            {
-                if uses.get(&index) == Some(&1) && departure > REFINED_CHORD_TOLERANCE_MM {
-                    if let Some(candidate) =
-                        refined_chart_pcurve(ctx, &pcurve.geometry, surface, geometry, domain)?
-                    {
-                        if let Some(refined_departure) = chart_departure(
-                            ctx,
-                            &candidate,
-                            surface,
-                            geometry,
-                            domain,
-                            REFINED_PCURVE_CHECK_SAMPLES,
-                        )? {
-                            if refined_departure < departure && refined_departure <= stated {
-                                replacement = Some((candidate, refined_departure));
-                            }
-                        }
+            if uses.get(&index) == Some(&1) && departure > REFINED_CHORD_TOLERANCE_MM {
+                if let Some(candidate) = refined_chart_pcurve(
+                    ctx,
+                    &pcurve.geometry,
+                    pcurve_range,
+                    surface,
+                    geometry,
+                    domain,
+                )? {
+                    let refined_departure = chart_departure(
+                        ctx,
+                        &candidate,
+                        pcurve_range,
+                        surface,
+                        geometry,
+                        domain,
+                        REFINED_PCURVE_CHECK_SAMPLES,
+                    )?;
+                    if refined_departure < departure {
+                        replacement = Some((candidate, refined_departure));
                     }
                 }
             }
@@ -806,14 +821,11 @@ fn restate_refined_chart_pcurves(
             continue;
         };
         if let Some((geometry, refined_departure)) = replacements.remove(&index) {
-            let bound = metadata.fit_tolerance().map_or(
-                refined_departure + REFINED_CHORD_TOLERANCE_MM,
-                |stated| {
-                    stated
-                        .get()
-                        .min(refined_departure + REFINED_CHORD_TOLERANCE_MM)
-                },
-            );
+            let bound = refined_departure + REFINED_CHORD_TOLERANCE_MM;
+            let bound = metadata
+                .fit_tolerance()
+                .filter(|stated| stated.get() >= departure)
+                .map_or(bound, |stated| stated.get().min(bound));
             let Some(fit) = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(bound).ok()
             else {
                 continue;
@@ -846,10 +858,34 @@ fn restate_refined_chart_pcurves(
     Ok(())
 }
 
+/// The parameter range over which `pcurve_use` evaluates `pcurve`.
+fn pcurve_use_parameter_range(
+    pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
+    pcurve_use: &cadmpeg_ir::topology::PcurveUse,
+    edge: &cadmpeg_ir::topology::Edge,
+) -> Option<[f64; 2]> {
+    pcurve
+        .metadata
+        .parameter_range()
+        .map(cadmpeg_ir::units::FiniteVector::get)
+        .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
+        .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
+        .or_else(|| {
+            pcurve_use
+                .parameter_range
+                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+                .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
+        })
+        .or_else(|| {
+            edge.param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get)
+                .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
+        })
+}
+
 /// The largest distance of the image of `pcurve` on `surface` from `chart`
-/// over `samples` even steps of the pcurve's range, each sample's foot on the
-/// chart searched in `domain` from the sample's own parameter. `None` when
-/// the pcurve states no range.
+/// over `samples` even steps of `[low, high]`, each sample's foot on the
+/// chart searched in `domain` from the sample's own parameter.
 ///
 /// # Errors
 ///
@@ -857,14 +893,12 @@ fn restate_refined_chart_pcurves(
 fn chart_departure(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    [low, high]: [f64; 2],
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
     domain: [f64; 2],
     samples: usize,
-) -> Result<Option<f64>, CodecError> {
-    let Some([low, high]) = crate::xt::carrier::pcurves::pcurve_parameter_range(pcurve) else {
-        return Ok(None);
-    };
+) -> Result<f64, CodecError> {
     let mut departure: f64 = 0.0;
     for sample in 0..=samples {
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
@@ -877,18 +911,25 @@ fn chart_departure(
         let Some(point) = super::super::evaluate::surface_point(ctx, surface, uv.u, uv.v)? else {
             continue;
         };
+        if let Some(expected) = super::super::evaluate::curve_point(ctx, chart, t)? {
+            let direct = point.get().distance(expected.get());
+            if direct <= super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM {
+                departure = departure.max(direct);
+                continue;
+            }
+        }
         if let Some((_, distance)) = nearest_chart_parameter(ctx, chart, domain, t, point.get())? {
             departure = departure.max(distance);
         }
     }
-    Ok(Some(departure))
+    Ok(departure)
 }
 
 /// The degree-one pcurve on `surface` through the surface parameters of the
-/// points of `chart` at evenly spaced parameters of the range of the
-/// degree-one `pcurve`, each searched from `pcurve`'s parameters there.
-/// `None` for another pcurve, a range outside the chart's `domain`, or a
-/// chart point whose search does not converge.
+/// points of `chart` at evenly spaced parameters of `[low, high]` for a
+/// line or degree-one polynomial `pcurve`, each searched from `pcurve`'s
+/// parameters there. `None` for another pcurve, a range outside the chart's
+/// `domain`, or a chart point whose search does not converge.
 ///
 /// # Errors
 ///
@@ -896,23 +937,24 @@ fn chart_departure(
 fn refined_chart_pcurve(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    [low, high]: [f64; 2],
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
     [lower, upper]: [f64; 2],
 ) -> Result<Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>, CodecError> {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
-        return Ok(None);
+    let supported = match pcurve {
+        PcurveGeometry::Line(_) => true,
+        PcurveGeometry::Nurbs { nurbs } => {
+            nurbs.degree() == 1
+                && !nurbs.periodic()
+                && matches!(nurbs.pole_rows(), PcurveNurbsPoles::Polynomial { .. })
+        }
+        _ => false,
     };
-    if nurbs.degree() != 1 || nurbs.periodic() {
+    if !supported {
         return Ok(None);
     }
-    let PcurveNurbsPoles::Polynomial { .. } = nurbs.pole_rows() else {
-        return Ok(None);
-    };
-    let Some([low, high]) = crate::xt::carrier::pcurves::pcurve_parameter_range(pcurve) else {
-        return Ok(None);
-    };
     if !(lower <= low && low < high && high <= upper) {
         return Ok(None);
     }
@@ -973,6 +1015,9 @@ fn surface_foot(
         };
         let (point, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
         let offset = target.vector_from(point);
+        if offset.dot(offset) <= REFINED_PCURVE_FOOT_RESIDUAL_SQ_MM2 {
+            break;
+        }
         let (uu, uv_cross, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
         let (along_u, along_v) = (du.dot(offset), dv.dot(offset));
         let determinant = uu * vv - uv_cross * uv_cross;
@@ -1020,6 +1065,9 @@ fn nearest_chart_parameter(
     let Some(mut best) = at(parameter)?.map(|found| (parameter, found.distance(point))) else {
         return Ok(None);
     };
+    if best.1 <= REFINED_CHART_NEAR_MM {
+        return Ok(Some(best));
+    }
     for _ in 0..REFINED_END_STEPS {
         let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
         let (Some(here), Some(before), Some(after)) = (at(parameter)?, at(behind)?, at(ahead)?)
@@ -1046,10 +1094,13 @@ fn nearest_chart_parameter(
         if distance < best.1 {
             best = (next, distance);
         }
-        if next == parameter {
+        if next == parameter || (next - parameter).abs() <= step {
             break;
         }
         parameter = next;
+        if best.1 <= REFINED_CHART_NEAR_MM {
+            break;
+        }
     }
     Ok(Some(best))
 }

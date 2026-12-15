@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+use std::collections::BTreeSet;
+
 use super::*;
+use crate::loss::F3dLossCode;
 use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
 use crate::test_support::local_reference;
+use crate::xref_compose::operation_pose::{bind_source_roots, project};
+use cadmpeg_ir::products::Occurrence;
 
 fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();

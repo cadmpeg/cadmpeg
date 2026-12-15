@@ -147,11 +147,11 @@ impl ConstructionOnly {
     /// geometry stands without it: every procedural curve naming it has its
     /// own solved carrier written, and every coedge that holds it has its edge
     /// written on a written curve.
-    pub(super) fn is_written_around(
+    pub(super) fn is_written_around<'a>(
         &self,
         id: &str,
         curve_written: impl Fn(&str) -> bool,
-        edge_curve: impl Fn(&str) -> Option<String>,
+        edge_curve: impl Fn(&str) -> Option<&'a str>,
     ) -> bool {
         let owners = self.procedural_owners.get(id);
         let edges = self.coedge_edges.get(id);
@@ -165,6 +165,6 @@ impl ConstructionOnly {
             && edges
                 .into_iter()
                 .flatten()
-                .all(|edge| edge_curve(edge).is_some_and(|curve| curve_written(&curve)))
+                .all(|edge| edge_curve(edge).is_some_and(&curve_written))
     }
 }

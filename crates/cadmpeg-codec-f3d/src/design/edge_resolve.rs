@@ -13,7 +13,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-pub(crate) mod fragment_fallback;
 pub(crate) mod group_edges;
 mod surface_patch;
 use group_edges::GroupEdges;
@@ -2454,7 +2453,7 @@ fn changed_boundary_count_edge_group_candidates<'a>(
     (member_count > 0 && candidates.len() == member_count).then_some(candidates)
 }
 
-pub(super) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
+pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
     if !operand.recipe_program.is_empty() && operand.recipe_structure.is_none() {
         return None;
     }

@@ -90,7 +90,7 @@ pub(super) struct ProductPrereqs {
     pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::UnboundMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
-        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
+        Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
     /// Authored feature order, which tells top-level `Component Insert`
     /// scopes from internal operands. A decode failure that does not refuse
     /// the document stays here; design intent then does not run.

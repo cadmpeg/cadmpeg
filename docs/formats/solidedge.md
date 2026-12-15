@@ -1277,6 +1277,19 @@ of 8. The kind fields describe the view kind independently of string lengths.
 The shifted numeric fields have the same units as the unshifted fields.
 The prefix body length does not select the label or the numeric offsets.
 
+The unshifted view stores its sheet rotation as a little-endian `f64` at
+body offset 365, in radians. Positive angles turn counterclockwise.
+This angle belongs to the sheet placement;
+it does not give the model-axis frame. The decoder reads the angle when
+the numeric base is at body offset 50. It leaves rotation absent for other
+prefixes, truncated angle fields and non-finite angles, and charges
+`drawing.view-rotation-unread` when the numeric prefix is readable.
+The principal-view code and the model-axis frame remain unresolved.
+The projection-angle control has no established field.
+Model document text occurs in `CLSID_JModelOccurrence`. A text match does
+not establish a persistent view-to-model reference. The decoder keeps
+`drawing.view-model-unread` until the reference chain is established.
+
 ### 14.5 Drawing dimensions
 
 `CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
