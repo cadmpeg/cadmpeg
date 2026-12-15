@@ -34,17 +34,21 @@ std::thread_local! {
 }
 
 fn recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
-    let mut hash = u64::try_from(recipes.len()).unwrap_or(u64::MAX);
+    let mut hash = cadmpeg_core::decode::u64_from_index(recipes.len());
+    let last = recipes.len().checked_sub(1);
     for idx in [
-        0,
-        recipes.len() / 4,
-        recipes.len() / 2,
-        recipes.len() * 3 / 4,
-        recipes.len().saturating_sub(1),
-    ] {
+        Some(0),
+        Some(recipes.len() / 4),
+        Some(recipes.len() / 2),
+        Some(recipes.len() * 3 / 4),
+        last,
+    ]
+    .into_iter()
+    .flatten()
+    {
         if let Some(recipe) = recipes.get(idx) {
             hash = hash.rotate_left(13) ^ recipe.byte_offset;
-            hash = hash.rotate_left(7) ^ u64::try_from(recipe.id.len()).unwrap_or(0);
+            hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(recipe.id.len());
             if let Some(&first) = recipe.id.as_bytes().first() {
                 hash ^= u64::from(first);
             }
@@ -56,22 +60,10 @@ fn recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
     hash
 }
 
-fn find_first_recipe<'a>(
-    recipes: &'a [ConstructionRecipe],
-    stream: &str,
-    recipe_start: u64,
-    next_byte_offset: Option<u64>,
-) -> Option<&'a ConstructionRecipe> {
-    if recipes.len() < 16 {
-        return recipes
-            .iter()
-            .filter(|recipe| {
-                native_stream(&recipe.id) == Some(stream)
-                    && recipe.byte_offset > recipe_start
-                    && next_byte_offset.is_none_or(|end| recipe.byte_offset < end)
-            })
-            .min_by_key(|recipe| recipe.byte_offset);
-    }
+fn with_recipe_index_cache<R>(
+    recipes: &[ConstructionRecipe],
+    f: impl FnOnce(&FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>) -> Option<R>,
+) -> Option<R> {
     let ptr = recipes.as_ptr().addr();
     let len = recipes.len();
     let fingerprint = recipe_fingerprint(recipes);
@@ -103,7 +95,28 @@ fn find_first_recipe<'a>(
                 by_stream,
             });
         }
-        let entries = cache.as_ref()?.by_stream.get(stream)?;
+        f(&cache.as_ref()?.by_stream)
+    })
+}
+
+fn find_first_recipe<'a>(
+    recipes: &'a [ConstructionRecipe],
+    stream: &str,
+    recipe_start: u64,
+    next_byte_offset: Option<u64>,
+) -> Option<&'a ConstructionRecipe> {
+    if recipes.len() < 16 {
+        return recipes
+            .iter()
+            .filter(|recipe| {
+                native_stream(&recipe.id) == Some(stream)
+                    && recipe.byte_offset > recipe_start
+                    && next_byte_offset.is_none_or(|end| recipe.byte_offset < end)
+            })
+            .min_by_key(|recipe| recipe.byte_offset);
+    }
+    with_recipe_index_cache(recipes, |by_stream| {
+        let entries = by_stream.get(stream)?;
         let pos = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
         let &(index, offset, _) = entries.get(pos)?;
         if next_byte_offset.is_some_and(|end| offset >= end) {
@@ -134,24 +147,8 @@ fn find_unique_recipe<'a>(
         let recipe = matches.next()?;
         return matches.next().is_none().then_some(recipe);
     }
-    let ptr = recipes.as_ptr().addr();
-    let len = recipes.len();
-    let fingerprint = recipe_fingerprint(recipes);
-    RECIPE_INDEX_CACHE.with(|cell| {
-        let cache = cell.borrow();
-        let cached = cache.as_ref()?;
-        if cached.ptr != ptr || cached.len != len || cached.fingerprint != fingerprint {
-            drop(cache);
-            let _ = find_first_recipe(recipes, stream, recipe_start, Some(next_byte_offset));
-            return find_unique_recipe(
-                recipes,
-                stream,
-                recipe_start,
-                next_byte_offset,
-                allow_any_kind,
-            );
-        }
-        let entries = cached.by_stream.get(stream)?;
+    with_recipe_index_cache(recipes, |by_stream| {
+        let entries = by_stream.get(stream)?;
         let lo = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
         let hi = lo + entries[lo..].partition_point(|&(_, offset, _)| offset < next_byte_offset);
         let mut matches = entries[lo..hi].iter().filter(|&&(_, _, kind)| {

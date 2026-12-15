@@ -1922,16 +1922,18 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
-            let inner_workers = if workers > 1 {
+            let light_inner_workers = if workers > 1 {
                 (self.workers / workers).max(1)
             } else {
                 self.workers
             };
+            let heavy_inner_workers = (self.workers / 2).max(1);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
-            };
+            }
+            .with_heavy_weight(8 << 20);
             let mut wave_ends = vec![(2 * workers).min(parallel)];
             let step = (4 * workers).clamp(16, 64);
             let mut next = 2 * workers;
@@ -1960,6 +1962,11 @@ impl<'r> Reader<'r, '_> {
                             WorkBudget::drawing_from(&state_pool, work),
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                        let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                            heavy_inner_workers
+                        } else {
+                            light_inner_workers
+                        };
                         let result = read(
                             ctx,
                             &reader,
@@ -1967,7 +1974,7 @@ impl<'r> Reader<'r, '_> {
                             index,
                             Reach(shared.load(Relaxed)),
                             Some(&shared),
-                            inner_workers,
+                            item_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {

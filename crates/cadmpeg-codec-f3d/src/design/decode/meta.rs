@@ -1040,18 +1040,22 @@ std::thread_local! {
 }
 
 fn types_fingerprint(types: &[SegmentType]) -> u64 {
-    let mut hash = u64::try_from(types.len()).unwrap_or(u64::MAX);
+    let mut hash = cadmpeg_core::decode::u64_from_index(types.len());
+    let last = types.len().checked_sub(1);
     for idx in [
-        0,
-        types.len() / 4,
-        types.len() / 2,
-        types.len() * 3 / 4,
-        types.len().saturating_sub(1),
-    ] {
+        Some(0),
+        Some(types.len() / 4),
+        Some(types.len() / 2),
+        Some(types.len() * 3 / 4),
+        last,
+    ]
+    .into_iter()
+    .flatten()
+    {
         if let Some(t) = types.get(idx) {
             hash = hash.rotate_left(13) ^ t.byte_offset;
-            hash = hash.rotate_left(7) ^ u64::try_from(t.entities.len()).unwrap_or(0);
-            hash = hash.rotate_left(5) ^ u64::try_from(t.id().len()).unwrap_or(0);
+            hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(t.entities.len());
+            hash = hash.rotate_left(5) ^ cadmpeg_core::decode::u64_from_index(t.id().len());
             if let Some(&first) = t.type_guid.as_str().as_bytes().first() {
                 hash ^= u64::from(first);
             }

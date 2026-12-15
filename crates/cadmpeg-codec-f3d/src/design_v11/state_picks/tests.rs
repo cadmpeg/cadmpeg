@@ -1350,4 +1350,164 @@ mod extrude_extents {
             .all(|message| message
                 .ends_with("the decoded design holds no input state for the feature.")));
     }
+
+    #[test]
+    fn shared_base_topo_index_matches_fresh_per_scope() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let face_id = ir.geometry.faces[0].id.clone();
+        let body_id = ir.geometry.bodies[0].id.clone();
+
+        let mut scope_defs = Vec::new();
+        let mut records = Records::default();
+        for idx in 0..2_u32 {
+            let scope_idx = 200 + idx * 20;
+            let scope = scope_at(DesignFeatureKind::Extrude, scope_idx);
+            let scope_def =
+                ProductDefinitionId::mint(format!("f3d:doc:product-def#{idx}")).unwrap();
+            let base_id = FeatureId::mint(format!("f3d:model:feature#base-{idx}")).unwrap();
+            let ext_id = FeatureId::mint(format!("f3d:model:feature#ext-{idx}")).unwrap();
+            let cont_id = ContainerId::mint(format!("f3d:model:timeline#t-{idx}")).unwrap();
+            let base_feat = feature(
+                base_id.as_str(),
+                None,
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            );
+            let op: FeatureOperation = json::from_value(cadmpeg_core::json!({
+                "kind": "extrude",
+                "value": {
+                    "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                    "direction": {"kind": "profile_normal"},
+                    "origin": {"kind": "faces", "value": {"faces": faces(&[scope_idx + 1])}},
+                    "span": {
+                        "kind": "between",
+                        "start": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 4])}},
+                        "end": {"kind": "to_geometry", "value": {"target": faces(&[scope_idx + 2])}}
+                    },
+                    "output": {"body": {"kind": "solid"}},
+                    "native_options": {},
+                    "source_settings": {}
+                }
+            }))
+            .unwrap();
+            let ext_feat = feature(ext_id.as_str(), Some(&scope.id), op);
+            ir.design.features.push(base_feat);
+            ir.design.features.push(ext_feat);
+            let container: Container = json::from_value(cadmpeg_core::json!({
+                "kind": "ordered",
+                "value": {
+                    "id": cont_id.as_str(),
+                    "kind": "timeline",
+                    "members": [
+                        Member::Feature(base_id.clone()),
+                        Member::Feature(ext_id.clone()),
+                    ],
+                    "folders": [],
+                    "rollback": {"kind": "end"}
+                }
+            }))
+            .unwrap();
+            ir.design.containers.push(container);
+            let current_state: cadmpeg_ir::design::evaluation::CurrentState =
+                json::from_value(cadmpeg_core::json!({
+                    "at": Position::After(Member::Feature(base_id.clone())),
+                    "bodies": [body_id.clone()],
+                    "poses": [],
+                    "status": "current"
+                }))
+                .unwrap();
+            ir.design.scopes.push(DesignScope {
+                definition: scope_def.clone(),
+                roots: vec![cont_id],
+                active_configuration: None,
+                active_arrangements: BTreeSet::new(),
+                occurrences: BTreeMap::new(),
+                current: vec![current_state],
+                unproduced: BTreeSet::new(),
+                unstated: None,
+            });
+            let mut eval_topo = Topology::default();
+            let mut face = bare_face("f3d:brep:entity#7");
+            face.surface = ir.geometry.surfaces[0].id.clone();
+            face.loops = cadmpeg_ir::topology::FaceLoops::Unspecified {
+                loops: vec![ir.geometry.loops[0].id.clone()],
+            };
+            eval_topo.faces.push(face);
+            let mut edge = ir.geometry.edges[0].clone();
+            edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
+            eval_topo.edges.push(edge);
+            ir.design.evaluations.push(Evaluation {
+                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
+                scope: scope_def.clone(),
+                of: Evaluated::State(Position::After(Member::Feature(base_id))),
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base: StateBase::Empty,
+                    delta: StateDelta {
+                        records: eval_topo,
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            });
+            records.design_parameter_scopes.push(scope);
+            let f_slot = face_id
+                .as_str()
+                .rsplit_once('#')
+                .and_then(|(_, s)| s.parse::<i64>().ok())
+                .unwrap_or(7);
+            records
+                .design_face_operands
+                .push(face_operand(scope_idx + 1, 0, vec![7, f_slot]));
+            let mut f2 = face_operand(scope_idx + 2, 1, Vec::new());
+            f2.scope_record_index = scope_idx;
+            records.design_face_operands.push(f2);
+            let mut b1 = body_recipe(scope_idx + 4, 3, Some(1));
+            b1.scope_record_index = scope_idx;
+            records.design_body_recipe_operands.push(b1);
+            scope_defs.push(scope_def);
+        }
+
+        let inputs = Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        };
+
+        let mut fresh_ir = ir.clone();
+        let mut fresh_marks = Vec::new();
+        let mut fresh_losses = Vec::new();
+        for scope_def in &scope_defs {
+            resolve(
+                &mut fresh_ir,
+                &records,
+                scope_def,
+                &inputs,
+                &mut fresh_marks,
+                &mut fresh_losses,
+            )
+            .unwrap();
+        }
+
+        let mut shared_ir = ir;
+        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
+        let mut shared_marks = Vec::new();
+        let mut shared_losses = Vec::new();
+        for scope_def in &scope_defs {
+            super::super::resolve_with_base(
+                &mut shared_ir,
+                &shared_base,
+                &records,
+                scope_def,
+                &inputs,
+                &mut shared_marks,
+                &mut shared_losses,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(fresh_ir.design, shared_ir.design);
+        assert_eq!(fresh_marks, shared_marks);
+        assert_eq!(fresh_losses, shared_losses);
+    }
 }

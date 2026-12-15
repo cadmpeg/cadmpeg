@@ -50,7 +50,7 @@ fn legacy_face_selector_refuses_short_carriers_without_indexing() {
     assert_eq!(super::legacy_face_selector_kind(Some(&carrier)), Some(1));
 }
 
-fn raw_body_map_pair(
+pub(super) fn raw_body_map_pair(
     asm_key_offset: usize,
     entity_suffix: u64,
 ) -> crate::design::decode::body::BodyBinding {
@@ -61,7 +61,7 @@ fn raw_body_map_pair(
     }
 }
 
-fn resolved_body_binding(
+pub(super) fn resolved_body_binding(
     stream: &str,
     asm_key_offset: u64,
     entity_suffix: u64,
@@ -484,7 +484,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[appearance],
         &[assignment],
         &std::collections::HashMap::new(),
-        &[first, second],
+        &super::index_body_bindings(&[first, second]),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -1815,6 +1815,8 @@ mod body_override_binding;
 
 mod appearance_assignments;
 
+mod bulkstream;
+
 #[test]
 fn generic_transparency_sets_opacity_without_changing_rgb() {
     use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
@@ -1907,6 +1909,10 @@ fn split_decode_assets_and_bind_match_monolithic_decode() {
         assert_eq!(split.given_up.len(), combined.given_up.len());
         assert_eq!(split.physical_materials, combined.physical_materials);
         assert_eq!(split.mass_properties, combined.mass_properties);
+        assert_eq!(
+            split.body_presentation_names,
+            combined.body_presentation_names
+        );
         assert_eq!(split.losses, combined.losses);
     });
 }

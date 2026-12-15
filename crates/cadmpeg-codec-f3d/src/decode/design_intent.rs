@@ -584,11 +584,12 @@ fn decode_histories(
         .iter()
         .rposition(|brep| brep.uncompressed_len <= WINDOW)
         .map_or(0, |last| last + 1);
-    let inner_workers = if end > 1 && workers > 1 {
+    let light_inner_workers = if end > 1 && workers > 1 {
         (workers / workers.min(end)).max(1)
     } else {
         workers
     };
+    let heavy_inner_workers = (workers / 2).max(1);
     let mut order: Vec<usize> = (0..end).collect();
     order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
     let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
@@ -607,6 +608,11 @@ fn decode_histories(
             let work = WorkBudget::drawing_from(&work_pool, budget.work);
             let mut retained = budget.retained;
             let mut run = Histories::default();
+            let item_workers = if brep.uncompressed_len > (8 << 20) {
+                heavy_inner_workers
+            } else {
+                light_inner_workers
+            };
             let result = run.read_one(
                 local,
                 scan,
@@ -615,7 +621,7 @@ fn decode_histories(
                     retained: &mut retained,
                     work: &work,
                     pool: Some(&retained_pool),
-                    workers: inner_workers,
+                    workers: item_workers,
                 },
                 &snapshots,
             );
@@ -1394,7 +1400,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let asm_histories_mut = &mut design.asm_histories;
 
     let (tail_res, sketch_result) = crate::scoped::join(
-        false,
+        cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
             let mut pre_group_losses = Vec::new();
             let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
@@ -1402,9 +1408,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 asm_histories_mut,
                 &scope_histories,
             );
-            for history in &mut *asm_histories_mut {
-                history.release_topologies();
-            }
             pre_group_losses.extend(fillet_bindings.notes);
             // A fillet or chamfer that took the one history in which its edges
             // resolve reads its input topology and outputs from that history.
@@ -1432,9 +1435,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 geometry.primary_brep,
                 geometry.body_keys,
             )?;
-            for history in &mut *asm_histories_mut {
-                history.release_topologies();
-            }
             let changes = producers
                 .iter()
                 .zip(&bound_outputs.placements)
@@ -2551,13 +2551,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         &design.asm_histories,
     ));
-    crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
-        &mut design.design_body_recipe_operands,
-        &prereqs.construction_recipes,
-        &design.design_parameter_scopes,
-        crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
-    )?;
-    let (edge_res, owner_sources_res) = if cadmpeg_core::parallelism() > 1 {
+    let (body_recipe_res, edge_res, owner_sources_res) = if cadmpeg_core::parallelism() > 1 {
         let scopes = &design.design_parameter_scopes;
         let recipes = &prereqs.construction_recipes;
         let histories = &design.asm_histories;
@@ -2567,64 +2561,87 @@ fn extend_related_design_records(
         let groups = &design.design_construction_operand_groups;
         let headers = &design.design_record_headers;
         let subentity_tags = geometry.persistent_subentity_tags;
+        let body_operands = &mut design.design_body_recipe_operands;
         let extrude_members = &mut design.design_extrude_selection_members;
         let mut edge_losses = Vec::new();
-        let (extrude_res, edge_res, owner_sources_res) = crate::scoped::scope(|scope| {
-            let h_extrude = scope.spawn(move || {
-                crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
-                    extrude_members,
-                    construction_identities,
-                );
-                crate::history::selection::bind_extrude_selection_history(
-                    extrude_members,
-                    naming_spaces,
-                    body_bindings,
-                    histories,
-                );
-            });
-            let h_owners = scope.spawn(move || {
-                crate::design::decode::operands::compact_owner::source_selectors(
-                    scan,
-                    groups,
-                    construction_identities,
-                    body_bindings,
-                )
-            });
-            let edge_res = (|| -> Result<_, CodecError> {
-                let mut operands =
-                    crate::design::decode::operands::edge_operands::decode_edge_operands(
-                        ctx,
-                        scan,
-                        scopes,
-                        groups,
-                        headers,
+        let (extrude_res, body_recipe_res, edge_res, owner_sources_res) = crate::scoped::scope(
+            |scope| {
+                let h_body = scope.spawn(move || {
+                    crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+                        body_operands,
                         recipes,
-                        &mut edge_losses,
-                    )?;
-                crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates(
-                    &mut operands,
-                    recipes,
-                    subentity_tags,
-                );
-                Ok(operands)
-            })();
-            let extrude_res = h_extrude
-                .join()
-                .map_err(|_| CodecError::malformed("extrude selection history binding failed"));
-            (
-                extrude_res,
-                edge_res,
-                h_owners.join().unwrap_or_else(|_| {
-                    Err(CodecError::malformed(
-                        "compact owner selector decode failed",
-                    ))
-                }),
-            )
-        });
+                        scopes,
+                        crate::history::binding_histories::BindingHistories::Shared(histories),
+                    )
+                });
+                let h_extrude = scope.spawn(move || {
+                    crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
+                        extrude_members,
+                        construction_identities,
+                    );
+                    crate::history::selection::bind_extrude_selection_history(
+                        extrude_members,
+                        naming_spaces,
+                        body_bindings,
+                        histories,
+                    );
+                });
+                let h_owners = scope.spawn(move || {
+                    crate::design::decode::operands::compact_owner::source_selectors(
+                        scan,
+                        groups,
+                        construction_identities,
+                        body_bindings,
+                    )
+                });
+                let edge_res = (|| -> Result<_, CodecError> {
+                    let mut operands =
+                        crate::design::decode::operands::edge_operands::decode_edge_operands(
+                            ctx,
+                            scan,
+                            scopes,
+                            groups,
+                            headers,
+                            recipes,
+                            &mut edge_losses,
+                        )?;
+                    crate::design::decode::operands::operand_candidates::bind_edge_operand_candidates(
+                        &mut operands,
+                        recipes,
+                        subentity_tags,
+                    );
+                    Ok(operands)
+                })();
+                let extrude_res = h_extrude
+                    .join()
+                    .map_err(|_| CodecError::malformed("extrude selection history binding failed"));
+                (
+                    extrude_res,
+                    h_body.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "body recipe operand history binding failed",
+                        ))
+                    }),
+                    edge_res,
+                    h_owners.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed(
+                            "compact owner selector decode failed",
+                        ))
+                    }),
+                )
+            },
+        );
         profile_losses.extend(edge_losses);
         extrude_res?;
-        (edge_res, owner_sources_res)
+        (body_recipe_res, edge_res, owner_sources_res)
     } else {
+        let body_recipe_res =
+            crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+                &mut design.design_body_recipe_operands,
+                &prereqs.construction_recipes,
+                &design.design_parameter_scopes,
+                crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
+            );
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
             &mut design.design_extrude_selection_members,
             &design.design_construction_operand_identities,
@@ -2655,8 +2672,9 @@ fn extend_related_design_records(
             &design.design_construction_operand_identities,
             &prereqs.design_body_bindings,
         )?;
-        (Ok(operands), Ok(owner_sources))
+        (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
+    body_recipe_res?;
     design.design_edge_operands = edge_res?;
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
@@ -2688,38 +2706,39 @@ fn extend_related_design_records(
         &design.asm_histories,
         &scope_histories,
     );
-    crate::history::selection::bind_edge_identity_history(
-        &mut design.design_edge_identity_operands,
-        &design.design_construction_operand_identities,
-        &design.design_parameter_scopes,
-        crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
-        &scope_histories,
-        &lineage_scopes,
-    );
-    for history in &mut design.asm_histories {
-        history.release_topologies();
-    }
-    let edge_operand_res =
-        crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes(
-            &mut design.design_edge_operands,
-            &design.design_parameter_scopes,
-            &prereqs.construction_recipes,
-            crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
-            &scope_histories,
-        );
-    for history in &mut design.asm_histories {
-        history.release_topologies();
-    }
-    let (treatment_vertex_res, face_res) = crate::scoped::scope(|scope| {
+    let (edge_operand_res, treatment_vertex_res, face_res) = crate::scoped::scope(|scope| {
+        let edge_identities = &mut design.design_edge_identity_operands;
+        let construction_identities = &design.design_construction_operand_identities;
         let scopes = &design.design_parameter_scopes;
         let groups = &design.design_construction_operand_groups;
         let headers = &design.design_record_headers;
         let histories = &design.asm_histories;
         let scope_histories_ref = &scope_histories;
+        let lineage_scopes_ref = &lineage_scopes;
+        let edge_operands = &mut design.design_edge_operands;
         let recipes = &prereqs.construction_recipes;
         let design_types = &prereqs.design_types;
         let subentity_tags = geometry.persistent_subentity_tags;
 
+        let h_edge_id = scope.spawn(move || {
+            crate::history::selection::bind_edge_identity_history(
+                edge_identities,
+                construction_identities,
+                scopes,
+                crate::history::binding_histories::BindingHistories::Shared(histories),
+                scope_histories_ref,
+                lineage_scopes_ref,
+            );
+        });
+        let h_edge_op = scope.spawn(move || {
+            crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes(
+                edge_operands,
+                scopes,
+                recipes,
+                crate::history::binding_histories::BindingHistories::Shared(histories),
+                scope_histories_ref,
+            )
+        });
         let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
             let mut vertex_operands =
                 crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
@@ -2765,12 +2784,16 @@ fn extend_related_design_records(
                 )?;
             Ok((face_operands, face_operand_losses, face_history_losses))
         })();
+        drop(h_edge_id.join());
+        let edge_operand_res = h_edge_op
+            .join()
+            .unwrap_or_else(|_| Err(CodecError::malformed("edge operand history binding failed")));
         let treatment_vertex_res = h_vertex.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
                 "edge treatment vertex history binding failed",
             ))
         });
-        (treatment_vertex_res, face_res)
+        (edge_operand_res, treatment_vertex_res, face_res)
     });
     let (face_boundaries, edge_selection_notes) = edge_operand_res?;
     design.asm_face_boundaries = face_boundaries;
