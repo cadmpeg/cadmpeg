@@ -247,6 +247,9 @@ and `Q` the flags of its space-map item. The class is declaration `f` when
 `V` = `0xFFFF`. Otherwise the class is declaration `V` of compact record
 `f`. Form numbers differ between documents; class names identify classes.
 
+The legacy class names `PartObject` and `JMPartOwner` identify feature
+storage. `Feature Navigator View` identifies the legacy navigator view.
+
 ## 4. Feature order
 
 ### 4.1 Feature navigator object

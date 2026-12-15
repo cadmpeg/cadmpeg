@@ -1618,6 +1618,25 @@ fn full_decode_reports_features_without_a_navigator() {
 }
 
 #[test]
+fn full_decode_reports_legacy_feature_storage_without_a_navigator() {
+    for class in ["PartObject", "JMPartOwner"] {
+        let (cluster, map) = test_support::cluster_and_map(&[test_support::Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        }]);
+        let result = decode(test_support::document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMtypetable", test_support::type_table(&[class], &[])),
+        ]));
+        assert!(loss_codes(&result).contains(&"feature.navigator-absent".to_owned()));
+        assert!(result.ir().design.features.is_empty());
+    }
+}
+
+#[test]
 fn full_decode_states_folder_members_as_features_and_reports_the_folder() {
     use test_support::Feature;
 

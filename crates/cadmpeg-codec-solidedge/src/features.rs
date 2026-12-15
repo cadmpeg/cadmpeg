@@ -139,7 +139,7 @@ pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> b
     cluster.objects().any(|object| {
         matches!(
             types.class_name(object.form, object.flags),
-            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS)
+            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS | "PartObject" | "JMPartOwner")
         )
     })
 }
