@@ -724,7 +724,7 @@ impl<'a> ProfileIndex<'a> {
             return Some(read);
         }
         let mut rings = Vec::new();
-        let mut ring_inner = Vec::new();
+        let mut ring_marks = Vec::new();
         for (position, ordinal) in links.iter().enumerate() {
             let link = self.kernel_links.get(&(token, *ordinal))?;
             let body = self
@@ -741,7 +741,10 @@ impl<'a> ProfileIndex<'a> {
                 .filter(|wire| wire.key == u64::from(link.entity_id))
             {
                 rings.push(self.ring(token, sketch_ordinal, sketch, &frame, link, wire)?);
-                ring_inner.push(inner.is_some_and(|marks| marks[position]));
+                ring_marks.push(RingMark {
+                    selection: position,
+                    inner: inner.is_some_and(|marks| marks[position]),
+                });
             }
             if rings.len() == known {
                 return None;
@@ -751,7 +754,7 @@ impl<'a> ProfileIndex<'a> {
             .iter()
             .all(|ring| ring.iter().all(|piece| piece.whole))
         {
-            let marks = inner.map(|_| ring_inner.as_slice());
+            let marks = inner.map(|_| ring_marks.as_slice());
             self.loop_regions(sketch, &rings, marks, material, incomplete)
         } else {
             trimmed_regions(sketch, &rings)
@@ -826,7 +829,7 @@ impl<'a> ProfileIndex<'a> {
         &self,
         sketch: &ReadSketch,
         rings: &[Vec<Piece<'a>>],
-        marks: Option<&[bool]>,
+        marks: Option<&[RingMark]>,
         material: bool,
         incomplete: &[Option<LoopCurve>],
     ) -> Option<ProfileRead> {
@@ -835,9 +838,8 @@ impl<'a> ProfileIndex<'a> {
             table.extend(added.iter().cloned());
         }
         let known = table.len();
-        let mut loops = Vec::new();
-        let mut inner = Vec::new();
-        for (position, ring) in rings.iter().enumerate() {
+        let mut ring_loops = Vec::new();
+        for ring in rings {
             let mut curves = Vec::<&ReadEntity>::new();
             for piece in ring {
                 if !curves.iter().any(|curve| curve.id == piece.entity.id) {
@@ -856,7 +858,21 @@ impl<'a> ProfileIndex<'a> {
                     table.len() - 1
                 }
             };
-            let is_inner = marks.is_some_and(|marks| marks[position]);
+            ring_loops.push(index);
+        }
+        let ring_inner = match marks {
+            Some(marks) => {
+                let geometry = ring_loops
+                    .iter()
+                    .map(|index| self.loop_curves(table.get(*index)?))
+                    .collect::<Option<Vec<_>>>()?;
+                inner_rings(&geometry, marks)?
+            }
+            None => vec![false; ring_loops.len()],
+        };
+        let mut loops = Vec::new();
+        let mut inner = Vec::new();
+        for (index, is_inner) in ring_loops.into_iter().zip(ring_inner) {
             if let Some(at) = loops.iter().position(|loop_| *loop_ == index) {
                 // One loop selected both as the inner loop of a region and as
                 // a region of its own is one region.
@@ -1084,6 +1100,34 @@ fn nest(rings: &[Vec<LoopCurve>]) -> Option<Vec<(usize, Vec<usize>)>> {
         regions.push((outer, holes));
     }
     Some(regions)
+}
+
+/// The selection that a ring comes from, and whether that selection is an
+/// inner loop.
+struct RingMark {
+    selection: usize,
+    inner: bool,
+}
+
+/// Whether each ring is an inner loop. A ring of an inner-loop selection is
+/// one. A ring of a region selection is one when an odd number of the other
+/// rings of that selection contain it.
+fn inner_rings(rings: &[Vec<LoopCurve>], marks: &[RingMark]) -> Option<Vec<bool>> {
+    let contains = containment(rings)?;
+    Some(
+        marks
+            .iter()
+            .enumerate()
+            .map(|(ring, mark)| {
+                let around = marks
+                    .iter()
+                    .zip(&contains)
+                    .filter(|(other, row)| other.selection == mark.selection && row[ring])
+                    .count();
+                mark.inner || around % 2 == 1
+            })
+            .collect(),
+    )
 }
 
 /// Selected rings nested by their selection marks. A ring that `inner` marks
