@@ -1241,6 +1241,19 @@ fn entry(
     bytes[120..128].copy_from_slice(&(if sector.is_some() { 4096u64 } else { 0 }).to_le_bytes());
 }
 
+/// Point the directory entry `value` at a sector that no chain holds, so the
+/// stream does not open.
+pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
+    let mut key: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    key.extend_from_slice(&[0, 0]);
+    let at = file
+        .windows(key.len())
+        .position(|window| window == key)
+        .unwrap();
+    put_u32(&mut file[at..at + 128], 116, 0xffff_fff0);
+    file
+}
+
 pub(crate) fn sphere_partition() -> Vec<u8> {
     let description = b": TRANSMIT FILE (partition)";
     let schema = b"SCH_999_13006";
