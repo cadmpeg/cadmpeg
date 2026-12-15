@@ -7,6 +7,7 @@ use std::collections::{btree_map, BTreeMap, BTreeSet, HashSet};
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
@@ -173,6 +174,7 @@ pub(super) fn decode(
     for product in definitions.values() {
         *definition_counts.entry(*product).or_default() += 1;
     }
+    let definition_units = definition_unit_systems(exchange, ctx)?;
 
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
@@ -295,6 +297,8 @@ pub(super) fn decode(
                 )));
             }
 
+            let units =
+                definition.and_then(|definition| definition_units.get(&definition).cloned());
             ir.model.product_definitions.push(ProductDefinition {
                 id: product_definition_id.clone(),
                 kind: Some(ProductDefinitionKind::Part),
@@ -312,7 +316,7 @@ pub(super) fn decode(
                 instance_bodies: Vec::new(),
                 representations: None,
                 default_representation: None,
-                units: None,
+                units,
                 general_tolerance: None,
                 unstated: None,
                 active: None,
@@ -933,6 +937,65 @@ fn shape_binding(
     };
     let bodies = ownership.bodies(definition, representation)?;
     Ok(Some((definition, bodies)))
+}
+
+fn definition_unit_systems(
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeMap<u64, UnitSystem>, CodecError> {
+    let mut pds = BTreeMap::new();
+    for (id, record) in exchange.entities("PRODUCT_DEFINITION_SHAPE") {
+        if let Some(definition) =
+            named_parameter(record, "PRODUCT_DEFINITION_SHAPE", 2).and_then(ValueExt::reference)
+        {
+            pds.insert(id, definition);
+        }
+    }
+    let representations_by_definition = definition_representations(exchange, &pds);
+    let mut result = BTreeMap::new();
+    for (definition, representations) in representations_by_definition {
+        let mut resolved: Vec<(UnitSymbol, Option<UnitSymbol>)> = Vec::new();
+        let mut all_have_length = true;
+        for representation_id in representations {
+            let Some(representation) = exchange.records().get(representation_id) else {
+                continue;
+            };
+            let Some(context_id) = super::geometry::representation_context(representation) else {
+                continue;
+            };
+            let Some(length) =
+                super::geometry::context_length_unit_symbol(context_id, exchange, ctx)?
+            else {
+                all_have_length = false;
+                break;
+            };
+            let angle = super::geometry::context_angle_unit_symbol(context_id, exchange);
+            resolved.push((length, angle));
+        }
+        if !all_have_length {
+            continue;
+        }
+        let Some(&(first_length, first_angle)) = resolved.first() else {
+            continue;
+        };
+        if resolved.iter().all(|&(length, _)| length == first_length) {
+            let angle = resolved
+                .iter()
+                .all(|&(_, angle)| angle == first_angle)
+                .then_some(first_angle)
+                .flatten();
+            result.insert(
+                definition,
+                UnitSystem {
+                    length: first_length,
+                    angle,
+                    mass: None,
+                    time: None,
+                },
+            );
+        }
+    }
+    Ok(result)
 }
 
 fn definition_representations(
