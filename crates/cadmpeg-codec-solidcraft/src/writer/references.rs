@@ -787,6 +787,7 @@ mod tests {
                 ..Witness::default()
             }),
             resolved: None,
+            resolution: None,
         };
 
         let face = resolve_face_inner(&lineage, &pick, Some(&frame(-1.0)), false).unwrap();
@@ -843,6 +844,7 @@ mod tests {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         let meta = super::super::lower::SplitFaceMeta {
             target_id: 4,
@@ -920,6 +922,7 @@ mod tests {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         let error = resolve_edge_name(&CadIr::empty(), &lineage, &pick).unwrap_err();
         let CodecError::NotImplemented(reason) = error else {

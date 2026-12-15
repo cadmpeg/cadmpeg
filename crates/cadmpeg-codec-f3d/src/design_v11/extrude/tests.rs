@@ -228,10 +228,11 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
 }
 
 /// The sketch of [`over_face`], with the one entity `rim`.
-fn add_sketch(document: &mut Document) -> SketchId {
+pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = crate::record_ids::neutral_sketch_id(placement);
     document.sketches.records = vec![Sketch {
+        loops: Vec::new(),
         id: sketch.clone(),
         owner: document.id(),
         name: None,
@@ -426,7 +427,7 @@ fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
 }
 
 #[test]
-fn a_symmetric_distance_is_the_stored_number_without_a_measure() {
+fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
     let document = document(to(DesignExtrudeExtent::SymmetricDistance));
     let stated = length(document, "AlongDistance", 8.0).stated();
     assert!(!stated.marked && !stated.lost(""));
@@ -434,11 +435,20 @@ fn a_symmetric_distance_is_the_stored_number_without_a_measure() {
         extrude(&stated).span,
         Some(Span::Symmetric {
             amount: Some(parameter(0)),
-            measure: None
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
     let unread = super::tests::document(to(DesignExtrudeExtent::SymmetricDistance)).stated();
     assert!(unread.marked && unread.lost("the distance of the extent"));
+    assert_eq!(
+        extrude(&unread).span,
+        Some(Span::Symmetric {
+            amount: None,
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        })
+    );
 }
 
 #[test]
@@ -510,6 +520,7 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
         member_slots: vec![None],
         slots: vec![7],
         inferred: false,
+        member_evidence: Vec::new(),
     });
     let stated = document.groups([body]).stated();
     let (faces, _) = target(limits(&stated).1);
@@ -523,6 +534,43 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     };
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert!(resolved.as_slice()[0].witness.is_some());
+}
+
+/// A start face and a target face carry the surface of the face slot that
+/// their operand selects in the state before the feature, and no surface
+/// where the operand selects no slot.
+#[test]
+fn start_and_target_faces_carry_the_witness_of_their_input_face() {
+    let surface =
+        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let plane = Some(Some(InlineSurface::Plane(
+        PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+    )));
+    let target_form = to(DesignExtrudeExtent::OneSidedToFace);
+    let start_form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    for slots in [vec![7], Vec::new()] {
+        let expected = if slots.is_empty() {
+            None
+        } else {
+            plane.clone()
+        };
+        let mut document = over_face(target_form, UP, false);
+        document.records.design_face_operands[0].resolved_face_slots = slots.clone();
+        let stated = document.groups([end(1, 120, 121)]).stated();
+        assert_eq!(surface(target(limits(&stated).1).0), expected);
+
+        let mut document = over_face(start_form, UP, false);
+        document.records.design_face_operands[0].resolved_face_slots = slots;
+        let document = document.groups([faces(1, 120, 121, DesignExtrudeFaceRole::Start)]);
+        let stated = length(document, "AlongDistance", 8.0).stated();
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+            panic!("expected start faces")
+        };
+        assert_eq!(surface(faces), expected);
+    }
 }
 
 #[test]
@@ -1209,8 +1257,18 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         notes.next().map(|loss| loss.message.clone())
     };
     let form = to(DesignExtrudeExtent::SymmetricDistance);
-    let whole = reading(&length(document(form), "AlongDistance", 8.0).stated());
-    assert!(whole.unwrap().contains("the whole travel (DR-78)"));
+    let whole = length(document(form), "AlongDistance", 8.0).stated();
+    assert!(reading(&whole)
+        .unwrap()
+        .contains("the whole travel (DR-78)"));
+    assert_eq!(
+        extrude(&whole).span,
+        Some(Span::Symmetric {
+            amount: Some(parameter(0)),
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        })
+    );
     let mut fixed = stored(form);
     fixed.fixed_extrude_parameters = Some(
         json::from_value(cadmpeg_core::json!({
@@ -1221,8 +1279,16 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
         }))
         .unwrap(),
     );
-    let each = reading(&with(extrusion(fixed)).stated());
-    assert!(each.unwrap().contains("each side (DR-78)"));
+    let each = with(extrusion(fixed)).stated();
+    assert!(reading(&each).unwrap().contains("each side (DR-78)"));
+    assert_eq!(
+        extrude(&each).span,
+        Some(Span::Symmetric {
+            amount: Some(Dimension::Literal(Length::new(8.0).unwrap())),
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
+        })
+    );
     let mut lanes = stored(form);
     if let Some(DesignExtrudePrologue::ReferenceAware {
         side_extent_discriminators,
@@ -1231,8 +1297,74 @@ fn a_symmetric_distance_without_a_measurement_word_charges_its_reading() {
     {
         *side_extent_discriminators = [1, 1];
     }
-    let lanes = length(with(extrusion(lanes)), "AlongDistance", 8.0);
-    assert_eq!(reading(&lanes.stated()), None);
+    let lanes = length(with(extrusion(lanes)), "AlongDistance", 8.0).stated();
+    assert_eq!(reading(&lanes), None);
+    assert_eq!(
+        extrude(&lanes).span,
+        Some(Span::Symmetric {
+            amount: Some(parameter(0)),
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
+        })
+    );
+}
+
+#[test]
+fn a_symmetric_measurement_word_sets_the_measure() {
+    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+
+    let span = |measurement| {
+        let mut record = stored(to(DesignExtrudeExtent::SymmetricDistance));
+        let Some(DesignExtrudePrologue::ReferenceAware { distance_tail, .. }) =
+            record.extrude_prologue.as_mut()
+        else {
+            panic!("reference-aware prologue");
+        };
+        *distance_tail = Some(DesignExtrudeDistanceTail {
+            target_option: 1,
+            target_option_offset: 0,
+            measurement,
+            measurement_offset: 0,
+        });
+        let stated = length(with(extrusion(record)), "AlongDistance", 8.0).stated();
+        assert!(stated.complete());
+        assert!(reading_of(&stated).is_none());
+        extrude(&stated).span.clone()
+    };
+    let amount = Some(parameter(0));
+    assert_eq!(
+        span(DesignExtrudeMeasurement::EachSide),
+        Some(Span::Symmetric {
+            amount: amount.clone(),
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
+        })
+    );
+    assert_eq!(
+        span(DesignExtrudeMeasurement::WholeTravel),
+        Some(Span::Symmetric {
+            amount: amount.clone(),
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        })
+    );
+    assert_eq!(
+        span(DesignExtrudeMeasurement::Sided),
+        Some(Span::Symmetric {
+            amount,
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        })
+    );
+}
+
+fn reading_of(stated: &Stated) -> Option<String> {
+    let code = F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.kind();
+    stated
+        .losses
+        .iter()
+        .find(|loss| loss.code == code)
+        .map(|loss| loss.message.clone())
 }
 
 #[test]
@@ -1589,6 +1721,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         .unwrap(),
     );
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: sketch_id,
         owner: owners[0].id.clone(),
         name: None,

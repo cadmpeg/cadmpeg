@@ -11,15 +11,17 @@
 #     again when a `GITHUB_TOKEN`-triggered rerun completes, so the cap stops
 #     runaway loops.
 #   - Every non-green, non-skipped job in the completed attempt must be a
-#     cancelled or failed `build-local-artifacts (*)` leg that carries one of
-#     GitHub's hosted-runner failure annotations: the runner was never
-#     acquired, or the runner lost communication with the server. Real build
-#     failures, manual cancellations, and any failure in `host` or downstream
-#     publish jobs are never retried automatically.
+#     cancelled or failed `build-local-artifacts (*)` leg that lost its hosted
+#     runner: an annotation says the runner was never acquired or lost
+#     communication with the server, or the job log ends with GitHub's
+#     runner shutdown-signal error. GitHub annotates a shutdown only with the
+#     killed step's exit code 143, so that case is read from the log. Real
+#     build failures, manual cancellations, and any failure in `host` or
+#     downstream publish jobs are never retried automatically.
 #   - A rerun copies legs it does not re-execute into the new attempt as new
 #     check runs without the original's annotations. Such a copy keeps the
-#     original's name and `completed_at`, so annotations are read from every
-#     attempt's job matching both.
+#     original's name and `completed_at`, so annotations and logs are read
+#     from every attempt's job matching both.
 #   - Waits two minutes before requesting the rerun so the retry does not land
 #     back in the same saturated queue window, then skips if a human already
 #     started a newer attempt during the wait.
@@ -111,15 +113,25 @@ jobs:
                 gh api "repos/${REPO}/check-runs/${check_id}/annotations"
               done | jq -s 'add // []'
             )"
-            if ! jq -e '
+            if jq -e '
               any(.[]; (.message // "")
                 | contains("was not acquired by Runner")
                   or contains("lost communication with the server"))
             ' <<<"${annotations}" >/dev/null; then
-              echo "${name} has no hosted-runner failure annotation; skipping retry."
-              jq --raw-output '.[] | "  [\(.annotation_level)] \(.message)"' <<<"${annotations}"
-              exit 0
+              continue
             fi
+            logs="$(
+              for check_id in "${check_ids[@]}"; do
+                gh api "repos/${REPO}/actions/jobs/${check_id}/logs" || true
+              done
+            )"
+            if grep -qF '##[error]The runner has received a shutdown signal' <<<"${logs}"; then
+              echo "${name} lost its hosted runner to a shutdown signal."
+              continue
+            fi
+            echo "${name} has no hosted-runner failure annotation or shutdown signal; skipping retry."
+            jq --raw-output '.[] | "  [\(.annotation_level)] \(.message)"' <<<"${annotations}"
+            exit 0
           done < <(jq --raw-output '.[] | [.name, .completed_at] | @tsv' <<<"${non_green}")
 
           echo "All ${non_green_count} failed job(s) in Release run ${RUN_ID} attempt ${ATTEMPT} lost their hosted runner."

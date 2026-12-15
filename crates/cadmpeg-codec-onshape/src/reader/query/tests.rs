@@ -88,3 +88,20 @@ fn query_unions_require_nonempty_operand_arrays() {
         assert!(query::resolved_leaves(&source).is_err());
     }
 }
+
+#[test]
+fn recursive_union_checks_outer_and_nested_contradictions() {
+    // Outer query record `entityType="FACE"` vs inner UNION leaf `entityType="EDGE"` must contradict.
+    let outer_edge = json!({
+        "entityType": "FACE",
+        "queryString": "query=qCompressed(1.0,\"%M2S9$queryTypeS5$UNIONSa$subqueriesA1M2S9$queryTypeS6$POCKETSa$entityTypeS4$EDGE\",id);"
+    });
+    // Nested UNION with parent `entityType="FACE"` vs child UNION leaf `entityType="EDGE"` must contradict.
+    let nested_edge = json!({
+        "queryString": "query=qCompressed(1.0,\"%M3S9$queryTypeS5$UNIONSa$entityTypeS4$FACESa$subqueriesA1M2S9$queryTypeS5$UNIONSa$subqueriesA1M2S9$queryTypeSd$SKETCH_ENTITYSa$entityTypeS4$EDGE\",id);"
+    });
+    for source in [outer_edge, nested_edge] {
+        let err = query::resolved_leaves(&source).unwrap_err();
+        assert!(err.reason.contains("contradict"), "{}", err.reason);
+    }
+}

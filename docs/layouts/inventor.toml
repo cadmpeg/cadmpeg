@@ -2263,7 +2263,7 @@ anchor = "The fixed selector prefix after the content header contains"
 name = "pm_dc_edge_selector_prefix_unqualified"
 kind = "byte"
 section = "13"
-anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
+anchor = "In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word."
 size = 18
 
 [[record.field]]
@@ -2306,7 +2306,7 @@ name = "naming_form"
 offset = 14
 type = "u32"
 source = "spec"
-anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
+anchor = "In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word."
 
 [[record]]
 name = "meta_segment_pair"
@@ -2980,10 +2980,10 @@ anchor = "base bend scalar control contains `value:u32`"
 name = "pm_dc_sheet_metal_style_operand_prefix"
 kind = "byte"
 section = "13.5"
-anchor = "For PmDc segment major versions 29, 30, and 31, its operand prefix contains"
+anchor = "For PmDc segment major versions 28, 29, 30, and 31, its operand prefix contains"
 size = 90
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-28, segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"
@@ -3087,10 +3087,10 @@ anchor = "transition_radius u32"
 name = "pm_dc_sheet_metal_style_operand_prefix_legacy"
 kind = "byte"
 section = "13.5"
-anchor = "segment major versions 20 and 23"
+anchor = "segment major versions 20, 23, and 25"
 size = 86
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-20 and segment-major-23 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"
@@ -6817,6 +6817,38 @@ type = "u32"
 source = "spec"
 anchor = "`discriminator:u32`"
 
+[[record]]
+name = "pm_dc_coil_extent_body"
+kind = "byte"
+section = "13"
+anchor = "The Coil extent selector has type"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/coil.rs"
+note = "Offsets start after the versioned content header."
+
+[[record.field]]
+name = "type_value"
+offset = 0
+type = "i16"
+source = "spec"
+anchor = "`type_value:i16 = 3`"
+value = 3
+
+[[record.field]]
+name = "value"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "`value:u16`"
+
+[[record.field]]
+name = "terminal"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`terminal:u32 = 0`"
+value = 0
+
 
 [[record]]
 name = "shell_operands"
@@ -6842,4 +6874,28 @@ type = "subrecord"
 source = "spec"
 anchor = "| 2 | Unequal-thickness selection list |"
 
+[[record]]
+name = "pm_dc_thicken_controls_major20"
+kind = "slot"
+section = "13"
+anchor = "In segment major version 20, slot 6 is null."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs"
+note = "Property slots refer to independently typed records."
 
+[[record.field]]
+name = "negative_direction_slot_2"
+type = "bool8"
+source = "spec"
+anchor = "Slot 2 selects the negative direction"
+
+[[record.field]]
+name = "symmetric_total_thickness_slot_3"
+type = "bool8"
+source = "spec"
+anchor = "Slot 3 selects symmetric thickness"
+
+[[record.field]]
+name = "automatic_blending_slot_16"
+type = "bool8"
+source = "spec"
+anchor = "Slot 16 selects automatic blending"

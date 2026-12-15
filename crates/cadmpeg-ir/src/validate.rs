@@ -11,7 +11,7 @@
 use crate::document::CadIr;
 use crate::index::identities::IdentitySet;
 use crate::report::{
-    check::{Check, Finding, Ruled, ValidationReport},
+    check::{Check, Finding, Ruled, ValidationCoverage, ValidationReport},
     Severity,
 };
 use crate::source_fidelity::SourceFidelity;
@@ -307,7 +307,10 @@ fn run_passes(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut schedule = cadmpeg_core::parallelism::Schedule::default();
-    schedule.workers = schedule.workers.min(WORKERS);
+    schedule.workers = schedule
+        .workers
+        .min(WORKERS)
+        .min(cadmpeg_core::parallelism());
     if records >= EAGER_RECORDS {
         schedule.serial_span = std::time::Duration::ZERO;
     }
@@ -317,7 +320,7 @@ fn run_passes(
 /// The most worker threads one run of passes starts. One pass bounds a run's
 /// wall time, so more workers would only hold more passes' working memory at
 /// once.
-const WORKERS: usize = 4;
+const WORKERS: usize = 8;
 
 /// The records of a document from which its passes start on worker threads
 /// without a serial span. The first pass of a larger document runs past the
@@ -399,38 +402,38 @@ fn run_passes_on(
     let taken = std::sync::atomic::AtomicUsize::new(0);
     let mut results: Vec<Option<Detached>> =
         std::iter::repeat_with(|| None).take(rest.len()).collect();
+    let shared_results = std::sync::Mutex::new(Vec::new());
     #[cfg(test)]
     let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-    std::thread::scope(|threads| {
-        let workers: Vec<_> = (0..schedule.workers.min(shared.len()))
-            .map(|_| {
-                threads.spawn(|| {
-                    #[cfg(test)]
-                    crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(cap));
-                    let mut ran = Vec::new();
-                    loop {
-                        let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(at, reads, run)) = shared.get(slot) else {
-                            break ran;
-                        };
-                        if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
-                            continue;
-                        }
-                        RUNNING.with(|running| {
-                            *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
-                        });
-                        let detached =
-                            run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
-                        RUNNING.with(|running| running.borrow_mut().take());
-                        // A pass that reads earlier findings ran without them.
-                        if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
-                            decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        ran.push((at, detached));
-                    }
-                })
-            })
-            .collect();
+    let worker_fn = || {
+        #[cfg(test)]
+        let _restore_cap = EvaluationCapGuard::install(cap);
+        let mut ran = Vec::new();
+        loop {
+            let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&(at, reads, run)) = shared.get(slot) else {
+                break;
+            };
+            if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
+                continue;
+            }
+            RUNNING.with(|running| {
+                *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
+            });
+            let detached = run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
+            RUNNING.with(|running| running.borrow_mut().take());
+            // A pass that reads earlier findings ran without them.
+            if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
+                decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+            }
+            ran.push((at, detached));
+        }
+        shared_results
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .append(&mut ran);
+    };
+    cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
         for (at, pass) in rest.iter().enumerate() {
             if let Work::Local(run) = &pass.work {
                 if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
@@ -440,17 +443,14 @@ fn run_passes_on(
                 }
             }
         }
-        for worker in workers {
-            match worker.join() {
-                Ok(ran) => {
-                    for (at, detached) in ran {
-                        results[at] = Some(detached);
-                    }
-                }
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
+        worker_fn();
     });
+    for (at, detached) in shared_results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        results[at] = Some(detached);
+    }
     for (at, result) in results.into_iter().enumerate() {
         match result {
             Some(_) if rest[at].reads_any(findings) => {
@@ -534,19 +534,22 @@ fn validate_model_with_index<'ir>(
         }),
         Pass::new(&["topology"], |ctx, findings| {
             topology::check_references_with(ctx, ir, ids, &doc_records, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
         Pass::new(&["evaluation_cycles"], |ctx, findings| {
             check_evaluation_cycles(ctx, ir, ids, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["pmi"], |findings| {
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
-            check_topology_rules(ctx, ids, ids.native_view(), true, scope, findings)
-        }),
+            check_topology_rules(ctx, ids, ids.native_view(), true, scope, None, findings)
+        })
+        .first(),
         Pass::plain(&["annotations_native"], |findings| {
             check_native_links(ids.native_view(), ids, findings);
         }),
@@ -582,7 +585,7 @@ fn validate_model_with_index<'ir>(
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
-            referential_integrity::check_typed_references_with(
+            referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,
                 ids,
@@ -610,6 +613,7 @@ fn validate_model_with_index<'ir>(
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
 
     Ok(ValidationReport {
+        coverage: ValidationCoverage::for_document(ir),
         entity_counts: crate::document::census::count(ids.native_view()),
         findings,
     })
@@ -630,13 +634,15 @@ fn check_topology_rules(
     reach: crate::native::view::NativeView<'_>,
     caches: bool,
     scope: Scope<'_>,
+    schedule: Option<cadmpeg_core::parallelism::Schedule>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir();
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
             check_coedge_pairing(ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_child_list_reciprocity(ir, findings);
         }),
@@ -669,16 +675,19 @@ fn check_topology_rules(
                     check_carrier_reachability(ctx, reach, &ir.geometry, findings)
                 }
             },
-        ),
+        )
+        .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
             check_parameter_domains(ctx, ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
             check_surface_curve_fit_home(ir, findings);
         }),
         Pass::new(&["geometry_consistency"], move |ctx, findings| {
             check_edge_endpoint_consistency(ctx, index, findings)
-        }),
+        })
+        .first(),
         // The pcurve and procedural support comparisons share one allowance
         // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
@@ -689,7 +698,8 @@ fn check_topology_rules(
             }
             evaluations.report(findings);
             Ok(())
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_topology_tolerances(ir, findings);
         }),
@@ -697,7 +707,27 @@ fn check_topology_rules(
             check_subdivision_schemes(&ir.geometry, findings);
         }),
     ];
-    run_passes(ctx, scope, passes, record_count(ir), findings)
+    match schedule {
+        Some(schedule) => run_passes_on(ctx, scope, passes, findings, schedule),
+        None => run_passes(ctx, scope, passes, record_count(ir), findings),
+    }
+}
+
+#[cfg(test)]
+struct EvaluationCapGuard(Option<usize>);
+
+#[cfg(test)]
+impl EvaluationCapGuard {
+    fn install(cap: Option<usize>) -> Self {
+        Self(crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.replace(cap)))
+    }
+}
+
+#[cfg(test)]
+impl Drop for EvaluationCapGuard {
+    fn drop(&mut self) {
+        crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(self.0));
+    }
 }
 
 /// `finding` on a record of a topology that the record `holder` holds, as a
@@ -725,6 +755,66 @@ fn standalone_validation(
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
     let report = validate(&ctx)?;
     ctx.finish_session()?;
+    Ok(report)
+}
+
+/// `model`'s report, then the findings of the annotation keys of
+/// `annotations` and the identities of `ids` and `additional`, with the
+/// findings, charges and refusals of running them in that order on `ctx`.
+///
+/// The annotation checks of a document of [`EAGER_RECORDS`] or more records
+/// start at once on a worker thread, on a context resumed from a checkpoint
+/// of `ctx`, and `ctx` accepts their charges after `model`'s. Where it
+/// refuses them, or the checks failed, they run again on `ctx`.
+fn validate_with_annotations<'a>(
+    ctx: &DecodeContext<'_>,
+    ids: &crate::index::ModelIndex<'a>,
+    annotations: &crate::annotations::Annotations,
+    additional: impl IntoIterator<Item = &'a str>,
+    model: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
+) -> Result<ValidationReport, CodecError> {
+    let additional: Vec<&str> = additional.into_iter().collect();
+    let check = |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
+        validate_annotations(ctx, ids, annotations, additional.iter().copied(), findings)
+    };
+    if cadmpeg_core::parallelism::Schedule::default().runs_serially()
+        || record_count(ids.ir()) < EAGER_RECORDS
+    {
+        let mut report = model(ctx)?;
+        check(ctx, &mut report.findings)?;
+        return Ok(report);
+    }
+    let checkpoint = ctx.checkpoint();
+    let claimed = std::sync::atomic::AtomicBool::new(false);
+    let worker_result = std::sync::Mutex::new(None);
+    #[cfg(test)]
+    let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
+    let run_check_once = || {
+        if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        #[cfg(test)]
+        let _restore_cap = EvaluationCapGuard::install(cap);
+        let detached = run_detached(&checkpoint, check);
+        *worker_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
+    };
+    let report = cadmpeg_core::parallelism::join_pool(1, &run_check_once, || model(ctx));
+    let mut report = report?;
+    if let Some(detached) = worker_result
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        match detached {
+            (Ok(()), mut found, trace) if ctx.accept_trace(&trace) => {
+                report.findings.append(&mut found);
+            }
+            _ => check(ctx, &mut report.findings)?,
+        }
+    } else {
+        check(ctx, &mut report.findings)?;
+    }
     Ok(report)
 }
 
@@ -760,15 +850,10 @@ fn validate_model_with_annotations(
     scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index, scope)?;
-    validate_annotations(
-        ctx,
-        &index,
-        annotations,
-        std::iter::empty(),
-        &mut report.findings,
-    )?;
-    Ok(report)
+    index.warm_procedural();
+    validate_with_annotations(ctx, &index, annotations, std::iter::empty(), |ctx| {
+        validate_model_with_index(ctx, ir, &index, scope)
+    })
 }
 
 /// Validate while treating staged retained-record identities as native entities.
@@ -778,6 +863,7 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
+        index.warm_procedural();
         validate_model_with_index(ctx, ir, &index, Scope::All)
     })
 }
@@ -793,6 +879,7 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
+    index.warm_procedural();
     validate_model_with_index(ctx, ir, &index, Scope::All)
 }
 
@@ -821,8 +908,8 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     source_fidelity: &SourceFidelity,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index, Scope::All)?;
-    validate_annotations(
+    index.warm_procedural();
+    let mut report = validate_with_annotations(
         ctx,
         &index,
         &source_fidelity.annotations,
@@ -830,7 +917,7 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
             .retained_records()
             .keys()
             .map(crate::ids::UnknownId::as_str),
-        &mut report.findings,
+        |ctx| validate_model_with_index(ctx, ir, &index, Scope::All),
     )?;
     products::decode_set::check_file_digests(ir, source_fidelity, &mut report.findings);
     Ok(report)

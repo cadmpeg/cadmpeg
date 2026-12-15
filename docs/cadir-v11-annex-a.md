@@ -11888,7 +11888,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/PcurveGeometry"
         },
         "terminal": {
-          "description": "Numeric or symbolic terminal value.",
+          "description": "Numeric or symbolic terminal value. Absent when the payload ends\nat its function and the next token is the enclosing record's\ncross-section selector.",
           "$ref": "#/$defs/VariableBlendTerminal"
         }
       },
@@ -11898,8 +11898,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "discriminator",
         "parameter",
         "radius",
-        "function",
-        "terminal"
+        "function"
       ]
     },
     {

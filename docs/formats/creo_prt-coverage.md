@@ -5,51 +5,6 @@ It records implementation coverage and verification gates. Byte semantics
 belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 [creo_prt-open-items.md](creo_prt-open-items.md).
 
-Quarter-turn positional cylinders use the shared compact rotation gate,
-stateful envelope scalars, a positive radius, and agreeing axial and radial
-envelope intervals. Closed compact plane frames admit a following canonical
-linkage reference. Coaxial circle boundaries use the stored cylinder domain
-to select their bounded intervals. Planar circle pcurves retain the complete
-arc, with native endpoint pairs as constraints. Native records retain the complete source compounds.
-Synthetic checks cover carrier admission, conflicting-radius refusal, neutral
-validation, complete linkage framing, domain-bound circle intervals, and attributed losses.
-
-Bounded cylinder instances admit full signed floating literals through the
-shared twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope,
-and axial-bound gate. Complete ten-slot envelopes bound their following named cylinder
-prototypes. Complete angular sample fields admit the seven-byte `1d` and
-eight-byte `1e` scalar forms. Synthetic checks cover both geometry namespaces,
-sample-field completion, extent and radius conflicts, neutral validation,
-and attributed refusal losses. Explicit Hole owners use complete paired
-plane/cylinder samples to prove circular edge intervals and complete cap
-pcurves. The bounded-carrier, sample agreement, endpoint, and strict ordering
-predicates apply together. Refused hole intervals retain
-`geometry.hole-circle-interval-unresolved` with the source curve and offset.
-Hole generators use two owned partial cylinder domains, matching endpoints,
-a shared angular boundary, opposing domain interiors, and a bound on full
-chart travel. Their envelopes use the shared rotation placement gate.
-`geometry.hole-generator-unresolved` retains each recognized refusal.
-Other small scalar forms remain in SE-15.
-
-Positive-lower-bound bend compounds use their complete stored signed matrix
-and radius. Their angular and axial rectangle must reproduce every XYZ
-extremum. Named and inline instances share this predicate with circular
-boundary interval selection. Angular-stream wall frames use their row-major
-columns and complete signed origins. Boundary validation and carrier transfer
-share the complete frame reader. A plane envelope that the rotation reproduces
-selects it over a production that does not; two differing reproductions are refused.
-An incomplete or extended angular wall field, or that refusal, emits one
-`creo/geometry.plane-angular-frame-unresolved`, attributed to its source row
-and payload offset. Synthetic pipeline tests cover both section namespaces,
-complete wall admission, the three envelope arbitration outcomes, trailing-byte refusal, matching named and inline
-cylinders, conflicting-radius refusal, stored domains, and neutral validation.
-Complete angular endpoint bodies share one reader for native scalar tokens and
-endpoint tuples. A synthetic test checks the tiny literal, low-byte literal,
-exact field consumption, and truncated or trailing-byte refusal. A complete
-angular endpoint candidate with an unresolved full-width subunit literal emits
-`creo/geometry.angular-endpoint-literal-unresolved` with its curve and payload
-offset. The source body remains native.
-
 ## Envelope
 
 The implemented format band is `#UGC:2` PSB part documents using the legacy
@@ -177,6 +132,16 @@ that gate.
 | L6    | Complete constraints, dimensions, parameters, expressions, feature semantics, configurations, and coherent re-derivation history   | Incomplete             | Complete solver relation/incidence families, dimension-variable joins, expressions, every admitted feature family, configuration driver tables, and history replay coherence                    |
 
 ## Implemented design slices
+
+### Carrier and boundary verification
+
+| Family | Admitted gate and semantics | Refusal loss and open items |
+| --- | --- | --- |
+| Quarter-turn positional cylinders | Shared compact rotation gate, stateful envelope scalars, positive radius, agreeing axial/radial intervals, and following canonical linkage references on closed compact plane frames. Coaxial circle boundaries select bounded intervals from the stored cylinder domain; planar circle pcurves retain the full arc with native endpoint constraints and full source compounds. | Synthetic checks cover carrier admission, conflicting-radius refusal, neutral validation, linkage framing, domain-bound circle intervals, and attributed losses. |
+| Bounded cylinder instances | Twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope, and axial-bound gate; complete ten-slot envelopes bound following named cylinder prototypes; complete angular sample fields admit seven-byte `1d` and eight-byte `1e` scalar forms. | Synthetic checks cover both geometry namespaces, sample-field completion, extent/radius conflicts, neutral validation, and attributed refusals. |
+| Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
+| Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
+| Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
 
 - Saved planar sections transfer placed sketch points, lines, arcs, splines,
   dimensions, and typed or identity-preserving native constraints.

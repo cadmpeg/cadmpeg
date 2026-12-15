@@ -1788,16 +1788,14 @@ fn model_surface_point_and_derivatives(
 /// Continue one chart-selected surface-intersection branch in both support
 /// parameter spaces. The chart seeds and orders the branch; corrected points
 /// satisfy the two support surfaces rather than interpolating chart samples.
-pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache<
-    'a,
->(
+pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surfaces: [&'a SurfaceId; 2],
+    surfaces: [&SurfaceId; 2],
     chart: &[Point3],
     fit_tolerance: f64,
     seeds: [Option<Point2>; 2],
     geometry_budget: &GeometryWorkBudget<'_>,
-    blend_parameter_grids: &mut BTreeMap<&'a str, Option<Vec<(Point2, Point3)>>>,
+    blend_parameter_grids: &mut super::support_uv::LaneGrids<'_>,
 ) -> Result<Option<[Vec<Point2>; 2]>, cadmpeg_core::decode::ResourceLimit> {
     if chart.len() < 2
         || surfaces[0] == surfaces[1]
@@ -1863,7 +1861,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
                 if offset.is_some() {
                     return Ok(offset);
                 }
-                if !blend_parameter_grids.contains_key(surface.as_str()) {
+                if !blend_parameter_grids.contains(surface) {
                     let grid = blend_surface_parameter_grid_with_index_and_budget(
                         index,
                         surface,
@@ -1871,11 +1869,10 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
                         geometry_budget,
                     )?;
 
-                    blend_parameter_grids.insert(surface.as_str(), grid);
+                    blend_parameter_grids.insert(surface.clone(), grid);
                 }
                 let grid = blend_parameter_grids
-                    .get(surface.as_str())
-                    .and_then(Option::as_deref)
+                    .get(surface)
                     .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
                 blend_surface_parameters_for_fit_with_grid_and_budget(
                     index,

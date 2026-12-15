@@ -86,10 +86,12 @@ pub(crate) fn type_counts<'a>(
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
-                                    && place.ordinal == ordinal
                                     && match record {
                                         Some(record) => place.owner_index == record,
-                                        None => has_role(parameter, "countU"),
+                                        None => {
+                                            place.ordinal == ordinal
+                                                && has_role(parameter, "countU")
+                                        }
                                     }
                             })
                 })
@@ -98,6 +100,36 @@ pub(crate) fn type_counts<'a>(
                 type_count(parameter, places);
             }
         }
+    }
+}
+
+/// Give the parameters that state an instance count of a sketch pattern an
+/// integer value.
+pub(crate) fn type_sketch_counts(
+    sketches: &crate::design::sketches::Sketches,
+    parameters: &mut [DesignParameter],
+    places: &HashMap<String, OwnerPlace>,
+) {
+    use crate::design::sketches::SketchConstraintDefinition as Kind;
+    let counts = sketches
+        .constraints
+        .iter()
+        .flat_map(|constraint| match &constraint.definition {
+            Kind::CircularPattern { pattern } => vec![pattern.count_parameter.as_ref()],
+            Kind::RectangularPattern { pattern } => pattern
+                .directions
+                .iter()
+                .map(|direction| direction.count_parameter.as_ref())
+                .collect(),
+            _ => Vec::new(),
+        })
+        .flatten()
+        .collect::<std::collections::HashSet<_>>();
+    for parameter in parameters
+        .iter_mut()
+        .filter(|parameter| counts.contains(&parameter.id))
+    {
+        type_count(parameter, places);
     }
 }
 

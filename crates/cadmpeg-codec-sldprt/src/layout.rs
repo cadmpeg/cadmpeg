@@ -1964,7 +1964,7 @@ pub(crate) mod reference_plane_data_head {
 /// Spec §2. Record length 121 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
 /// ```
 pub(crate) mod constructed_reference_plane_matrix_frame {
     /// Record length in bytes. Spec §2.
@@ -3884,6 +3884,8 @@ pub(crate) mod extrusion_compact_operation_trailer {
 /// Offsets from the end-spec anchor: the class token, or the final `_c` bytes of a direct `moEndSpec_c` declaration. The compact blind form omits the second-direction word and begins its display-distance dimension child at +22; the other forms begin their continuation at +26.
 /// ```
 pub(crate) mod extrusion_end_spec_header {
+    /// Offset of `boolean_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const BOOLEAN_WORD: usize = 8;
     /// Offset of `reversal` (`u32`, little-endian). Spec §2.
     pub(crate) const REVERSAL: usize = 12;
 }

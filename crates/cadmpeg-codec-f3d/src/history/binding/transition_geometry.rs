@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{FastMap, HistoricalRecordArchive, Record, Token};
+use super::{Record, Token};
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::tail::same_content;
 use crate::history_records::AsmHistoricalTransition;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,7 +56,7 @@ pub(crate) fn unchanged<V: SlotVersions>(
     let record = |versions: &V, slot: &i64| {
         versions
             .revision_of(*slot)
-            .and_then(|revision| archive.get(&revision))
+            .and_then(|revision| archive.get(revision))
     };
     let same = |slot: &i64| {
         record(older, slot)
@@ -109,7 +112,7 @@ fn inserted_saved_free_edges<V: SlotVersions>(
     let record = |slot: i64| {
         newer
             .revision_of(slot)
-            .and_then(|revision| archive.get(&revision))
+            .and_then(|revision| archive.get(revision))
     };
     let mut vertices = BTreeSet::new();
     let mut curves = BTreeSet::new();
@@ -155,38 +158,6 @@ fn inserted_saved_free_edges<V: SlotVersions>(
 
 fn attribute(record: &Record) -> bool {
     record.name.ends_with("-attrib")
-}
-
-pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
-    if before.name != after.name {
-        return false;
-    }
-    let (before, after) = (payload(before), payload(after));
-    match (before.split_first(), after.split_first()) {
-        (Some((Token::Ref(_), before)), Some((Token::Ref(_), after))) => before == after,
-        _ => before == after,
-    }
-}
-
-/// The payload fields of `record`. The first retained snapshot record keeps
-/// the entity name chain that the `End-of-ASM-History-Section` chain wraps
-/// at the start of its tokens; its fields follow the terminal identifier.
-fn payload(record: &Record) -> &[Token] {
-    let mut parts = Vec::new();
-    for (index, token) in record.tokens.iter().enumerate() {
-        match token {
-            Token::SubIdent(part) => parts.push(part.as_str()),
-            Token::Ident(part) => {
-                parts.push(part.as_str());
-                if parts.join("-") == record.name {
-                    return &record.tokens[index + 1..];
-                }
-                break;
-            }
-            _ => break,
-        }
-    }
-    &record.tokens
 }
 
 #[cfg(test)]

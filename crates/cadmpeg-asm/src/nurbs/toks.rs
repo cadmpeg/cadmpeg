@@ -224,14 +224,21 @@ pub(super) fn take_knot_table(
     if n > cur.rest().len() / 2 {
         return None;
     }
-    let mut values = Vec::new();
-    let mut mults = Vec::new();
+    let mut values = Vec::with_capacity(n);
+    let mut mults = Vec::with_capacity(n);
     for _ in 0..n {
         values.push(cur.take_f64()?);
         mults.push(cur.take_long()?);
     }
     let expansion = checked_knot_layout(&mults, degree)?;
-    let mut expanded = Vec::new();
+    let mut expanded_cap = 0usize;
+    for (index, multiplicity) in mults.iter().enumerate() {
+        expanded_cap = expanded_cap.checked_add(
+            usize::try_from(*multiplicity).ok()?
+                + usize::from(index == 0 || index + 1 == mults.len()),
+        )?;
+    }
+    let mut expanded = Vec::with_capacity(expanded_cap);
     for (index, (value, multiplicity)) in values.iter().zip(&mults).enumerate() {
         let run_length = usize::try_from(*multiplicity).ok()?
             + usize::from(index == 0 || index + 1 == mults.len());
@@ -294,6 +301,111 @@ fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
     (out, true)
 }
 
+/// Stack-allocated visited-index set for tiny subtype reference graphs,
+/// spilling to [`crate::brep::FastSet`] past 8 entries.
+#[derive(Default)]
+pub(super) struct SmallSeen {
+    inline: [usize; 8],
+    len: usize,
+    overflow: crate::brep::FastSet<usize>,
+}
+
+impl SmallSeen {
+    pub(super) fn insert(&mut self, val: usize) -> bool {
+        if self.len > self.inline.len() {
+            return self.overflow.insert(val);
+        }
+        if self.inline[..self.len].contains(&val) {
+            return false;
+        }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = val;
+            self.len += 1;
+            return true;
+        }
+        self.overflow.reserve(self.inline.len() + 1);
+        self.overflow.extend(self.inline);
+        self.overflow.insert(val);
+        self.len += 1;
+        true
+    }
+}
+
+/// Stack-allocated collection of subtype definitions directly owned by a token
+/// slice (spilling to a `Vec` only past 8 definitions).
+pub(super) struct OwnedDefs<'a> {
+    inline: [(usize, &'a str); 8],
+    inline_len: usize,
+    overflow: Vec<(usize, &'a str)>,
+}
+
+impl<'a> OwnedDefs<'a> {
+    /// Collect owned subtype definitions from `toks`. Returns `None` on an
+    /// unbalanced `SubtypeClose`.
+    pub(super) fn collect(toks: &'a [Token]) -> Option<Self> {
+        let mut defs = Self {
+            inline: [(0, ""); 8],
+            inline_len: 0,
+            overflow: Vec::new(),
+        };
+        let mut depth = 0usize;
+        for (pos, token) in toks.iter().enumerate() {
+            match token {
+                Token::SubtypeOpen => {
+                    if depth == 0 {
+                        if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1)
+                        {
+                            defs.push((pos, name.as_str()));
+                        }
+                    }
+                    depth += 1;
+                }
+                Token::SubtypeClose => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+        }
+        Some(defs)
+    }
+
+    fn push(&mut self, item: (usize, &'a str)) {
+        if !self.overflow.is_empty() {
+            self.overflow.push(item);
+        } else if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = item;
+            self.inline_len += 1;
+        } else {
+            self.overflow = Vec::with_capacity(self.inline.len() + 4);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(item);
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[(usize, &'a str)] {
+        if self.overflow.is_empty() {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.overflow
+        }
+    }
+
+    #[cfg(test)]
+    fn into_vec(self) -> Vec<(usize, &'a str)> {
+        if self.overflow.is_empty() {
+            self.inline[..self.inline_len].to_vec()
+        } else {
+            self.overflow
+        }
+    }
+
+    pub(super) fn construction_subtype(&self) -> Option<String> {
+        self.as_slice()
+            .iter()
+            .map(|(_, name)| *name)
+            .find(|name| *name != "ref")
+            .map(|name| canonical_intcurve_kind(name).to_owned())
+    }
+}
+
 /// Token indices and names of the subtype definitions `toks` itself owns: the
 /// `SubtypeOpen`s at the outermost nesting level whose next token is an
 /// identifier, in order, `ref` included. A definition inside a nested scope
@@ -301,24 +413,9 @@ fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
 ///
 /// A `SubtypeClose` with no open scope is a malformed token stream and is
 /// refused.
+#[cfg(test)]
 pub(super) fn owned_subtype_defs(toks: &[Token]) -> Option<Vec<(usize, &str)>> {
-    let mut owned = Vec::new();
-    let mut depth = 0usize;
-    for (pos, token) in toks.iter().enumerate() {
-        match token {
-            Token::SubtypeOpen => {
-                if depth == 0 {
-                    if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1) {
-                        owned.push((pos, name.as_str()));
-                    }
-                }
-                depth += 1;
-            }
-            Token::SubtypeClose => depth = depth.checked_sub(1)?,
-            _ => {}
-        }
-    }
-    Some(owned)
+    OwnedDefs::collect(toks).map(OwnedDefs::into_vec)
 }
 
 /// Token index of the first subtype definition `toks` owns whose name matches
@@ -332,9 +429,10 @@ pub(super) fn find_owned_subtype_marker<'n>(
     toks: &[Token],
     names: &[&'n str],
 ) -> Option<(usize, &'n str)> {
-    let owned = owned_subtype_defs(toks)?;
+    let owned = OwnedDefs::collect(toks)?;
+    let slice = owned.as_slice();
     names.iter().copied().find_map(|name| {
-        owned
+        slice
             .iter()
             .find(|(_, owned_name)| *owned_name == name)
             .map(|(start, _)| (*start, name))
@@ -344,11 +442,7 @@ pub(super) fn find_owned_subtype_marker<'n>(
 /// The construction `toks` is, under its modern name: the first subtype
 /// definition `toks` owns other than `ref`, canonicalized.
 pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
-    owned_subtype_defs(toks)?
-        .into_iter()
-        .map(|(_, name)| name)
-        .find(|name| *name != "ref")
-        .map(|name| canonical_intcurve_kind(name).to_owned())
+    OwnedDefs::collect(toks)?.construction_subtype()
 }
 
 /// The token span that carries `toks`'s cache, or `None` when the record
@@ -398,22 +492,35 @@ pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
 /// A malformed token stream is refused, not worked around: `owned_subtype_defs`
 /// answers `None` rather than passing over the scope that stated it.
 pub(super) fn cache_scope(toks: &[Token]) -> Option<&[Token]> {
+    let owned = OwnedDefs::collect(toks)?;
+    cache_scope_from_owned(toks, &owned)
+}
+
+pub(super) fn cache_scope_from_owned<'t>(
+    toks: &'t [Token],
+    owned: &OwnedDefs<'_>,
+) -> Option<&'t [Token]> {
     let mut constructions = 0usize;
-    let mut cache_bearing = Vec::new();
-    let owned = owned_subtype_defs(toks)?;
-    for (start, _) in owned.into_iter().filter(|(_, name)| *name != "ref") {
+    let mut cache_bearing: Option<&'t [Token]> = None;
+    for &(start, name) in owned.as_slice() {
+        if name == "ref" {
+            continue;
+        }
         constructions += 1;
         let Some(scope) = subtype_span(toks, start) else {
             continue;
         };
         if !scope.owned_marker_positions().is_empty() {
-            cache_bearing.push(scope.tokens());
+            if cache_bearing.is_some() {
+                return None;
+            }
+            cache_bearing = Some(scope.tokens());
         }
     }
-    match (cache_bearing.as_slice(), constructions) {
-        ([scope], _) => Some(scope),
-        ([], 0) => Some(toks),
-        _ => None,
+    match (cache_bearing, constructions) {
+        (Some(scope), _) => Some(scope),
+        (None, 0) => Some(toks),
+        (None, _) => None,
     }
 }
 
@@ -590,6 +697,14 @@ pub fn payload_subtype_toks<'r>(
     }
 }
 
+struct SubtypeDef {
+    tokens: std::sync::Arc<[Token]>,
+    start: usize,
+    /// Closing `SubtypeClose` token index (inclusive), or `0` when `from_definitions`
+    /// skipped precomputation (a balanced scope never closes at index 0).
+    end: usize,
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
 /// A subtype definition opens as `SubtypeOpen` followed by an identifier other
@@ -598,7 +713,7 @@ pub fn payload_subtype_toks<'r>(
 /// definition's token index within them, so resolution needs no side channel
 /// back to the record table.
 pub struct SubtypeTable {
-    defs: Vec<(std::sync::Arc<[Token]>, usize)>,
+    defs: Vec<SubtypeDef>,
     /// The stream's ASM save format version from the `asmheader` record. Tokens
     /// omit this value, so the table carries it into token-space decoders.
     save_format_version: Option<u32>,
@@ -608,8 +723,9 @@ impl SubtypeTable {
     /// Build the table over each framed record's payload tokens, in order.
     pub fn from_records(records: &[crate::sab::Record]) -> Self {
         let mut defs = Vec::new();
+        let mut open_stack = Vec::new();
         for record in records {
-            Self::push_record_defs(&mut defs, record);
+            Self::push_record_defs(&mut defs, &mut open_stack, record);
         }
         Self {
             defs,
@@ -620,8 +736,9 @@ impl SubtypeTable {
     /// Build the table over borrowed records without cloning the record table.
     pub fn from_record_refs(records: &[&crate::sab::Record]) -> Self {
         let mut defs = Vec::new();
+        let mut open_stack = Vec::new();
         for &record in records {
-            Self::push_record_defs(&mut defs, record);
+            Self::push_record_defs(&mut defs, &mut open_stack, record);
         }
         Self {
             defs,
@@ -630,17 +747,34 @@ impl SubtypeTable {
     }
 
     fn push_record_defs(
-        defs: &mut Vec<(std::sync::Arc<[Token]>, usize)>,
+        defs: &mut Vec<SubtypeDef>,
+        open_stack: &mut Vec<Option<usize>>,
         record: &crate::sab::Record,
     ) {
+        open_stack.clear();
         for (pos, token) in record.tokens.iter().enumerate() {
-            if matches!(token, Token::SubtypeOpen) {
-                if let Some(Token::Ident(name) | Token::SubIdent(name)) = record.tokens.get(pos + 1)
-                {
-                    if name != "ref" {
-                        defs.push((record.tokens.clone(), pos));
+            match token {
+                Token::SubtypeOpen => {
+                    let def_idx = match record.tokens.get(pos + 1) {
+                        Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
+                            let idx = defs.len();
+                            defs.push(SubtypeDef {
+                                tokens: std::sync::Arc::clone(&record.tokens),
+                                start: pos,
+                                end: 0,
+                            });
+                            Some(idx)
+                        }
+                        _ => None,
+                    };
+                    open_stack.push(def_idx);
+                }
+                Token::SubtypeClose => {
+                    if let Some(Some(def_idx)) = open_stack.pop() {
+                        defs[def_idx].end = pos;
                     }
                 }
+                _ => {}
             }
         }
     }
@@ -649,7 +783,14 @@ impl SubtypeTable {
     /// Each pair names the owning payload and its opening subtype token.
     pub fn from_definitions(defs: Vec<(std::sync::Arc<[Token]>, usize)>) -> Self {
         Self {
-            defs,
+            defs: defs
+                .into_iter()
+                .map(|(tokens, start)| SubtypeDef {
+                    tokens,
+                    start,
+                    end: 0,
+                })
+                .collect(),
             save_format_version: None,
         }
     }
@@ -668,17 +809,23 @@ impl SubtypeTable {
 
     /// The balanced scope of definition `index`, sliced from its owning record.
     pub(super) fn span(&self, index: usize) -> Option<SubtypeScope<'_>> {
-        let (tokens, token_pos) = self.defs.get(index)?;
-        subtype_span(tokens, *token_pos)
+        let def = self.defs.get(index)?;
+        if def.end != 0 {
+            return Some(SubtypeScope {
+                tokens: def.tokens.get(def.start..=def.end)?,
+            });
+        }
+        subtype_span(&def.tokens, def.start)
     }
 }
 
 /// Admit every subtype-reference walk before semantic candidates read the
 /// table. A walk from a record holds one policy depth guard per definition on
 /// its path, so the deepest walk any record can take must fit the policy.
+#[cfg(test)]
 pub(crate) fn admit_subtype_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[crate::sab::Record],
+    records: &[impl AsRef<crate::sab::Record>],
     table: &SubtypeTable,
 ) -> Result<(), cadmpeg_core::CodecError> {
     admit_subtype_references_with(ctx, records, table, &mut ReferenceReach::new(table))
@@ -686,14 +833,18 @@ pub(crate) fn admit_subtype_references(
 
 /// [`admit_subtype_references`] with the reaches of the definitions of
 /// `table` that `reach` has walked.
+#[cfg(test)]
 pub(crate) fn admit_subtype_references_with(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[crate::sab::Record],
+    records: &[impl AsRef<crate::sab::Record>],
     table: &SubtypeTable,
     reach: &mut ReferenceReach,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    if table.defs.is_empty() {
+        return Ok(());
+    }
     let mut guards = Vec::new();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         for index in subtype_refs(&record.tokens) {
             let depth = reach.of(table, index);
             while guards.len() < depth {
@@ -704,18 +855,50 @@ pub(crate) fn admit_subtype_references_with(
     Ok(())
 }
 
+/// [`admit_subtype_references_with`] skipping records without `SubtypeOpen`.
+pub(crate) fn admit_subtype_references_with_flags(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[impl AsRef<crate::sab::Record>],
+    flags: &[u8],
+    subtype_flag: u8,
+    table: &SubtypeTable,
+    reach: &mut ReferenceReach,
+) -> Result<(), cadmpeg_core::CodecError> {
+    if table.defs.is_empty() {
+        return Ok(());
+    }
+    let mut guards = Vec::new();
+    for (record, &flag) in records.iter().map(AsRef::as_ref).zip(flags) {
+        if flag & subtype_flag == 0 {
+            continue;
+        }
+        for index in subtype_refs(&record.tokens) {
+            let depth = reach.of(table, index);
+            while guards.len() < depth {
+                guards.push(ctx.enter_nested("follow ASM subtype reference")?);
+            }
+        }
+    }
+    Ok(())
+}
+
+const UNVISITED: usize = usize::MAX;
+
 /// The longest reference walk from each definition: the definitions on the
 /// longest chain it reaches, where a reference cycle counts each of its
 /// definitions once, since a walk enters a definition at most once.
 ///
-/// Definitions are explored once, on first reference, in strongly connected
-/// components (iterative Tarjan); a component's reach is its followed
-/// definitions plus the largest reach below it.
+/// Definitions are explored lazily on first reference in strongly connected
+/// components (iterative Tarjan); zero memory is allocated until a reference is
+/// actually resolved.
 pub(crate) struct ReferenceReach {
-    order: Vec<Option<usize>>,
+    def_count: usize,
+    local: crate::brep::FastMap<usize, usize>,
+    global: Vec<usize>,
+    order: Vec<usize>,
     low: Vec<usize>,
     on_stack: Vec<bool>,
-    component: Vec<Option<usize>>,
+    component: Vec<usize>,
     edges: Vec<Vec<usize>>,
     followed: Vec<bool>,
     reach: Vec<usize>,
@@ -725,40 +908,70 @@ pub(crate) struct ReferenceReach {
 impl ReferenceReach {
     pub(crate) fn new(table: &SubtypeTable) -> Self {
         Self {
-            order: vec![None; table.defs.len()],
-            low: vec![0; table.defs.len()],
-            on_stack: vec![false; table.defs.len()],
-            component: vec![None; table.defs.len()],
-            edges: vec![Vec::new(); table.defs.len()],
-            followed: vec![false; table.defs.len()],
+            def_count: table.defs.len(),
+            local: crate::brep::FastMap::default(),
+            global: Vec::new(),
+            order: Vec::new(),
+            low: Vec::new(),
+            on_stack: Vec::new(),
+            component: Vec::new(),
+            edges: Vec::new(),
+            followed: Vec::new(),
             reach: Vec::new(),
             next_order: 0,
         }
     }
 
-    /// The reach of definition `index`; zero for an index the table does not
-    /// hold as a balanced scope, which no walk follows.
-    fn of(&mut self, table: &SubtypeTable, index: usize) -> usize {
-        if index >= self.order.len() {
-            return 0;
+    fn intern(&mut self, global_idx: usize) -> usize {
+        if let Some(&local_idx) = self.local.get(&global_idx) {
+            return local_idx;
         }
-        if self.order[index].is_none() {
-            self.explore(table, index);
-        }
-        self.component[index].map_or(0, |component| self.reach[component])
+        let local_idx = self.global.len();
+        self.local.insert(global_idx, local_idx);
+        self.global.push(global_idx);
+        self.order.push(UNVISITED);
+        self.low.push(0);
+        self.on_stack.push(false);
+        self.component.push(UNVISITED);
+        self.edges.push(Vec::new());
+        self.followed.push(false);
+        local_idx
     }
 
-    fn visit(&mut self, table: &SubtypeTable, index: usize, stack: &mut Vec<usize>) {
-        self.order[index] = Some(self.next_order);
-        self.low[index] = self.next_order;
+    /// The reach of definition `index`; zero for an index the table does not
+    /// hold as a balanced scope, which no walk follows.
+    pub(crate) fn of(&mut self, table: &SubtypeTable, index: usize) -> usize {
+        if index >= self.def_count {
+            return 0;
+        }
+        let local_idx = self.intern(index);
+        if self.order[local_idx] == UNVISITED {
+            self.explore(table, local_idx);
+        }
+        let component = self.component[local_idx];
+        if component == UNVISITED {
+            0
+        } else {
+            self.reach[component]
+        }
+    }
+
+    fn visit(&mut self, table: &SubtypeTable, local_idx: usize, stack: &mut Vec<usize>) {
+        self.order[local_idx] = self.next_order;
+        self.low[local_idx] = self.next_order;
         self.next_order += 1;
-        stack.push(index);
-        self.on_stack[index] = true;
-        if let Some(scope) = table.span(index) {
-            self.followed[index] = true;
-            self.edges[index] = subtype_refs(scope.tokens())
-                .filter(|&target| target < self.order.len())
-                .collect();
+        stack.push(local_idx);
+        self.on_stack[local_idx] = true;
+        let global_idx = self.global[local_idx];
+        if let Some(scope) = table.span(global_idx) {
+            self.followed[local_idx] = true;
+            let mut targets = Vec::new();
+            for target in subtype_refs(scope.tokens()) {
+                if target < self.def_count {
+                    targets.push(self.intern(target));
+                }
+            }
+            self.edges[local_idx] = targets;
         }
     }
 
@@ -769,15 +982,12 @@ impl ReferenceReach {
         while let Some(&mut (index, ref mut position)) = frames.last_mut() {
             if let Some(&target) = self.edges[index].get(*position) {
                 *position += 1;
-                match self.order[target] {
-                    None => {
-                        self.visit(table, target, &mut stack);
-                        frames.push((target, 0));
-                    }
-                    Some(order) if self.on_stack[target] => {
-                        self.low[index] = self.low[index].min(order);
-                    }
-                    Some(_) => {}
+                let order = self.order[target];
+                if order == UNVISITED {
+                    self.visit(table, target, &mut stack);
+                    frames.push((target, 0));
+                } else if self.on_stack[target] {
+                    self.low[index] = self.low[index].min(order);
                 }
                 continue;
             }
@@ -785,7 +995,7 @@ impl ReferenceReach {
             if let Some(&(parent, _)) = frames.last() {
                 self.low[parent] = self.low[parent].min(self.low[index]);
             }
-            if Some(self.low[index]) == self.order[index] {
+            if self.low[index] == self.order[index] {
                 self.close_component(index, &mut stack);
             }
         }
@@ -796,7 +1006,7 @@ impl ReferenceReach {
         let mut members = Vec::new();
         while let Some(member) = stack.pop() {
             self.on_stack[member] = false;
-            self.component[member] = Some(component);
+            self.component[member] = component;
             members.push(member);
             if member == root {
                 break;
@@ -807,7 +1017,8 @@ impl ReferenceReach {
         for &member in &members {
             followed += usize::from(self.followed[member]);
             for &target in &self.edges[member] {
-                if let Some(other) = self.component[target].filter(|&other| other != component) {
+                let other = self.component[target];
+                if other != UNVISITED && other != component {
                     below = below.max(self.reach[other]);
                 }
             }
@@ -1360,5 +1571,141 @@ mod tests {
             assert!(matches!(table.span(0).expect("real definition").tokens(),
             [Token::SubtypeOpen, Token::Ident(name), Token::SubtypeClose] if name == "real_def"));
         }
+    }
+
+    #[test]
+    fn sparse_reference_reach_matches_dense_tarjan_on_cycles_and_large_tables() {
+        fn ref_def(refs: &[i64]) -> (std::sync::Arc<[Token]>, usize) {
+            let mut toks = vec![Token::SubtypeOpen, ident("holder")];
+            for &r in refs {
+                toks.push(Token::SubtypeOpen);
+                toks.push(ident("ref"));
+                toks.push(Token::Long(r));
+                toks.push(Token::SubtypeClose);
+            }
+            toks.push(Token::SubtypeClose);
+            (toks.into(), 0)
+        }
+
+        // Exact eager dense Tarjan oracle across every entry 0..n.
+        fn dense_tarjan_reach(table: &super::SubtypeTable) -> Vec<usize> {
+            let n = table.defs.len();
+            let mut edges = vec![Vec::new(); n];
+            let mut has_scope = vec![false; n];
+            for i in 0..n {
+                if let Some(scope) = table.span(i) {
+                    has_scope[i] = true;
+                    edges[i] = super::subtype_refs(scope.tokens())
+                        .filter(|&t| t < n)
+                        .collect();
+                }
+            }
+            let mut order = vec![usize::MAX; n];
+            let mut low = vec![0usize; n];
+            let mut on_stack = vec![false; n];
+            let mut comp = vec![usize::MAX; n];
+            let mut comp_reach = Vec::new();
+            let mut next_order = 0usize;
+            let mut stack = Vec::new();
+            for start in 0..n {
+                if order[start] != usize::MAX {
+                    continue;
+                }
+                order[start] = next_order;
+                low[start] = next_order;
+                next_order += 1;
+                stack.push(start);
+                on_stack[start] = true;
+                let mut frames = vec![(start, 0usize)];
+                while let Some(&mut (u, ref mut pos)) = frames.last_mut() {
+                    if let Some(&v) = edges[u].get(*pos) {
+                        *pos += 1;
+                        if order[v] == usize::MAX {
+                            order[v] = next_order;
+                            low[v] = next_order;
+                            next_order += 1;
+                            stack.push(v);
+                            on_stack[v] = true;
+                            frames.push((v, 0));
+                        } else if on_stack[v] {
+                            low[u] = low[u].min(order[v]);
+                        }
+                        continue;
+                    }
+                    frames.pop();
+                    if let Some(&(parent, _)) = frames.last() {
+                        low[parent] = low[parent].min(low[u]);
+                    }
+                    if low[u] == order[u] {
+                        let c = comp_reach.len();
+                        let mut members = Vec::new();
+                        while let Some(m) = stack.pop() {
+                            on_stack[m] = false;
+                            comp[m] = c;
+                            members.push(m);
+                            if m == u {
+                                break;
+                            }
+                        }
+                        let mut below = 0usize;
+                        let mut followed = 0usize;
+                        for &m in &members {
+                            followed += usize::from(has_scope[m]);
+                            for &t in &edges[m] {
+                                let other = comp[t];
+                                if other != usize::MAX && other != c {
+                                    below = below.max(comp_reach[other]);
+                                }
+                            }
+                        }
+                        comp_reach.push(followed + below);
+                    }
+                }
+            }
+            (0..n).map(|i| comp_reach[comp[i]]).collect()
+        }
+
+        // Build a large table (2048 defs) with chains, diamonds, self-cycle, 3-cycle, and orphans.
+        let count = 2048_usize;
+        let mut defs = Vec::with_capacity(count);
+        for idx in 0..count {
+            let refs: Vec<i64> = match idx {
+                0 => vec![1, 2],
+                1 => vec![3],
+                2 => vec![3],
+                3 => vec![],
+                4 => vec![4],    // self cycle
+                5 => vec![6, 3], // cycle + tail
+                6 => vec![7],    // 3-cycle: 5 -> 6 -> 7 -> 5
+                7 => vec![5],
+                8 => vec![5, 4, 9999], // links into cycle + self-cycle + OOB ref
+                _ if idx < 1200 => vec![],
+                _ if idx + 1 < count && idx % 17 == 0 => vec![i64::try_from(idx + 1).expect("idx")],
+                _ => vec![],
+            };
+            defs.push(ref_def(&refs));
+        }
+
+        let table = super::SubtypeTable::from_definitions(defs);
+        let want = dense_tarjan_reach(&table);
+        let mut sparse = super::ReferenceReach::new(&table);
+        assert!(
+            sparse.global.is_empty(),
+            "lazy reach must allocate nothing before queries"
+        );
+
+        // Zero-{ref} fast check: querying out-of-range allocates nothing.
+        assert_eq!(sparse.of(&table, 9999), 0);
+        assert!(sparse.global.is_empty());
+
+        for probe in [0, 1, 2, 3, 4, 5, 6, 7, 8, 1190, 1207, 1224, 2047] {
+            assert_eq!(
+                sparse.of(&table, probe),
+                want[probe],
+                "mismatch at definition index {probe}"
+            );
+        }
+        // Only the reachable neighborhood of probed entries was interned (`<< 2048`).
+        assert!(sparse.global.len() < 32);
     }
 }

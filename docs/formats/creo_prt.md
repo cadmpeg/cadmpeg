@@ -1784,6 +1784,29 @@ Frame slots using cache-indexed scalar forms resolve against the scalar cache of
 the containing geometry section; the resolved values remain part of the
 surface parameter record.
 
+A `geom_type = 2a` positional body takes one of two forms after any leading
+surface envelope and its `e3` close:
+
+1. **Linear extrusion (`tab_cyl` / directrix frame):** A sweep-direction frame
+   followed by `00 0c 9a` and the six-scalar directrix frame, closed by an
+   optional `f7` entity reference and `e3`.
+2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
+   followed by a finite scalar `height` (with optional `e3` separator) and two
+   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
+   separators after the first curve and at the record boundary.
+
+Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
+`gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
+(`01` or `f6`, optionally prefixed by `f1`), `center` (3 scalars), positive
+`radius` (1 scalar), `end1` (3 scalars), `end2` (3 scalars), strictly increasing
+parameter bounds `t0` and `t1`, and unit normal `z_vec` (3 direction slots or
+scalars), with optional `f8 03` vector prefixes. In local curve space, both
+endpoints lie on the circle of the stored radius about `center`, perpendicular
+to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
+When `flip` is negative (`f6`), curve traversal starts at `end2` around
+`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
+the two circular rails.
+
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
 ```text
@@ -2015,18 +2038,16 @@ coordinates followed by `21`. Its split form stores two coordinates, `3a`, a
 six-byte body-local control payload, and two more coordinates at the bounded
 body end. The control payload does not occupy a coordinate slot.
 
-A placement-complete direct torus replay continues after `21` with the control
-bytes `b1 48 0a e3`, a twelve-slot local system, and two terminal radius
-scalars. Local-system support slots 0 through 8 use the first-coordinate lane;
-in slot 6, `28 b1 b2 b3 b4 b5 b6 b7` stores the negative IEEE-754 image `bf b1
-b2 b3 b4 b5 b6 b7`. Origin slots 9 through 11 use the positional row lane.
-Slots 0 through 2 and 6 through 8 are equal-scale orthogonal support
-directions; their normalized cross product is the torus axis. The origin is
-the torus center. The first terminal scalar is a positive major radius. The
-second is a nonzero signed minor radius; its magnitude is the analytic minor
-radius. The five-coordinate envelope independently satisfies the two-radius
-equation below. The local system and both radius scalars consume the remainder
-of the bounded body.
+A placement-complete positional type-26 row begins with an envelope ending in
+`e3`, followed by a twelve-slot local system and two terminal radius slots.
+Every local-system slot uses the first-coordinate lane before the positional row
+lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
+through 8 are equal-scale orthogonal support directions; their normalized cross
+product is the frame axis. The origin is the surface center. The two terminal
+radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
+`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
+of radius `radius2` when `radius1 = 0`. The local system and both radius slots
+consume the remainder of the bounded body.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2238,7 +2259,19 @@ With `R(v) = P(v) - C(v)`, the carrier equation is
 A straight-edge fillet uses a cylinder carrier.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
-`par_v_1`. A complete placed carrier requires all three evaluable splines,
+`par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
+closing `0xe3` precede an inline spline sequence in the order contact spline
+(`pnt_spline`), centre spline (`ctr_spline`), and unit-tangent spline
+(`tan_spline`), followed by `par_v_0`, `par_v_1`, `offset_type` (`0x00`), and
+a closing `0xe3`. Each spline carries its `<id> <type> 0xe2 <flip> <tan_cond>`
+header, an optional `0xfc <n>` point-count override (inheriting `n` from the
+preceding `fillet_srf` instance when omitted), `3*n` control points, endpoint
+or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
+`tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
+parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
+`0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
 The `shrsrf_data` field identifies a separate serialization form; its name
@@ -2341,20 +2374,23 @@ positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there.
 
-The stateful plane scalar lane, which the compact rotation origin, the
-stateful standard envelope, and the support-frame origins share, also defines
-these tiny-magnitude literals. A three-byte form `<prefix> XX YY`
-reconstructs a double from `(byte0, XX, fill...)`.
+The surface-row frame lane and the stateful plane scalar lane share these
+tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
+double from `(byte0, XX, fill...)`.
 
 | Prefix | `byte0` | Fill                  |
 | ------ | ------- | --------------------- |
 | `1a`   | `3C`    | `YY` repeated 6 times |
 | `1b`   | `3C`    | `YY 00 00 00 00 00`   |
+| `1f`   | `3D`    | `YY` repeated 6 times |
 | `20`   | `3D`    | `YY 00 00 00 00 00`   |
 | `33`   | `BC`    | `YY` repeated 6 times |
 | `34`   | `BC`    | `YY 00 00 00 00 00`   |
+| `38`   | `BD`    | `YY` repeated 6 times |
 | `39`   | `BD`    | `YY 00 00 00 00 00`   |
 
+In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
+`36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
 `3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
 
@@ -5260,6 +5296,21 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
+A class-923 feature that no rule above places instead uses its owned plane row
+of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
+whose identifier is unique in that namespace. A complete counted `srf_array`
+frame bounds the prototype's owning row.
+The prototype lies within that row's span, before the next row or frame end.
+A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
+`local_sys` of the bound prototype supplies the datum origin, normal, and
+in-plane reference direction by the same rule as a visible first-instance
+plane row; a local system that this rule does not admit states no plane. A
+`NovisGeom` plane row without a prototype states only two scalar slots and no
+frame; the feature then states no plane. A `parent_table` of the feature, with
+its `creo:parents` option, names the parent features. It does not state how the plane depends on
+them, so the picks of the datum input stay unread.
+A class-923 feature that states no plane by these rules carries the loss
+`feature.datum-plane-unplaced`.
 
 For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
 One or more uniquely decoded positional cylinder frames joined from section arcs
@@ -5763,6 +5814,29 @@ side: negative selects inside and positive selects outside. All magnitudes
 agree with the wall dimension. A missing, conflicting, or nonplanar link
 leaves direction unread.
 
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness; its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness, and the material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees and
+reports `creo/feature.flange-angle-assumed`. Repeated values must agree; an
+unread or conflicting value leaves the angle unread. The attachment, height,
+radius, relief, height datum, and direction remain unread and report
+`creo/feature.flange-operands-unresolved` (DE-49).
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
@@ -6217,6 +6291,13 @@ first positional replay-row separator or the following entity label, whichever
 comes first. Positional saved arc bodies begin at the row identifier and end
 before the row-closing `e3`. These bodies preserve the exact stored fields
 independently of decoded geometry.
+A named saved line stores `id`, `end1`, and `end2`. Each endpoint is a
+three-scalar array. Its `f1 f7 <ref> e3` close follows the `end2` scalars and
+precedes positional line rows; `id` and `end1` precede that close. The named
+record ends at the next `entity(` label, so fields of a following named
+record, such as an `entity(conic)`, never belong to it.
+The named endpoints and the positional endpoints use the same section space.
+
 The line prototype can close with `f1 e3`; positional line rows follow that
 close. In saved-section three-scalar coordinate fields and in saved-line and
 positional saved-arc coordinate rows, `e4` and `e5` after a slot repeat that
@@ -7336,16 +7417,3 @@ stated count that the input breaks and that the decoder reads past:
 
 `assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
 field in a `NeuAsmSld` section. It carries no strict floor.
-
-### Flat sheet wall form
-
-A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
-flat sheet wall. All current rows for the feature must agree on this class
-and form. The owner-bound section supplies the wall profile through the same
-unique definition and section-transform join used by section sweeps.
-The unique owner-bound `dim_array` dimension of type `9` stores the signed
-wall thickness. Its absolute value is the thickness in model length units.
-Repeated thickness dimensions must agree in signed value. An unread, zero,
-or conflicting value leaves thickness unread. Other owners and dimension
-types do not supply wall thickness. The signed value is retained separately
-from the positive IR thickness. The material side remains unread (DE-46).

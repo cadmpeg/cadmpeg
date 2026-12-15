@@ -269,6 +269,9 @@ fn chain() -> AsmHistory {
         states,
         topology_scope: AsmTopologyScope::Complete,
         materialized: crate::history_records::MaterializedTopologies::default(),
+        framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     }
 }
 
@@ -1399,6 +1402,9 @@ fn retained_scope_cylinder_only_state_retains_topology_and_memberships() {
         states: vec![state],
         topology_scope: AsmTopologyScope::Retained,
         materialized: crate::history_records::MaterializedTopologies::default(),
+        framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     };
 
     assert_eq!(history.check_transitions(), Ok(()));
@@ -1548,6 +1554,9 @@ fn linear_history(len: usize) -> AsmHistory {
         states,
         topology_scope: AsmTopologyScope::Complete,
         materialized: crate::history_records::MaterializedTopologies::default(),
+        framing_errors: Vec::new(),
+        changes: Vec::new(),
+        snapshot_edges: Vec::new(),
     }
 }
 
@@ -1559,7 +1568,7 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     }
     assert_eq!(short.materialized_state_count(), 8);
 
-    let len = crate::history::KEEP_MATERIALIZED_MAX_STATES + 8;
+    let len = crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES + 8;
     let checkpoints = len.div_ceil(CHECKPOINT_SPACING);
     let long = linear_history(len);
     let first = long.topology(&long.states()[0]).unwrap();

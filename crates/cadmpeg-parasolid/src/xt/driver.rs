@@ -310,6 +310,15 @@ pub trait XtHostHooks {
     ) -> Option<cadmpeg_ir::StreamName> {
         None
     }
+
+    /// Reserve worker threads for intersection-curve scanning while a caller
+    /// shares a state-replay worker budget.
+    fn fit_workers(
+        &self,
+        _requested: usize,
+    ) -> Option<crate::xt::emitted::replay_solves::FitWorkers<'_>> {
+        None
+    }
 }
 
 /// The spun-surface assumption: a partial revolution transfers as the full
@@ -452,6 +461,7 @@ fn classify_shell_roles(
             evidence.push((scope, shell_evidence(graph, &kinds)));
         }
     }
+    let mut reported = BTreeSet::new();
     for (scope, evidence) in evidence {
         let unresolved = classify_native_shells(
             &mut ir.geometry.regions,
@@ -462,6 +472,16 @@ fn classify_shell_roles(
         )?;
         for (region, proven) in unresolved {
             host.hooks.shell_roles_unresolved(&region, &proven);
+            reported.insert(region);
+        }
+    }
+    for region in &ir.geometry.regions {
+        if matches!(
+            region.unstated,
+            Some(cadmpeg_ir::topology::RegionUnstated::Unclassified { .. })
+        ) && !reported.contains(&region.id)
+        {
+            host.hooks.shell_roles_unresolved(&region.id, &[]);
         }
     }
     Ok(())
@@ -611,9 +631,38 @@ pub fn decode(
     streams: &[XtStream<'_>],
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    let parsed = ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, streams, host, parsed)
+}
+
+/// Decode a replayed partition from its checked record sequence.
+///
+/// # Errors
+///
+/// Returns the same refusals as [`decode`], or a malformed input error if
+/// the records belong to a different stream.
+pub fn decode_partition<'a>(
+    ctx: &DecodeContext<'_>,
+    stream: &XtStream<'a>,
+    records: crate::records::PrimaryRecords<'a>,
+    host: &mut XtHost<'_>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    if stream.kind != XtKind::Partition || !std::ptr::eq(stream.bytes, records.source()) {
+        return Err(CodecError::malformed(
+            "XT records do not frame this partition",
+        ));
+    }
+    let parsed = ParsedStreams::partition(records, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, std::slice::from_ref(stream), host, parsed)
+}
+
+fn decode_parsed<'a>(
+    ctx: &DecodeContext<'_>,
+    streams: &[XtStream<'a>],
+    host: &mut XtHost<'_>,
+    mut parsed: ParsedStreams<'a>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed =
-        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -1654,66 +1703,112 @@ fn scan_intersections(
     }
     let intersection_support_uv = {
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        intersection_constructions
-            .iter()
-            .map(
-                |construction| -> Result<Option<_>, cadmpeg_core::CodecError> {
-                    // A chart with a null chordal error states no bound for its
-                    // support parameters, so no support pcurve derives from it.
-                    let Some((charted, fit_tolerance)) = charted_intersections
-                        .get(&construction.xmt)
-                        .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
-                    else {
-                        return Ok(None);
-                    };
-                    let mut support_uv = validate_serialized_support_uv_with_index(
-                        &model_index,
-                        &crate::xt::carrier::support_uv::SerializedSupportUvFit {
-                            surfaces_by_xmt,
-                            supports: [Some(charted.primary_support), charted.secondary_support],
-                            points: &charted.samples.points(),
-                            fit_tolerance,
-                            lanes: &charted.support_uv,
-                        },
-                        serialized_support_uv_geometry_budget,
-                    )?;
-                    if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
-                        &model_index,
-                        &crate::xt::carrier::support_uv::SerializedSupportUvFit {
-                            surfaces_by_xmt,
-                            supports: [Some(charted.primary_support), charted.secondary_support],
-                            points: &charted.samples.points(),
-                            fit_tolerance,
-                            lanes: &charted.ext_support_uv,
-                        },
-                        serialized_support_uv_geometry_budget,
-                    )? {
-                        for side in 0..2 {
-                            if support_uv[side].is_none() {
-                                support_uv[side] = ext_support_uv[side]
-                                    .as_ref()
-                                    .map(|lane| {
-                                        SupportUvLane::from_checked(
-                                            lane.as_slice().to_vec(),
-                                            lane.as_slice().len(),
-                                        )
-                                        .ok_or_else(|| {
-                                            CodecError::malformed("copied support-UV lane count")
-                                        })
-                                    })
-                                    .transpose()?;
-                            }
-                        }
-                    }
-                    Ok(Some((construction.xmt, support_uv)))
+        let eval_one = |construction: &crate::xt::topology::CompositeCurve,
+                        geometry_budget: &GeometryWorkBudget<'_>|
+         -> Result<Option<(u32, SupportUv)>, cadmpeg_core::CodecError> {
+            // A chart with a null chordal error states no bound for its
+            // support parameters, so no support pcurve derives from it.
+            let Some((charted, fit_tolerance)) = charted_intersections
+                .get(&construction.xmt)
+                .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
+            else {
+                return Ok(None);
+            };
+            let mut support_uv = validate_serialized_support_uv_with_index(
+                &model_index,
+                &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                    surfaces_by_xmt,
+                    supports: [Some(charted.primary_support), charted.secondary_support],
+                    points: &charted.samples.points(),
+                    fit_tolerance,
+                    lanes: &charted.support_uv,
                 },
-            )
-            .try_fold(BTreeMap::new(), |mut values, admitted| {
-                if let Some((xmt, support_uv)) = admitted? {
+                geometry_budget,
+            )?;
+            if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
+                &model_index,
+                &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                    surfaces_by_xmt,
+                    supports: [Some(charted.primary_support), charted.secondary_support],
+                    points: &charted.samples.points(),
+                    fit_tolerance,
+                    lanes: &charted.ext_support_uv,
+                },
+                geometry_budget,
+            )? {
+                for side in 0..2 {
+                    if support_uv[side].is_none() {
+                        support_uv[side] = ext_support_uv[side]
+                            .as_ref()
+                            .map(|lane| {
+                                SupportUvLane::from_checked(
+                                    lane.as_slice().to_vec(),
+                                    lane.as_slice().len(),
+                                )
+                                .ok_or_else(|| {
+                                    CodecError::malformed("copied support-UV lane count")
+                                })
+                            })
+                            .transpose()?;
+                    }
+                }
+            }
+            Ok(Some((construction.xmt, support_uv)))
+        };
+        let mut values = BTreeMap::new();
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| pass.host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count())
+            .min(intersection_constructions.len());
+        let start_serial = if workers > 1
+            && intersection_constructions.len() >= 16
+            && !serialized_support_uv_geometry_budget.exhausted()
+        {
+            let ctx = serialized_support_uv_geometry_budget.ctx;
+            let remaining = serialized_support_uv_geometry_budget.remaining();
+            let forks = ctx.fork_each(workers, &intersection_constructions, |fork_ctx, item| {
+                let fork_budget = GeometryWorkBudget::from_context(fork_ctx, remaining);
+                let result = eval_one(item, &fork_budget).ok()?;
+                if fork_budget.exhausted()
+                    || !fork_budget.take_blend_section_orders_assumed().is_empty()
+                    || !fork_budget.take_blend_section_orders_read().is_empty()
+                {
+                    return None;
+                }
+                Some((result, fork_budget.consumed()))
+            });
+            let mut committed = 0usize;
+            for fork in forks {
+                let work_used = fork.value.1;
+                if serialized_support_uv_geometry_budget.exhausted()
+                    || work_used > serialized_support_uv_geometry_budget.remaining()
+                    || !ctx.commit_fork(&fork)
+                    || !serialized_support_uv_geometry_budget.charge_by(work_used)
+                {
+                    break;
+                }
+                if let Some((xmt, support_uv)) = fork.value.0 {
                     values.insert(xmt, support_uv);
                 }
-                Ok::<_, cadmpeg_core::CodecError>(values)
-            })?
+                committed += 1;
+            }
+            committed
+        } else {
+            0
+        };
+        for construction in &intersection_constructions[start_serial..] {
+            if let Some((xmt, support_uv)) =
+                eval_one(construction, serialized_support_uv_geometry_budget)?
+            {
+                values.insert(xmt, support_uv);
+            }
+        }
+        values
     };
     Ok(StreamIntersections {
         constructions: intersection_constructions,
@@ -2684,6 +2779,7 @@ fn complete_stream_lanes(
                 raises: completion_ledger,
                 endpoint_witnesses: &mut completed_endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )?;
     // A lane whose chart route failed takes its opposite completed lane
@@ -3548,14 +3644,22 @@ fn bind_trims_and_surface_curves(
     bindings: &mut CarrierBindings<'_>,
     pass: SupportPass,
 ) {
-    let curve_indices: BTreeMap<CurveId, usize> = ir
+    let curve_indices: std::collections::HashMap<
+        CurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let surface_indices: BTreeMap<SurfaceId, usize> = ir
+    let surface_indices: std::collections::HashMap<
+        SurfaceId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .surfaces
         .iter()
@@ -3563,7 +3667,11 @@ fn bind_trims_and_surface_curves(
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect();
     let parameter_maps = SupportParameterMaps::default();
-    let pcurve_indices: BTreeMap<PcurveId, usize> = ir
+    let pcurve_indices: std::collections::HashMap<
+        PcurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .pcurves
         .iter()
@@ -3581,7 +3689,9 @@ fn bind_trims_and_surface_curves(
                     .and_then(|index| ir.geometry.curves.get(*index))
                     .and_then(|curve| {
                         let geometry = match curve.geometry.solved() {
-                            Some(cache) => {
+                            Some(cache)
+                                if matches!(curve.geometry, CurveGeometry::Procedural { .. }) =>
+                            {
                                 std::borrow::Cow::Owned(CurveGeometry::Solved(cache.clone()))
                             }
                             _ => std::borrow::Cow::Borrowed(&curve.geometry),

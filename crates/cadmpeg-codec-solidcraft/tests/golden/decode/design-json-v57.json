@@ -40,8 +40,8 @@
                   "value": {
                     "size": [
                       {
-                        "kind": "literal",
-                        "value": 20.0
+                        "kind": "parameter",
+                        "value": "solidcraft:design:parameter#w"
                       },
                       {
                         "kind": "literal",
@@ -72,19 +72,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "native",
-                  "value": "solidcraft"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "20 mm"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
               }
             }
           },
@@ -318,9 +310,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "517f702f1d632c9c1c39422bf6c70ea81f86b27c08e9d34dc7cbd8f9c0223b43"
+      "solidcraft_document_local_sha256": "5ce0684a616883de7ab33e72635ceae8ac1faac7628cce46b186873f939a1d60"
     },
-    "content_digest": "0dfb29eaba9ad18dced7fd0dc4ca7c073d11d9234e777b0d2233bb04e59e695e",
+    "content_digest": "d4f1057494518e2ef194ce260da04696961a09bab4f3866cf668b1a2f56328ea",
     "decode_digest": "45945139466fc49342682fe04b09fea134f3f08d9a5771bc639aa777f5c8a1f3",
     "file_digests": {},
     "retained_records": {

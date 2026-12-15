@@ -415,7 +415,7 @@ pub(super) fn validate_feature_timelines(
     if !ctx.holds_design_intent() {
         return Ok(());
     }
-    let scope_history = crate::design::feature_project::scope_order::ScopeHistoryGraph::new(
+    let scope_history = crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
         &native.design_body_recipe_operands,
@@ -430,9 +430,7 @@ pub(super) fn validate_feature_timelines(
         match scope_history.predecessor(scope, |candidate| {
             scope_positions.contains_key(candidate.id.as_str())
         }) {
-            Ok(crate::design::feature_project::scope_order::ScopeHistoryPredecessor::Scope(
-                predecessor,
-            )) => {
+            Ok(crate::history::scope_graph::ScopeHistoryPredecessor::Scope(predecessor)) => {
                 if scope_positions
                     .get(predecessor.id.as_str())
                     .is_some_and(|predecessor| *predecessor >= position)
@@ -453,8 +451,8 @@ pub(super) fn validate_feature_timelines(
                 Some(scope.id.clone()),
             ),
             Ok(
-                crate::design::feature_project::scope_order::ScopeHistoryPredecessor::None
-                | crate::design::feature_project::scope_order::ScopeHistoryPredecessor::Ambiguous,
+                crate::history::scope_graph::ScopeHistoryPredecessor::None
+                | crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous,
             ) => {}
         }
     }
@@ -630,12 +628,6 @@ pub(super) fn validate_body_bindings(
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Ok(None) | Err(_) => false,
             }
-        } else if binding.history_only {
-            !native.body_native_keys.iter().any(|key| {
-                ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
-                    && key.source_brep.as_deref() == Some(binding.blob_name())
-                    && key.asm_body_key == Some(binding.asm_body_key)
-            })
         } else {
             true
         };

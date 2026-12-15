@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::ExternalDocument;
 
 use super::{PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
 use crate::bytes::utf16::Utf16View;
@@ -126,15 +126,31 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
             )?;
         }
         let properties = view.req_u32_le()?;
-        let base_properties = if form == FORM_DIRECT { 5 } else { 6 };
-        require(
-            properties == base_properties || properties == base_properties + 1,
-            "unsupported reference property count",
-        )?;
+        view.counted(u64::from(properties), 8).ok_or_else(|| {
+            ReferenceError(CodecError::malformed(
+                "reference properties exceed their extent",
+            ))
+        })?;
         let mut values = BTreeMap::new();
         for _ in 0..properties {
             let key = text(&mut view)?;
             let value = text(&mut view)?;
+            if !matches!(
+                key.as_str(),
+                "LineageId" | "LineageUrn" | "URL" | "toDocDisplayName" | "linkClassification"
+            ) && !matches!(
+                (form, key.as_str()),
+                (FORM_DIRECT, "linkedAssetGUID")
+                    | (
+                        FORM_INDIRECT,
+                        "Internal_IndirectLinkType" | "CreateCloudLink"
+                    )
+            ) {
+                identity_losses.push(F3dLossCode::XrefPropertyUninterpreted.note(format!(
+                    "reference {ordinal}: property {key:?} is uninterpreted"
+                )));
+                continue;
+            }
             require(
                 values.insert(key, value).is_none(),
                 "duplicate reference property",
@@ -169,15 +185,11 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
                 )?;
             }
         }
-        match values.get("linkClassification") {
-            Some(classification) => require(
-                properties == base_properties + 1 && classification == "OriginalDesign",
+        if let Some(classification) = values.get("linkClassification") {
+            require(
+                classification == "OriginalDesign",
                 "unsupported reference classification",
-            )?,
-            None => require(
-                properties == base_properties,
-                "reference extension lacks linkClassification",
-            )?,
+            )?;
         }
         let _display_name = field("toDocDisplayName")?;
         let document = ExternalDocument {
@@ -228,42 +240,6 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         identity_losses,
         ..XrefTable::default()
     })
-}
-
-pub(crate) fn state_file_identity(
-    model: &mut cadmpeg_ir::document::Model,
-    table: Option<&XrefTable>,
-    lineage_urn: Option<&str>,
-) {
-    let path = table
-        .filter(|table| !table.documents.is_empty())
-        .and_then(|table| table.references.first())
-        .and_then(|reference| NonBlankString::new(reference.from.as_str()));
-    let lineage = lineage_urn.and_then(NonBlankString::new);
-    if path.is_none() && lineage.is_none() {
-        return;
-    }
-    if !model
-        .product_definitions
-        .iter()
-        .any(ProductDefinition::is_root)
-    {
-        crate::tree::file_root(model);
-    }
-    for root in model
-        .product_definitions
-        .iter_mut()
-        .filter(|row| row.is_root())
-    {
-        if let Storage::File { document, .. } = &mut root.storage {
-            if let Some(path) = &path {
-                document.path.get_or_insert_with(|| path.clone());
-            }
-            if let Some(lineage) = &lineage {
-                document.document_id.get_or_insert_with(|| lineage.clone());
-            }
-        }
-    }
 }
 
 #[cfg(test)]

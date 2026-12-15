@@ -2994,7 +2994,8 @@ pub(crate) fn project_relation_bindings_with_cache(
                 continue;
             };
             if !matches!(definition, SketchConstraintDefinitionInput::Native { .. })
-                && marker_relation_contradicts_geometry(marker, &definition, sketch_entities)?
+                && (!names_only_own_entities(&definition, sketch, &entity_sketches)
+                    || marker_relation_contradicts_geometry(marker, &definition, sketch_entities)?)
             {
                 definition = native_marker_relation_definition(
                     ctx,
@@ -3002,6 +3003,9 @@ pub(crate) fn project_relation_bindings_with_cache(
                     &markers_by_id,
                     &loci_by_marker,
                 )?;
+            }
+            if let SketchConstraintDefinitionInput::Native { entities, .. } = &mut definition {
+                entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
             }
             let Ok(definition) =
                 crate::design_read::relations::SketchConstraintDefinition::try_from(definition)

@@ -558,3 +558,167 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
         assert!(model.remaining() >= MODEL_WORK - 1);
     });
 }
+
+#[test]
+fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
+    crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 3);
+        let transfers = super::WorkBudget::new(2);
+        let mut accepted = Vec::new();
+        super::boundary_attempts(
+            &[0, 1, 2, 3],
+            &geometry,
+            &transfers,
+            &mut accepted,
+            |results, &i| i != 1 || results.is_empty(),
+            |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
+            |results, &i, value| results.push((i, value)),
+        )
+        .unwrap();
+        assert_eq!(
+            accepted,
+            [(0, (true, true)), (2, (false, true)), (3, (false, false))]
+        );
+        assert!(geometry.exhausted());
+        assert!(transfers.exhausted());
+    });
+}
+
+#[test]
+fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
+    use crate::test_support::intersection::intersection_cube;
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::support_uv::CompletionLedger;
+    use crate::xt::emitted::evaluate::{pcurve_uv, surface_point};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::CurveGeometry;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+    use cadmpeg_ir::AnnotationBuilder;
+
+    // Cube edge[0] runs along x in [0, 1]. Give the intersection chart a
+    // wider context domain [0.0, 3.0] along x while trimming the edge to
+    // [0.5, 1.5], then verify the completed Line pcurves map t=0.5..1.5 onto
+    // the edge vertices rather than mapping the vertices across [0.0, 3.0].
+    let mut ir = intersection_cube(1000.0, 1.0e-5).expect("the intersection fixture");
+    let curve_id = ir.geometry.edges[0].carrier.curve().unwrap().clone();
+    let v_start = ir.geometry.edges[0].start().unwrap().clone();
+    let v_end = ir.geometry.edges[0].end().unwrap().clone();
+    let p_start = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == v_start)
+        .unwrap()
+        .point
+        .clone();
+    let p_end = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == v_end)
+        .unwrap()
+        .point
+        .clone();
+    let start_pt = ir
+        .geometry
+        .points
+        .iter()
+        .find(|p| p.id == p_start)
+        .unwrap()
+        .position()
+        .get();
+    let end_pt = ir
+        .geometry
+        .points
+        .iter()
+        .find(|p| p.id == p_end)
+        .unwrap()
+        .position()
+        .get();
+    let wide_start = Point3::new(
+        start_pt.x - 0.5 * (end_pt.x - start_pt.x),
+        start_pt.y - 0.5 * (end_pt.y - start_pt.y),
+        start_pt.z - 0.5 * (end_pt.z - start_pt.z),
+    );
+    let wide_end = Point3::new(
+        end_pt.x + 1.5 * (end_pt.x - start_pt.x),
+        end_pt.y + 1.5 * (end_pt.y - start_pt.y),
+        end_pt.z + 1.5 * (end_pt.z - start_pt.z),
+    );
+    let mid_pt = Point3::new(
+        f64::midpoint(wide_start.x, wide_end.x),
+        f64::midpoint(wide_start.y, wide_end.y),
+        f64::midpoint(wide_start.z, wide_end.z),
+    );
+    let wide_chart = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.5, 3.0, 3.0],
+        vec![wide_start, mid_pt, wide_end],
+        None,
+        false,
+    )
+    .unwrap();
+    let construction = ir.geometry.procedural_curves[0].id.clone();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|c| c.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction,
+        cache: Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(wide_chart)),
+    };
+    ir.geometry.edges[0].set_param_range(Some(ParameterInterval::from(
+        IncreasingParameterInterval::new([0.5, 1.5]).unwrap(),
+    )));
+    ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5);
+    ir.geometry.procedural_curves[0].edit_definition(|def| match def {
+        ProceduralCurveDefinition::Intersection { context, .. } => {
+            *context = cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                context.sides().clone(),
+                [0.0, 3.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap();
+            true
+        }
+        _ => false,
+    });
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut annotations = AnnotationBuilder::new();
+        let ledger = CompletionLedger::default();
+        let transfers = super::WorkBudget::new(1024);
+        let geometry = GeometryWorkBudget::from_context(ctx, 1 << 20);
+        super::complete_exact_boundary_intersection_pcurves_with_budget(
+            &mut ir,
+            &mut annotations,
+            (0, &ledger),
+            &transfers,
+            &geometry,
+        )
+        .unwrap();
+
+        let ProceduralCurveDefinition::Intersection { context, .. } =
+            ir.geometry.procedural_curves[0].definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        for side in context.sides() {
+            let pcurve = side.pcurve.as_ref().expect("completed exact pcurve");
+            let surface = side.surface.as_ref().unwrap();
+            let surf = &index
+                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                .unwrap()
+                .geometry;
+            for (t, expected) in [(0.5, start_pt), (1.5, end_pt)] {
+                let uv = pcurve_uv(ctx, &pcurve.geometry, t).unwrap().unwrap().get();
+                let point = surface_point(ctx, surf, uv.u, uv.v).unwrap().unwrap().get();
+                let err = Point3::distance(point, expected);
+                assert!(err <= 1.0e-5, "endpoint t={t} off by {err} mm");
+            }
+        }
+    });
+}

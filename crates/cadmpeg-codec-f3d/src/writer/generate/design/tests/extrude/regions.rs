@@ -5,7 +5,8 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::MissingStateForm;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve, SketchLoop};
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Fragment, Members, PickTarget, Picked, Picks, SketchRegion,
 };
@@ -53,8 +54,8 @@ fn divided() -> Source {
 fn boundary(uses: &[(&str, Option<(u32, u32)>)]) -> Vec<BoundaryUse> {
     uses.iter()
         .map(|(name, piece)| BoundaryUse {
-            entity: entity_id("profile", name),
-            fragment: piece.map(|(index, count)| Fragment { index, count }),
+            fragment: piece.map(|(index, count)| Fragment::of(index, count)),
+            ..BoundaryUse::whole(entity_id("profile", name))
         })
         .collect()
 }
@@ -92,6 +93,7 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 })
                 .collect(),
         )
@@ -174,6 +176,49 @@ fn charges(ir: &CadIr, reason: &str) {
 fn one_region_of_two_is_written_as_that_region() {
     writes_the_square(&selecting(two_regions(), &[region(&whole_lines())]));
     writes_the_square(&selecting(two_regions(), &entities(&LINES)));
+}
+
+#[test]
+fn every_level_writes_a_single_face_but_not_a_nested_disc() {
+    let every = |sketch| {
+        let mut ir = selecting(sketch, &[PickTarget::Sketch(sketch_id("profile"))]);
+        for feature in &mut ir.design.features {
+            if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
+                extrude.loops = Some(LoopNesting::EveryLevel);
+            }
+        }
+        ir
+    };
+    writes_the_square(&every(square()));
+    let mut nested = square();
+    nested.entity("hole", circle((SIDE / 2.0, SIDE / 2.0), SIDE / 4.0), &[]);
+    charges(
+        &every(nested),
+        "the profile's loop nesting is not established as alternating",
+    );
+}
+
+#[test]
+fn a_loop_index_selects_one_region_of_two() {
+    let mut ir = selecting(
+        two_regions(),
+        &[PickTarget::SketchLoopRegion {
+            sketch: sketch_id("profile"),
+            outer: 1,
+            holes: vec![],
+        }],
+    );
+    let sketch = ir
+        .design
+        .sketches
+        .iter_mut()
+        .find(|s| s.id == sketch_id("profile"))
+        .unwrap();
+    sketch.loops = vec![
+        SketchLoop::Boundary(boundary(&[("apart", None)])),
+        SketchLoop::Boundary(boundary(&whole_lines())),
+    ];
+    writes_the_square(&ir);
 }
 
 #[test]

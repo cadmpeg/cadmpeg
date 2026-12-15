@@ -85,8 +85,8 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
             sketch: id(sketch),
             region: SketchRegion {
                 outer: vec![BoundaryUse {
-                    entity: id(ent),
-                    fragment: Some(Fragment { index: 0, count: 1 }),
+                    fragment: Some(Fragment::of(0, 1)),
+                    ..BoundaryUse::whole(id(ent))
                 }],
                 holes: Vec::new(),
             },
@@ -96,6 +96,7 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -253,6 +254,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         span: Some(Span::Symmetric {
             amount: Some(Dimension::Literal(Length::new(10.0).unwrap())),
             measure: None,
+            limit: None,
         }),
         draft: None,
         fit: None,
@@ -317,6 +319,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         definition: FeatureDefinition {
             operation: FeatureOperation::Native {
                 kind: CodecName::new(&codec(), "custom").unwrap(),
+                marker: None,
                 native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
                 source_settings: opt_map(&["nat_dup"], None),
             },
@@ -442,6 +445,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
                     definition: Some(FeatureDefinition {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "ov").unwrap(),
+                            marker: None,
                             native_options: opt_map(&["cfg_ov_dup"], None),
                             source_settings: opt_map(&["cfg_ov_dup"], None),
                         },
@@ -482,6 +486,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
                     definition: Some(FeatureDefinition {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "arr_ov").unwrap(),
+                            marker: None,
                             native_options: opt_map(&["arr_ov_dup"], None),
                             source_settings: opt_map(&["arr_ov_dup"], None),
                         },
@@ -518,6 +523,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     });
 
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: id::<SketchId>("sk1"),
         owner: fid.clone(),
         name: None,

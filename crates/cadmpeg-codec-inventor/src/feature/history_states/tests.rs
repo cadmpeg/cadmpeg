@@ -623,6 +623,7 @@ fn base_record() -> crate::feature::operation::Operation {
 fn extrude_record() -> crate::feature::operation::Operation {
     use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Side, Termination};
     crate::feature::operation::Operation::Extrude {
+        profile_normal: None,
         profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
         direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         origin: ExtrudeOrigin::ProfilePlane,

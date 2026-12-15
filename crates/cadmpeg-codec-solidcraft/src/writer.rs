@@ -10,17 +10,21 @@
 //! edits and features are refused by name instead of written wrong.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions,
     WritePath,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_ir::report::export::{
+    CensusBasis, EntityCensus, FeatureLowering, LoweringOutcome, LoweringReport,
+};
 
 use crate::dialect::FORMAT;
 
@@ -38,6 +42,7 @@ mod revolve;
 mod semantic;
 mod sketch;
 mod split;
+mod stored;
 
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {
@@ -79,37 +84,23 @@ fn recorded_digest(input: EncodeInput<'_>) -> Result<Sha256Digest, CodecError> {
         })
 }
 
-/// The document text of a unit factor.
-fn symbol_text(symbol: UnitSymbol) -> Option<&'static str> {
-    Some(match symbol {
-        UnitSymbol::Mm => "mm",
-        UnitSymbol::Cm => "cm",
-        UnitSymbol::M => "m",
-        UnitSymbol::In => "in",
-        UnitSymbol::Ft => "ft",
-        UnitSymbol::Rad => "rad",
-        UnitSymbol::Deg => "deg",
-        _ => return None,
-    })
-}
-
-/// The document text of a unit of one factor to the first power.
-fn single_unit(unit: &Unit) -> Option<&'static str> {
-    match unit.0.as_slice() {
-        [factor] if factor.power.get() == 1 => symbol_text(factor.symbol),
-        _ => None,
-    }
+fn single_unit(unit: &Unit) -> Option<UnitSymbol> {
+    let [factor] = unit.0.as_slice() else {
+        return None;
+    };
+    (factor.power.get() == 1 && matches!(factor.symbol, Mm | Cm | M | In | Ft | Rad | Deg))
+        .then_some(factor.symbol)
 }
 
 /// The unit a document parameter declares.
-fn unit_text(parameter: &DesignParameter) -> Option<&'static str> {
+fn parameter_unit(parameter: &DesignParameter) -> Option<UnitSymbol> {
     parameter
         .unit
         .as_ref()
         .and_then(single_unit)
         .or(match parameter.kind.as_ref() {
-            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some("mm"),
-            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some("rad"),
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => Some(UnitSymbol::Mm),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => Some(UnitSymbol::Rad),
             _ => None,
         })
 }
@@ -143,8 +134,9 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
                 .map(|name| (other.id.clone(), name.as_str().to_owned()))
         })
         .collect();
-    let text = expr::translate(expression, &names, &names)?;
-    Ok((name, text))
+    let rendered = expr::translate(expression, &names, &names, false)
+        .map_err(|reason| refuse(&format!("has an unsupported expression edit ({reason})")))?;
+    Ok((name, rendered.text))
 }
 
 /// Plan the export the resolved request names.
@@ -189,26 +181,51 @@ pub(crate) fn plan(
     builder::write(input, encoding, consumption, step_exporter)
 }
 
-/// Replay the image of an unedited design, or patch an edited one.
+/// Replay the image of an unedited design, or patch an edited one. Both
+/// write each feature of the retained document as it is.
 fn preserve(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     image: &[u8],
 ) -> Result<ExportBody, CodecError> {
     let baseline = recorded_digest(input)?;
-    if document_digest(ctx, input.ir)? != baseline {
-        return semantic::write(ctx, input, image, &baseline);
-    }
-    let mut body = ExportBody::new(
-        image.to_vec(),
-        EntityCensus {
-            basis: CensusBasis::IrArenas,
-            counts: input.ir.census(),
-        },
-        WritePath::VerbatimReplay,
-        ArenaCoverage::Complete,
-        NativeDispositions::written(),
-    );
-    body.notes = vec!["the retained SolidCraft source image was replayed unchanged".into()];
+    let mut body = if document_digest(ctx, input.ir)? == baseline {
+        let mut body = ExportBody::new(
+            image.to_vec(),
+            EntityCensus {
+                basis: CensusBasis::IrArenas,
+                counts: input.ir.census(),
+            },
+            WritePath::VerbatimReplay,
+            ArenaCoverage::Complete,
+            NativeDispositions::written(),
+        );
+        body.notes = vec!["the retained SolidCraft source image was replayed unchanged".into()];
+        body
+    } else {
+        semantic::write(ctx, input, image, &baseline)?
+    };
+    body.lowering = Some(retained_lowering(input.ir));
     Ok(body)
+}
+
+/// The lowering of a write that keeps the retained document's features:
+/// each feature stays editable under its own name.
+fn retained_lowering(ir: &CadIr) -> LoweringReport {
+    LoweringReport {
+        features: ir
+            .design
+            .features
+            .iter()
+            .map(|feature| {
+                let name = feature.name.as_deref().and_then(NonBlankString::new);
+                FeatureLowering::for_feature(
+                    feature,
+                    LoweringOutcome::Editable,
+                    name.into_iter().collect(),
+                )
+            })
+            .collect(),
+        freeze_boundaries: Vec::new(),
+    }
 }

@@ -4,18 +4,18 @@
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
     target::{Catalog, DialectFree, ResolvedWrite},
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeError, EncodeInput, Encoder,
-    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EditSupport, EncodeError, EncodeInput,
+    Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;
-use crate::validate::design::fixture::unresolved;
+use crate::validate::design::fixture::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
-use super::{uniform_dispositions, NeutralEncoder};
+use super::{reported_lowering, uniform_dispositions, NeutralEncoder};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
@@ -90,6 +90,7 @@ impl EncoderBackend for PerFileEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -368,6 +369,7 @@ impl EncoderBackend for HeldRecordsEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -520,6 +522,7 @@ impl EncoderBackend for PlannedDocuments {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -567,6 +570,136 @@ fn two_names() -> OutputNames {
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ])
+}
+
+struct LoweringPerFile {
+    reporting: &'static [&'static str],
+    refused: &'static [&'static str],
+}
+
+impl EncoderBackend for LoweringPerFile {
+    const FORMAT: FormatId = FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        ctx: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        let mut body = HeldRecordsEncoder {
+            refused: self.refused,
+        }
+        .plan_resolved(ctx, input, ())?;
+        let feature = &input.ir.design.features[0].id;
+        if self.reporting.contains(&key(feature.as_str())) {
+            let mut rows = reported_lowering();
+            rows.features[0].source_feature = feature.clone();
+            rows.features[0].target_features = vec![output_name("Boss")];
+            rows.freeze_boundaries[0].trigger_feature = feature.clone();
+            body.lowering = Some(rows);
+        }
+        Ok(body)
+    }
+}
+
+#[test]
+fn an_encode_set_keeps_file_local_targets_and_identifies_each_files_rows() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let plan = LoweringPerFile {
+        reporting: &["root", "part"],
+        refused: &[],
+    }
+    .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+    .unwrap();
+    let report = plan.report();
+    let rows = report.lowering().unwrap();
+    assert_eq!(rows.features.len(), 2);
+    assert_eq!(rows.freeze_boundaries.len(), 2);
+    for (i, (key, file)) in [("root", "assembly.out"), ("part", "part.out")]
+        .iter()
+        .enumerate()
+    {
+        let source = id("feature", key);
+        assert_eq!(rows.features[i].source_feature, source);
+        assert_eq!(rows.features[i].target_features, [output_name("Boss")]);
+        let mut expected = reported_lowering().freeze_boundaries.remove(0);
+        expected.trigger_feature = source;
+        assert_eq!(rows.freeze_boundaries[i], expected);
+        let end = i + 1;
+        assert!(report.notes.iter().any(|note| note.contains(&format!(
+            "the output {file:?} reports lowering features[{i}..{end}] and freeze_boundaries[{i}..{end}]"
+        ))));
+    }
+    assert!(!report
+        .notes
+        .iter()
+        .any(|note| note.contains("reports no lowering")));
+}
+
+#[test]
+fn an_encode_set_names_only_written_outputs_missing_from_a_partial_lowering() {
+    let ir = two_file_document_with_records();
+    let names = two_names();
+    let input = EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names));
+    for (reporting, missing) in [(&["part"], "assembly.out"), (&["root"], "part.out")] {
+        let plan = LoweringPerFile {
+            reporting,
+            refused: &[],
+        }
+        .plan(input)
+        .unwrap();
+        let rows = plan.report().lowering().unwrap();
+        assert_eq!(rows.features.len(), 1);
+        assert_eq!(rows.features[0].source_feature, id("feature", reporting[0]));
+        assert_eq!(rows.freeze_boundaries.len(), 1);
+        assert_eq!(
+            rows.freeze_boundaries[0].trigger_feature,
+            id("feature", reporting[0])
+        );
+        let missing_notes: Vec<_> = plan
+            .report()
+            .notes
+            .iter()
+            .filter(|note| note.contains("reports no lowering"))
+            .collect();
+        assert_eq!(missing_notes.len(), 1);
+        assert!(missing_notes[0].contains(&format!("the output {missing:?}")));
+    }
+    let part = LoweringPerFile {
+        reporting: &["part"],
+        refused: &["test:model:definition#root"],
+    }
+    .plan(input)
+    .unwrap();
+    assert_eq!(
+        part.report().lowering().unwrap().features[0].source_feature,
+        id("feature", "part")
+    );
+    assert!(!part
+        .report()
+        .notes
+        .iter()
+        .any(|note| note.contains("reports no lowering")));
+    let none = LoweringPerFile {
+        reporting: &[],
+        refused: &[],
+    }
+    .plan(input)
+    .unwrap();
+    assert!(none.report().lowering().is_none());
+    assert!(!none
+        .report()
+        .notes
+        .iter()
+        .any(|note| note.contains("lowering")));
 }
 
 /// A record that only an output whose plan fails holds is held by no
@@ -811,6 +944,7 @@ impl EncoderBackend for PerFileCatalogEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -1243,6 +1377,7 @@ impl EncoderBackend for EditedEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

@@ -2,7 +2,6 @@
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
 use super::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -12,6 +11,7 @@ use crate::layout::chamfer_set_distance_angle as distance_angle;
 use crate::layout::chamfer_set_equal as equal;
 use crate::layout::chamfer_set_equal_face_group as equal_face_group;
 use crate::layout::chamfer_set_two_distances as two_distances;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetListForm,
     DesignChamferSetSpec,

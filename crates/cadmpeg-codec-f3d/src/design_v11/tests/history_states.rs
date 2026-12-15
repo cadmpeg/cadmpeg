@@ -32,7 +32,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         combine,
         rolled,
     ];
-    let rolled = crate::ids::neutral_feature_id(&scopes[3]);
+    let rolled = crate::record_ids::neutral_feature_id(&scopes[3]);
     let timelines = [
         timeline(STREAM, 0, &[10]),
         timeline(&second, 0, &[20, 30]),
@@ -213,7 +213,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
         let empty = HashMap::new();
         let walk = crate::design_v11::Walk {
-            scan: &scan,
+            histories: crate::design_v11::states::HistorySource::Member(&scan),
             scope_histories: if bound { &scope_histories } else { &empty },
             history_owners: &history_owners,
             fidelity: &fidelity,
@@ -307,7 +307,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     };
     let sketches = Sketches {
         planar: vec![Sketch {
-            id: crate::ids::neutral_sketch_id(&placement),
+            id: crate::record_ids::neutral_sketch_id(&placement),
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
@@ -327,8 +327,8 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         ),
     ]);
     let expected = [
-        crate::ids::neutral_feature_id(&item),
-        crate::ids::neutral_feature_id(&owner),
+        crate::record_ids::neutral_feature_id(&item),
+        crate::record_ids::neutral_feature_id(&owner),
     ];
     let records = super::super::records::Records {
         design_parameter_scopes: vec![scope(STREAM, DesignFeatureKind::Extrude, 1), item, owner],
@@ -337,6 +337,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         ..Default::default()
     };
     let sources = super::super::Sources {
+        body_tails: Ok(Vec::new()),
         records: &records,
         sketches: &sketches,
         parameters: &[],
@@ -360,7 +361,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
             &[],
             &HashMap::new(),
             super::super::Reads {
-                document: Some(&sources),
+                document: Some(sources),
                 member_scope_histories: Some(&histories),
                 ..Default::default()
             },
@@ -380,4 +381,408 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
             .any(|loss| loss.code == crate::loss::F3dLossCode::HistorySketchOwnerAssumed.kind()),
         "{losses:#?}"
     );
+}
+
+#[test]
+fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
+    use crate::design_v11::body::tests::{face_operand, group, state as input_state};
+    use crate::records::feature::extrude::{
+        DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    };
+    use crate::records::feature::input_state::DesignInputEntity;
+    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use crate::records::identity::ReferenceRun;
+    use crate::records::topology::construction::{
+        DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
+    };
+    use crate::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
+    };
+    use crate::test_support::history_stream::DesignScale;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, DecodePolicy, Product};
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Witness};
+    use cadmpeg_ir::report::Severity;
+    use cadmpeg_ir::validate::validate_neutral_for_decode;
+    use cadmpeg_ir::Codec;
+
+    let scale = DesignScale {
+        states: 5,
+        bodies: 5,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    };
+    // `DesignScale` pushes 1 edge snapshot in states 4, 3, and 2 (3 archived records)
+    // before inserting the 1-face tool body for state 1 (deleted in state 2).
+    // Its face record lies at offset +3 within that tool body (`+6` past `active_records`).
+    let historical_face_slot = i64::try_from(scale.active_records()).unwrap() + 6;
+    let history_id = "f3d:BREP.Body1:asm-history#1".to_owned();
+
+    let run = |smbh: Vec<u8>, with_states: bool| {
+        let f3d_bytes = f3d_with_smbh(&smbh);
+        let decoded = crate::F3dCodec
+            .decode(
+                &mut std::io::Cursor::new(&f3d_bytes),
+                &cadmpeg_ir::DecodeOptions::default(),
+            )
+            .expect("base smbh decode");
+        let mut ir = decoded.ir().clone();
+        ir.design = cadmpeg_ir::CadIr::empty().design;
+        let root_def = ir.model.product_definitions[0].id.clone();
+
+        let make_extrude =
+            |record: u32, prev: Option<i64>, curr: i64, refs: &[u32], start: DesignExtrudeStart| {
+                let payload = DesignExtrudeScope {
+                    extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
+                        reference: None,
+                        operation: DesignExtrudeOperation::NewBody,
+                        operation_offset: 0,
+                        direction_face_extend_values: [1, 2],
+                        side_extent_discriminators: [0, 0],
+                        side_extent_discriminator_offsets: [0, 0],
+                        first_side_target_ordinal: None,
+                        distance_tail: None,
+                        opaque_distance_word: None,
+                        extent: DesignExtrudeExtent::OneSidedDistance,
+                        direction_face_extend_offsets: [0, 0],
+                        direction_reversed: false,
+                        direction_reversed_offset: 0,
+                        solid_operation: true,
+                        solid_operation_offset: 0,
+                        start,
+                        start_offset: 0,
+                    }),
+                    ..DesignExtrudeScope::default()
+                };
+                let mut s = DesignParameterScope::empty(
+                    &format!("{STREAM}:design-parameter-scope#{record}"),
+                    DesignScopePayload::Extrude(Some(payload)),
+                    record,
+                );
+                s.try_edit(|draft| {
+                    draft.previous_history_state_id = prev;
+                    draft.history_state_id = Some(curr);
+                    draft.reference_members = ReferenceRun::unlocated(refs.to_vec());
+                    draft.layout_fixture_references();
+                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+                s
+            };
+
+        let e1 = make_extrude(10, Some(2), 3, &[100], DesignExtrudeStart::ProfilePlane);
+        let e2 = make_extrude(20, Some(3), 4, &[200], DesignExtrudeStart::ProfilePlane);
+        let mut e3 = make_extrude(30, Some(4), 5, &[300, 302], DesignExtrudeStart::FromFace);
+        e3.input_states = vec![input_state(
+            3,
+            vec![DesignInputEntity {
+                entity: DesignGroupEntity::Face,
+                slot: historical_face_slot,
+                witness: Witness::default(),
+                reversed: false,
+            }],
+        )];
+        let e4 = make_extrude(40, Some(5), 6, &[400], DesignExtrudeStart::ProfilePlane);
+
+        let make_group = |scope_record: u32,
+                          ordinal: u32,
+                          record: u32,
+                          member: u32,
+                          role: DesignConstructionOperandRole,
+                          selected: Option<DesignGroupSelection>| {
+            let mut g = group(ordinal, record, &[member], DesignOperandRole::FACES);
+            let mut json_val = cadmpeg_core::serde_erase::json::to_value(&g).unwrap();
+            json_val["id"] = cadmpeg_core::json!(format!("{STREAM}:group#{record}"));
+            json_val["scope_record_index"] = cadmpeg_core::json!(scope_record);
+            g = cadmpeg_core::serde_erase::json::from_value(json_val).unwrap();
+            g.operand_role = role;
+            g.selected = selected;
+            g
+        };
+
+        let g1 = make_group(
+            10,
+            0,
+            100,
+            101,
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+            None,
+        );
+        let g2 = make_group(
+            20,
+            0,
+            200,
+            201,
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+            None,
+        );
+        let g3_profile = make_group(
+            30,
+            0,
+            300,
+            301,
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+            None,
+        );
+        let g3_start = make_group(
+            30,
+            1,
+            302,
+            303,
+            DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::Faces,
+                usage: DesignExtrudeFaceRole::Start,
+            },
+            Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Face,
+                state_id: 3,
+                member_slots: vec![Some(historical_face_slot)],
+                member_evidence: Vec::new(),
+                slots: vec![historical_face_slot],
+                inferred: false,
+            }),
+        );
+        let g4 = make_group(
+            40,
+            0,
+            400,
+            401,
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+            None,
+        );
+
+        let mut f_op = face_operand(303, historical_face_slot);
+        let mut f_json = cadmpeg_core::serde_erase::json::to_value(&f_op).unwrap();
+        f_json["id"] = cadmpeg_core::json!(format!("{STREAM}:face#303"));
+        f_json["scope_record_index"] = cadmpeg_core::json!(30);
+        f_op = cadmpeg_core::serde_erase::json::from_value(f_json).unwrap();
+
+        let scope_histories = HashMap::from([
+            (e1.id.clone(), history_id.clone()),
+            (e2.id.clone(), history_id.clone()),
+            (e3.id.clone(), history_id.clone()),
+            (e4.id.clone(), history_id.clone()),
+        ]);
+        let history_owners = HashMap::from([(
+            history_id.clone(),
+            crate::design::components::HistoryPairOwner {
+                peers: BTreeSet::new(),
+                definition: Some(root_def),
+            },
+        )]);
+
+        let e1_id = crate::record_ids::neutral_feature_id(&e1);
+        let e2_id = crate::record_ids::neutral_feature_id(&e2);
+        let e3_id = crate::record_ids::neutral_feature_id(&e3);
+
+        let asm_history = crate::history_records::AsmHistory::new(
+            history_id.clone(),
+            0,
+            None,
+            !with_states,
+            Vec::new(),
+        );
+        let mut records = super::super::records::Records {
+            design_parameter_scopes: vec![e1, e2, e3, e4],
+            design_feature_timelines: vec![timeline(STREAM, 0, &[10, 20, 30, 40])],
+            design_construction_operand_groups: vec![g1, g2, g3_profile, g3_start, g4],
+            design_face_operands: vec![f_op],
+            histories: vec![asm_history],
+            ..Default::default()
+        };
+        records.stored_histories = with_states;
+
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let demand = if with_states {
+            DecodeDemand::everything()
+        } else {
+            DecodeDemand::everything().without(Product::StoredStates)
+        };
+        let (ctx, root_view) = cadmpeg_core::decode::DecodeContext::from_root_bytes_at(
+            &f3d_bytes, &arena, &policy, demand,
+        )
+        .unwrap();
+        let scan = crate::container::scan(&ctx, root_view).unwrap();
+        let fidelity =
+            cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
+        let walk = crate::design_v11::Walk {
+            histories: crate::design_v11::states::HistorySource::Member(&scan),
+            scope_histories: &scope_histories,
+            history_owners: &history_owners,
+            fidelity: &fidelity,
+        };
+        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        namespace
+            .set_arena(
+                &ctx,
+                "design_feature_timelines",
+                &records.design_feature_timelines,
+            )
+            .unwrap();
+        namespace
+            .set_arena(
+                &ctx,
+                "design_parameter_scopes",
+                &records.design_parameter_scopes,
+            )
+            .unwrap();
+        namespace
+            .set_arena(
+                &ctx,
+                "design_construction_operand_groups",
+                &records.design_construction_operand_groups,
+            )
+            .unwrap();
+        namespace
+            .set_arena(&ctx, "design_face_operands", &records.design_face_operands)
+            .unwrap();
+        namespace
+            .set_arena(
+                &ctx,
+                crate::design_v11::records::HISTORIES,
+                &records.histories,
+            )
+            .unwrap();
+
+        let mut losses = Vec::new();
+        super::super::project(
+            &ctx,
+            &mut ir,
+            DecodeDepth::Design,
+            &[],
+            &HashMap::new(),
+            super::super::Reads {
+                document: None,
+                walk: Some(&walk),
+                retain_member_scopes: false,
+                member_scope_histories: None,
+            },
+            &mut losses,
+        )
+        .unwrap();
+        ir.finalize();
+        let validation = validate_neutral_for_decode(&ctx, &ir).unwrap();
+        (ir, losses, validation, e1_id, e2_id, e3_id)
+    };
+
+    // 1. With captured historical state: pick anchors after feature 1, resolves against
+    //    the emitted anchor evaluation (even absent from final geometry), and validates cleanly.
+    let (ir_with, losses_with, val_with, e1_id, e2_id, e3_id) = run(scale.history_smbh(), true);
+    for earlier in [&e1_id, &e2_id] {
+        assert!(ir_with.design.features.iter().any(|f| &f.id == earlier));
+    }
+    let errors_with: Vec<_> = val_with
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect();
+    assert!(errors_with.is_empty(), "{errors_with:#?}");
+    assert!(
+        !losses_with
+            .iter()
+            .any(|l| l.code == crate::loss::F3dLossCode::HistoricalFaceSlotIdentityAssumed.kind()),
+        "{losses_with:#?}"
+    );
+    let f3 = ir_with
+        .design
+        .features
+        .iter()
+        .find(|f| f.id == e3_id)
+        .unwrap();
+    let FeatureOperation::Extrude(ext3) = &f3.definition.operation else {
+        panic!("expected extrude 3");
+    };
+    let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Faces { faces, .. }) = &ext3.origin
+    else {
+        panic!("expected face origin: {:?}", ext3.origin);
+    };
+    assert_eq!(
+        faces.at,
+        Anchor::Pinned(cadmpeg_ir::design::refs::Position::After(
+            cadmpeg_ir::design::refs::Member::Feature(e1_id.clone())
+        ))
+    );
+    let Picks::Named(members) = &faces.picks else {
+        panic!("expected named picks");
+    };
+    let pick = &members.as_slice()[0];
+    let Some([EntityRef::Face(resolved_face)]) = pick.resolved.as_deref() else {
+        panic!(
+            "expected resolved historical face, got: {:?}",
+            pick.resolved
+        );
+    };
+    assert!(
+        !ir_with
+            .geometry
+            .faces
+            .iter()
+            .any(|f| &f.id == resolved_face),
+        "historical face must come from anchor state rather than final geometry"
+    );
+    assert!(ir_with.design.evaluations.iter().any(|ev| {
+        ev.of
+            == cadmpeg_ir::design::refs::Evaluated::State(
+                cadmpeg_ir::design::refs::Position::After(
+                    cadmpeg_ir::design::refs::Member::Feature(e1_id.clone()),
+                ),
+            )
+    }));
+
+    // 2. Without captured historical state: native anchor/unresolved pick is emitted
+    //    (never resolved without stored anchor state), earlier recipes remain, and
+    //    neutral validation passes cleanly.
+    let (ir_without, _losses_without, val_without, e1_id, e2_id, e3_id) =
+        run(scale.snapshot_smbh(), false);
+    let errors_without: Vec<_> = val_without
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect();
+    assert!(errors_without.is_empty(), "{errors_without:#?}");
+    assert!(ir_without.design.evaluations.is_empty());
+    for earlier in [&e1_id, &e2_id] {
+        let feat = ir_without
+            .design
+            .features
+            .iter()
+            .find(|f| f.id == *earlier)
+            .unwrap();
+        let FeatureOperation::Extrude(op) = &feat.definition.operation else {
+            panic!("expected earlier extrude recipe preserved");
+        };
+        assert!(matches!(op.profile.picks, Picks::Named(_)));
+    }
+    let f3_without = ir_without
+        .design
+        .features
+        .iter()
+        .find(|f| f.id == e3_id)
+        .unwrap();
+    let FeatureOperation::Extrude(ext3_without) = &f3_without.definition.operation else {
+        panic!("expected extrude 3");
+    };
+    let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Faces { faces, .. }) =
+        &ext3_without.origin
+    else {
+        panic!("expected face origin");
+    };
+    assert_eq!(
+        faces.at,
+        Anchor::Pinned(cadmpeg_ir::design::refs::Position::After(
+            cadmpeg_ir::design::refs::Member::Feature(e1_id)
+        ))
+    );
+    let Picks::Named(members) = &faces.picks else {
+        panic!("expected named picks");
+    };
+    let pick_without = &members.as_slice()[0];
+    assert!(pick_without.resolved.is_none());
+    assert_eq!(pick_without.target, PickTarget::Native { within: None });
+    assert!(pick_without.native.is_some());
+    assert!(pick_without.witness.is_some());
 }

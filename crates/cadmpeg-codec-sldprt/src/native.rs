@@ -92,6 +92,66 @@ impl Serialize for LaneArenaView<'_> {
     }
 }
 
+const SERIALIZE_CHUNK: usize = 512;
+
+fn set_arena_forked<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    set_arena_forked_with_schedule(
+        namespace,
+        ctx,
+        name,
+        records,
+        cadmpeg_core::parallelism::Schedule::default(),
+    )
+}
+
+pub(crate) fn set_arena_forked_with_schedule<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+    schedule: cadmpeg_core::parallelism::Schedule,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    if records.len() <= SERIALIZE_CHUNK {
+        return namespace.set_arena_from(ctx, name, records.iter());
+    }
+    let chunks = records.chunks(SERIALIZE_CHUNK).collect::<Vec<_>>();
+    let converted = ctx.map_ordered_with(schedule, &chunks, |ctx, chunk| {
+        cadmpeg_ir::native::arena_from(
+            ctx,
+            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
+        )
+    });
+    let mut arena = Vec::new();
+    if arena.try_reserve_exact(records.len()).is_err() {
+        return namespace.set_arena_from(ctx, name, records.iter());
+    }
+    for (index, chunk) in converted.into_iter().enumerate() {
+        let source = match chunk {
+            Ok(chunk) => {
+                arena.extend(chunk);
+                continue;
+            }
+            Err(cadmpeg_ir::NativeConvertError::WriteRecord { ordinal, source }) => {
+                cadmpeg_ir::NativeConvertError::WriteRecord {
+                    ordinal: index * SERIALIZE_CHUNK + ordinal,
+                    source,
+                }
+            }
+            Err(source) => source,
+        };
+        return Err(cadmpeg_ir::NativeConvertError::Arena {
+            arena: name.to_owned(),
+            source: Box::new(source),
+        });
+    }
+    namespace.set_arena_records(name, arena)
+}
+
 macro_rules! lane_family {
     ($arena:literal, $field:ident) => {
         SldprtFamilyRow {
@@ -99,14 +159,12 @@ macro_rules! lane_family {
             exactness: (),
             phase: Phase::ArenaOnly,
             emit: |ctx, model, row, namespace| {
-                namespace.set_arena_from(
-                    ctx,
-                    row.arena,
-                    model
-                        .feature_input_lanes
-                        .iter()
-                        .flat_map(|lane| lane.$field.iter()),
-                )
+                let records = model
+                    .feature_input_lanes
+                    .iter()
+                    .flat_map(|lane| lane.$field.iter())
+                    .collect::<Vec<_>>();
+                set_arena_forked(namespace, ctx, row.arena, &records)
             },
             len: |model| {
                 model
@@ -126,11 +184,12 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena_from(
-                ctx,
-                row.arena,
-                model.feature_histories.iter().map(HistoryArenaView),
-            )
+            let records = model
+                .feature_histories
+                .iter()
+                .map(HistoryArenaView)
+                .collect::<Vec<_>>();
+            set_arena_forked(namespace, ctx, row.arena, &records)
         },
         len: |model| model.feature_histories.len(),
         counts_toward_emptiness: true,
@@ -140,7 +199,7 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena(ctx, row.arena, &model.pmi_dimensions)
+            set_arena_forked(namespace, ctx, row.arena, &model.pmi_dimensions)
         },
         len: |model| model.pmi_dimensions.len(),
         counts_toward_emptiness: true,
@@ -150,14 +209,12 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena_from(
-                ctx,
-                row.arena,
-                model
-                    .feature_histories
-                    .iter()
-                    .flat_map(|history| history.configurations.iter()),
-            )
+            let records = model
+                .feature_histories
+                .iter()
+                .flat_map(|history| history.configurations.iter())
+                .collect::<Vec<_>>();
+            set_arena_forked(namespace, ctx, row.arena, &records)
         },
         len: |model| {
             model
@@ -173,14 +230,12 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena_from(
-                ctx,
-                row.arena,
-                model
-                    .feature_histories
-                    .iter()
-                    .flat_map(|history| history.features.iter()),
-            )
+            let records = model
+                .feature_histories
+                .iter()
+                .flat_map(|history| history.features.iter())
+                .collect::<Vec<_>>();
+            set_arena_forked(namespace, ctx, row.arena, &records)
         },
         len: |model| {
             model
@@ -196,11 +251,12 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            namespace.set_arena_from(
-                ctx,
-                row.arena,
-                model.feature_input_lanes.iter().map(LaneArenaView),
-            )
+            let records = model
+                .feature_input_lanes
+                .iter()
+                .map(LaneArenaView)
+                .collect::<Vec<_>>();
+            set_arena_forked(namespace, ctx, row.arena, &records)
         },
         len: |model| model.feature_input_lanes.len(),
         counts_toward_emptiness: true,

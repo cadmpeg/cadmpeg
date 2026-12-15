@@ -79,6 +79,7 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
                             domain: None,
                             witness: Some(witness_at(at)),
                             resolved: None,
+                            resolution: None,
                         }])
                         .unwrap(),
                     ),

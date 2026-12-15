@@ -239,10 +239,15 @@ fn decode_general_note_preserves_non_simple_form() {
             .len(),
         2
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
+            .collect::<Vec<_>>(),
+        [IgesLossCode::NoteStringRelationNotStated.kind()]
     );
 }
 
@@ -278,10 +283,21 @@ fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
                 .len(),
             count
         );
-        assert!(
-            result.report().losses.is_empty(),
-            "form {form}: {:#?}",
-            result.report().losses
+        let expected = if form == 0 {
+            Vec::new()
+        } else {
+            vec![IgesLossCode::NoteStringRelationNotStated.kind()]
+        };
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
+                .collect::<Vec<_>>(),
+            expected,
+            "form {form}"
         );
     }
 }
@@ -304,10 +320,15 @@ fn decode_general_note_keeps_primary_projection_when_trailing_groups_are_invalid
             .len(),
         1
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
+            .collect::<Vec<_>>(),
+        [IgesLossCode::NoteStringRelationNotStated.kind()]
     );
 }
 
@@ -330,7 +351,11 @@ fn decode_general_note_defaulted_final_string_keeps_every_declared_string() {
     assert_eq!(strings[1]["declared_character_count"], 0);
     assert!(strings[1]["text"].is_null());
     assert!(
-        result.report().losses.is_empty(),
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
         "{:#?}",
         result.report().losses
     );

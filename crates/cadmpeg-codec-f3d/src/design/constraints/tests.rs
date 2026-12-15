@@ -2,8 +2,8 @@
 
 use super::{
     exact_circular_pattern, exact_rectangular_pattern, exact_text_relation, fixed_point_losses,
-    project_sketch_constraints, scalar_close, translated_sketch_geometry_matches,
-    RectangularPatternDistanceForm,
+    project_sketch_constraints, scalar_close, spatial_fixed_point_constraints,
+    translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
 use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
 use crate::loss::F3dLossCode;
@@ -958,6 +958,22 @@ fn fixed_lane_point(
     lane_three: bool,
     entity_genesis: Option<u64>,
 ) -> SketchPoint {
+    let lanes: &[usize] = if lane_three { &[3] } else { &[] };
+    genesis_lane_point(scope, record_index, lanes, entity_genesis)
+}
+
+/// A point of the fixed record form, genesis `2`, that sets the flag lanes
+/// `lanes`.
+fn lane_point(scope: &str, record_index: u32, lanes: &[usize]) -> SketchPoint {
+    genesis_lane_point(scope, record_index, lanes, Some(2))
+}
+
+fn genesis_lane_point(
+    scope: &str,
+    record_index: u32,
+    lanes: &[usize],
+    entity_genesis: Option<u64>,
+) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
         u64::from(record_index),
         SketchPointClosure::Selector2State1,
@@ -965,7 +981,9 @@ fn fixed_lane_point(
         0.0,
     );
     if let SketchPointRecordForm::Version11 { flags, .. } = &mut record_form {
-        flags[3] = lane_three;
+        for lane in lanes {
+            flags[*lane] = true;
+        }
     }
     SketchPoint::try_from(SketchPointDraft {
         id: format!("{scope}:sketch-point#{record_index}"),
@@ -1021,7 +1039,7 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         fixed.definition
     );
     assert_eq!(fixed.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &entities);
+    let losses = fixed_point_losses(&points, &entities, &[]);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1038,7 +1056,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
     let entities = [point_entity("generated:test:entity#other", 0.0)
         .with_native_ref(Some(format!("{scope}:sketch-point#21")))];
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities);
+    let losses = fixed_point_losses(&points, &entities, &[]);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1054,12 +1072,185 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     let points = [fixed_lane_point(&scope, 20, true, None)];
     let entities = points.each_ref().map(projected_point_entity);
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities);
+    let losses = fixed_point_losses(&points, &entities, &[]);
     let [unassigned] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
     assert_eq!(
         unassigned.code,
         F3dLossCode::SketchFixedLaneUnassigned.kind()
+    );
+}
+
+fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchEntity {
+    spatial_entity(
+        point.record_index,
+        crate::design::sketches::SpatialSketchGeometry::Point {
+            position: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                1.0, 2.0, 1.5,
+            ))
+            .unwrap(),
+        },
+    )
+    .with_native_ref(Some(point.id.clone()))
+}
+
+fn spatial_entity(
+    index: u32,
+    geometry: crate::design::sketches::SpatialSketchGeometry,
+) -> crate::design::sketches::SpatialSketchEntity {
+    crate::design::sketches::SpatialSketchEntity::new(
+        cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(format!(
+            "synthetic:test:spatial-entity#{index}"
+        ))
+        .unwrap(),
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("synthetic:test:spatial-sketch#fixed")
+            .unwrap(),
+        geometry,
+    )
+}
+
+fn spatial_constraint(
+    definition: crate::design::sketches::SpatialSketchConstraintDefinition,
+) -> crate::design::sketches::SpatialSketchConstraint {
+    crate::design::sketches::SpatialSketchConstraint {
+        id: crate::ids::neutral_sketch_constraint_id("synthetic:test:relation#1", 1),
+        sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint(
+            "synthetic:test:spatial-sketch#fixed",
+        )
+        .unwrap(),
+        definition,
+        native_ref: Some("synthetic:test:relation#1".to_owned()),
+    }
+}
+
+#[test]
+fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let points = [
+        fixed_form_point(&scope, 20, true),
+        fixed_form_point(&scope, 21, false),
+    ];
+    let entities = points.each_ref().map(spatial_point);
+    let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
+    let [relation] = fixed.as_slice() else {
+        panic!("one relation: {fixed:#?}");
+    };
+    assert!(
+        matches!(
+            &relation.definition,
+            crate::design::sketches::SpatialSketchConstraintDefinition::Fixed { entity }
+                if entity == entities[0].id()
+        ),
+        "{:#?}",
+        relation.definition
+    );
+    assert_eq!(relation.native_ref.as_deref(), Some(points[0].id.as_str()));
+    let losses = fixed_point_losses(&points, &[], &fixed);
+    let [assumed] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(assumed.code, F3dLossCode::SketchFixedPointAssumed.kind());
+}
+
+#[test]
+fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let point = lane_point(&scope, 20, &[0, 3]);
+    assert!(point.fixed_form());
+    let points = [point];
+    let entities = points.each_ref().map(spatial_point);
+    let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
+    assert!(fixed.is_empty(), "{fixed:#?}");
+    let losses = fixed_point_losses(&points, &[], &fixed);
+    let [unprojected] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        unprojected.code,
+        F3dLossCode::SketchFixedPointUnprojected.kind()
+    );
+}
+
+#[test]
+fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
+    use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let points = [fixed_form_point(&scope, 20, true)];
+    let entities = points.each_ref().map(spatial_point);
+    let line = spatial_entity(
+        99,
+        crate::design::sketches::SpatialSketchGeometry::Line {
+            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                0.0, 0.0, 0.0,
+            ))
+            .unwrap(),
+            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 4.0, 3.0))
+                .unwrap(),
+        },
+    );
+    let coincident = spatial_constraint(Definition::Coincident {
+        first: entities[0].id().clone(),
+        second: line.id().clone(),
+    });
+    assert!(spatial_fixed_point_constraints(&points, &[], &entities, &[coincident]).is_empty());
+    let native = spatial_constraint(Definition::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new("symmetry").unwrap(),
+        native_state: None,
+        parameter: None,
+        operands: vec![crate::design::sketches::SketchNativeOperand {
+            native_kind: cadmpeg_core::text::NonBlankString::new("point").unwrap(),
+            field: None,
+            object_index: Some(20),
+            native_ref: Some(points[0].id.clone()),
+        }],
+    });
+    let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[native]);
+    assert!(fixed.is_empty(), "{fixed:#?}");
+    let losses = fixed_point_losses(&points, &[], &fixed);
+    let [unprojected] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        unprojected.code,
+        F3dLossCode::SketchFixedPointUnprojected.kind()
+    );
+}
+
+#[test]
+fn a_fixed_point_whose_spatial_entity_is_not_a_point_states_no_relation() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let points = [fixed_form_point(&scope, 20, true)];
+    let curve = spatial_entity(
+        20,
+        crate::design::sketches::SpatialSketchGeometry::Line {
+            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                0.0, 0.0, 0.0,
+            ))
+            .unwrap(),
+            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 1.5))
+                .unwrap(),
+        },
+    )
+    .with_native_ref(Some(points[0].id.clone()));
+    assert!(spatial_fixed_point_constraints(&points, &[], &[curve], &[]).is_empty());
+}
+
+#[test]
+fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
+    let relation =
+        rectangular_point_relation(3, 1.0, RectangularPatternDistanceForm::SeedToFinalSpan);
+    let scope = crate::ids::native_stream(&relation.id).unwrap().to_owned();
+    let points = [fixed_form_point(&scope, 2, true)];
+    let entities = points.each_ref().map(spatial_point);
+    let fixed = spatial_fixed_point_constraints(&points, &[relation], &entities, &[]);
+    assert!(fixed.is_empty(), "{fixed:#?}");
+    let losses = fixed_point_losses(&points, &[], &fixed);
+    let [unprojected] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        unprojected.code,
+        F3dLossCode::SketchFixedPointUnprojected.kind()
     );
 }

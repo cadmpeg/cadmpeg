@@ -192,7 +192,7 @@ impl ArchiveSession {
         let local = self.member_checkpoint(path)?.resume(&arena);
         local.take_trace();
         let mut scan = crate::container::scan_member(&local, root, path)?;
-        scan.lineage_members = Some(self.lineage.clone());
+        scan.set_lineage_members(self.lineage.clone());
         work(&scan)
     }
 
@@ -303,12 +303,12 @@ pub(super) fn classify_members<'a>(
         .map(|entry| entry.name.as_str())
         .filter(|name| crate::container::is_f3d_name(name))
     {
-        super::observer::classifying(member_path, |timing| {
+        crate::f3z_observer::classifying(member_path, |timing| {
             let checkpoint = ctx.checkpoint();
             let arena = DecodeArena::new();
             let mut opened = false;
             let classified = {
-                let root = super::observer::timed(&mut timing.nested_scan, || {
+                let root = crate::f3z_observer::timed(&mut timing.nested_scan, || {
                     if scan.has_entry(member_path) {
                         scan.member_view(&arena, member_path)
                     } else {
@@ -321,16 +321,16 @@ pub(super) fn classify_members<'a>(
                     opened = true;
                     ctx.with_arena(&arena, |local| {
                         let mut member_scan =
-                            super::observer::timed(&mut timing.nested_scan, || {
+                            crate::f3z_observer::timed(&mut timing.nested_scan, || {
                                 crate::container::scan_member(local, view, member_path)
                             })?;
-                        member_scan.lineage_members = Some(lineage.clone());
-                        Ok(super::observer::timed(&mut timing.layers, || {
-                            crate::dialect::classify_layers(&member_scan)
+                        member_scan.set_lineage_members(lineage.clone());
+                        Ok(crate::f3z_observer::timed(&mut timing.layers, || {
+                            crate::report::classify_layers(&member_scan)
                         })
                         .map(|(layers, losses)| {
                             let metadata = with_metadata.then(|| {
-                                super::observer::timed(&mut timing.metadata, || {
+                                crate::f3z_observer::timed(&mut timing.metadata, || {
                                     Box::new(member_metadata(&checkpoint, &arena, &member_scan))
                                 })
                             });
@@ -364,7 +364,7 @@ pub(super) fn classify_members<'a>(
                             if crate::design::decode::record::is_fatal(&error) {
                                 error
                             } else {
-                                crate::design::decode::record::give_up_error(cause, &why)
+                                crate::loss::give_up_error(cause, &why)
                             },
                         )? {
                             given = true;
@@ -394,7 +394,7 @@ pub(super) fn classify_members<'a>(
                 let facts = u64_from_index(metadata.references.len() + 1);
                 ctx.charge_entities(facts, "cache F3Z member metadata")?;
             }
-            super::observer::timed(&mut timing.layers, || {
+            crate::f3z_observer::timed(&mut timing.layers, || {
                 for loss in &mut member_losses {
                     loss.message = format!("archive member {member_path}: {}", loss.message);
                 }

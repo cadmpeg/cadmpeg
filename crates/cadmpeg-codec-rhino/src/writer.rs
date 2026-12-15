@@ -3,13 +3,15 @@
 
 use crate::mesh::FaceIndexWidth;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Seek, SeekFrom, Write};
 
 mod convert;
 mod exact;
+mod materials;
 mod model;
 mod ordered;
+mod product;
 mod subd;
 pub(crate) mod target;
 use model::{
@@ -195,7 +197,14 @@ fn write_seekable(
     output: &mut dyn WriteSeek,
 ) -> Result<Written, CodecError> {
     let mut plan = prepare_write(ir, version, unjoined, ctx, Schedule::default())?;
-    write_archive_prefix(ir.tolerances.linear.get(), plan.angular, version, output)?;
+    write_archive_prefix(
+        ir.tolerances.linear.get(),
+        plan.angular,
+        &plan.materials,
+        &plan.instance_definitions,
+        version,
+        output,
+    )?;
     let table_start = output.stream_position()?;
     output.write_all(&TCODE_OBJECT_TABLE.to_le_bytes())?;
     output.write_all(&0_i64.to_le_bytes())?;
@@ -221,6 +230,8 @@ fn write_seekable(
 fn write_archive_prefix(
     linear: f64,
     angular: f64,
+    materials: &[Vec<u8>],
+    instance_definitions: &[Vec<u8>],
     version: RhinoArchiveVersion,
     output: &mut dyn WriteSeek,
 ) -> Result<(), CodecError> {
@@ -237,19 +248,19 @@ fn write_archive_prefix(
         TCODE_SETTINGS_TABLE,
         &[units_record(linear, angular)?],
     )?)?;
-    for typecode in [
-        TCODE_BITMAP_TABLE,
-        TCODE_TEXTURE_MAPPING_TABLE,
-        TCODE_MATERIAL_TABLE,
-        TCODE_LINETYPE_TABLE,
-        TCODE_GROUP_TABLE,
-        TCODE_FONT_TABLE,
-        TCODE_DIMSTYLE_TABLE,
-        TCODE_LIGHT_TABLE,
-        TCODE_HATCH_PATTERN_TABLE,
-        TCODE_INSTANCE_DEFINITION_TABLE,
+    for (typecode, rows) in [
+        (TCODE_BITMAP_TABLE, &[][..]),
+        (TCODE_TEXTURE_MAPPING_TABLE, &[][..]),
+        (TCODE_MATERIAL_TABLE, materials),
+        (TCODE_LINETYPE_TABLE, &[][..]),
+        (TCODE_GROUP_TABLE, &[][..]),
+        (TCODE_FONT_TABLE, &[][..]),
+        (TCODE_DIMSTYLE_TABLE, &[][..]),
+        (TCODE_LIGHT_TABLE, &[][..]),
+        (TCODE_HATCH_PATTERN_TABLE, &[][..]),
+        (TCODE_INSTANCE_DEFINITION_TABLE, instance_definitions),
     ] {
-        output.write_all(&table(typecode, &[])?)?;
+        output.write_all(&table(typecode, rows)?)?;
         if typecode == TCODE_LINETYPE_TABLE {
             output.write_all(&table(
                 TCODE_LAYER_TABLE,
@@ -283,6 +294,10 @@ struct BrepPayload {
 }
 
 struct WritePlan {
+    /// Material table records.
+    materials: Vec<Vec<u8>>,
+    /// Instance definition table records.
+    instance_definitions: Vec<Vec<u8>>,
     /// The object records, in object-table order.
     records: std::io::Cursor<Vec<u8>>,
     /// The angular tolerance the settings table states.
@@ -945,9 +960,9 @@ fn range_losses(
     losses
 }
 
-/// A Brep object record, the validation losses of its geometry, and the
-/// trims of its measured faces that leave their edges ([`model::TrimMiss`]).
-type BrepRecord = (Vec<u8>, Vec<LossNote>, Vec<model::TrimMiss>);
+/// A Brep object record, the validation losses of its geometry, the trims of
+/// its measured faces that leave their edges ([`model::TrimMiss`]), and its bbox.
+type BrepRecord = (Vec<u8>, Vec<LossNote>, Vec<model::TrimMiss>, product::BBox);
 
 /// The Breps one scope is written as, each with its object record or the
 /// reason it has none, and the scope's findings.
@@ -969,6 +984,8 @@ fn scope_write(
     compounds: &convert::CompoundIndex<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
+    style: materials::ObjectStyle,
+    face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<ScopeWrite, CodecError> {
     let (first, first_ranges) = range_open_edges(ctx, &scope.ir, &BTreeSet::new())?;
     let ranging = faces_on_ranged_edges(&scope.ir, &first);
@@ -995,16 +1012,16 @@ fn scope_write(
         let (pieces, findings) = brep_pieces(ctx, compounds, scope, ranged, &refused)?;
         let pieces = pieces
             .into_iter()
-            .map(
-                |piece| match brep_record(ctx, &piece, archive_version, &ranging) {
+            .map(|piece| {
+                match brep_record(ctx, &piece, archive_version, &ranging, style, face_styles) {
                     Err(error @ CodecError::ResourceLimit(_)) => Err(error),
                     record => Ok((piece, record)),
-                },
-            )
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let before = refused.len();
         for (_, record) in &pieces {
-            let Ok((_, _, misses)) = record else {
+            let Ok((_, _, misses, _)) = record else {
                 continue;
             };
             for miss in misses {
@@ -1116,6 +1133,8 @@ fn brep_record(
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
     measured: &BTreeSet<String>,
+    style: materials::ObjectStyle,
+    face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<BrepRecord, CodecError> {
     let placed;
     let mut dropped_tolerances = None;
@@ -1128,18 +1147,19 @@ fn brep_record(
         }
         None => &scope.ir,
     };
-    let mut model = WritableModel::try_new(ctx, ir, measured)?;
+    let mut model =
+        WritableModel::try_new(ctx, ir, measured, archive_version.uses_face_array_v2())?;
     model.losses.extend(dropped_tolerances);
-    let payload = brep_payload(ctx, &model, archive_version)?;
+    let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
+    let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
     let body = model.body;
     let record = brep_object_record(
         &payload,
         &scope.identity,
         written_name(body.name.as_deref()),
-        body.color,
-        body.visible,
+        style,
     )?;
-    Ok((record, model.losses, model.trim_misses))
+    Ok((record, model.losses, model.trim_misses, bbox))
 }
 
 /// The largest factor by which the linear part of `rows` stretches a
@@ -1494,6 +1514,7 @@ fn joined_curve_record(
     ctx: &DecodeContext<'_>,
     compounds: &convert::CompoundIndex<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
+    style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     let id = curve.id.as_str();
     let unwritable = |reason: String| {
@@ -1509,7 +1530,7 @@ fn joined_curve_record(
         cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs),
     );
     let (class, payload) = WritableObjectCurve::try_new(&joined)?.payload()?;
-    attributed_object_record(4, class, &payload, id, None, None, None)
+    attributed_object_record_styled(4, class, &payload, id, None, style)
 }
 
 /// An object name as 3DM holds it: up to its first NUL character.
@@ -1521,14 +1542,13 @@ fn point_record(
     point: cadmpeg_ir::math::Point3,
     identity: &str,
     name: Option<&str>,
-    color: Option<cadmpeg_ir::topology::Color>,
-    visible: Option<bool>,
+    style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     let mut payload = vec![0x10];
     payload.extend(point.x.to_le_bytes());
     payload.extend(point.y.to_le_bytes());
     payload.extend(point.z.to_le_bytes());
-    attributed_object_record(1, POINT_CLASS, &payload, identity, name, color, visible)
+    attributed_object_record_styled(1, POINT_CLASS, &payload, identity, name, style)
 }
 
 fn prepare_write(
@@ -1578,6 +1598,8 @@ fn prepare_write(
         topology_points.extend(scope.points.iter().copied());
     }
 
+    let mut materials = materials::MaterialPlan::prepare(ir)?;
+    let mut product_plan = product::ProductPlan::prepare(ir);
     let mut records = Records {
         file: std::io::Cursor::new(Vec::new()),
         omitted: Vec::new(),
@@ -1586,9 +1608,32 @@ fn prepare_write(
     let mut cut_names = Vec::new();
     let mut written_carriers = BTreeSet::new();
     let mut parts = Vec::new();
-    let scope_writes = ordered::map_until_error(schedule, ctx, &breps, |ctx, scope| {
-        scope_write(ctx, &compounds, scope, archive_version)
-    });
+    let mut brep_styles = Vec::with_capacity(breps.len());
+    for scope in &breps {
+        let body = &scope.ir.geometry.bodies[0];
+        let body_id = body.id.as_str();
+        let owner_def = product_plan.body_owner(body_id);
+        let faces = scope.ir.geometry.faces.iter().collect::<Vec<_>>();
+        let (mut style, face_styles) = materials.brep_style(
+            &scope.identity,
+            body_id,
+            owner_def,
+            body.color,
+            body.visible,
+            &faces,
+        )?;
+        style.idef_member = product_plan.is_idef_body(body_id);
+        brep_styles.push((style, face_styles));
+    }
+    let brep_inputs = breps.iter().zip(&brep_styles).collect::<Vec<_>>();
+    let scope_writes = ordered::map_until_error(
+        schedule,
+        ctx,
+        &brep_inputs,
+        |ctx, (scope, (style, face_styles))| {
+            scope_write(ctx, &compounds, scope, archive_version, *style, face_styles)
+        },
+    );
     for (scope, write) in breps.iter().zip(scope_writes) {
         let ScopeWrite {
             pieces,
@@ -1626,10 +1671,15 @@ fn prepare_write(
         }
         let first_written = written_pieces.len();
         for (piece, built) in pieces {
-            let Some((record, findings, _)) = records.admit(&piece.identity, built)? else {
+            let Some((record, findings, _, bbox)) = records.admit(&piece.identity, built)? else {
                 continue;
             };
             records.file.write_all(&record)?;
+            product_plan.record_body_object(
+                piece.ir.geometry.bodies[0].id.as_str(),
+                object_uuid(&piece.identity),
+                bbox,
+            );
             losses.extend(findings);
             let name = piece.ir.geometry.bodies[0].name.as_deref();
             if name != written_name(name) {
@@ -1708,6 +1758,23 @@ fn prepare_write(
                 )));
             }
         }
+        if !scope_findings.assumed_bands.is_empty() {
+            let written_faces = scope_pieces
+                .iter()
+                .flat_map(|piece| &piece.ir.geometry.faces)
+                .map(|face| face.id.as_str())
+                .collect::<BTreeSet<_>>();
+            for band in &scope_findings.assumed_bands {
+                if written_faces.contains(band.face.as_str()) {
+                    losses.push(RhinoLossCode::WriterTorusBandAssumed.note(format!(
+                        "face {} of {} is written on the band of its torus between the stated v \
+                         values of its rings, as the directions of its rings {} and {} along \
+                         their coedges are not decided",
+                        band.face, scope.identity, band.rings[0], band.rings[1]
+                    )));
+                }
+            }
+        }
         losses.extend(range_losses(
             &ranges,
             scope,
@@ -1728,34 +1795,48 @@ fn prepare_write(
     for point in geometry.points.iter().filter(|point| {
         !topology_points.contains(point.id.as_str()) && !is_support(point.source_object.as_ref())
     }) {
-        let built = point_record(point.position().get(), point.id.as_str(), None, None, None);
+        let style = materials.object_style(
+            &materials::TargetKey::Point(point.id.as_str().to_owned()),
+            None,
+            None,
+            None,
+        );
+        let built = point_record(point.position().get(), point.id.as_str(), None, style);
         if let Some(record) = records.admit(point.id.as_str(), built)? {
             records.file.write_all(&record)?;
         }
     }
     let mut tolerant_vertices = Vec::new();
     for (body, scope) in &general {
+        let mut style = materials.object_style(
+            &materials::TargetKey::Body(body.id.as_str().to_owned()),
+            product_plan.body_owner(body.id.as_str()),
+            body.color,
+            body.visible,
+        );
+        style.idef_member = product_plan.is_idef_body(body.id.as_str());
         let built = point_group(ir, body, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
+            let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
-                point_record(*point, body.id.as_str(), name, body.color, body.visible)?
+                point_record(*point, body.id.as_str(), name, style)?
             } else {
-                attributed_object_record(
+                attributed_object_record_styled(
                     2,
                     POINT_CLOUD_CLASS,
                     &point_cloud_payload(&group.points)?,
                     body.id.as_str(),
                     name,
-                    body.color,
-                    body.visible,
+                    style,
                 )?
             };
-            Ok((record, group.tolerant_vertices))
+            Ok((record, group.tolerant_vertices, bbox))
         });
-        let Some((record, vertices)) = records.admit(body.id.as_str(), built)? else {
+        let Some((record, vertices, bbox)) = records.admit(body.id.as_str(), built)? else {
             continue;
         };
         records.file.write_all(&record)?;
+        product_plan.record_body_object(body.id.as_str(), object_uuid(body.id.as_str()), bbox);
         tolerant_vertices.extend(vertices);
         if body.name.as_deref() != written_name(body.name.as_deref()) {
             cut_names.push(body.id.as_str().to_owned());
@@ -1793,7 +1874,13 @@ fn prepare_write(
         let Some(curve) = free_by_id.get(id).copied() else {
             continue;
         };
-        match joined_curve_record(ctx, &compounds, curve) {
+        let style = materials.object_style(
+            &materials::TargetKey::Curve(id.to_owned()),
+            None,
+            None,
+            None,
+        );
+        match joined_curve_record(ctx, &compounds, curve, style) {
             Ok(record) => {
                 records.file.write_all(&record)?;
                 written_carriers.insert(id);
@@ -1814,10 +1901,16 @@ fn prepare_write(
         .copied()
         .filter(|curve| !covered.contains(curve.id.as_str()))
     {
+        let style = materials.object_style(
+            &materials::TargetKey::Curve(curve.id.as_str().to_owned()),
+            None,
+            None,
+            None,
+        );
         let built = WritableObjectCurve::try_new(curve)
             .and_then(|writable| writable.payload())
             .and_then(|(class, payload)| {
-                attributed_object_record(4, class, &payload, curve.id.as_str(), None, None, None)
+                attributed_object_record_styled(4, class, &payload, curve.id.as_str(), None, style)
             });
         let Some(record) = records.admit(curve.id.as_str(), built)? else {
             continue;
@@ -1838,10 +1931,23 @@ fn prepare_write(
         .iter()
         .filter(|surface| !topology_surfaces.contains(surface.id.as_str()))
     {
+        let style = materials.object_style(
+            &materials::TargetKey::Surface(surface.id.as_str().to_owned()),
+            None,
+            None,
+            None,
+        );
         let built = WritableFaceSurface::try_new(surface)
             .and_then(WritableFaceSurface::payload)
             .and_then(|(class, payload)| {
-                attributed_object_record(8, class, &payload, surface.id.as_str(), None, None, None)
+                attributed_object_record_styled(
+                    8,
+                    class,
+                    &payload,
+                    surface.id.as_str(),
+                    None,
+                    style,
+                )
             });
         if let Some(record) = records.admit(surface.id.as_str(), built)? {
             records.file.write_all(&record)?;
@@ -1856,10 +1962,36 @@ fn prepare_write(
         .iter()
         .filter(|mesh| !withheld.contains(mesh.id.as_str()))
     {
+        let (own_name, own_color, own_visible) = match &mesh.of {
+            cadmpeg_ir::tessellation::Meshed::Definition {
+                name,
+                color,
+                visible,
+                ..
+            } => (
+                name.as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                *color,
+                *visible,
+            ),
+            _ => (None, None, None),
+        };
+        let written_mesh_name = written_name(own_name);
+        let mut style = materials.object_style(
+            &materials::TargetKey::Tessellation(mesh.id.as_str().to_owned()),
+            product_plan.mesh_owner(mesh.id.as_str()),
+            own_color,
+            own_visible,
+        );
+        style.idef_member = product_plan.is_idef_mesh(mesh.id.as_str());
+        let bbox = product::BBox::from_points(mesh.vertices().iter().map(|point| point.get()));
         let built = check_mesh(mesh).and_then(|admission| {
-            let payload = mesh_payload(&MeshRows::of(mesh, &admission.channels), archive_version)?;
+            let payload = mesh_payload(
+                &MeshRows::of(mesh, &admission.channels, &admission.vertex_colors),
+                archive_version,
+            )?;
             Ok((
-                mesh_object_record(&payload, mesh.id.as_str())?,
+                mesh_object_record(&payload, mesh.id.as_str(), written_mesh_name, style)?,
                 admission.omitted,
             ))
         });
@@ -1867,6 +1999,10 @@ fn prepare_write(
             continue;
         };
         records.file.write_all(&record)?;
+        product_plan.record_mesh_object(mesh.id.as_str(), object_uuid(mesh.id.as_str()), bbox);
+        if own_name != written_mesh_name {
+            cut_names.push(mesh.id.as_str().to_owned());
+        }
         if !omitted.is_empty() {
             losses.push(RhinoLossCode::WriterMeshDataOmitted.note(format!(
                 "mesh {} is written without its {}, which a 3DM mesh does not hold",
@@ -1898,11 +2034,31 @@ fn prepare_write(
             Some(owner) => format!("cage {} of body {}", surface.id, owner.body.id),
             None => surface.id.as_str().to_owned(),
         };
-        let built = cage_record(surface, body, identity, name, archive_version);
+        let style = if let Some(body) = body {
+            let body_id = body.id.as_str();
+            let mut style = materials.object_style(
+                &materials::TargetKey::Body(body_id.to_owned()),
+                product_plan.body_owner(body_id),
+                body.color,
+                body.visible,
+            );
+            style.idef_member = product_plan.is_idef_body(body_id);
+            style
+        } else {
+            materials::ObjectStyle::default()
+        };
+        let built = cage_record(surface, body, identity, name, style, archive_version);
         let Some(written) = records.admit(&named, built)? else {
             continue;
         };
         records.file.write_all(&written.record)?;
+        if let Some(owner) = owner {
+            product_plan.record_body_object(
+                owner.body.id.as_str(),
+                object_uuid(identity),
+                written.bbox,
+            );
+        }
         if written.fanned {
             fanned_cages.push(surface.id.as_str());
         }
@@ -1973,6 +2129,16 @@ fn prepare_write(
             cages.join(", ")
         )));
     }
+
+    let instance_definitions = product_plan.emit_references_and_definitions(
+        ir,
+        archive_version,
+        &mut materials,
+        &mut records,
+    )?;
+    let material_records = materials.encode_records(archive_version)?;
+    losses.extend(materials.into_losses(ir));
+    losses.extend(product_plan.into_losses());
 
     for (body, pieces) in splits {
         losses.push(RhinoLossCode::WriterBodySplit.note(format!(
@@ -2076,6 +2242,8 @@ fn prepare_write(
         periodic_flags_changed(ir, &written_carriers),
     ));
     Ok(WritePlan {
+        materials: material_records,
+        instance_definitions,
         records: records.file,
         angular,
         losses,
@@ -2086,6 +2254,7 @@ fn prepare_write(
 /// not hold, and whether its control net is fanned or quantized.
 struct CageRecord {
     record: Vec<u8>,
+    bbox: product::BBox,
     form: subd::CageForm,
     unheld: Vec<subd::Unheld>,
     fanned: bool,
@@ -2099,18 +2268,16 @@ fn cage_record(
     body: Option<&cadmpeg_ir::topology::Body>,
     identity: &str,
     name: Option<&str>,
+    style: materials::ObjectStyle,
     archive_version: RhinoArchiveVersion,
 ) -> Result<CageRecord, CodecError> {
     let form = subd::cage_form(surface.scheme, &surface.cage, archive_version)?;
     let transform = body.and_then(|body| body.transform);
     let cage = subd::placed(&surface.cage, transform)?;
+    let bbox =
+        product::BBox::from_points(cage.vertices().iter().map(|vertex| vertex.point().get()));
     let reflection = subd::reflection(&surface.cage, transform, archive_version);
-    let attributes = object_attributes_payload(
-        identity,
-        name,
-        body.and_then(|body| body.color),
-        body.and_then(|body| body.visible),
-    )?;
+    let attributes = object_attributes_payload_styled(identity, name, style)?;
     let unheld = match form {
         subd::CageForm::ControlMesh => Vec::new(),
         subd::CageForm::Subd | subd::CageForm::MeshProxy => subd::unheld(
@@ -2132,6 +2299,7 @@ fn cage_record(
         )?;
         return Ok(CageRecord {
             record,
+            bbox,
             form,
             unheld,
             fanned: false,
@@ -2162,6 +2330,7 @@ fn cage_record(
     )?;
     Ok(CageRecord {
         record,
+        bbox,
         form,
         unheld,
         fanned: !proxied && mesh.fanned,
@@ -2389,6 +2558,7 @@ fn brep_payload(
     ctx: &DecodeContext<'_>,
     model: &WritableModel<'_>,
     archive_version: RhinoArchiveVersion,
+    face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<BrepPayload, CodecError> {
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
@@ -2542,11 +2712,14 @@ fn brep_payload(
         .iter()
         .enumerate()
         .map(|(index, face)| {
+            let material_channel = face_styles
+                .get(face.source.id.as_str())
+                .map_or(0, |style| style.material_channel);
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             record.extend(indexes(&wire_indexes(face.loops.iter().copied())?)?);
             record.extend(wire_index(face.surface)?.to_le_bytes());
             record.extend(i32::from(face.source.sense == Sense::Reversed).to_le_bytes());
-            record.extend(0_i32.to_le_bytes());
+            record.extend(material_channel.to_le_bytes());
             Ok(record)
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
@@ -2557,6 +2730,7 @@ fn brep_payload(
             .iter()
             .map(|face| face.source)
             .collect::<Vec<_>>(),
+        face_styles,
         archive_version,
     )?);
     let min = model.vertices.iter().fold([f64::INFINITY; 3], |a, vertex| {
@@ -3571,6 +3745,7 @@ fn raw_array(records: &[Vec<u8>]) -> Result<Vec<u8>, CodecError> {
 fn face_array(
     records: &[Vec<u8>],
     faces: &[&cadmpeg_ir::topology::Face],
+    face_styles: &HashMap<String, materials::FaceStyle>,
     archive_version: RhinoArchiveVersion,
 ) -> Result<Vec<u8>, CodecError> {
     let version_two = archive_version.uses_face_array_v2();
@@ -3590,7 +3765,12 @@ fn face_array(
         body.extend(&Sha256::digest(face.id.as_str().as_bytes())[..16]);
     }
     if version_two {
-        body.push(0);
+        if let Some(color_bytes) = materials::encode_face_colors(faces, face_styles)? {
+            body.push(1);
+            body.extend(color_bytes);
+        } else {
+            body.push(0);
+        }
     }
     crc_chunk(0x4000_8000, &body)
 }
@@ -3649,6 +3829,7 @@ fn class_wrapper(class_uuid: [u8; 16], payload: &[u8]) -> Result<Vec<u8>, CodecE
 /// values a 3DM mesh does not hold.
 struct MeshAdmission {
     channels: BTreeSet<String>,
+    vertex_colors: Vec<u8>,
     omitted: Vec<String>,
 }
 
@@ -3712,7 +3893,30 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             omitted.push(format!("channel {}", channel.kind()));
         }
     }
-    Ok(MeshAdmission { channels, omitted })
+    let mut vertex_colors = Vec::new();
+    if let Some(colors) = mesh.colors() {
+        let usable = colors.addressing == cadmpeg_ir::tessellation::ColorAddressing::Vertex
+            && colors.values.len() == vertex_count
+            && !channels.contains(CHANNEL_COLOR);
+        if usable {
+            vertex_colors.reserve(colors.values.len() * 4);
+            for color in &colors.values {
+                vertex_colors.extend([
+                    unit_color_channel(color.r())?,
+                    unit_color_channel(color.g())?,
+                    unit_color_channel(color.b())?,
+                    unit_color_channel(1.0 - color.a())?,
+                ]);
+            }
+        } else {
+            omitted.push("colors".to_owned());
+        }
+    }
+    Ok(MeshAdmission {
+        channels,
+        vertex_colors,
+        omitted,
+    })
 }
 
 /// The records a General body holds, which the writer writes as one point
@@ -4266,7 +4470,17 @@ struct MeshRows<'a> {
 
 impl<'a> MeshRows<'a> {
     /// The rows of `mesh`, with the channels in `channels`.
-    fn of(mesh: &'a cadmpeg_ir::tessellation::Tessellation, channels: &BTreeSet<String>) -> Self {
+    fn of(
+        mesh: &'a cadmpeg_ir::tessellation::Tessellation,
+        channels: &BTreeSet<String>,
+        fallback_colors: &'a [u8],
+    ) -> Self {
+        let raw_color = mesh_channel(mesh, channels, CHANNEL_COLOR);
+        let color = if raw_color.is_empty() {
+            fallback_colors
+        } else {
+            raw_color
+        };
         Self {
             vertices: mesh.vertices(),
             faces: mesh
@@ -4276,12 +4490,11 @@ impl<'a> MeshRows<'a> {
                 .collect(),
             normals: mesh.vertex_normals(),
             channels: [
-                CHANNEL_UV,
-                CHANNEL_CURVATURE,
-                CHANNEL_COLOR,
-                CHANNEL_SURFACE_PARAMETERS,
-            ]
-            .map(|kind| mesh_channel(mesh, channels, kind)),
+                mesh_channel(mesh, channels, CHANNEL_UV),
+                mesh_channel(mesh, channels, CHANNEL_CURVATURE),
+                color,
+                mesh_channel(mesh, channels, CHANNEL_SURFACE_PARAMETERS),
+            ],
         }
     }
 }
@@ -4482,14 +4695,13 @@ fn mesh_buffer(data: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(result)
 }
 
-fn attributed_object_record(
+fn attributed_object_record_styled(
     object_type: i64,
     class_uuid: [u8; 16],
     payload: &[u8],
     identity: &str,
     name: Option<&str>,
-    color: Option<cadmpeg_ir::topology::Color>,
-    visible: Option<bool>,
+    style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     framed_object_record(
         object_type,
@@ -4497,18 +4709,23 @@ fn attributed_object_record(
         payload,
         None,
         &[],
-        Some(object_attributes_payload(identity, name, color, visible)?),
+        Some(object_attributes_payload_styled(identity, name, style)?),
     )
 }
 
-fn mesh_object_record(payload: &MeshPayload, identity: &str) -> Result<Vec<u8>, CodecError> {
+fn mesh_object_record(
+    payload: &MeshPayload,
+    identity: &str,
+    name: Option<&str>,
+    style: materials::ObjectStyle,
+) -> Result<Vec<u8>, CodecError> {
     framed_object_record(
         0x20,
         MESH_CLASS,
         &payload.body,
         Some(&payload.direct),
         &[],
-        Some(object_attributes_payload(identity, None, None, None)?),
+        Some(object_attributes_payload_styled(identity, name, style)?),
     )
 }
 
@@ -4516,8 +4733,7 @@ fn brep_object_record(
     payload: &BrepPayload,
     identity: &str,
     name: Option<&str>,
-    color: Option<cadmpeg_ir::topology::Color>,
-    visible: Option<bool>,
+    style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     framed_object_record(
         0x10,
@@ -4525,7 +4741,28 @@ fn brep_object_record(
         &payload.body,
         Some(&payload.direct),
         &[],
-        Some(object_attributes_payload(identity, name, color, visible)?),
+        Some(object_attributes_payload_styled(identity, name, style)?),
+    )
+}
+
+fn class_wrapper_parts(
+    class_uuid: [u8; 16],
+    payload: &[u8],
+    direct_class_data: Option<&[u8]>,
+    userdata: &[u8],
+) -> Result<Vec<u8>, CodecError> {
+    let mut uuid_body = class_uuid.to_vec();
+    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
+    let uuid = long_chunk(TCODE_CLASS_UUID, &uuid_body)?;
+    let class_data = if let Some(direct) = direct_class_data {
+        crc_chunk_with_direct(TCODE_CLASS_DATA, payload, direct)?
+    } else {
+        crc_chunk(TCODE_CLASS_DATA, payload)?
+    };
+    let class_end = short_chunk(TCODE_CLASS_END, 0);
+    long_chunk(
+        TCODE_CLASS_WRAPPER,
+        &[uuid, class_data, userdata.to_vec(), class_end].concat(),
     )
 }
 
@@ -4538,19 +4775,7 @@ fn framed_object_record(
     attributes: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, CodecError> {
     let object_type = short_chunk(TCODE_OBJECT_RECORD_TYPE, object_type);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(TCODE_CLASS_UUID, &uuid_body)?;
-    let class_data = if let Some(direct) = direct_class_data {
-        crc_chunk_with_direct(TCODE_CLASS_DATA, payload, direct)?
-    } else {
-        crc_chunk(TCODE_CLASS_DATA, payload)?
-    };
-    let class_end = short_chunk(TCODE_CLASS_END, 0);
-    let class = long_chunk(
-        TCODE_CLASS_WRAPPER,
-        &[uuid, class_data, userdata.to_vec(), class_end].concat(),
-    )?;
+    let class = class_wrapper_parts(class_uuid, payload, direct_class_data, userdata)?;
     let object_end = short_chunk(TCODE_OBJECT_RECORD_END, 0);
     let mut body = [object_type, class].concat();
     if let Some(attributes) = attributes {
@@ -4560,21 +4785,30 @@ fn framed_object_record(
     zero_crc_chunk(TCODE_OBJECT_RECORD, &body)
 }
 
-fn object_attributes_payload(
+fn object_uuid(identity: &str) -> [u8; 16] {
+    let digest = Sha256::digest(identity.as_bytes());
+    let mut id = [0_u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
+fn object_attributes_payload_styled(
     identity: &str,
     name: Option<&str>,
-    color: Option<cadmpeg_ir::topology::Color>,
-    visible: Option<bool>,
+    style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
-    let digest = Sha256::digest(identity.as_bytes());
     let mut payload = vec![0x20];
-    payload.extend(&digest[..16]);
+    payload.extend(object_uuid(identity));
     payload.extend(0_i32.to_le_bytes());
     if let Some(name) = name {
         payload.push(1);
         payload.extend(utf16(name)?);
     }
-    if let Some(color) = color {
+    if let Some(material_index) = style.material_index {
+        payload.push(4);
+        payload.extend(material_index.to_le_bytes());
+    }
+    if let Some(color) = style.color {
         payload.push(6);
         payload.extend([
             unit_color_channel(color.r())?,
@@ -4583,11 +4817,17 @@ fn object_attributes_payload(
             unit_color_channel(1.0 - color.a())?,
         ]);
     }
-    if let Some(visible) = visible {
+    if let Some(visible) = style.visible {
         payload.extend([11, u8::from(visible)]);
     }
-    if color.is_some() {
+    if style.idef_member {
+        payload.extend([12, 3]);
+    }
+    if style.color.is_some() {
         payload.extend([13, 1]);
+    }
+    if style.material_index.is_some() {
+        payload.extend([16, 1]);
     }
     payload.push(0);
     Ok(payload)

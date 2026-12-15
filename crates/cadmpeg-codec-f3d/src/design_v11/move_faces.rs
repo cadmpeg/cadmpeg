@@ -15,28 +15,10 @@ use super::body::{construction, Source, MM_PER_CM};
 use cadmpeg_ir::math::Vector3;
 const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
+use crate::history::face_motion::FaceMotion;
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum FaceMotion {
-    Translate {
-        direction: cadmpeg_ir::units::DirectionAboveEpsilon,
-        distance: cadmpeg_ir::scalar::Length,
-    },
-    Rotate {
-        axis_origin: cadmpeg_ir::units::FinitePoint3,
-        axis_dir: cadmpeg_ir::units::DirectionAboveEpsilon,
-        angle: cadmpeg_ir::scalar::Angle,
-    },
-    Transform {
-        transform: Transform,
-    },
-    Offset {
-        distance: cadmpeg_ir::scalar::Length,
-    },
-}
 
 struct AxisAngle {
     direction: cadmpeg_ir::units::DirectionAboveEpsilon,
@@ -337,8 +319,6 @@ fn matrix_axis_angle(transform: &[[f64; 4]; 4]) -> Option<AxisAngle> {
         angle: Angle::new(angle)?,
     })
 }
-
-pub(super) mod binding;
 
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12: f64 = 1.0e-12;
 const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8: f64 = 1.0e-8;

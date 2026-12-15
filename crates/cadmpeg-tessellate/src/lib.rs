@@ -7,7 +7,8 @@
 //! edge-curve samples shared across adjacent faces. Triangulation refines
 //! until the chordal deviation and normal-angle bounds of [`Options`] hold.
 //! Each [`FaceMesh`] also carries directed parameter-space [`CoedgeTrace`]
-//! polylines and the maximum boundary-to-surface deviation.
+//! polylines, cubic [`DerivedPcurve`]s where [`Options::pcurve_tolerance`]
+//! asks for them, and the maximum boundary-to-surface deviation.
 //!
 //! ```
 //! use cadmpeg_tessellate::{Options, Tessellator};
@@ -25,12 +26,14 @@ mod count;
 mod domain;
 mod face;
 mod ordered;
+mod pcurve;
 mod plane;
 mod refine;
 mod surface;
 mod triangulate;
 
 pub use face::{CoedgeTrace, FaceMesh, Refusal};
+pub use pcurve::DerivedPcurve;
 
 use std::collections::{HashMap, HashSet};
 
@@ -121,8 +124,9 @@ impl<'ir> Tessellator<'ir> {
     /// Returns the reason when the face's boundary or surface cannot be
     /// evaluated, or its domain cannot be triangulated.
     pub fn face(&mut self, face: &FaceId) -> Result<FaceMesh, Refusal> {
-        self.sample_edges(&[face]);
-        face::tessellate(self.scope(), face)
+        let mut batch = self.batch();
+        batch.sample_edges(&[face]);
+        face::tessellate(batch.scope(), face)
     }
 
     /// The mesh of each of `faces`, in order, as [`Self::face`] gives it.
@@ -142,43 +146,7 @@ impl<'ir> Tessellator<'ir> {
         faces: &[&FaceId],
         derives: impl Fn(&FaceId) -> bool + Sync,
     ) -> Vec<Result<FaceMesh, Refusal>> {
-        self.sample_edges(faces);
-        let options = self.options;
-        let options = |face: &FaceId| {
-            if derives(face) {
-                options
-            } else {
-                Options {
-                    pcurve_tolerance: None,
-                    ..options
-                }
-            }
-        };
-        let early = faces
-            .iter()
-            .map(|face| {
-                let (inputs, mesh) = self.ahead.faces.remove(face.as_str())?;
-                let live = ahead::FaceInputs::read(&self.index, options(face), face, |edge| {
-                    self.edges.get(edge)
-                });
-                (live.as_ref() == Some(&inputs)).then_some(mesh)
-            })
-            .collect();
-        let scope = self.scope();
-        ahead::take_or_run(
-            self.schedule,
-            self.admission,
-            faces,
-            early,
-            |admission, face| {
-                let scope = face::Scope {
-                    admission,
-                    options: options(face),
-                    ..scope
-                };
-                face::tessellate(scope, face)
-            },
-        )
+        self.batch().faces_deriving(faces, derives)
     }
 
     /// Meshes the faces of `batches`, each batch under its options, on
@@ -265,10 +233,151 @@ impl<'ir> Tessellator<'ir> {
         self.ahead = early;
     }
 
+    /// Borrows the current edge cache for a group of face calls.
+    pub fn batch(&mut self) -> FaceBatch<'_, 'ir> {
+        FaceBatch {
+            index: &self.index,
+            options: self.options,
+            edges: &mut self.edges,
+            admission: self.admission,
+            schedule: self.schedule,
+            ahead: &mut self.ahead,
+        }
+    }
+
+    /// Runs independent groups of faces on forks of the write session.
+    /// Each group starts with the same options. Only the edge samples are
+    /// shared between groups. If a group needs an edge sampled earlier,
+    /// or its fork cannot commit, replay it and the suffix in order.
+    /// `run` must have no side effects outside its batch.
+    pub fn map_batches<I: Sync, R: Send>(
+        &mut self,
+        items: &[I],
+        max_inflight_weight: u64,
+        weigh: impl Fn(&I) -> u64,
+        run: impl Fn(&I, &mut FaceBatch<'_, 'ir>) -> R + Sync,
+    ) -> Vec<R> {
+        let mut results = Vec::with_capacity(items.len());
+        if let EvaluationAdmission::Write(context) = self.admission {
+            let index = &self.index;
+            let options = self.options;
+            let schedule = self.schedule;
+            let forks = context.fork_each_with(
+                cadmpeg_core::decode::ForkOptions {
+                    workers: schedule.workers,
+                    max_inflight_weight: Some(max_inflight_weight),
+                },
+                items,
+                weigh,
+                |child, item| {
+                    let mut edges = boundary::EdgeCache::default();
+                    let result = run(
+                        item,
+                        &mut FaceBatch {
+                            index,
+                            options,
+                            admission: EvaluationAdmission::Write(child),
+                            edges: &mut edges,
+                            ahead: &mut ahead::Ahead::default(),
+                            schedule,
+                        },
+                    );
+                    Some((result, edges))
+                },
+            );
+            for fork in forks {
+                if self.edges.overlaps(&fork.value.1) || !context.commit_fork(&fork) {
+                    break;
+                }
+                self.edges.extend(fork.value.1);
+                results.push(fork.value.0);
+            }
+        }
+        for item in &items[results.len()..] {
+            results.push(run(item, &mut self.batch()));
+        }
+        results
+    }
+
+    /// The mesh of `face` with `limit` units of evaluation work.
+    #[cfg(test)]
+    pub(crate) fn face_within(&mut self, face: &FaceId, limit: usize) -> Result<FaceMesh, Refusal> {
+        let mut batch = self.batch();
+        batch.sample_edges(&[face]);
+        face::tessellate_within(batch.scope(), face, limit)
+    }
+}
+
+/// A group of face evaluations sharing one model, edge cache and budget.
+pub struct FaceBatch<'a, 'ir> {
+    index: &'a ModelIndex<'ir>,
+    options: Options,
+    edges: &'a mut boundary::EdgeCache,
+    admission: EvaluationAdmission<'a, 'a>,
+    schedule: cadmpeg_core::parallelism::Schedule,
+    ahead: &'a mut ahead::Ahead,
+}
+
+impl<'ir> FaceBatch<'_, 'ir> {
+    /// Sets the accuracy for subsequent calls in this batch.
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
+    }
+
+    /// Evaluates the faces in order with the batch options.
+    pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
+        self.faces_deriving(faces, |_| true)
+    }
+
+    /// As in [`Tessellator::faces_deriving`], select the pcurve accuracy per face.
+    pub fn faces_deriving(
+        &mut self,
+        faces: &[&FaceId],
+        derives: impl Fn(&FaceId) -> bool + Sync,
+    ) -> Vec<Result<FaceMesh, Refusal>> {
+        self.sample_edges(faces);
+        let options = self.options;
+        let options = |face: &FaceId| {
+            if derives(face) {
+                options
+            } else {
+                Options {
+                    pcurve_tolerance: None,
+                    ..options
+                }
+            }
+        };
+        let early = faces
+            .iter()
+            .map(|face| {
+                let (inputs, mesh) = self.ahead.faces.remove(face.as_str())?;
+                let live = ahead::FaceInputs::read(self.index, options(face), face, |edge| {
+                    self.edges.get(edge)
+                });
+                (live.as_ref() == Some(&inputs)).then_some(mesh)
+            })
+            .collect();
+        let scope = self.scope();
+        ahead::take_or_run(
+            self.schedule,
+            self.admission,
+            faces,
+            early,
+            |admission, face| {
+                let scope = face::Scope {
+                    admission,
+                    options: options(face),
+                    ..scope
+                };
+                face::tessellate(scope, face)
+            },
+        )
+    }
+
     /// Samples each edge of `faces` that has no samples yet, taking the
-    /// samples [`Self::mesh_ahead`] took to the same limits.
+    /// samples [`Tessellator::mesh_ahead`] took to the same limits.
     fn sample_edges(&mut self, faces: &[&FaceId]) {
-        let index = &self.index;
+        let index = self.index;
         let mut seen = HashSet::new();
         let edges: Vec<_> = faces
             .iter()
@@ -297,18 +406,11 @@ impl<'ir> Tessellator<'ir> {
 
     fn scope(&self) -> face::Scope<'_, 'ir> {
         face::Scope {
-            index: &self.index,
+            index: self.index,
             options: self.options,
             admission: self.admission,
-            edges: &self.edges,
+            edges: self.edges,
         }
-    }
-
-    /// The mesh of `face` with `limit` units of evaluation work.
-    #[cfg(test)]
-    pub(crate) fn face_within(&mut self, face: &FaceId, limit: usize) -> Result<FaceMesh, Refusal> {
-        self.sample_edges(&[face]);
-        face::tessellate_within(self.scope(), face, limit)
     }
 }
 

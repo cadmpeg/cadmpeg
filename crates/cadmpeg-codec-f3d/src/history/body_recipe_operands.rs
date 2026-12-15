@@ -8,10 +8,10 @@ use super::body_closures::{bodies_touching, stable_ref};
 use super::body_index::CompleteBodyIndex;
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::history_states::{
-    effective_scope_previous_history_state_id, history_state_index, unique_history_state_pair,
-};
 use super::{projection_was_finalized, selection};
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, unique_history_state_pair,
+};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashMap};
 
@@ -64,7 +64,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             let Some(source) = historical_brep_source(&previous.id) else {
                 return;
             };
-            let states = history_state_index(history);
             let mut bound = Vec::new();
             for (position, state_index) in group {
                 let (Some(operand), Some(state)) = (
@@ -73,7 +72,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 ) else {
                     continue;
                 };
-                if face_changes_across_state_chain(state, previous.state_id, &states).is_none() {
+                if face_changes_across_state_chain(history, state, previous.state_id).is_none() {
                     continue;
                 }
                 bind_body_recipe_operand_preceding_faces(operand, &topology, source);
@@ -90,16 +89,18 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         .preceding_candidate_faces
                         .iter()
                         .filter_map(|face| stable_ref(face.as_str()))
-                        .collect::<BTreeSet<_>>()
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>();
             let mut body_slots = if face_slots.is_empty() {
                 None
             } else {
-                bodies_touching(&topology, &face_slots.iter().collect::<Vec<_>>())
+                bodies_touching(
+                    &topology,
+                    &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                )
             }
             .map(Vec::into_iter);
-            let closures_read = body_slots.is_some();
             let mut complete_bodies = None;
             for position in bound {
                 let Some(operand) = operands.get_mut(position) else {
@@ -111,24 +112,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     }
                 }
                 resolve_body_recipe_operand_preceding_body(operand);
-                // When every face clause reaches a body of this state, or every
-                // clause has candidate faces and all of them are outside it, the
-                // body whose last persistent design link is the recipe's design
-                // pair is the selected body.
-                let references = operand.references();
-                let design_link_applies = closures_read
-                    && !references.is_empty()
-                    && (references
-                        .iter()
-                        .all(|reference| !reference.preceding_body_slots.is_empty())
-                        || references.iter().all(|reference| {
-                            !reference.candidate_faces.is_empty()
-                                && reference.preceding_candidate_faces.is_empty()
-                        }));
-                if let Some(body) = design_link_applies
-                    .then(|| design_linked_body_slot(operand, &recipes_by_id, &topology))
-                    .flatten()
-                {
+                // The body whose last persistent design link is the recipe's
+                // design pair is the selected body, before the face-incidence
+                // join: sibling members can share every face clause.
+                if let Some(body) = design_linked_body_slot(operand, &recipes_by_id, &topology) {
                     operand.resolved_body_slot = Some(body);
                 }
                 // A body operand of this B-rep selects the only body of a state

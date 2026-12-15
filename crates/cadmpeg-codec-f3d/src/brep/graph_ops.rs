@@ -131,7 +131,22 @@ impl Brep {
         {
             return Ok(0);
         }
-        let regions = self.sketch_region_bodies();
+        let regions = if ctx.wants_native("f3d") {
+            self.sketch_region_bodies()
+        } else {
+            let edges = self
+                .asm
+                .attributes
+                .iter()
+                .filter_map(|attribute| {
+                    let AttributeTarget::Edge(edge) = &attribute.target.entity else {
+                        return None;
+                    };
+                    super::stores_sketch_curve_link(attribute).then_some(edge.as_str())
+                })
+                .collect();
+            region_bodies(&self.asm, &edges)
+        };
         if regions.is_empty() {
             return Ok(0);
         }
@@ -216,6 +231,8 @@ impl Brep {
             self.asm.body_native_keys => |body_keys| body_keys.body.as_str();
             self.asm.wire_topologies => |wires| wires.shell.as_str();
             self.asm.unbounded_faces => |unbounded| unbounded.face.as_str();
+            self.asm.undecoded_procedural_curve_edges => |undecoded_edge| undecoded_edge.edge.as_str();
+            self.asm.approximated_procedural_curve_edges => |approximated_edge| approximated_edge.edge.as_str();
             self.asm.unknowns => |unknowns| unknowns.id().as_str();
             self.asm.procedural_surfaces => |procedural_surfaces| procedural_surfaces.0.as_str();
             self.asm.procedural_curves => |procedural_curves| procedural_curves.0.as_str();

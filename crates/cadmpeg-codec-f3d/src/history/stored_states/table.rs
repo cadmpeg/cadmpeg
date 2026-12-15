@@ -3,26 +3,26 @@
 //! the table of the last decoded state by the slots that the boards of the
 //! states walked since then change.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_asm::sab::{Record, Token};
 
-use crate::history::binding::FastMap;
-use crate::history::HistoricalRecordArchive;
-use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::FastMap;
+use cadmpeg_asm::history::DeltaStateView;
 
 /// The record table of the last state a read decoded, in slot order, and
 /// what makes it incomplete.
 #[derive(Default)]
-pub(super) struct RecordTable {
+pub(super) struct RecordTable<'a> {
     /// The records of the slots whose revision the archive holds as a record
     /// of that slot, in slot order.
-    records: Vec<Record>,
+    records: Vec<&'a Record>,
     /// The slots of the table whose revision the archive does not hold, or
     /// holds as a record of another slot.
     unread: BTreeSet<i64>,
     /// The references of `records` to each slot.
-    referrers: HashMap<i64, usize>,
+    referrers: FastMap<i64, usize>,
     /// The references of `records` to slots the table does not hold.
     dangling: usize,
     /// The slots that the boards of the states walked since the table was
@@ -30,24 +30,18 @@ pub(super) struct RecordTable {
     changed: Option<BTreeSet<i64>>,
 }
 
-impl RecordTable {
+impl<'a> RecordTable<'a> {
     /// Takes the changes of `state`, the state the walk undid last.
-    pub(super) fn undo(&mut self, state: &AsmDeltaState) {
+    pub(super) fn undo(&mut self, state: &DeltaStateView<'_>) {
         let Some(changed) = &mut self.changed else {
             return;
         };
-        for change in state
-            .bulletin_boards
-            .iter()
-            .flat_map(|board| &board.changes)
-        {
-            changed.insert(match change.kind {
-                AsmEntityChangeKind::Insert { new } | AsmEntityChangeKind::Update { new, .. } => {
-                    new
-                }
-                AsmEntityChangeKind::Delete { old } => old,
-            });
-        }
+        changed.extend(
+            state
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
+        );
     }
 
     /// The records of the table `versions` maps each slot to the revision
@@ -57,8 +51,8 @@ impl RecordTable {
     pub(super) fn records(
         &mut self,
         versions: &FastMap<i64, i64>,
-        archive: &HistoricalRecordArchive,
-    ) -> Option<&[Record]> {
+        archive: &'a HistoricalRecordArchive,
+    ) -> Option<&[&'a Record]> {
         match self.changed.replace(BTreeSet::new()) {
             None => {
                 let mut slots = versions.keys().copied().collect::<Vec<_>>();
@@ -80,7 +74,7 @@ impl RecordTable {
         &mut self,
         slots: &[i64],
         versions: &FastMap<i64, i64>,
-        archive: &HistoricalRecordArchive,
+        archive: &'a HistoricalRecordArchive,
     ) {
         let held = slots
             .iter()
@@ -123,7 +117,7 @@ impl RecordTable {
             self.unread.remove(slot);
             let record = versions.get(slot).map(|revision| {
                 archive
-                    .get(revision)
+                    .get(*revision)
                     .filter(|record| i64::try_from(record.index).ok() == Some(*slot))
             });
             if let Some(Some(record)) = record {
@@ -135,14 +129,14 @@ impl RecordTable {
                 }
             }
             match (held, record) {
-                (Ok(position), Some(Some(record))) => self.records[position] = record.clone(),
+                (Ok(position), Some(Some(record))) => self.records[position] = record,
                 (Ok(position), other) => {
                     removed.push(position);
                     if matches!(other, Some(None)) {
                         self.unread.insert(*slot);
                     }
                 }
-                (Err(_), Some(Some(record))) => placed.push(record.clone()),
+                (Err(_), Some(Some(record))) => placed.push(record),
                 (Err(_), Some(None)) => {
                     self.unread.insert(*slot);
                 }
@@ -171,7 +165,7 @@ fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
 }
 
 /// The records of `held` and `placed`, each in slot order, in slot order.
-fn merge(held: impl Iterator<Item = Record>, placed: Vec<Record>) -> Vec<Record> {
+fn merge<'a>(held: impl Iterator<Item = &'a Record>, placed: Vec<&'a Record>) -> Vec<&'a Record> {
     let mut out = Vec::with_capacity(placed.len());
     let mut held = held.peekable();
     for record in placed {

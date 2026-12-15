@@ -12,10 +12,6 @@ type ScanConstructor = fn(
     cadmpeg_core::decode::View<'_>,
     &cadmpeg_core::scan::ScanBudget<'_>,
 ) -> cadmpeg_core::scan::DesignScan;
-type CompoundScanProbe = fn(
-    &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-    &cadmpeg_core::scan::ScanBudget<'_>,
-) -> Result<bool, cadmpeg_core::scan::StopReason>;
 
 #[cfg(any(
     feature = "fcstd",
@@ -40,44 +36,6 @@ type CompoundScanProbe = fn(
 macro_rules! scan_backend {
     (F3D) => {
         Some(cadmpeg_codec_f3d::F3dCodec::scan_design_with_budget)
-    };
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_design_with_budget)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_design_with_budget)
-    };
-    ($name:ident) => {
-        None
-    };
-}
-
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "inventor",
-    feature = "sldprt",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "sat",
-    feature = "pvz",
-    feature = "usd",
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "edrawings",
-    feature = "onshape",
-    feature = "solidcraft"
-))]
-macro_rules! compound_scan_probe {
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_detect_compound)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_detect_compound)
     };
     ($name:ident) => {
         None
@@ -151,7 +109,6 @@ pub struct NativeDescriptor {
     pub(crate) decoder: DecoderConstructor,
     pub(crate) scanner: Option<ScanConstructor>,
     pub(crate) zip_scan_probe: Option<fn(&str) -> bool>,
-    pub(crate) compound_scan_probe: Option<CompoundScanProbe>,
 }
 
 impl NativeDescriptor {
@@ -162,6 +119,17 @@ impl NativeDescriptor {
 
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         self.input_extensions
+    }
+
+    pub(crate) fn scan_with_budget(
+        &self,
+        input: cadmpeg_core::decode::View<'_>,
+        budget: &cadmpeg_core::scan::ScanBudget<'_>,
+    ) -> cadmpeg_core::scan::DesignScan {
+        if let Some(scan) = self.scanner {
+            return scan(input, budget);
+        }
+        crate::scan::no_design_scan(self.id.as_str(), budget)
     }
 }
 
@@ -364,7 +332,6 @@ macro_rules! reader {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -409,7 +376,6 @@ macro_rules! writable {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -594,20 +560,19 @@ fn export_solidcraft_step(
     for loss in &plan.report().losses {
         if loss.severity >= Severity::Error
             || (loss.severity >= Severity::Warning
-                && matches!(
+                && (matches!(
                     loss.code.category(),
                     LossCategory::Geometry | LossCategory::Topology
-                ))
-            || matches!(
-                loss.code.taxonomy(),
-                LossTaxonomy::GeometryNotTransferred
-                    | LossTaxonomy::TopologyNotTransferred
-                    | LossTaxonomy::MissingGeometryStream
-                    | LossTaxonomy::SourceTopologyInvalid
-                    | LossTaxonomy::NoExportableSolids
-                    | LossTaxonomy::HiddenBodyOmitted
-                    | LossTaxonomy::BodyTransformNotApplied
-            )
+                ) || matches!(
+                    loss.code.taxonomy(),
+                    LossTaxonomy::GeometryNotTransferred
+                        | LossTaxonomy::TopologyNotTransferred
+                        | LossTaxonomy::MissingGeometryStream
+                        | LossTaxonomy::SourceTopologyInvalid
+                        | LossTaxonomy::NoExportableSolids
+                        | LossTaxonomy::HiddenBodyOmitted
+                        | LossTaxonomy::BodyTransformNotApplied
+                )))
         {
             return Err(CodecError::NotImplemented(format!(
                 "STEP export loss: {}",
@@ -754,6 +719,23 @@ mod tests {
     use super::{forced_input, input_names, FORMAT_DESCRIPTORS};
     use crate::Format;
     use std::collections::BTreeSet;
+
+    #[cfg(all(feature = "solidcraft", feature = "step"))]
+    #[test]
+    fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
+        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut local = ir.geometry.curves[0].clone();
+        local.id = "solidcraft:test:curve#construction".try_into().unwrap();
+        ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+            curve: local.id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+        ir.geometry.curves.push(local);
+        let bytes = super::export_solidcraft_step(&ir).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21;"));
+    }
 
     #[test]
     fn compiled_descriptors_have_unique_ids_and_consistent_capabilities() {

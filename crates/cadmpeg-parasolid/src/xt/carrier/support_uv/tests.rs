@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support-UV admission, completion, and invalidation tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::geometry_work::GeometryWorkBudget;
 use super::super::intersection::SupportUvLane;
@@ -211,6 +211,7 @@ fn support_uv_completion_skips_at_local_geometry_work_limit() {
                 raises: &super::CompletionLedger::default(),
                 endpoint_witnesses: &mut endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("an exhausted local geometry slice skips completion");
@@ -589,6 +590,7 @@ fn empty_support_uv_completion_does_not_index_unrelated_model_records() {
                 raises: &super::CompletionLedger::default(),
                 endpoint_witnesses: &mut endpoint_witnesses,
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("an empty candidate list needs no model index"));
@@ -892,6 +894,7 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
                 &geometry_budget,
                 super::SupportUvLaneWork::default(),
             ),
+            cadmpeg_core::parallelism(),
             &mut BTreeMap::new(),
             (&mut BTreeMap::new(), &ledger),
         )
@@ -982,6 +985,7 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
                 raises: &ledger,
                 endpoint_witnesses: &mut BTreeMap::new(),
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("completion stays within session limits");
@@ -1157,6 +1161,221 @@ fn support_uv_lane_count_overflow_caps_at_the_lane_ceiling() {
     assert_eq!(lane.remaining(), MAX_SUPPORT_UV_LANE_GEOMETRY_WORK);
 }
 
+#[test]
+fn parallel_invalidate_and_complete_ext11_match_serial() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+    let surface_id = SurfaceId::mint("test:model:entity#synthetic:par-uv-surface").unwrap();
+    let mut base_ir = CadIr::empty();
+    base_ir
+        .geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface {
+            id: surface_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::from_lanes(
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceLanes::new(
+                        vec![
+                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                            vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+                        ],
+                        None,
+                    ),
+                    false,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+
+    let valid_pcurve = super::linear_pcurve_geometry(
+        &[0.0, 1.0],
+        &[Point2::new(0.2, 0.3), Point2::new(0.7, 0.8)],
+        [None, None],
+    )
+    .unwrap();
+    let bad_pcurve = super::linear_pcurve_geometry(
+        &[0.0, 1.0],
+        &[Point2::new(0.9, 0.9), Point2::new(0.1, 0.1)],
+        [None, None],
+    )
+    .unwrap();
+
+    let mut pending_invalidate = Vec::new();
+    let mut pending_ext11 = Vec::new();
+    for i in 0..8_usize {
+        let proc_id = ProceduralCurveId::mint(format!("test:model:curve#par-inv-{i}")).unwrap();
+        let curve_id = CurveId::mint(format!("test:model:curve#owner-inv-{i}")).unwrap();
+        let pcurve = if i % 3 == 0 {
+            bad_pcurve.clone()
+        } else {
+            valid_pcurve.clone()
+        };
+        let support_pcurve =
+            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::new(pcurve, None);
+        base_ir
+            .geometry
+            .procedural_curves
+            .push(ProceduralCurve::new(
+                proc_id.clone(),
+                ProceduralCurveDefinition::Intersection {
+                    context: IntcurveSupportContext::try_new(
+                        [
+                            IntcurveSupportSide {
+                                surface: Some(surface_id.clone()),
+                                pcurve: Some(support_pcurve),
+                            },
+                            IntcurveSupportSide {
+                                surface: None,
+                                pcurve: None,
+                            },
+                        ],
+                        [0.0, 1.0],
+                        [Vec::new(), Vec::new(), Vec::new()],
+                    )
+                    .unwrap(),
+                    asm: None,
+                    cache: None,
+                },
+            ));
+        base_ir.geometry.curves.push(Curve {
+            id: curve_id,
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id.clone(),
+                cache: Some(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(2.0, 3.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            },
+            parameter_range: None,
+            source_object: None,
+        });
+        pending_invalidate.push((
+            proc_id,
+            super::ChartSamples::from_test_values(
+                vec![Point3::new(2.0, 3.0, 0.0), Point3::new(7.0, 3.0, 0.0)],
+                vec![0.0, 1.0],
+            )
+            .unwrap(),
+            1.0e-6,
+            super::SerializedSupportUv::default(),
+        ));
+
+        let ext_proc_id = ProceduralCurveId::mint(format!("test:model:curve#par-ext-{i}")).unwrap();
+        let ext_curve_id = CurveId::mint(format!("test:model:curve#owner-ext-{i}")).unwrap();
+        base_ir
+            .geometry
+            .procedural_curves
+            .push(ProceduralCurve::new(
+                ext_proc_id.clone(),
+                ProceduralCurveDefinition::Intersection {
+                    context: IntcurveSupportContext::try_new(
+                        [
+                            IntcurveSupportSide {
+                                surface: Some(surface_id.clone()),
+                                pcurve: None,
+                            },
+                            IntcurveSupportSide {
+                                surface: Some(surface_id.clone()),
+                                pcurve: None,
+                            },
+                        ],
+                        [0.0, 1.0],
+                        [Vec::new(), Vec::new(), Vec::new()],
+                    )
+                    .unwrap(),
+                    asm: None,
+                    cache: None,
+                },
+            ));
+        base_ir.geometry.curves.push(Curve {
+            id: ext_curve_id,
+            geometry: CurveGeometry::Procedural {
+                construction: ext_proc_id.clone(),
+                cache: None,
+            },
+            parameter_range: None,
+            source_object: None,
+        });
+        pending_ext11.push((
+            ext_proc_id,
+            super::ChartSamples::from_test_values(
+                vec![Point3::new(2.0, 3.0, 0.0), Point3::new(7.0, 8.0, 0.0)],
+                vec![0.0, 1.0],
+            )
+            .unwrap(),
+            1.0e-6,
+            super::SerializedSupportUv::from_ext11([
+                Some(vec![[0.0002, 0.0003], [0.0007, 0.0008]]),
+                Some(vec![[0.0002, 0.0003], [0.0007, 0.0008]]),
+            ]),
+        ));
+    }
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir_par = base_ir.clone();
+        let support_par = WorkBudget::new(1_000);
+        let geom_par = GeometryWorkBudget::from_context(ctx, 100_000);
+        let res_par = super::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            ctx,
+            &mut ir_par,
+            &pending_invalidate,
+            &BTreeSet::new(),
+            &support_par,
+            &geom_par,
+            Some(super::SupportUvLaneWork::default()),
+        )
+        .unwrap();
+        super::complete_ext11_support_uv_with_budget(&mut ir_par, &pending_ext11, &geom_par)
+            .unwrap();
+
+        let mut ir_ser = base_ir;
+        let support_ser = WorkBudget::new(1_000);
+        let geom_ser = GeometryWorkBudget::from_context(ctx, 100_000);
+        let mut ser_witnesses: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for item in &pending_invalidate {
+            let single = super::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+                ctx,
+                &mut ir_ser,
+                std::slice::from_ref(item),
+                &BTreeSet::new(),
+                &support_ser,
+                &geom_ser,
+                Some(super::SupportUvLaneWork::default()),
+            )
+            .unwrap();
+            for (k, mut v) in single.endpoint_witnesses {
+                ser_witnesses.entry(k).or_default().append(&mut v);
+            }
+        }
+        for item in &pending_ext11 {
+            super::complete_ext11_support_uv_with_budget(
+                &mut ir_ser,
+                std::slice::from_ref(item),
+                &geom_ser,
+            )
+            .unwrap();
+        }
+        assert_eq!(res_par.endpoint_witnesses, ser_witnesses);
+        assert_eq!(support_par.consumed(), support_ser.consumed());
+        assert_eq!(geom_par.consumed(), geom_ser.consumed());
+        assert_eq!(
+            cadmpeg_core::serde_erase::json::to_value(&ir_par).unwrap(),
+            cadmpeg_core::serde_erase::json::to_value(&ir_ser).unwrap(),
+        );
+    });
+}
+
 mod completed_departure;
 mod equivalence;
 mod lane_work;
+mod ordered_attempts;

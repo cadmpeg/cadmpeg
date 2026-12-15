@@ -13,7 +13,36 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId};
 use crate::math::{Point2, Point3};
 use crate::transform::Transform2;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+#[test]
+fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let faces = &mut ir.geometry.faces;
+    let surface = faces[0].surface.clone();
+    let unused = faces[2].surface.clone();
+    faces[2].surface = surface.clone();
+    faces.push(faces[0].clone());
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut fits = Approximator::new(&ir, &context);
+    assert!(fits.surface(surface.as_str()).is_none());
+    assert!(fits.faces.by_surface.get().is_none());
+
+    let faces = &ir.geometry.faces;
+    let group = fits.faces.get(&surface);
+    assert_eq!(group.len(), 3);
+    for (face, expected) in group
+        .iter()
+        .zip([&faces[0], &faces[2], faces.last().unwrap()])
+    {
+        assert!(std::ptr::eq(*face, expected));
+    }
+    assert!(fits.faces.get(&unused).is_empty());
+    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
+}
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -49,7 +78,13 @@ fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     .unwrap();
     let cache = crate::geometry::legacy_cache::LegacyCache::try_new(1e-3).unwrap();
 
-    let snapped = chart_ending_on_edge_vertices(&ir, &index, curve, &chart, Some(&cache)).unwrap();
+    let edges: Vec<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.curve() == Some(curve))
+        .collect();
+    let snapped = chart_ending_on_edge_vertices(&index, &edges, &chart, Some(&cache)).unwrap();
 
     let poles = snapped.pole_rows().raw_points();
     assert_eq!(poles[0].distance(start), 0.0);
@@ -814,4 +849,365 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     };
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
+}
+
+#[test]
+fn plane_projection_retains_conic_carriers() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Vector3;
+    use crate::units::OrthonormalFrame3;
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+    let frame = OrthonormalFrame3::new(
+        Vector3::new(
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        x,
+    )
+    .unwrap();
+    let result = super::certified::conic(&plane, origin, &frame, 2.0, 2.0).unwrap();
+    let SolvedCurveGeometry::Ellipse(ellipse) = result else {
+        panic!("ellipse required")
+    };
+    assert!((ellipse.major_radius().get() - 2.0).abs() < 1e-12);
+    assert!((ellipse.minor_radius().get() - 2.0_f64.sqrt()).abs() < 1e-12);
+    let frame = OrthonormalFrame3::new(Vector3::new(0.0, 1.0, 0.0), x).unwrap();
+    assert!(matches!(
+        super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
+        Some(SolvedCurveGeometry::Line(_))
+    ));
+}
+
+#[test]
+fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
+    let linear = 1.0e-5;
+    let (mut ir, curve) = cylinder_on_spline_intersection(linear);
+    let mut twin = ir.geometry.curves.last().unwrap().clone();
+    twin.id = CurveId::mint("test:approximation:curve#cylinder-on-spline-twin").unwrap();
+    ir.geometry.curves.push(twin.clone());
+    let curves = [curve.as_str(), twin.id.as_str()];
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut asked = Approximator::new(&ir, &context);
+    let expected = curves.map(|curve| asked.exact_intersection(curve));
+    assert!(expected.iter().all(Option::is_some));
+
+    let mut ahead = Approximator::new(&ir, &context);
+    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
+    for curve in curves {
+        assert!(ahead.exact_ahead[curve]
+            .value
+            .as_ref()
+            .is_some_and(|fit| fit.fit.is_some()));
+    }
+    assert_eq!(
+        curves.map(|curve| ahead.exact_intersection(curve)),
+        expected
+    );
+    assert!(ahead.exact_ahead.is_empty());
+    assert_eq!(ahead.budget.samples, asked.budget.samples);
+    assert_eq!(
+        ahead.evaluation.counters().map(WorkBudget::consumed),
+        asked.evaluation.counters().map(WorkBudget::consumed),
+    );
+    assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
+}
+
+#[test]
+fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance() {
+    let ir = crate::examples::unit_cube().unwrap();
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for earlier in [0, 1] {
+        let mut writer = Approximator::new(&ir, &context);
+        writer.evaluation.strict_curve_work = WorkBudget::new(5);
+        let pools = super::AheadPools::new(
+            2,
+            writer.evaluation.counters().map(WorkBudget::remaining),
+            false,
+            writer.budget,
+        );
+        let jobs = [0, 1];
+        let mut forks = context.fork_each(2, &jobs, |ctx, &item| {
+            Some(pools.run(
+                ctx,
+                item,
+                1,
+                |relaxed: &bool| *relaxed,
+                |evaluation, _| {
+                    if item == 1 {
+                        return false;
+                    }
+                    assert!(!evaluation.strict_curve_work.charge_by(6));
+                    assert!(evaluation.exact_curve_work.charge_by(2));
+                    true
+                },
+            ))
+        });
+        assert_eq!(forks.len(), 2);
+        assert!(forks[0].value.is_some());
+        assert!(writer.evaluation.strict_curve_work.charge_by(earlier));
+        assert_eq!(writer.take(forks.remove(0)).is_some(), earlier == 0);
+        assert_eq!(
+            writer.evaluation.strict_curve_work.exhausted(),
+            earlier == 0
+        );
+        assert_eq!(
+            writer.evaluation.exact_curve_work.consumed(),
+            if earlier == 0 { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn ahead_strict_curve_exhaustion_matches_serial() {
+    let linear = 1.0e-5;
+    let (mut ir, base_curve) = cylinder_on_spline_intersection(linear);
+    let base_record = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|c| c.id == base_curve)
+        .unwrap()
+        .clone();
+    let total_curves = 45_usize;
+    let mut curve_ids = vec![base_curve];
+    for idx in 1..total_curves {
+        let mut copy = base_record.clone();
+        copy.id =
+            CurveId::mint(format!("test:approximation:curve#cylinder-on-spline-{idx}")).unwrap();
+        curve_ids.push(copy.id.clone());
+        ir.geometry.curves.push(copy);
+    }
+    let curve_strs: Vec<&str> = curve_ids.iter().map(CurveId::as_str).collect();
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    // Measure strict work of one curve so strict_curve_work exhausts around curve #12.
+    let mut probe = Approximator::new(&ir, &context);
+    assert!(probe.exact_intersection(curve_strs[0]).is_some());
+    let per_curve_strict = probe.evaluation.strict_curve_work.consumed();
+    assert!(per_curve_strict > 0);
+    let strict_cap = per_curve_strict * 12 + per_curve_strict / 2;
+
+    let run_serial = || {
+        let mut app = Approximator::new(&ir, &context);
+        app.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
+        let curves: Vec<_> = curve_strs
+            .iter()
+            .map(|c| app.exact_intersection(c))
+            .collect();
+        (
+            curves,
+            app.evaluation.counters().map(WorkBudget::consumed),
+            app.budget.samples,
+            app.budget.poles,
+            app.free_form_curve_fits(),
+            app.resource_limit(),
+        )
+    };
+    let (expected, exp_work, exp_samples, exp_poles, exp_ff, exp_refusal) = run_serial();
+    assert!(expected.iter().all(Option::is_some));
+    assert_eq!(exp_ff.0, total_curves - 12);
+
+    for workers in [1_usize, 8_usize] {
+        let mut ahead = Approximator::new(&ir, &context);
+        ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
+        ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
+
+        if workers > 1 {
+            // Zero post-exhaustion curves (after the crossing wave) fall back to serial.
+            let crossing_wave = (2 * workers).max(16);
+            let mut post_exhaustion_hits = 0_usize;
+            let mut post_exhaustion_misses = 0_usize;
+            for &c in &curve_strs[crossing_wave..] {
+                let entry = &ahead.exact_ahead[c].value;
+                if let Some(fit) = entry {
+                    if fit.assumed_strict_exhausted {
+                        post_exhaustion_hits += 1;
+                    }
+                } else {
+                    post_exhaustion_misses += 1;
+                }
+            }
+            assert_eq!(
+                post_exhaustion_misses, 0,
+                "workers={workers}: post-exhaustion curves fell back to serial"
+            );
+            assert!(
+                post_exhaustion_hits >= total_curves - crossing_wave,
+                "workers={workers}: expected all post-wave curves cached, got {post_exhaustion_hits}"
+            );
+        } else {
+            assert!(ahead.exact_ahead.is_empty());
+        }
+
+        let actual: Vec<_> = curve_strs
+            .iter()
+            .map(|c| ahead.exact_intersection(c))
+            .collect();
+        assert!(ahead.exact_ahead.is_empty());
+        assert_eq!(actual.len(), expected.len());
+        for (idx, (a, b)) in actual.iter().zip(&expected).enumerate() {
+            match (a, b) {
+                (Some(SolvedCurveGeometry::Nurbs(na)), Some(SolvedCurveGeometry::Nurbs(nb))) => {
+                    assert_eq!(na.degree(), nb.degree(), "curve {idx} degree");
+                    assert_eq!(
+                        na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        "curve {idx} knots"
+                    );
+                    assert_eq!(
+                        na.pole_rows()
+                            .raw_points()
+                            .iter()
+                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                            .collect::<Vec<_>>(),
+                        nb.pole_rows()
+                            .raw_points()
+                            .iter()
+                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                            .collect::<Vec<_>>(),
+                        "curve {idx} poles"
+                    );
+                }
+                _ => assert_eq!(a, b, "curve {idx}"),
+            }
+        }
+        assert_eq!(
+            ahead.evaluation.counters().map(WorkBudget::consumed),
+            exp_work,
+            "workers={workers} work mismatch"
+        );
+        assert_eq!(
+            ahead.budget.samples, exp_samples,
+            "workers={workers} samples"
+        );
+        assert_eq!(ahead.budget.poles, exp_poles, "workers={workers} poles");
+        assert_eq!(ahead.free_form_curve_fits(), exp_ff, "workers={workers} ff");
+        assert_eq!(
+            ahead.resource_limit(),
+            exp_refusal,
+            "workers={workers} refusal"
+        );
+    }
+}
+
+#[test]
+fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
+    use super::AheadRequest;
+
+    let (mut ir, base_curve) = cylinder_on_spline_intersection(1.0e-5);
+    let base_record = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|c| c.id == base_curve)
+        .unwrap()
+        .clone();
+    let total_curves = 40_usize;
+    let mut curve_ids = vec![base_curve];
+    for idx in 1..total_curves {
+        let mut copy = base_record.clone();
+        copy.id = CurveId::mint(format!("test:approximation:curve#wave-stop-{idx}")).unwrap();
+        curve_ids.push(copy.id.clone());
+        ir.geometry.curves.push(copy);
+    }
+    let curve_strs: Vec<&str> = curve_ids.iter().map(CurveId::as_str).collect();
+    let requests: Vec<AheadRequest<'_>> = curve_strs
+        .iter()
+        .copied()
+        .map(AheadRequest::ExactIntersection)
+        .collect();
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    let mut probe = Approximator::new(&ir, &context);
+    assert!(probe.exact_intersection(curve_strs[0]).is_some());
+    let samples_per_curve = super::MAX_SAMPLES - probe.budget.samples;
+    let poles_per_curve = super::MAX_POLES - probe.budget.poles;
+    let mut probe_exact = Approximator::new(&ir, &context);
+    probe_exact.evaluation.strict_curve_work = WorkBudget::new(0);
+    probe_exact.evaluation.strict_curve_work.exhaust();
+    assert!(probe_exact.exact_intersection(curve_strs[0]).is_some());
+    let exact_work_per_curve = probe_exact.evaluation.exact_curve_work.consumed();
+    assert!(samples_per_curve > 0 && poles_per_curve > 0 && exact_work_per_curve > 0);
+
+    // Exhaustion in wave 0 (around curve #6) stops wave 1+ (curves 16..40) from running.
+    for (label, sample_cap, pole_cap, exact_cap, pre_exhaust_strict) in [
+        (
+            "samples",
+            samples_per_curve * 6 + samples_per_curve / 2,
+            super::MAX_POLES,
+            super::MAX_EXACT_CURVE_WORK,
+            false,
+        ),
+        (
+            "poles",
+            super::MAX_SAMPLES,
+            poles_per_curve * 6 + poles_per_curve / 2,
+            super::MAX_EXACT_CURVE_WORK,
+            false,
+        ),
+        (
+            "exact_work",
+            super::MAX_SAMPLES,
+            super::MAX_POLES,
+            exact_work_per_curve * 6 + exact_work_per_curve / 2,
+            true,
+        ),
+    ] {
+        let mut serial = Approximator::new(&ir, &context);
+        serial.budget.samples = sample_cap;
+        serial.budget.poles = pole_cap;
+        serial.evaluation.exact_curve_work = WorkBudget::new(exact_cap);
+        if pre_exhaust_strict {
+            serial.evaluation.strict_curve_work = WorkBudget::new(0);
+            serial.evaluation.strict_curve_work.exhaust();
+        }
+        let expected: Vec<_> = curve_strs
+            .iter()
+            .map(|c| serial.exact_intersection(c))
+            .collect();
+
+        let mut ahead = Approximator::new(&ir, &context);
+        ahead.budget.samples = sample_cap;
+        ahead.budget.poles = pole_cap;
+        ahead.evaluation.exact_curve_work = WorkBudget::new(exact_cap);
+        if pre_exhaust_strict {
+            ahead.evaluation.strict_curve_work = WorkBudget::new(0);
+            ahead.evaluation.strict_curve_work.exhaust();
+        }
+        ahead.fit_requests_ahead_with_workers(&requests, 8);
+
+        for &late in &curve_strs[16..] {
+            assert!(
+                !ahead.exact_ahead.contains_key(late),
+                "{label}: wave 1+ curve {late} should not be dispatched after wave 0 exhausted"
+            );
+        }
+
+        let actual: Vec<_> = curve_strs
+            .iter()
+            .map(|c| ahead.exact_intersection(c))
+            .collect();
+        assert_eq!(actual, expected, "{label}: 8T vs 1T curves mismatch");
+        assert_eq!(
+            ahead.evaluation.counters().map(WorkBudget::consumed),
+            serial.evaluation.counters().map(WorkBudget::consumed),
+            "{label}: work mismatch"
+        );
+        assert_eq!(
+            ahead.budget.samples, serial.budget.samples,
+            "{label}: samples"
+        );
+        assert_eq!(ahead.budget.poles, serial.budget.poles, "{label}: poles");
+    }
 }

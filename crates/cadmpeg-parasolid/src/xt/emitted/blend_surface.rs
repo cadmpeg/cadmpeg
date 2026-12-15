@@ -945,16 +945,20 @@ fn foot(
     center: Vec3,
     seed: Option<Point2>,
 ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
+    if distance == 0.0 {
+        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = support {
+            let point = Point3::new(center[0], center[1], center[2]);
+            return Ok(evaluate::nurbs_surface_parameter_and_point_near_point(
+                ctx, nurbs, point, seed,
+            )?
+            .map(|(parameters, contact)| (to3(contact.get()), Some(parameters.get()))));
+        }
+    }
     let Some((parameters, seed)) = foot_parameters(ctx, support, center, seed)? else {
         return Ok(None);
     };
     if distance == 0.0 {
-        let contact = match support {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                evaluate::nurbs_surface_point(ctx, nurbs, parameters.u, parameters.v)?
-            }
-            _ => evaluate::surface_point(ctx, support, parameters.u, parameters.v)?,
-        };
+        let contact = evaluate::surface_point(ctx, support, parameters.u, parameters.v)?;
         return Ok(contact.map(|contact| (to3(contact.get()), seed)));
     }
     let Some(partials) = evaluate::surface_partials(ctx, support, parameters.u, parameters.v)?

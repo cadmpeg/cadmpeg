@@ -1,10 +1,20 @@
 A task brief or issue may narrow these rules; it may not loosen them.
 
+## North star
+
+- cadmpeg is a standalone, kernel-free compiler for cross-format parametric CAD design history. It decodes one native CAD format into neutral `CadIr` v11 and writes editable native target files in another format that keep live parametric behavior under edits and rebuilds ([docs/architecture.md](docs/architecture.md#parametric-compilation-model), [docs/roadmap.md](docs/roadmap.md)).
+- Decoders own source semantics. CADIR owns portable meaning. Writers own target semantics. Do not build pairwise translators in writers. Project missing facts in the decoder; extend CADIR if it cannot express them. Use the [specified fallback](docs/architecture.md#writer-boundary) for unsupported constructs. A writer may replay or patch its own format.
+- Do not propose embedding a solid-modeling B-rep kernel, automating vendor CAD applications, or abandoning standalone cross-format parametric conversion because cadmpeg has no B-rep kernel.
+- Translate construction programs and symbolic persistent references, query decoded historical states in `design.evaluations` when geometric context is needed, and leave B-rep construction to the target CAD engine on reopen.
+- Keep cadmpeg completely standalone with zero runtime dependency on any CAD application. External CAD tools and CLIs are strictly development and test verification oracles.
+- Verify parametric conversions under parameter edits, feature suppressions, pattern-count changes, cache-free reopens, and expected failures, in addition to initial geometry. When a construct cannot lower natively, freeze only the required dependency boundary and report the triggering feature and every severed upstream link. Never bake silently.
+
 cadmpeg decodes as much of each file as current format knowledge allows. When the format allows more than one reading, the decoder applies the most likely reading and charges a loss code that names the assumption. Dropping a value that the most likely reading decodes is a regression, also when a loss code reports the drop.
 
 Writing:
 
 - Write dense, direct technical prose in ASD-STE100. No hype, filler, rhetorical framing, or emphasis.
+- State the CLI contract independently of current codec support. Label capability limits and examples as such.
 - Follow [docs/formats/README.md](docs/formats/README.md) for specifications and open items.
 - Text in this repository refers only to CAD files committed under `corpus/`. This holds for specifications, open items, code, tests, commit messages, pull request titles and descriptions, and review comments. Each author applies it to the text they write.
 - Fixed byte offsets live in `docs/layouts/<format>.toml`. Read the table before you derive an offset, and record a settled fixed-offset layout there. `docs/layouts/README.md` gives the check and regeneration commands.
@@ -47,9 +57,11 @@ Build and run:
 
 Inspecting:
 
-- Do byte-level work with `cadmpeg inspect` (`hex`, `read`, `find`, `strings`, `struct`, `cmp`, `container`, `extract`), not `xxd`, `od`, `strings`, or `unzip`. `inspect extract` matches a ZIP member name byte for byte; `unzip` reads `[…]` as a glob.
-- Read report and CADIR JSON with `cadmpeg query` before `jq`. `query summary FILE` names the artifact kind. Take arena names from `query counts` and field paths from `query schema`. `crates/cadmpeg/README.md` documents the views and `docs/jq-recipes.md` the `jq` shapes.
-- Check decoded geometry with `cadmpeg measure`, and compare two decodes with `cadmpeg diff A B --geometry`, not with hand-written oracle scripts. `docs/measurement.md` states the contract.
+- Do byte-level work with `cadmpeg inspect` (`hex`, `read`, `find`, `strings`, `struct`, `cmp`, `container`, `extract`), not `xxd`, `od`, `strings`, or `unzip`. `inspect extract` matches a ZIP member name byte for byte; `unzip` reads `[…]` as a glob. `inspect cmp` compares the members of two ZIP or two CFB files; `--bytes` compares raw bytes.
+- Read report and CADIR JSON with `cadmpeg query` before `jq`. `query` also reads a native CAD file at design depth. `query summary FILE` names the artifact kind. Take arena names from `query counts` and field paths from `query schema`. `crates/cadmpeg/README.md` documents the views and `docs/jq-recipes.md` the `jq` shapes.
+- Read design history with `query params`, `query features`, `query history`, `query assembly`, and `query dependents`, and the feature lowering of a `convert` or `edit` report with `query lowering`. `inspect features` scans Fusion files only.
+- Change parameters or the active configuration with `cadmpeg edit FILE --set PARAM=VALUE` or `--config CONFIG`; it checks and writes as `convert` does.
+- Check decoded geometry with `cadmpeg measure`, and compare two decodes with `cadmpeg diff A B --geometry`, not with hand-written oracle scripts. Compare resolved parameters and features with `cadmpeg diff A B --design`. `docs/measurement.md` states the contract.
 
 Pull requests:
 

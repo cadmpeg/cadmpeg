@@ -230,3 +230,58 @@ fn a_measure_places_the_records_written_on_workers_as_it_places_the_walks() {
         ))
     );
 }
+
+#[test]
+fn pretty_walk_keeps_separators_at_chunk_boundaries() {
+    let records: Vec<_> = (0..2049).map(record).collect();
+    for count in [0, 1, 255, 256, 257, 1024, 2048, 2049] {
+        let rows = &records[..count];
+        assert_eq!(written(rows, 1, None), written(rows, 4, None));
+    }
+}
+
+#[test]
+fn heavy_evaluations_parallel_byte_identical() {
+    struct HeavyHome<'a> {
+        records: &'a [Record],
+        workers: usize,
+    }
+    impl Serialize for HeavyHome<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            struct Arena<'a>(&'a HeavyHome<'a>);
+            impl Serialize for Arena<'_> {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    super::heavy_records_for_test(self.0.records, serializer, self.0.workers)
+                }
+            }
+            let mut root = serializer.serialize_struct("Design", 1)?;
+            root.serialize_field("evaluations", &Arena(self))?;
+            root.end()
+        }
+    }
+    let write_heavy = |records: &[Record], workers: usize| -> String {
+        let mut out = Vec::new();
+        let home = HeavyHome { records, workers };
+        write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut out, &|adapter| {
+            home.serialize(adapter)
+        })
+        .expect("write");
+        String::from_utf8(out).expect("utf8")
+    };
+    let records: Vec<_> = (0..64).map(record).collect();
+    for count in [4, 7, 8, 9, 16, 33, 64] {
+        let slice = &records[..count];
+        let serial = write_heavy(slice, 1);
+        for workers in [2, 4, 8] {
+            assert_eq!(
+                write_heavy(slice, workers),
+                serial,
+                "mismatch for count={count}, workers={workers}"
+            );
+        }
+    }
+}

@@ -747,15 +747,16 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
     assert_eq!(nurbs.degree(), 2);
     assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_eq!(nurbs.pole_rows().weights(), Some(vec![1.0, 0.5, 1.0]));
-    assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            0.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0))
+    let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        nurbs,
+        0.5,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .expect("evaluate the rational midpoint");
+    assert!(
+        point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
+        "{point:?}"
     );
     assert!(result.report().losses.is_empty());
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
@@ -1606,4 +1607,51 @@ fn flash_shape_domains_follow_the_defined_dimensions() {
         assert!(!valid(form, Some(4.0), None, Some(0.0)));
         assert!(!valid(form, Some(4.0), Some(2.0), None));
     }
+}
+
+#[test]
+fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let mut entities = Vec::with_capacity(72);
+    for i in 0..72 {
+        let z = f64::from(i);
+        entities.push(OwnedTestEntity {
+            entity_type: 126,
+            form: 0,
+            label: format!("C{i}"),
+            status: "00000000",
+            parameters: format!(
+                "126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,{z},1.0,0.0,{z},0.0,1.0;"
+            ),
+        });
+    }
+    let bytes = owned_test_file(&entities);
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.curves.len(), 72);
+    assert_eq!(result.ir().geometry.edges.len(), 72);
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+
+    // Hit max_entities inside the parallel Type 126 pass (past chunk 0 of 32 curves).
+    // Directory parse charges 72 entities; each Type 126 curve charges 6 entities.
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = 72 + 40 * 6 + 3;
+    let err = IgesCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::Entities
+                    && limit.operation == "iges_geometry_primitives"
+        ),
+        "{err:?}"
+    );
 }

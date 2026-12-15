@@ -486,6 +486,7 @@ pub(super) fn native_operands<S: SketchSpace>(
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         Operand::Model(Box::new(Selection {
             at: at.clone(),

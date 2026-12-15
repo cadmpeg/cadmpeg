@@ -7,8 +7,9 @@
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use super::pmark_state::PmarkState;
 use super::section::{MapEntry, SectionKind};
@@ -288,6 +289,16 @@ impl<'r> Delta<'r> {
 }
 
 impl Delta<'_> {
+    /// Node indices whose presence or image changes on this step.
+    pub fn touched_xmt(&self) -> impl Iterator<Item = u32> + '_ {
+        self.content
+            .restored
+            .iter()
+            .map(DeltasNode::index)
+            .chain(self.content.removed.iter().map(|entry| entry.index()))
+            .chain(self.content.older.iter().map(DeltasNode::index))
+    }
+
     /// The preceding mark; the step ends at its state.
     #[must_use]
     pub const fn target(&self) -> PmarkState {
@@ -352,6 +363,7 @@ fn sections<'r>(
 /// mark to the initial mark, and the delta between each adjacent pair.
 #[derive(Debug, Clone)]
 pub struct MainLine<'r> {
+    source: &'r [u8],
     marks: Vec<PmarkState>,
     deltas: Vec<Delta<'r>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -484,11 +496,18 @@ impl<'r> MainLine<'r> {
             })
             .collect();
         Ok(Self {
+            source: records.source(),
             #[cfg(any(test, feature = "test-support"))]
             off_line: total - marks.len(),
             marks,
             deltas,
         })
+    }
+
+    /// The bytes of the Deltas stream this main line reads.
+    #[must_use]
+    pub const fn source(&self) -> &'r [u8] {
+        self.source
     }
 
     /// The deltas in application order; delta `k` runs from mark `k` to
@@ -523,14 +542,18 @@ impl<'r> MainLine<'r> {
         }
         Ok(Replay {
             line: self,
-            state: State { nodes },
+            state: State {
+                nodes,
+                order: OnceCell::new(),
+            },
             applied: 0,
             frame: Frame {
                 header,
                 end,
                 declarations,
             },
-            encodings: RefCell::default(),
+            last_written_len: Cell::new(0),
+            cached_plans: RefCell::new(None),
         })
     }
 }
@@ -546,16 +569,6 @@ pub enum StateNode<'r> {
 
 #[cfg(any(test, feature = "test-support"))]
 impl<'r> StateNode<'r> {
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
-    #[must_use]
-    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
-        match self {
-            Self::Partition(node) => node.pointer_targets(),
-            Self::Delta(node) => node.pointer_targets(),
-        }
-    }
-
     /// The partition node, when the node is one.
     #[must_use]
     pub const fn as_partition(&self) -> Option<&Node<'r>> {
@@ -576,6 +589,16 @@ impl<'r> StateNode<'r> {
 }
 
 impl StateNode<'_> {
+    /// The encoded index of every transmitted pointer element, in field
+    /// order; the null index is `1`.
+    #[must_use]
+    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
+        match self {
+            Self::Partition(node) => node.pointer_targets(),
+            Self::Delta(node) => node.pointer_targets(),
+        }
+    }
+
     /// The node type.
     #[must_use]
     pub(crate) fn kind(&self) -> u16 {
@@ -590,6 +613,57 @@ impl StateNode<'_> {
 #[derive(Debug, Clone)]
 pub struct State<'r> {
     nodes: BTreeMap<u32, StateNode<'r>>,
+    order: OnceCell<TransmitOrder<'r>>,
+}
+
+/// Partition records keep stream order. Replacements and restored images
+/// follow them in XMT order. Only a replay that writes needs this index.
+#[derive(Debug, Clone, Default)]
+struct TransmitOrder<'r> {
+    partition: BTreeMap<usize, (Node<'r>, Arc<OnceLock<FieldLayout>>)>,
+    images: BTreeMap<u32, EncodedImage<'r>>,
+}
+
+#[derive(Debug, Clone)]
+struct EncodedImage<'r> {
+    node: DeltasNode<'r>,
+    bytes: OnceCell<Option<Vec<u8>>>,
+    layout: Arc<OnceLock<FieldLayout>>,
+}
+
+impl<'r> TransmitOrder<'r> {
+    fn insert(&mut self, node: &StateNode<'r>) {
+        match node {
+            StateNode::Partition(node) => {
+                self.partition.insert(
+                    node.range().start,
+                    (*node, Arc::new(OnceLock::from(node.field_layout()))),
+                );
+            }
+            StateNode::Delta(node) => {
+                self.images.insert(
+                    node.index(),
+                    EncodedImage {
+                        node: node.clone(),
+                        bytes: OnceCell::new(),
+                        layout: Arc::default(),
+                    },
+                );
+            }
+        }
+    }
+
+    fn remove(&mut self, node: &StateNode<'r>) {
+        match node {
+            StateNode::Partition(node) => {
+                self.partition.remove(&node.range().start);
+            }
+            StateNode::Delta(node) => {
+                let removed = self.images.remove(&node.index());
+                debug_assert_eq!(removed.map(|image| image.node.range()), Some(node.range()));
+            }
+        }
+    }
 }
 
 impl<'r> State<'r> {
@@ -632,13 +706,14 @@ impl<'r> State<'r> {
     /// index and the target index. A node whose pointer fields do not decode
     /// yields target `0`.
     pub fn dangling(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        self.nodes.iter().flat_map(move |(&xmt, node)| {
+        let nodes = &self.nodes;
+        nodes.iter().flat_map(move |(&xmt, node)| {
             let targets = node.pointer_targets();
             let undecoded = targets.is_none().then_some((xmt, 0));
             targets
                 .unwrap_or_default()
                 .into_iter()
-                .filter(move |target| *target != 1 && !self.nodes.contains_key(target))
+                .filter(move |target| *target != 1 && !nodes.contains_key(target))
                 .map(move |target| (xmt, target))
                 .chain(undecoded)
         })
@@ -706,11 +781,20 @@ impl<'r> State<'r> {
             }
         }
         for xmt in removed.keys() {
-            self.nodes.remove(xmt);
+            let removed = self.nodes.remove(xmt);
+            if let (Some(order), Some(node)) = (self.order.get_mut(), removed) {
+                order.remove(&node);
+            }
         }
         for node in delta.content.restored.iter().chain(&delta.content.older) {
-            self.nodes
-                .insert(node.index(), StateNode::Delta(node.clone()));
+            let image = StateNode::Delta(node.clone());
+            if let Some(order) = self.order.get_mut() {
+                if let Some(previous) = self.nodes.get(&node.index()) {
+                    order.remove(previous);
+                }
+                order.insert(&image);
+            }
+            self.nodes.insert(node.index(), image);
         }
         Ok(())
     }
@@ -724,10 +808,8 @@ pub struct Replay<'a, 'r> {
     state: State<'r>,
     applied: usize,
     frame: Frame<'r>,
-    /// The partition encoding of each delta image the last transmit wrote,
-    /// by the image's offset in the Deltas stream. Successive states hold
-    /// mostly the same images.
-    encodings: RefCell<HashMap<usize, Option<Vec<u8>>>>,
+    last_written_len: Cell<usize>,
+    cached_plans: RefCell<Option<Arc<BTreeMap<u16, SchemaPlan>>>>,
 }
 
 /// The partition bytes a written state reuses.
@@ -791,6 +873,23 @@ impl<'r> Replay<'_, 'r> {
         Ok(Some(self.mark()))
     }
 
+    fn transmit_order(&self) -> &TransmitOrder<'r> {
+        self.state.order.get_or_init(|| {
+            let mut order = TransmitOrder::default();
+            for node in self.state.nodes() {
+                order.insert(node);
+            }
+            order
+        })
+    }
+
+    /// Pre-build the transmit order index for this state so clones share its
+    /// pre-populated partition field layouts without rebuilding the index.
+    pub fn prepare_order(&self) {
+        // discarded-value: pre-populates the OnceLock transmit order before cloning.
+        let _ = self.transmit_order();
+    }
+
     /// The state at [`Replay::mark`] written as `Replay::transmit` writes
     /// it, before the check that it frames back to the state.
     ///
@@ -799,27 +898,21 @@ impl<'r> Replay<'_, 'r> {
     /// Returns [`TransmitError`] when two nodes of one type have different
     /// field lists, or when a node has no bytes to write.
     pub fn write(&self) -> Result<Written, TransmitError> {
-        let mut partition = Vec::new();
-        let mut images = Vec::new();
-        for node in self.state.nodes() {
-            match node {
-                StateNode::Partition(node) => partition.push(node),
-                StateNode::Delta(node) => images.push(node),
-            }
-        }
-        partition.sort_by_key(|node| node.range().start);
-        let mut out = self.frame.header.to_vec();
+        let order = self.transmit_order();
+        let mut out = Vec::with_capacity(self.last_written_len.get().max(self.frame.header.len()));
+        out.extend_from_slice(self.frame.header);
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
-        let mut expected = Vec::new();
+        let mut expected = Vec::with_capacity(self.state.nodes.len());
         let mut write = |kind: u16,
                          xmt: u32,
                          plan: &'r SchemaPlan,
                          declaration: Option<&[u8]>,
-                         encoding: Option<&[u8]>|
+                         encoding: Option<&[u8]>,
+                         layout: &Arc<OnceLock<FieldLayout>>|
          -> Result<(), TransmitError> {
             out.extend(kind.to_be_bytes());
             match written.get(&kind) {
-                Some(first) if *first != plan => {
+                Some(first) if !std::ptr::eq(*first, plan) && *first != plan => {
                     return Err(TransmitError::SchemaMismatch { kind });
                 }
                 Some(_) => {}
@@ -829,10 +922,15 @@ impl<'r> Replay<'_, 'r> {
                 }
             }
             out.extend_from_slice(encoding.ok_or(TransmitError::Reframe)?);
-            expected.push((xmt, kind));
+            expected.push(WrittenNode {
+                xmt,
+                kind,
+                end: out.len(),
+                layout: Arc::clone(layout),
+            });
             Ok(())
         };
-        for node in partition {
+        for (node, layout) in order.partition.values() {
             let declaration = self.frame.declarations.get(&node.kind()).copied().flatten();
             write(
                 node.kind(),
@@ -840,28 +938,49 @@ impl<'r> Replay<'_, 'r> {
                 node.plan(),
                 declaration,
                 node.encoding(),
+                layout,
             )?;
         }
-        let mut previous = self.encodings.take();
-        let mut encodings = HashMap::with_capacity(images.len());
-        for node in images {
-            let offset = node.range().start;
-            let encoding = previous
-                .remove(&offset)
-                .unwrap_or_else(|| node.primary_encoding());
+        for image in order.images.values() {
+            let node = &image.node;
             write(
                 node.kind(),
                 node.index(),
                 node.plan(),
                 node.declaration(),
-                encoding.as_deref(),
+                image
+                    .bytes
+                    .get_or_init(|| node.primary_encoding())
+                    .as_deref(),
+                &image.layout,
             )?;
-            encodings.insert(offset, encoding);
         }
-        self.encodings.replace(encodings);
         out.extend_from_slice(self.frame.end);
+        self.last_written_len.set(out.len());
+        let plans = self
+            .cached_plans
+            .borrow()
+            .as_ref()
+            .filter(|prev| {
+                prev.len() == written.len()
+                    && prev.iter().zip(written.iter()).all(|((k1, p1), (k2, p2))| {
+                        k1 == k2 && (std::ptr::eq(p1, *p2) || p1 == *p2)
+                    })
+            })
+            .map(Arc::clone);
+        let plans = plans.unwrap_or_else(|| {
+            let built = Arc::new(
+                written
+                    .into_iter()
+                    .map(|(kind, plan)| (kind, plan.clone()))
+                    .collect(),
+            );
+            *self.cached_plans.borrow_mut() = Some(Arc::clone(&built));
+            built
+        });
         Ok(Written {
             bytes: out,
+            plans,
             expected,
         })
     }
@@ -872,10 +991,35 @@ impl<'r> Replay<'_, 'r> {
 #[derive(Debug, Clone)]
 pub struct Written {
     bytes: Vec<u8>,
-    expected: Vec<(u32, u16)>,
+    expected: Vec<WrittenNode>,
+    plans: Arc<BTreeMap<u16, SchemaPlan>>,
+}
+
+/// Widths from the first successful framing of this immutable encoding.
+/// A declaration can move between records, so absolute offsets are local
+/// to the current transmit.
+#[derive(Debug)]
+pub(crate) struct FieldLayout {
+    pub(crate) count: Option<u32>,
+    pub(crate) identity_width: usize,
+    pub(crate) widths: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WrittenNode {
+    pub(crate) xmt: u32,
+    pub(crate) kind: u16,
+    pub(crate) end: usize,
+    pub(crate) layout: Arc<OnceLock<FieldLayout>>,
 }
 
 impl Written {
+    /// Byte length of the written transmit buffer.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+
     /// The node sequence of the written transmit, which reaches its
     /// terminator and holds the state's node indices and types in written
     /// order.
@@ -885,6 +1029,9 @@ impl Written {
     /// Returns [`TransmitError::Reframe`] when the transmit does not frame
     /// back to the state's node types and indices.
     pub fn records(&self) -> Result<PrimaryRecords<'_>, TransmitError> {
+        if let Some(records) = PrimaryRecords::replay(&self.bytes, &self.expected, &self.plans) {
+            return Ok(records);
+        }
         PrimaryRecords::read(&self.bytes)
             .ok()
             .flatten()
@@ -893,11 +1040,13 @@ impl Written {
                 records
                     .nodes()
                     .map(|node| (node.index(), node.kind()))
-                    .eq(self.expected.iter().copied())
+                    .eq(self.expected.iter().map(|node| (node.xmt, node.kind)))
             })
             .ok_or(TransmitError::Reframe)
     }
 }
+
+pub(crate) mod dependencies;
 
 #[cfg(test)]
 mod tests;

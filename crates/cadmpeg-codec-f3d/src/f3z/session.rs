@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, View};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeCheckpoint, DecodeContext, DecodeDepth, DecodeTrace, View,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
 
@@ -58,6 +60,11 @@ impl F3zMember {
     }
 }
 
+/// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
+/// decode holds its member's expanded entries until it ends, and every result
+/// stays until composition takes it.
+const MEMBER_WORKERS: usize = 4;
+
 /// An independent member result, including its report body and resource trace.
 ///
 /// A skipped entry has no decoded document. A failed document retains its
@@ -77,6 +84,7 @@ pub struct F3zDecodedMember {
 /// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
+    pub(super) skipped_history: bool,
     /// The native ids of the ASM history states that hold a body.
     pub(super) body_states: std::collections::BTreeSet<String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -193,7 +201,7 @@ impl crate::F3dCodec {
         ctx: &DecodeContext<'a>,
         root: View<'a>,
     ) -> Result<F3zSession<'a>, CodecError> {
-        F3zSession::open_scanned(ctx, super::observer::scan(ctx, root)?)
+        F3zSession::open_scanned(ctx, crate::f3z_observer::scan(ctx, root)?)
     }
 }
 
@@ -209,7 +217,7 @@ impl<'a> F3zSession<'a> {
         }
         let mut identity_losses = Vec::new();
         let (model_root, omitted_drawing_root, identities, mut archive) =
-            super::observer::phase(super::observer::F3zPhase::Classify, || {
+            crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::Classify, || {
                 let (model_root, omitted_drawing_root) = archive::model_root(ctx, &scan)?;
                 let identities = archive::document_identities(ctx, &scan, &mut identity_losses)?;
                 let archive = archive::classify_members(ctx, &scan, &identities, true)?;
@@ -217,7 +225,7 @@ impl<'a> F3zSession<'a> {
             })?;
         archive.losses.append(&mut identity_losses);
         let (checkpoint, mut members) =
-            super::observer::phase(super::observer::F3zPhase::SessionOpen, || {
+            crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::SessionOpen, || {
                 archive.member_checkpoint(&model_root)?;
                 let checkpoint = ctx.checkpoint();
                 let mut members = Vec::new();
@@ -316,15 +324,17 @@ impl<'a> F3zSession<'a> {
         let mut joints = Vec::new();
         let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
-            Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources, scope_joints, root_walk)| {
-                    joints = scope_joints;
-                    walk = root_walk;
-                    scene_sources = sources;
-                    operation_poses = poses;
-                    decoded
-                },
-            )),
+            Some(ClassifiedMember::Scanned { .. }) => {
+                Some(self.decode_in_context(&ctx, id, false).map(
+                    |(decoded, poses, sources, scope_joints, root_walk)| {
+                        joints = scope_joints;
+                        walk = root_walk;
+                        scene_sources = sources;
+                        operation_poses = poses;
+                        decoded
+                    },
+                ))
+            }
             _ => None,
         };
         Ok(F3zDecodedMember {
@@ -337,6 +347,77 @@ impl<'a> F3zSession<'a> {
             walk,
             trace: ctx.take_trace(),
         })
+    }
+
+    /// Decodes on worker threads each member that the model root reaches
+    /// through member references, for composition to take at its traversal
+    /// position. Returns no result where an observer times member decodes on
+    /// this thread.
+    pub(super) fn decode_reachable_members(&self) -> BTreeMap<String, F3zDecodedMember> {
+        if crate::f3z_observer::installed() {
+            return BTreeMap::new();
+        }
+        self.decode_reachable_members_on(cadmpeg_core::parallelism().min(MEMBER_WORKERS))
+    }
+
+    /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
+    /// no result where one thread would decode every member.
+    fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
+        let mut decoded = BTreeMap::new();
+        let reachable = self.reachable_members();
+        if workers < 2 || reachable.len() < 2 {
+            return decoded;
+        }
+        cadmpeg_core::parallelism::stream(
+            reachable.len(),
+            workers,
+            cadmpeg_core::parallelism::Window {
+                items: reachable.len(),
+                weight: usize::MAX,
+            },
+            |at| self.decode_member(reachable[at]),
+            |_| 0,
+            |_, member| {
+                if let Ok(member) = member {
+                    decoded.insert(member.id.clone(), member);
+                }
+                true
+            },
+        );
+        decoded
+    }
+
+    /// The decodable members that the model root reaches through member
+    /// references, each once, the largest first. Composition takes each
+    /// result by its member path, so this order changes only when a decode
+    /// starts.
+    fn reachable_members(&self) -> Vec<&str> {
+        let listed = self
+            .members
+            .iter()
+            .map(|member| (member.id.as_str(), member))
+            .collect::<BTreeMap<_, _>>();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut reachable = Vec::new();
+        let mut stack = vec![self.model_root.as_str()];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(member) = listed.get(id) else {
+                continue;
+            };
+            if !matches!(
+                self.archive.members.get(id),
+                Some(ClassifiedMember::Scanned { .. })
+            ) {
+                continue;
+            }
+            reachable.push((id, member.bytes));
+            stack.extend(member.references.iter().rev().map(String::as_str));
+        }
+        reachable.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
+        reachable.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Composes one result for every listed entry, in any arrival order,
@@ -388,14 +469,24 @@ impl<'a> F3zSession<'a> {
         super::compose(ctx, self, &mut results)
     }
 
+    /// The decode of member `id` at its traversal position: its result from
+    /// `results` where `ctx` accepts that result's trace, else a new decode on
+    /// `ctx`. With `design`, a result that cut the member's design intent is
+    /// decoded again with it.
     pub(super) fn take_member(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
         results: &mut BTreeMap<String, F3zDecodedMember>,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         if let Some(result) = results.remove(id) {
-            if let Some(mut decoded) = result.decoded {
+            let cut = |decoded: &Result<Decoded, CodecError>| {
+                decoded
+                    .as_ref()
+                    .is_ok_and(|decoded| decoded.body.transfer.depth() < DecodeDepth::Design)
+            };
+            if let Some(mut decoded) = result.decoded.filter(|decoded| !(design && cut(decoded))) {
                 if ctx.accept_trace_rebinding(&result.trace, |spaces| {
                     #[cfg(test)]
                     if self
@@ -421,27 +512,33 @@ impl<'a> F3zSession<'a> {
         #[cfg(test)]
         self.reexecutions
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.decode_in_context(ctx, id)
+        self.decode_in_context(ctx, id, design)
     }
 
     fn decode_in_context(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
-        super::observer::observed(id, || self.decode_member_scan(ctx, id))
+        crate::f3z_observer::observed(id, || self.decode_member_scan(ctx, id, design))
     }
 
     fn decode_member_scan(
         &self,
         ctx: &DecodeContext<'_>,
         id: &str,
+        design: bool,
     ) -> Result<MemberDecoded, CodecError> {
         self.archive.with_member_scan(&self.scan, id, |scan| {
             let arena = DecodeArena::new();
             ctx.with_arena(&arena, |local| {
-                let mut decoded =
-                    crate::decode::decode_archive_member(local, scan, &self.archive.layers)?;
+                let mut decoded = crate::decode::decode_archive_member(
+                    local,
+                    scan,
+                    &self.archive.layers,
+                    design,
+                )?;
                 crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
@@ -482,6 +579,9 @@ impl<'a> F3zSession<'a> {
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
                 let walk = RootWalk {
+                    skipped_history: local.depth() == DecodeDepth::Design
+                        && !local.wants(cadmpeg_core::decode::Product::StoredStates)
+                        && crate::decode::source_has_history_records(scan),
                     body_states: std::mem::take(&mut decoded.records.body_states),
                     scope_histories: std::mem::take(&mut decoded.scope_histories),
                     history_owners: std::mem::take(&mut decoded.history_owners),

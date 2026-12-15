@@ -90,13 +90,15 @@ pub(super) struct ProductPrereqs {
     pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::UnboundMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
-        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
+        Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
     /// Authored feature order, which tells top-level `Component Insert`
     /// scopes from internal operands. A decode failure that does not refuse
     /// the document stays here; design intent then does not run.
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
     pub(super) design_new_components:
         Vec<crate::records::feature::new_component::DesignNewComponent>,
+    pub(super) design_timeline_groups:
+        Vec<crate::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     /// Registered component entities with no context-UUID binding in this
@@ -169,6 +171,7 @@ impl ProductPrereqs {
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
+            design_timeline_groups,
             design_record_losses: _,
             design_component_naming_spaces,
             design_unbound_component_naming_spaces: _,
@@ -181,6 +184,7 @@ impl ProductPrereqs {
             native.design_feature_timelines = timelines;
         }
         native.design_new_components = design_new_components;
+        native.design_timeline_groups = design_timeline_groups;
         native.construction_recipes = construction_recipes;
         native.design_material_assignments = design_material_assignments;
         native.design_types = design_types;
@@ -201,28 +205,144 @@ impl ProductPrereqs {
     }
 }
 
+pub(super) use crate::design::decode::scopes::parameter_scope::PrereqMode;
+
+#[cfg(test)]
 /// Decode the product prerequisites of one Design document.
 pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    design_body_bindings: Vec<DesignBodyBinding>,
 ) -> Result<ProductPrereqs, CodecError> {
-    let history_retained_allowance = ctx.retained_allowance();
-    // Scope-variant admission reads state identities and chain links only.
-    let mut history_index = Vec::new();
-    for history_brep in container::history_breps(scan) {
-        let bytes = scan.entry_bytes(&history_brep.name)?;
-        if let Some(history) = crate::history::decode_header_index(
+    read(ctx, scan, PrereqMode::FullDesign)
+}
+
+/// Decode the product prerequisites required for `mode`.
+pub(super) fn decode_with_mode(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    mode: PrereqMode,
+) -> Result<ProductPrereqs, CodecError> {
+    read(ctx, scan, mode)
+}
+
+fn decode_history_index(
+    scan: &ContainerScan,
+) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
+    let breps = container::history_breps(scan).collect::<Vec<_>>();
+    let headers = crate::history::map_headers(&breps, |brep| {
+        let bytes = scan.entry_bytes(&brep.name)?;
+        Ok::<_, CodecError>(crate::history::decode_header_index(
             bytes,
-            &history_brep.name,
-            history_ref_width(history_brep),
-        ) {
-            history_index.push(history);
-        }
+            &brep.name,
+            history_ref_width(brep),
+        ))
+    });
+    let mut history_index = Vec::new();
+    for header in headers {
+        history_index.extend(header?);
     }
-    let construction_recipes = crate::design::decode::parameters::decode_recipes(scan)?;
-    let design_material_assignments = crate::materials::decode_design_assignments(scan)?;
-    let design_types = crate::design::decode::meta::decode_types(scan)?;
+    Ok(history_index)
+}
+
+fn read(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    mode: PrereqMode,
+) -> Result<ProductPrereqs, CodecError> {
+    let full_design = mode == PrereqMode::FullDesign;
+    let geometry_only = mode == PrereqMode::GeometryOnly;
+    let history_index = if full_design {
+        // Scope-variant admission reads state identities and chain links only.
+        decode_history_index(scan)?
+    } else {
+        Vec::new()
+    };
+    let workers = cadmpeg_core::parallelism();
+    let (
+        recipes,
+        materials,
+        types,
+        parameters,
+        headers,
+        settings,
+        timelines,
+        naming_spaces,
+        body_members,
+        occurrences,
+    ) = crate::scoped::scope(|scope| {
+        macro_rules! scan_on {
+            ($lane:literal, $read:expr) => {{
+                let read = $read;
+                let task = (workers > $lane).then(|| scope.spawn(read));
+                move || {
+                    task.map_or_else(read, |handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|error| std::panic::resume_unwind(error))
+                    })
+                }
+            }};
+        }
+        let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
+        let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+        let recipes = scan_on!(3, || if geometry_only {
+            Ok(Vec::new())
+        } else {
+            crate::design::decode::parameters::decode_recipes(scan)
+        });
+        let parameters = scan_on!(4, || if geometry_only {
+            Ok(crate::design::decode::parameters::DecodedParameters::default())
+        } else {
+            crate::design::decode::parameters::decode_parameters(scan)
+        });
+        let headers = scan_on!(5, || if geometry_only {
+            Ok(Vec::new())
+        } else {
+            crate::design::decode::sketch::decode_entity_headers(scan)
+        });
+        let settings = scan_on!(6, || {
+            let mut given_up = Vec::new();
+            let settings = if full_design {
+                crate::design::decode::sheet_metal_settings::decode_settings(scan, &mut given_up)?
+            } else {
+                Vec::new()
+            };
+            Ok::<_, CodecError>((settings, given_up))
+        });
+        let timelines = scan_on!(7, || {
+            let mut losses = Vec::new();
+            let result = crate::design::decode::meta::decode_feature_timelines(scan, &mut losses);
+            (result, losses)
+        });
+        let naming_spaces = scan_on!(8, || {
+            crate::design::decode::meta::decode_component_naming_spaces(scan)
+        });
+        let body_members = scan_on!(9, || crate::design::decode::body::decode_body_members(scan));
+        let occurrences = if workers > 1 {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let local = ctx.checkpoint().resume(&arena);
+            crate::design::decode::components::decode_component_occurrences(&local, scan)
+                .ok()
+                .map(|decoded| (decoded, local.take_trace()))
+        } else {
+            None
+        };
+        (
+            recipes(),
+            materials(),
+            types(),
+            parameters(),
+            headers(),
+            settings(),
+            timelines(),
+            naming_spaces(),
+            body_members(),
+            occurrences,
+        )
+    });
+    let construction_recipes = recipes?;
+    let design_material_assignments = materials?;
+    let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
         unparsed: design_parameter_unparsed,
@@ -230,24 +350,41 @@ pub(super) fn decode(
         driven_flags: design_parameter_driven_flags,
         null_owners: design_parameter_null_owners,
         header_flags: design_parameter_header_flags,
-    } = crate::design::decode::parameters::decode_parameters(scan)?;
-    let design_entity_headers = crate::design::decode::sketch::decode_entity_headers(scan)?;
-    let design_record_headers =
-        crate::design::decode::sketch::decode_record_headers(scan, &design_entity_headers)?;
-    let design_owner_record_headers = related_record_headers(
-        scan,
-        &design_record_headers,
-        &parameter_owner_indices(&design_parameters),
-    )?;
+    } = parameters?;
+    let (design_entity_headers, design_record_headers, design_owner_record_headers, owners) =
+        if geometry_only {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                crate::design::decode::parameters::DecodedParameterOwners::default(),
+            )
+        } else {
+            let design_entity_headers = headers?;
+            let design_record_headers =
+                crate::design::decode::sketch::decode_record_headers(scan, &design_entity_headers)?;
+            let design_owner_record_headers = related_record_headers(
+                scan,
+                &design_record_headers,
+                &parameter_owner_indices(&design_parameters),
+            )?;
+            let owners = crate::design::decode::parameters::decode_parameter_owners(
+                scan,
+                &design_parameters,
+                &merged_record_headers(&design_record_headers, &design_owner_record_headers),
+            )?;
+            (
+                design_entity_headers,
+                design_record_headers,
+                design_owner_record_headers,
+                owners,
+            )
+        };
     let crate::design::decode::parameters::DecodedParameterOwners {
         owners: design_parameter_owners,
         unparsed: design_parameter_owner_unparsed,
         trailer_flags: design_parameter_owner_trailer_flags,
-    } = crate::design::decode::parameters::decode_parameter_owners(
-        scan,
-        &design_parameters,
-        &merged_record_headers(&design_record_headers, &design_owner_record_headers),
-    )?;
+    } = owners;
     let crate::design::decode::components::DecodedComponentOccurrences {
         occurrences: design_component_occurrences,
         superseded: design_superseded_component_occurrences,
@@ -255,18 +392,17 @@ pub(super) fn decode(
         losses: design_component_occurrence_losses,
         given_up: design_component_occurrence_given_up,
         paths: design_component_paths,
-    } = crate::design::decode::components::decode_component_occurrences(ctx, scan)?;
-    let mut design_sheet_metal_settings_given_up = Vec::new();
-    let design_sheet_metal_settings = crate::design::decode::sheet_metal_settings::decode_settings(
-        scan,
-        &mut design_sheet_metal_settings_given_up,
-    )?;
+    } = match occurrences {
+        Some((occurrences, trace)) if ctx.accept_trace(&trace) => occurrences,
+        _ => crate::design::decode::components::decode_component_occurrences(ctx, scan)?,
+    };
+    let (design_sheet_metal_settings, design_sheet_metal_settings_given_up) = settings?;
     let crate::design::decode::scopes::parameter_scope::DecodedParameterScopes {
         mut given_up,
         scopes: mut design_parameter_scopes,
         losses: design_parameter_scope_losses,
         work_plane_inferred_axes: design_work_plane_inferred_axes,
-    } = crate::design::decode::scopes::parameter_scope::decode_parameter_scopes(
+    } = crate::design::decode::scopes::parameter_scope::decode_parameter_scopes_with_mode(
         ctx,
         scan,
         &crate::design::decode::scopes::parameter_scope::ParameterScopeSources {
@@ -278,22 +414,38 @@ pub(super) fn decode(
             recipes: &construction_recipes,
             sheet_metal_settings: &design_sheet_metal_settings,
         },
+        mode,
     )?;
-    let primary_frames =
-        crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
-    let design_superseded_scope_envelopes =
+    let design_superseded_scope_envelopes = if !geometry_only
+        && (full_design
+            || crate::design::decode::scopes::parameter_scope::has_duplicate_scope_keys(
+                &design_parameter_scopes,
+            )) {
+        let history_index = if full_design {
+            history_index
+        } else {
+            decode_history_index(scan)?
+        };
+        let primary_frames =
+            crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
         crate::design::decode::scopes::parameter_scope::admit_history_bound_scope_variants(
             ctx,
             &mut design_parameter_scopes,
             &history_index,
             &primary_frames,
-        )?;
-    let (design_joint_motions, design_unbound_motions) =
+        )?
+    } else {
+        crate::design::decode::scopes::parameter_scope::SupersededScopeEnvelopes::default()
+    };
+    let (design_joint_motions, design_unbound_motions) = if geometry_only {
+        (Vec::new(), Vec::new())
+    } else {
         crate::design::decode::joint_motion::decode_joint_motions(
             scan,
             &design_parameter_scopes,
             &design_types,
-        )?;
+        )?
+    };
     let primary_given_up = crate::design::decode::meta::primary_frames_given_up(scan)?;
     let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
@@ -303,25 +455,33 @@ pub(super) fn decode(
             .into_iter()
             .chain(design_component_occurrence_given_up),
     )?);
-    let design_feature_timelines = match crate::design::decode::meta::decode_feature_timelines(
-        scan,
-        &mut design_record_losses,
-    ) {
+    let (design_feature_timelines_result, timeline_losses) = timelines;
+    design_record_losses.extend(timeline_losses);
+    let design_feature_timelines = match design_feature_timelines_result {
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         other => other,
     };
-    let design_new_components = crate::design::decode::new_component::decode(ctx, scan)?;
+    let design_new_components = if full_design {
+        crate::design::decode::new_component::decode(ctx, scan)?
+    } else {
+        Vec::new()
+    };
+    let design_timeline_groups = if full_design {
+        crate::design::decode::timeline_group::decode(ctx, scan, &mut design_record_losses)?
+    } else {
+        Vec::new()
+    };
     let crate::design::decode::meta::DecodedComponentNamingSpaces {
         spaces: design_component_naming_spaces,
         unbound: design_unbound_component_naming_spaces,
         reference_contexts,
-    } = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+    } = naming_spaces?;
     if reference_contexts != 0 {
         design_record_losses.push(crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note(
             format!("{reference_contexts} unnamed context-qualified reference(s) with a local component entity id are read in another naming space; the named definition selects the local context UUID."),
         ));
     }
-    let design_body_members = crate::design::decode::body::decode_body_members(scan)?;
+    let design_body_members = body_members?;
     let mut xref_unread = Vec::new();
     let mut xref = match crate::xref::decode_with_scopes(
         ctx,
@@ -389,12 +549,13 @@ pub(super) fn decode(
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,
+        design_timeline_groups,
         design_record_losses,
         design_component_naming_spaces,
         design_unbound_component_naming_spaces,
-        design_body_bindings,
+        design_body_bindings: Vec::new(),
         design_body_members,
-        history_retained_allowance,
+        history_retained_allowance: 0,
         xref,
     })
 }
@@ -471,3 +632,6 @@ pub(super) fn merged_record_headers(
     headers.sort_by(|a, b| a.id.cmp(&b.id));
     headers
 }
+
+#[cfg(test)]
+mod tests;

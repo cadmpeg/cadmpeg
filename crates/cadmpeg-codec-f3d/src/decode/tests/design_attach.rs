@@ -86,7 +86,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     for space in &native.design_component_naming_spaces {
         ir.model.product_definitions.push(
             json_wire::from_value(json!({
-                "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
+                "id": crate::record_ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
                 "instance_bodies": [], "bodies": []
             }))
@@ -122,4 +122,54 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     let attached = &native.design_parameter_scopes[0];
     assert!(attached.output_bodies.is_empty());
     assert!(attached.configured_suppression.is_none());
+}
+
+#[test]
+fn non_history_intent_keeps_embedded_canvas_and_decal_assets() {
+    use crate::design::decode::{canvas, decal};
+    use crate::records::decal::DesignDecalScopeLayout;
+    use crate::test_support::{body_map_fixture, reverse_normal, streams_fixture, zip_fixture};
+
+    let (mut mark, offset) = decal::tests::fixture(DesignDecalScopeLayout::Compact, 0x60);
+    // The synthetic Decal scope starts at byte zero.
+    mark.rotate_left(offset);
+    crate::test_support::indexed_header(&mut mark, *b"303", 24);
+    let (plane, canvas) = canvas::tests::fixture();
+    let stream = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    for (bulk, mut scope, name) in [
+        (mark, decal::tests::scope(), "mark.png"),
+        (plane, canvas, "a.png"),
+    ] {
+        let path = format!("FusionAssetName[Active]/Design1/Images.BlobParts/{name}");
+        let bytes = body_map_fixture::f3d_with_breps_design_and_assets(
+            &[],
+            &bulk,
+            &streams_fixture::design_metastream(&[]),
+            &[(&path, b"PNG")],
+        );
+        let item = scope.record_index;
+        scope.id = format!("{stream}:scope#{item}");
+        zip_fixture::with_scan(&bytes, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut prereqs = super::super::prereqs::decode(&ctx, scan).unwrap();
+            prereqs.design_parameter_scopes = vec![scope];
+            let timeline = reverse_normal::timeline_in(&stream, &[u64::from(item)]);
+            let outputs = super::super::design_intent::decode_non_history_design_intent(
+                &ctx,
+                scan,
+                &prereqs,
+                &[timeline],
+                &[],
+            )
+            .unwrap();
+            assert_eq!(outputs.assets.len(), 1, "{name}");
+            assert_eq!(
+                outputs.assets[0]
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                Some(name)
+            );
+        });
+    }
 }
