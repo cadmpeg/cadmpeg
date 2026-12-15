@@ -253,6 +253,7 @@ fn a_feature_operation_kind_follows_the_operation() {
     let unresolved = FeatureOperation::unresolved(OperationFamily::Revolve);
     let native = FeatureOperation::Native {
         kind: crate::codec_name!("test:op"),
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

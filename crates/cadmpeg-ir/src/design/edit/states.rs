@@ -37,6 +37,8 @@ macro_rules! topology_arenas {
     };
 }
 
+pub(super) use topology_arenas;
+
 /// The id a record reference names.
 pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
     macro_rules! arms {
@@ -207,6 +209,9 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
 
 /// Removes the records whose ids `drop` holds.
 pub(super) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
+    if drop.is_empty() {
+        return;
+    }
     macro_rules! retain {
         ($($field:ident $arm:ident),*) => {
             $(topology.$field.retain(|record| !drop.contains(record.record_identity()));)*
@@ -220,15 +225,17 @@ pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
             $(
-                let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
-                    .map(|(index, record)| (record.record_identity().to_owned(), index))
-                    .collect();
-                for record in records.$field {
-                    match at.get(record.record_identity()) {
-                        Some(&index) => topology.$field[index] = record,
-                        None => {
-                            at.insert(record.record_identity().to_owned(), topology.$field.len());
-                            topology.$field.push(record);
+                if !records.$field.is_empty() {
+                    let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
+                        .map(|(index, record)| (record.record_identity().to_owned(), index))
+                        .collect();
+                    for record in records.$field {
+                        match at.get(record.record_identity()) {
+                            Some(&index) => topology.$field[index] = record,
+                            None => {
+                                at.insert(record.record_identity().to_owned(), topology.$field.len());
+                                topology.$field.push(record);
+                            }
                         }
                     }
                 }
@@ -309,6 +316,18 @@ fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, Edi
     reach_in_blocks(topology, bodies, REACH_BLOCK)
 }
 
+/// [`reach`], also returning the number of identity hashes performed.
+pub(super) fn reach_counted<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+) -> Result<(HashSet<&'t str, FastBuildHasher>, usize), EditError> {
+    if bodies.is_empty() {
+        return Ok((HashSet::default(), 0));
+    }
+    let reached = reach(topology, bodies)?;
+    Ok((reached.held, reached.hashed))
+}
+
 /// [`reach`], reading the names of `block` records in each task.
 fn reach_in_blocks<'t>(
     topology: &'t Topology,
@@ -327,6 +346,14 @@ fn reach_in_blocks<'t>(
         };
     }
     topology_arenas!(count);
+    if bodies.is_empty() {
+        return Ok(Reach {
+            whole: count == 0,
+            held: HashSet::default(),
+            hashed: 0,
+        });
+    }
+    let mut hashed = 0_usize;
     let mut slots: HashMap<&str, usize, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
@@ -334,6 +361,7 @@ fn reach_in_blocks<'t>(
     // replaced in `slots`.
     let mut replaced: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
     let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| {
+        hashed += 1;
         let entry = Indexed {
             id,
             record,
@@ -360,10 +388,12 @@ fn reach_in_blocks<'t>(
         };
     }
     topology_arenas!(index);
-    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
+    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(count / 2, FastBuildHasher::default());
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
+                hashed += 2;
                 children
                     .entry(record.$parent.as_str())
                     .or_default()
@@ -422,15 +452,21 @@ fn reach_in_blocks<'t>(
     let mut held = HashSet::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut stack: Vec<&str> = bodies
         .iter()
-        .filter_map(|body| slots.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .filter_map(|body| {
+            hashed += 1;
+            slots.get_key_value(body.as_str()).map(|(id, _)| *id)
+        })
         .collect();
     while let Some(id) = stack.pop() {
+        hashed += 1;
         if !held.insert(id) {
             continue;
         }
+        hashed += 1;
         if let Some(items) = children.get(id) {
             stack.extend(items);
         }
+        hashed += 1;
         let slot = slots[id];
         let (names, at) = (&named[slot / block], slot % block);
         if let Some((_, error)) = names.failed.iter().find(|(failed, _)| *failed == at) {
@@ -442,11 +478,12 @@ fn reach_in_blocks<'t>(
     Ok(Reach {
         whole: held.len() == slots.len(),
         held,
+        hashed,
     })
 }
 
 /// Records of the reach index whose names one task reads.
-const REACH_BLOCK: usize = 4096;
+const REACH_BLOCK: usize = 512;
 
 /// The ids each record of one block of the reach index names, in record
 /// order: the names of record `at` end at `ends[at]`. `failed` holds the
@@ -464,6 +501,8 @@ struct Reach<'t> {
     held: HashSet<&'t str, FastBuildHasher>,
     /// Whether every id of the topology is reached.
     whole: bool,
+    /// Number of identity hashes performed during the walk.
+    hashed: usize,
 }
 
 /// A state as records and maps.
@@ -477,7 +516,7 @@ pub(super) struct State {
     pub(super) poses: BTreeMap<OccurrencePath, Transform>,
 }
 
-fn apply_map<K: Ord + Clone, V: Clone>(
+pub(super) fn apply_map<K: Ord + Clone, V: Clone>(
     target: &mut BTreeMap<K, V>,
     delta: &BTreeMap<K, Option<V>>,
 ) {
@@ -662,6 +701,7 @@ impl CadIr {
         let Reach {
             held: reached,
             whole,
+            ..
         } = reach(&self.geometry, &current.bodies)?;
         let records = if whole {
             Cow::Borrowed(&self.geometry)

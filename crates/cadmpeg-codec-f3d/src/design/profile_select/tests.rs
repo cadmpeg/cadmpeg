@@ -16,10 +16,8 @@ use crate::design::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SpatialSketch, SpatialSketchEntity,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use crate::ids::{
-    neutral_sketch_curve_id, neutral_sketch_id, neutral_spatial_sketch_curve_id,
-    neutral_spatial_sketch_id,
-};
+use crate::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
@@ -45,6 +43,7 @@ mod crossing_loops;
 mod duplicate_identities;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
+mod native_profile_picks;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -222,6 +221,7 @@ fn planar_resolution<'a>(
 
 fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMember {
     DesignSketchProfileRegionMember {
+        kind: 3,
         kind_offset: 0,
         curve_primary_id: std::num::NonZeroU32::new(curve_primary_id).expect("curve identity"),
         curve_primary_id_offset: 0,

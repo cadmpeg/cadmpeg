@@ -6,7 +6,7 @@ use crate::bytes::lp_utf16_bounded;
 use super::shared_frames::marked_record_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;

@@ -16,7 +16,9 @@
 //! so. Without the list, `IOT/Default` (§9.5) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
-//! occurrence is grounded, so it states no suppression. A document with no
+//! occurrence is grounded, so it states no suppression; a value that §9.2 does
+//! not give adds `assembly.grounding-unread`. A space map or type table stream
+//! that does not open adds `assembly.storage-unread`. A document with no
 //! references collection adds nothing.
 //!
 //! Stored lengths are metres and CADIR states millimetres. The stored rotation
@@ -29,6 +31,7 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -137,6 +140,7 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Listing> {
 /// One occurrence as stored.
 struct Stored {
     site: u32,
+    grounded: Option<bool>,
     /// The placement, or the reason it is not stated.
     transform: Result<Transform, String>,
 }
@@ -218,8 +222,14 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     if types.class_name(site_object.form, site_object.flags) != Some(SITE_CLASS) {
         return Err(format!("the object {site:#x} is not a {SITE_CLASS}"));
     }
+    let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
+        Some(2) => Some(true),
+        Some(4) => Some(false),
+        _ => None,
+    };
     Ok(Stored {
         site,
+        grounded,
         transform: placement(bytes),
     })
 }
@@ -379,8 +389,17 @@ pub(crate) fn project<'a>(
     ) else {
         return Ok(());
     };
-    let map = snapshot.open(ctx, map)?;
-    let types = snapshot.open(ctx, types)?;
+    let (map, types) = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
+        (Ok(map), Ok(types)) => (map, types),
+        (Err(error @ CodecError::ResourceLimit(_)), _)
+        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        (Err(error), _) | (_, Err(error)) => {
+            losses.push(SolidEdgeLossCode::AssemblyStorageUnread.note(format!(
+                "the PSM space map or type table could not be read: {error}; occurrences are not transferred"
+            )));
+            return Ok(());
+        }
+    };
     let (Some(map), Some(types)) = (
         SpaceMap::parse(map.window()),
         TypeTable::parse(types.window()),
@@ -405,6 +424,7 @@ pub(crate) fn project<'a>(
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
+    let mut occurrence_designs = BTreeMap::new();
     for id in listing.ids {
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
@@ -421,6 +441,21 @@ pub(crate) fn project<'a>(
                 continue;
             }
         };
+        if stored.grounded.is_none() {
+            losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
+            )));
+        }
+        occurrence_designs.insert(
+            occurrence_id(id),
+            OccurrenceDesign {
+                grounded: stored.grounded,
+                configuration: None,
+                arrangements: Vec::new(),
+                flexible: None,
+                parameters: BTreeMap::new(),
+            },
+        );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
         let prototype = match definitions.get(&stored.site) {
             Some(prototype) => prototype.clone(),
@@ -504,6 +539,25 @@ pub(crate) fn project<'a>(
         owner
             .occurrences
             .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
+    }
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == *root)
+    {
+        scope.occurrences.extend(occurrence_designs);
+    } else if !occurrence_designs.is_empty() {
+        ir.design.scopes.push(DesignScope {
+            definition: root.clone(),
+            occurrences: occurrence_designs,
+            roots: Vec::new(),
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);

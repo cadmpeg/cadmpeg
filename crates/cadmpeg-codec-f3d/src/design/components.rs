@@ -80,9 +80,9 @@ pub(crate) fn root_occurrence_id(
         .count()
         > 1;
     if repeated {
-        crate::ids::stream_root_occurrence_id(stream, &root.context_uuid)
+        crate::record_ids::stream_root_occurrence_id(stream, &root.context_uuid)
     } else {
-        crate::ids::neutral_root_occurrence_id(&root.context_uuid)
+        crate::record_ids::neutral_root_occurrence_id(&root.context_uuid)
     }
 }
 
@@ -384,7 +384,7 @@ fn agreed_fallback_bodies(
                 .and_then(|components| components.roots.get(&record))
                 .map_or_else(
                     || crate::ids::neutral_component_record_id(stream, record),
-                    |root| crate::ids::neutral_component_id(&root.context_uuid),
+                    |root| crate::record_ids::neutral_component_id(&root.context_uuid),
                 );
             candidates.insert(definition.as_str().to_owned());
         }
@@ -763,9 +763,9 @@ impl<'a> Projector<'a> {
             .get(&key.identity_text().to_ascii_lowercase())
             .is_some_and(|count| *count > 1)
         {
-            crate::ids::stream_component_occurrence_id(stream, key)
+            crate::record_ids::stream_component_occurrence_id(stream, key)
         } else {
-            crate::ids::neutral_component_occurrence_id(key)
+            crate::record_ids::neutral_component_occurrence_id(key)
         }
     }
 
@@ -2037,7 +2037,7 @@ impl<'a> Projector<'a> {
         stream: &str,
         root: &ComponentDefinition,
     ) -> ProductDefinitionId {
-        let id = crate::ids::neutral_component_id(&root.context_uuid);
+        let id = crate::record_ids::neutral_component_id(&root.context_uuid);
         if !self.definitions.contains_key(id.as_str()) {
             let bodies = self.definition_bodies(stream, root.root_entity);
             let mut definition = component_definition(id.clone(), bodies);
@@ -2050,7 +2050,7 @@ impl<'a> Projector<'a> {
     /// Definition identified by a carrier GUID when no naming space binds the
     /// component record.
     fn guid_definition(&mut self, component_guid: &DesignRelaxedGuidText) -> ProductDefinitionId {
-        let id = crate::ids::neutral_component_id(component_guid);
+        let id = crate::record_ids::neutral_component_id(component_guid);
         if !self.definitions.contains_key(id.as_str()) {
             self.definitions.insert(
                 id.as_str().to_owned(),
@@ -2228,7 +2228,7 @@ pub(crate) fn history_pair_owners(
         .filter_map(|binding| {
             let placement = place(binding)?;
             let definition = cluster(&placement.0, binding.entity_suffix)
-                .map(|root| crate::ids::neutral_component_id(&root.context_uuid));
+                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
             let peers = live.get(&placement).cloned().unwrap_or_default();
             Some((binding.id().clone(), HistoryPairOwner { peers, definition }))
         })
@@ -2247,10 +2247,12 @@ fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> Product
 ///
 /// The timeline item run names the top-level inserts. An unlisted scope is an
 /// internal operation operand and has no occurrence of its own. A container
-/// reference whose role and transform select a top-level insert places it;
-/// any other top-level insert projects an unresolved occurrence from its own
-/// placement. The prototype of that occurrence stays unresolved because the
-/// source names no target document or object this decoder can identify.
+/// reference whose role and transform select a top-level insert, or whose
+/// placement source is the carrier that the relation of an unbound insert
+/// names, places it; any other top-level insert projects an unresolved
+/// occurrence from its own placement. The prototype of that occurrence stays
+/// unresolved because the source names no target document or object this
+/// decoder can identify.
 #[derive(Debug, Default)]
 pub(crate) struct ComponentInserts {
     /// Occurrence of each placed top-level insert, keyed by scope id.
@@ -2309,9 +2311,7 @@ impl ComponentInserts {
                 continue;
             };
             let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-            let reference = construction.and_then(|construction| {
-                crate::xref::component_insert_reference(references, stream, construction)
-            });
+            let reference = crate::xref::component_insert_scope_reference(references, scope);
             let Some(authored) = &authored else {
                 if reference.is_none() {
                     inserts.unordered += 1;
@@ -2335,7 +2335,7 @@ impl ComponentInserts {
                 inserts.unplaced += 1;
                 continue;
             };
-            let id = crate::ids::neutral_component_insert_occurrence_id(scope);
+            let id = crate::record_ids::neutral_component_insert_occurrence_id(scope);
             if construction.is_some() {
                 inserts.occurrences.insert(scope.id.clone(), id.clone());
             }
@@ -2574,7 +2574,7 @@ mod tests {
         for (target, guid) in [
             (
                 body,
-                crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
             ),
             (component, crate::records::body_ownership::COMPONENT_GUID),
         ] {
@@ -2731,7 +2731,8 @@ mod tests {
                 .unwrap()
                 .occurrence_guid = Some(external_key.to_owned().try_into().unwrap());
             let projection =
-                crate::xref::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+                crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences)
+                    .unwrap();
             assert!(local.losses.is_empty());
             assert!(projection.losses.is_empty());
             assert_eq!(projection.occurrences.len(), count);
@@ -2772,11 +2773,12 @@ mod tests {
             // §8.1: the component owns the external occurrence once, however
             // many occurrences place the component.
             let external = crate::ids::neutral_xref_occurrence_id(0, 0);
-            let component = crate::ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
+            let component = crate::record_ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
             assert_eq!(crate::tree::listed(&stated, &component), [&external]);
             let poses = crate::tree::world_poses(&stated);
             for (index, carrier) in carriers[..count].iter().enumerate() {
-                let parent = crate::ids::neutral_component_occurrence_id(&carrier.occurrence_guid);
+                let parent =
+                    crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid);
                 let instance = crate::ids::nested_xref_occurrence_id(&parent, 0, 0);
                 assert_eq!(
                     bindings.resolve(
@@ -2808,7 +2810,7 @@ mod tests {
                 sources.limits.max_entities =
                     cadmpeg_core::decode::u64_from_index(local.occurrences.len()) + 1;
                 assert!(matches!(
-                    crate::xref::project_occurrences(&external_owner_table(COMPONENT_ROOT), &sources, &local.occurrences),
+                    crate::xref_compose::project_occurrences(&external_owner_table(COMPONENT_ROOT), &sources, &local.occurrences),
                     Err(cadmpeg_core::CodecError::ResourceLimit(limit)) if limit.operation == "expand F3D external occurrences"
                 ));
             }
@@ -2847,7 +2849,7 @@ mod tests {
             table.references.push(reference);
         }
         let projection =
-            crate::xref::project_occurrences(&table, &sources, &local.occurrences).unwrap();
+            crate::xref_compose::project_occurrences(&table, &sources, &local.occurrences).unwrap();
         let mut model = cadmpeg_ir::document::Model::default();
         let local = crate::tree::Projected {
             definitions: local.definitions.clone(),
@@ -2864,7 +2866,8 @@ mod tests {
             None,
         );
         let poses = crate::tree::world_poses(&stated);
-        let parent = crate::ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
+        let parent =
+            crate::record_ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
         // A placement matrix is relative to the component that holds it; the
         // holder, rotated a quarter turn at 30 mm and 40 mm, carries each
         // placement to its own place.
@@ -2915,7 +2918,8 @@ mod tests {
                             transform: Some(rows.try_into().unwrap()),
                         });
                 }
-                let projection = crate::xref::project_occurrences(&table, &sources, &[]).unwrap();
+                let projection =
+                    crate::xref_compose::project_occurrences(&table, &sources, &[]).unwrap();
                 assert_eq!(projection.occurrences.len(), 1);
                 assert_eq!(
                     projection.placements,
@@ -2993,8 +2997,8 @@ mod tests {
             ]
         );
 
-        let child = crate::ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
-        let root = crate::ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let child = crate::record_ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         assert_eq!(
             projection
                 .definitions
@@ -3225,8 +3229,8 @@ mod tests {
         );
         assert!(projection.losses.is_empty(), "{:?}", projection.losses);
 
-        let component = crate::ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
-        let root = crate::ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let component = crate::record_ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         let definition = |id: &cadmpeg_ir::ids::ProductDefinitionId| {
             projection
                 .definitions
@@ -3265,8 +3269,12 @@ mod tests {
             .find(|definition| definition.id == root)
             .unwrap();
         assert!(root_definition.is_root());
-        let first = occurrence(crate::ids::neutral_component_occurrence_id(&guid(FIRST)));
-        let second = occurrence(crate::ids::neutral_component_occurrence_id(&guid(SECOND)));
+        let first = occurrence(crate::record_ids::neutral_component_occurrence_id(&guid(
+            FIRST,
+        )));
+        let second = occurrence(crate::record_ids::neutral_component_occurrence_id(&guid(
+            SECOND,
+        )));
         assert_eq!(
             root_definition.occurrences,
             [first.id.clone(), second.id.clone()]
@@ -3338,7 +3346,7 @@ mod tests {
             (EMPTY_CONTEXT, Vec::new()),
             (ROOT_CONTEXT, vec![BodyId::mint(ROOT_BODY).unwrap()]),
         ] {
-            let id = crate::ids::neutral_component_id(&guid(context));
+            let id = crate::record_ids::neutral_component_id(&guid(context));
             let definition = projection
                 .definitions
                 .iter()
@@ -3346,10 +3354,10 @@ mod tests {
                 .unwrap();
             assert_eq!(definition.bodies, expected);
         }
-        let root = crate::ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         let stated = crate::tree::stated(projection.into(), None);
         for carrier in &carriers {
-            let id = crate::ids::neutral_component_occurrence_id(&carrier.occurrence_guid);
+            let id = crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid);
             assert_eq!(
                 crate::tree::owner_of(&stated, &id).map(|owner| &owner.id),
                 Some(&root)
@@ -3357,7 +3365,7 @@ mod tests {
         }
         assert!(crate::tree::listed(
             &stated,
-            &crate::ids::neutral_component_id(&guid(EMPTY_CONTEXT))
+            &crate::record_ids::neutral_component_id(&guid(EMPTY_CONTEXT))
         )
         .is_empty());
     }
@@ -3511,7 +3519,8 @@ mod tests {
             limits: cadmpeg_core::decode::ResourceLimits::default(),
         })
         .unwrap();
-        let parent = crate::ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
+        let parent =
+            crate::record_ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
         let transform = |id: &cadmpeg_ir::ids::OccurrenceId| {
             projection
                 .occurrences
@@ -3535,7 +3544,7 @@ mod tests {
         }
         let child = crate::ids::nested_occurrence_id(
             &parent,
-            &crate::ids::neutral_component_occurrence_id(&carriers[1].occurrence_guid),
+            &crate::record_ids::neutral_component_occurrence_id(&carriers[1].occurrence_guid),
         );
         assert_eq!(
             transform(&child),
@@ -3580,12 +3589,13 @@ mod tests {
                     .all(|definition| definition.bodies.is_empty()));
                 assert_eq!(projection.occurrences.len(), 4);
                 let stated = crate::tree::stated(projection.into(), None);
-                let module =
-                    crate::ids::neutral_component_id(&guid("00000000-0000-4000-8000-000000000101"));
+                let module = crate::record_ids::neutral_component_id(&guid(
+                    "00000000-0000-4000-8000-000000000101",
+                ));
                 let children = carriers[1..]
                     .iter()
                     .map(|child| {
-                        crate::ids::neutral_component_occurrence_id(&child.occurrence_guid)
+                        crate::record_ids::neutral_component_occurrence_id(&child.occurrence_guid)
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(
@@ -3625,7 +3635,7 @@ mod tests {
         assert!(projection.losses.is_empty(), "{:?}", projection.losses);
         assert_eq!(projection.definitions.len(), 3);
         assert_eq!(projection.occurrences.len(), 7);
-        let component = crate::ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
+        let component = crate::record_ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
         assert_eq!(
             projection
                 .definitions
@@ -3658,9 +3668,10 @@ mod tests {
         // placed instance tree has four leaves.
         let stated = crate::tree::stated(projection.into(), None);
         let module =
-            crate::ids::neutral_component_id(&guid("00000000-0000-4000-8000-000000000101"));
-        let children = [&carriers[1], &carriers[2]]
-            .map(|child| crate::ids::neutral_component_occurrence_id(&child.occurrence_guid));
+            crate::record_ids::neutral_component_id(&guid("00000000-0000-4000-8000-000000000101"));
+        let children = [&carriers[1], &carriers[2]].map(|child| {
+            crate::record_ids::neutral_component_occurrence_id(&child.occurrence_guid)
+        });
         assert_eq!(
             crate::tree::listed(&stated, &module),
             children.iter().collect::<Vec<_>>()
@@ -3672,9 +3683,11 @@ mod tests {
             .all(|occurrence| occurrence.overrides.is_empty()));
         let poses = crate::tree::world_poses(&stated);
         for parent in [&carriers[0], &carriers[3]] {
-            let parent_id = crate::ids::neutral_component_occurrence_id(&parent.occurrence_guid);
+            let parent_id =
+                crate::record_ids::neutral_component_occurrence_id(&parent.occurrence_guid);
             for (child, y_min, face_x) in [(&carriers[1], 40.0, 10.0), (&carriers[2], 50.0, 0.0)] {
-                let own = crate::ids::neutral_component_occurrence_id(&child.occurrence_guid);
+                let own =
+                    crate::record_ids::neutral_component_occurrence_id(&child.occurrence_guid);
                 let id = crate::ids::nested_occurrence_id(&parent_id, &own);
                 let pose = poses[&id];
                 assert_eq!(
@@ -3769,11 +3782,12 @@ mod tests {
         assert!(!projection.losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::FeatureDerivedInstanceDefinitionUnresolved.kind()));
         let stated = crate::tree::stated(projection.into(), None);
-        let parent = crate::ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
-        let own = crate::ids::neutral_component_occurrence_id(&carriers[2].occurrence_guid);
+        let parent =
+            crate::record_ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
+        let own = crate::record_ids::neutral_component_occurrence_id(&carriers[2].occurrence_guid);
         assert_eq!(
             crate::tree::owner_of(&stated, &own).map(|owner| owner.id.clone()),
-            Some(crate::ids::neutral_component_id(&guid(
+            Some(crate::record_ids::neutral_component_id(&guid(
                 "00000000-0000-4000-8000-000000000101"
             ))),
             "the operation-placed occurrence stays in its containing component"
@@ -3822,7 +3836,7 @@ mod tests {
         assert_ne!(first, second);
         // Both streams' root components are the one definition of their
         // shared naming space, below the document root; it owns both.
-        let root = crate::ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         for occurrence in [&first, &second] {
             assert_eq!(
                 crate::tree::owner_of(&stated, occurrence).map(|owner| &owner.id),
@@ -4031,7 +4045,7 @@ mod tests {
         assert_eq!(occurrences.len(), 1);
         assert_eq!(
             occurrences[0].id,
-            crate::ids::neutral_component_occurrence_id(
+            crate::record_ids::neutral_component_occurrence_id(
                 &crate::records::mesh::DesignOccurrenceKey::try_from(OCCURRENCE.to_owned())
                     .unwrap()
             )
@@ -4230,7 +4244,7 @@ mod tests {
             bodies: Some(&bodies),
             limits: cadmpeg_core::decode::ResourceLimits::default(),
         };
-        let base = crate::xref::project_occurrences(&table, &sources, &[])
+        let base = crate::xref_compose::project_occurrences(&table, &sources, &[])
             .unwrap()
             .occurrences
             .remove(0);
@@ -4299,7 +4313,7 @@ mod tests {
         assert_eq!(occurrences.len(), 1);
         assert_eq!(
             occurrences[0].id,
-            crate::ids::neutral_component_insert_occurrence_id(&unresolved)
+            crate::record_ids::neutral_component_insert_occurrence_id(&unresolved)
         );
         assert_eq!(occurrences[0].native_ref, native_record_id(&unresolved.id));
         assert_eq!(definitions.len(), 1);
@@ -4397,7 +4411,9 @@ mod tests {
         assert!(placed.complete());
         assert_eq!(
             placed.occurrences,
-            [crate::ids::neutral_component_insert_occurrence_id(&scope)]
+            [crate::record_ids::neutral_component_insert_occurrence_id(
+                &scope
+            )]
         );
     }
 }

@@ -458,6 +458,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     let unresolved = FeatureOperation::unresolved(OperationFamily::Datum);
     let unread = FeatureOperation::Native {
         kind: crate::codec_name!("cadir:unread"),
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
@@ -500,6 +501,7 @@ fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread
         );
         lost.definition.operation = FeatureOperation::Native {
             kind: crate::codec_name!("cadir:unread"),
+            marker: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         };

@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::history_states::{
+use super::scope_graph::ScopeHistoryGraph;
+use crate::history_records::states::{
     effective_scope_previous_history_state_id, inserts_body, unique_history_state_pair,
     updates_body,
 };
-use crate::design::feature_project::scope_order::ScopeHistoryGraph;
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::ids::native_stream;
 use crate::native::F3dNative;

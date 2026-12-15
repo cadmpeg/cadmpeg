@@ -330,7 +330,7 @@ pub(crate) fn project_planar_sketches(
             .unwrap_or_else(|| placement.entity_id.as_str().to_owned());
         let native_ref = placement.id.clone();
         sketches.push(Sketch {
-            id: crate::ids::neutral_sketch_id(placement),
+            id: crate::record_ids::neutral_sketch_id(placement),
             name: Some(name),
             visible: placement
                 .visibility
@@ -365,7 +365,7 @@ pub(crate) fn project_planar_sketches(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         let Some(geometry) = SketchGeometry::point(point.coordinates()) else {
             continue;
         };
@@ -513,7 +513,7 @@ pub(crate) fn project_planar_sketches(
             }
             _ => continue,
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
             scope,
@@ -547,7 +547,7 @@ pub(crate) fn project_planar_sketches(
         let Some(placement) = placements_by_suffix.get(&(scope, text.owner_reference)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_sketch_id(placement);
         if !crate::design::sketches::text_admits(text) {
             continue;
         }
@@ -584,7 +584,7 @@ pub(crate) fn close_profiles(
     cadmpeg_core::CodecError,
 > {
     let mut unprofiled = Vec::new();
-    let mut members = crate::history::binding::FastMap::<_, Vec<_>>::default();
+    let mut members = crate::history_records::fast_map::FastMap::<_, Vec<_>>::default();
     for entity in entities {
         members.entry(&entity.sketch).or_default().push(entity);
     }
@@ -840,7 +840,7 @@ pub(crate) fn project_spatial_sketch_design(
                 }
             }
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let native_ref = curve.id.clone();
         let entity_id = if shared_identities.contains(&(
             scope,
@@ -873,7 +873,7 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let depth = point.depth();
         let Some(geometry) = SpatialSketchGeometry::point(transform_point(
             placement,
@@ -907,7 +907,7 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(placement) = placements_by_suffix.get(&(scope, owner)) else {
             continue;
         };
-        let sketch = crate::ids::neutral_spatial_sketch_id(placement);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let entity_id =
             crate::ids::neutral_spatial_sketch_surface_id(&sketch, surface.persistent_id.get());
         let u_knots = surface
@@ -983,7 +983,7 @@ pub(crate) fn project_spatial_sketch_design(
     let mut sketches = Vec::new();
     let mut capped_profile_searches = 0usize;
     for placement in placements {
-        let id = crate::ids::neutral_spatial_sketch_id(placement);
+        let id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let Some(sketch_entities) = entities_by_sketch.get(&id) else {
             continue;
         };
@@ -1040,7 +1040,7 @@ pub(crate) fn project_spatial_sketch_constraints(
     let spatial_ids: HashSet<_> = entities.iter().map(|entity| &entity.sketch).collect();
     let mut sketches = HashMap::new();
     for placement in placements {
-        let id = crate::ids::neutral_spatial_sketch_id(placement);
+        let id = crate::record_ids::neutral_spatial_sketch_id(placement);
         if !spatial_ids.contains(&id) {
             continue;
         }

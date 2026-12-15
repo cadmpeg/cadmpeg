@@ -63,6 +63,8 @@ pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
 pub(crate) const SIDE_ALONG: f64 = 2.0;
 const SIDE_BOTH: f64 = 3.0;
+/// Both sides of an extent that ends at faces or runs through all material.
+const SIDE_BOTH_THROUGH: f64 = 6.0;
 
 /// A stored enumeration value equals its code within this distance.
 pub(crate) const EPS_CODE: f64 = 1e-9;
@@ -244,6 +246,7 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(Selection {
         at: Anchor::Input,
@@ -277,7 +280,8 @@ fn extrude(
         );
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
-    let both = is(side, SIDE_BOTH);
+    let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
+    let both = is(side, SIDE_BOTH) || (through && is(side, SIDE_BOTH_THROUGH));
     let against = is(side, SIDE_AGAINST);
     if !both && !against && !is(side, SIDE_ALONG) {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
@@ -301,7 +305,7 @@ fn extrude(
                 end: Box::new(Limit::Amount(amount)),
             }
         }
-    } else if is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT) {
+    } else if through {
         let limit = || {
             if is(kind, KIND_THROUGH_ALL) {
                 Limit::ThroughAll
