@@ -1308,7 +1308,7 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
             continue;
         }
         for stream in section.ps_streams() {
-            if !crate::parasolid::is_body_stream(&stream.header) {
+            if !container::is_site_body_stream(section, &stream.header) {
                 continue;
             }
             streams.push(ActiveParasolidSite {
@@ -1764,9 +1764,9 @@ fn try_decode_brep(
 const PARASOLID_SITE_PART: &str = "parasolid-site";
 
 /// The configuration index of `section` where it holds a configuration's
-/// Parasolid partition.
+/// Parasolid partition or configuration body stream.
 fn partition_configuration(section: &str) -> Option<usize> {
-    container::is_partition_section(section)
+    (container::is_partition_section(section) || container::is_configuration_body_section(section))
         .then(|| container::configuration_index(section))
         .flatten()
 }

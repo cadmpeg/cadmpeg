@@ -269,6 +269,36 @@ pub(crate) mod zlb_wrapper_header {
     pub(crate) const ZLIB_MEMBER_SIZE: usize = 20;
 }
 
+/// Byte offsets for the `imploded_member_header` record.
+///
+/// Spec §1. Record length 2 B.
+///
+/// ```text
+/// Fixed prefix only; the LSB-first bit stream of literals and copies follows and ends at the copy length 519.
+/// ```
+pub(crate) mod imploded_member_header {
+    /// Record length in bytes. Spec §1.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `literal_mode` (`u8`). Spec §1.
+    pub(crate) const LITERAL_MODE: usize = 0;
+    /// Offset of `dictionary_code` (`u8`). Spec §1.
+    pub(crate) const DICTIONARY_CODE: usize = 1;
+}
+
+/// Byte offsets for the `counted_imploded_body_stream` record.
+///
+/// Spec §1. Record length 4 B.
+///
+/// ```text
+/// Fixed prefix only; the implode member follows at +4. The uncounted form holds the member at +0 (CM-20).
+/// ```
+pub(crate) mod counted_imploded_body_stream {
+    /// Record length in bytes. Spec §1.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `exploded_size` (`u32`, little-endian). Spec §1.
+    pub(crate) const EXPLODED_SIZE: usize = 0;
+}
+
 /// Byte offsets for the `parasolid_chain_section_header` record.
 ///
 /// Spec §1. Record length 20 B.

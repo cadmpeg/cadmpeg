@@ -58,6 +58,51 @@ or zlib-member byte count is zero holds an empty stream, as does such a frame
 of the chained-section form. Decoders retain the wrapper bytes and
 apply semantic parsers to the inflated bytes.
 
+A compound stream named `Config-<N>-Body` stores its Parasolid transmit
+(§3.3) as one PKWARE Data Compression Library implode member. The member
+starts with a two-byte header: the literal mode at +0 and the dictionary code
+at +1. Literal mode `0` stores each literal in 8 bits; literal mode `1` codes
+each literal with the fixed literal code. Dictionary code `4`, `5` or `6`
+gives a dictionary of 1, 2 or 4 KiB. An LSB-first bit stream follows the
+header. A `0` flag bit starts a literal. A `1` flag bit starts a copy: the
+fixed length code gives a length symbol, and the symbol's base plus its extra
+bits gives the copy length. The copy length 519 ends the member. For any other
+length, the fixed distance code gives a distance symbol; the distance is that
+symbol shifted left by the dictionary code (by 2 when the length is 2), plus
+the same number of low bits, plus 1. A copy repeats the output bytes from that
+distance back, and a copy may overlap its own output. A distance past the
+start of the output is malformed. The bits after the end marker to the end of
+its byte are padding.
+
+```
+length symbol  0  1  2  3  4  5  6  7   8   9  10  11  12  13   14   15
+base           3  2  4  5  6  7  8  9  10  12  16  24  40  72  136  264
+extra bits     0  0  0  0  0  0  0  0   1   2   3   4   5   6    7    8
+```
+
+The three fixed codes are canonical prefix codes: shorter codes come first,
+codes of one length follow symbol order, and the stream stores each code
+bit with its value inverted, first bit first. Each byte below gives one run
+of code lengths in symbol order: the high nibble is the run length less one,
+and the low nibble is the code length.
+
+```
+literal (256 symbols)  0b 7c 08 07 1c 07 bc 0d 4c 04 0a 08 0c 0a 0c 0a 08 17
+                       08 09 07 06 07 08 07 06 37 08 17 18 0c 0b 07 09 0b 0c
+                       06 07 16 05 07 18 06 0b 09 06 07 16 07 0b 26 07 09 08
+                       19 0b 08 0b 09 0c 08 0c 05 26 05 26 05 0b 07 05 06 15
+                       06 0a 35 08 07 18 0a 1b 2c fd fd fd fc fc fc 0d 0c 2d
+                       0c 2d 0c 3d 0c 2d 2c ad
+length (16 symbols)    02 23 24 35 26 17
+distance (64 symbols)  02 14 35 e6 f7 97 f8
+```
+
+The `Config-<N>-Body` stream holds the member at +0, or a u32 LE byte count
+at +0 and the member at +4 (CM-20). The decoder reads the counted form when
+the member at +4 explodes to exactly the count, and the member at +0
+otherwise. It retains the stream bytes and applies semantic parsers to the
+exploded bytes.
+
 Native block payloads that carry wrapped Parasolid streams use a chained-section
 form. The payload is a sequence of sections, with optional zero padding inside
 each section:
@@ -398,7 +443,9 @@ reading for them. A part that a resource limit stops is `record.undecoded`.
 A compound stream's bytes are the sectors its chain reaches through the
 sectors its size requires. Two streams whose chains reach one sector are
 both given up, and so is a stream whose chain reaches a sector of the
-compound structure; every other stream is read. A given-up stream keeps the
+compound structure; every other stream is read. A `Config-<N>-Body` stream
+whose implode member does not explode to its transmit (§1) is given up as a
+`compound-stream` part with the loss `record.unreadable`. A given-up stream keeps the
 bytes of the sectors its chain reached before it stopped. A native block
 that a ZIP central entry names and whose DEFLATE member, size or CRC fails is
 given up; the directory and its other members are read.
@@ -3244,7 +3291,12 @@ An XT node index is unique within one stream (`parasolid.md` §1). A model ident
 ### 3.3 Feature-local bodies
 
 `Contents/Config-<N>-Partition` holds the current bodies of configuration
-`N`. The partition of the active configuration holds the document's current
+`N`. In a part with no partition stream, the compound stream
+`Contents/Config-<N>-Body` holds the bodies of configuration `N` as one
+imploded transmit (§1). That transmit takes the role of the partition: it is
+the site of configuration `N` (§3.2), it holds no deltas, and its description
+can name neither partition nor deltas. In a part with a partition stream, the
+partitions hold the bodies of every configuration. The partition of the active configuration holds the document's current
 model. The partition of each other configuration holds that configuration's
 model, in a site namespace of its own (§3.2); its bodies belong to that
 configuration alone. A body that only the partitions of configurations

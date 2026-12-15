@@ -324,3 +324,65 @@ pub(crate) fn native_padding_fixture(root_only: &[u8], fill: u8) -> Vec<u8> {
     output.resize(footer + 42, fill);
     output
 }
+
+/// The shared CFB fixture with a second regular stream `name` in sectors 10
+/// to 17: `stream`, padded with zero bytes to the 4096 bytes it declares.
+pub(crate) fn compound_with_stream(name: &str, stream: &[u8]) -> Vec<u8> {
+    use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    const SECTOR: usize = 512;
+    fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
+        let start = (sector + 1) * SECTOR;
+        &mut file[start..start + SECTOR]
+    }
+    let mut file = cadmpeg_test_support::compound::compound_fixture();
+    assert!(stream.len() <= 8 * SECTOR);
+    file.extend_from_slice(stream);
+    file.extend_from_slice(&[0; 8 * SECTOR][stream.len()..]);
+    let fat = sector_mut(&mut file, 9);
+    for sector in 10..17 {
+        put_u32(fat, sector * 4, u32::try_from(sector + 1).unwrap());
+    }
+    put_u32(fat, 17 * 4, 0xffff_fffe);
+    let directory = sector_mut(&mut file, 0);
+    put_u32(directory, 128 + 72, 2);
+    let entry = &mut directory[2 * 128..3 * 128];
+    let units = name.encode_utf16().collect::<Vec<_>>();
+    for (index, unit) in units.iter().enumerate() {
+        put_u16(entry, index * 2, *unit);
+    }
+    put_u16(entry, 64, u16::try_from((units.len() + 1) * 2).unwrap());
+    entry[66] = 2;
+    entry[67] = 0;
+    entry[68..80].fill(0xff);
+    put_u32(entry, 116, 10);
+    entry[120..128].copy_from_slice(&4096_u64.to_le_bytes());
+    file
+}
+
+/// `bytes` as one implode member (spec §1): literal mode `0`, dictionary
+/// code `4`, each byte an uncoded literal, then the end marker.
+pub(crate) fn imploded_literals(bytes: &[u8]) -> Vec<u8> {
+    let mut member = vec![0, 4];
+    let mut written = 0_usize;
+    let mut put = |value: u32, count: usize| {
+        for index in 0..count {
+            if written.is_multiple_of(8) {
+                member.push(0);
+            }
+            if (value >> index) & 1 == 1 {
+                *member.last_mut().unwrap() |= 1 << (written % 8);
+            }
+            written += 1;
+        }
+    };
+    for &byte in bytes {
+        put(0, 1);
+        put(u32::from(byte), 8);
+    }
+    // A copy flag, length symbol 15 (canonical code 1111111, stored
+    // inverted) and the extra bits 255: the end length 519.
+    put(1, 1);
+    put(0, 7);
+    put(255, 8);
+    member
+}

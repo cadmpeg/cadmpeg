@@ -10,6 +10,7 @@ mod assembly_replay;
 mod assumed_schema;
 mod blend_edge_geometry;
 mod component_mirrors;
+mod configuration_body;
 mod encode_sets;
 mod extrude_direction;
 mod extrusion_block_74;

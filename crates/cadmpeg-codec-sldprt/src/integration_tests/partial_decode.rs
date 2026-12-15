@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One unreadable part of a document costs that part (spec §3.3).
 
-use crate::test_support::container::{make_block, sldprt_with_body};
+use crate::test_support::container::{compound_with_stream, make_block, sldprt_with_body};
 use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
 use crate::SldprtCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
@@ -53,7 +53,6 @@ fn compound_with_partition() -> Vec<u8> {
 /// The shared CFB fixture with a second regular stream `name` in sectors 10
 /// to 17: `partition` in one ZLB-wrapped member.
 fn compound_with_wrapped(name: &str, partition: &[u8]) -> Vec<u8> {
-    let mut file = cadmpeg_test_support::compound::compound_fixture();
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut encoder, partition).unwrap();
     let member = encoder.finish().unwrap();
@@ -62,28 +61,7 @@ fn compound_with_wrapped(name: &str, partition: &[u8]) -> Vec<u8> {
     wrapper.extend(u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapper.extend(&member);
     wrapper.extend([0; 8]);
-    assert!(wrapper.len() <= 8 * SECTOR);
-    wrapper.resize(8 * SECTOR, 0);
-    file.extend(&wrapper);
-    let fat = sector_mut(&mut file, 9);
-    for sector in 10..17 {
-        put_u32(fat, sector * 4, u32::try_from(sector + 1).unwrap());
-    }
-    put_u32(fat, 17 * 4, 0xffff_fffe);
-    let directory = sector_mut(&mut file, 0);
-    put_u32(directory, 128 + 72, 2);
-    let entry = &mut directory[2 * 128..3 * 128];
-    let units = name.encode_utf16().collect::<Vec<_>>();
-    for (index, unit) in units.iter().enumerate() {
-        put_u16(entry, index * 2, *unit);
-    }
-    put_u16(entry, 64, u16::try_from((units.len() + 1) * 2).unwrap());
-    entry[66] = 2;
-    entry[67] = 0;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 10);
-    entry[120..128].copy_from_slice(&4096_u64.to_le_bytes());
-    file
+    compound_with_stream(name, &wrapper)
 }
 
 #[test]

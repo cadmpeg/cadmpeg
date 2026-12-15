@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_container::compound::{
     CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
 };
-use cadmpeg_container::compression::{inflate_deflate_owned, inflate_zlib_member_owned};
+use cadmpeg_container::compression::{
+    explode_dcl_member_owned, inflate_deflate_owned, inflate_zlib_member_owned,
+};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
@@ -30,6 +32,8 @@ pub(crate) mod native_layout;
 
 use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
+use crate::layout::counted_imploded_body_stream as counted_body;
+use crate::layout::imploded_member_header as implode_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
 use crate::layout::zlb_wrapper_header as zlb_hdr;
@@ -214,7 +218,8 @@ pub(crate) struct CompoundStream {
     pub(crate) start_sector: u32,
     /// Exact stream bytes.
     pub(crate) payload: Vec<u8>,
-    /// Inflated semantic bytes when the stream uses the `__ZLB` wrapper.
+    /// Inflated semantic bytes when the stream uses the `__ZLB` wrapper, and
+    /// exploded semantic bytes of a configuration body stream.
     pub(crate) decoded_payload: Option<Vec<u8>>,
     /// Every located and header-validated Parasolid stream carried here.
     pub(crate) ps_streams: Vec<crate::parasolid::ExtractedStream>,
@@ -939,6 +944,9 @@ fn compound_streams_with_workers(
             CompoundEntry::Storage(_) => None,
         })
         .collect();
+    let configuration_bodies = !stream_entries
+        .iter()
+        .any(|entry| is_partition_section(entry.path()));
     let workers = max_workers.min(stream_entries.len());
     let start_serial = if workers > 1 && stream_entries.len() >= 4 {
         let forked = ctx.fork_prefix(workers, &stream_entries, |fork_ctx, &entry| {
@@ -951,7 +959,7 @@ fn compound_streams_with_workers(
                     )?;
                     Ok((
                         view.window().to_vec(),
-                        decode_wrapped_payload(fork_ctx, view)?,
+                        decode_stream_payload(fork_ctx, entry.path(), view, configuration_bodies)?,
                     ))
                 })
                 .ok()?;
@@ -997,7 +1005,10 @@ fn compound_streams_with_workers(
                 u64_from_index(view.window().len()),
                 "retain SolidWorks CFB stream",
             )?;
-            Ok((view.window().to_vec(), decode_wrapped_payload(ctx, view)?))
+            Ok((
+                view.window().to_vec(),
+                decode_stream_payload(ctx, entry.path(), view, configuration_bodies)?,
+            ))
         })?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
@@ -1040,6 +1051,54 @@ fn compound_streams_with_workers(
         compound.streams.push(stream);
     }
     Ok(compound)
+}
+
+/// The semantic bytes of a compound stream that stores them compressed: a
+/// `__ZLB` wrapper, or the implode member of a `Config-<N>-Body` stream in a
+/// part with no partition stream (spec §1, §3.3).
+fn decode_stream_payload(
+    ctx: &DecodeContext<'_>,
+    path: &str,
+    source: View<'_>,
+    configuration_bodies: bool,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    if configuration_bodies && is_configuration_body_section(path) {
+        return decode_imploded_payload(ctx, source).map(Some);
+    }
+    decode_wrapped_payload(ctx, source)
+}
+
+/// The exploded transmit of a `Config-<N>-Body` stream (spec §1): the member
+/// after the u32 LE count where it explodes to exactly that count, else the
+/// member at +0.
+fn decode_imploded_payload(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+) -> Result<Vec<u8>, CodecError> {
+    let payload = source.window();
+    let counted = View::u32_le_at(payload, counted_body::EXPLODED_SIZE)
+        .filter(|_| starts_implode_member(payload, counted_body::LEN))
+        .zip(source.child(source.start() + counted_body::LEN, source.end()));
+    if let Some((count, member)) = counted {
+        match explode_dcl_member_owned(ctx, member, ExpandSpec::Unknown) {
+            Ok((exploded, _)) if u64_from_index(exploded.len()) == u64::from(count) => {
+                return Ok(exploded)
+            }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    Ok(explode_dcl_member_owned(ctx, source, ExpandSpec::Unknown)?.0)
+}
+
+/// Whether `payload` holds an implode member header at `at`.
+fn starts_implode_member(payload: &[u8], at: usize) -> bool {
+    payload
+        .get(at..at + implode_hdr::LEN)
+        .is_some_and(|header| {
+            header[implode_hdr::LITERAL_MODE] <= 1
+                && (4..=6).contains(&header[implode_hdr::DICTIONARY_CODE])
+        })
 }
 
 fn decode_wrapped_payload(
@@ -1461,15 +1520,12 @@ pub(crate) fn active_parasolid_summary<'a>(
 
 /// Test whether either outer envelope carries a framed Parasolid body stream.
 pub(crate) fn has_parasolid_body_stream(scan: &ContainerScan) -> bool {
-    scan.blocks
-        .iter()
-        .flat_map(|block| &block.ps_streams)
-        .chain(
-            scan.compound_streams
-                .iter()
-                .flat_map(|stream| &stream.ps_streams),
-        )
-        .any(|stream| crate::parasolid::is_body_stream(&stream.header))
+    scan.sections().any(|section| {
+        section
+            .ps_streams()
+            .iter()
+            .any(|stream| is_site_body_stream(section, &stream.header))
+    })
 }
 
 /// One selected Parasolid partition stream and its source site.
@@ -1518,14 +1574,37 @@ impl<'a> ActiveParasolidSite<'a> {
 }
 
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {
+    is_configuration_stream(name, "-stockbodies")
+}
+
+/// Whether `name` names the `Config-<N>-Body` stream that holds the bodies
+/// of configuration `N` in a part with no partition stream (spec §3.3).
+pub(crate) fn is_configuration_body_section(name: &str) -> bool {
+    is_configuration_stream(name, "-body")
+}
+
+/// Whether the last component of `name` is `Config-<N><suffix>` for a decimal
+/// `N`, with ASCII case-insensitive names and either path separator.
+fn is_configuration_stream(name: &str, suffix: &str) -> bool {
     let name = name
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
     name.strip_prefix("config-")
-        .and_then(|name| name.strip_suffix("-stockbodies"))
+        .and_then(|name| name.strip_suffix(suffix))
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Whether `header` is a body stream of `section`: a partition or deltas
+/// stream, or the transmit of a configuration body stream (spec §3.3).
+pub(crate) fn is_site_body_stream(
+    section: Section<'_>,
+    header: &crate::parasolid::StreamHeader,
+) -> bool {
+    crate::parasolid::is_body_stream(header)
+        || (section.name().is_some_and(is_configuration_body_section)
+            && !crate::parasolid::is_mesh_file_stream(header))
 }
 
 /// Select the unique Parasolid partition stream for the active configuration.
@@ -1547,10 +1626,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
     let mut selected = None;
     for section in scan.sections() {
         let name = section.name().unwrap_or("");
-        let section_is_partition = contains_ascii_case_insensitive(name, "partition")
+        let section_is_partition = (contains_ascii_case_insensitive(name, "partition")
             && !contains_ascii_case_insensitive(name, "ghost")
             && !contains_ascii_case_insensitive(name, "deltas")
-            && !contains_ascii_case_insensitive(name, "resolvedfeatures");
+            && !contains_ascii_case_insensitive(name, "resolvedfeatures"))
+            || is_configuration_body_section(name);
         let section_is_admissible = !contains_ascii_case_insensitive(name, "ghost")
             && !contains_ascii_case_insensitive(name, "deltas")
             && !contains_ascii_case_insensitive(name, "resolvedfeatures")
@@ -1559,11 +1639,11 @@ pub(crate) fn select_active_parasolid_site<'a>(
         let sole_body_stream = section
             .ps_streams()
             .iter()
-            .filter(|stream| crate::parasolid::is_body_stream(&stream.header))
+            .filter(|stream| is_site_body_stream(section, &stream.header))
             .count()
             == 1;
         for stream in section.ps_streams() {
-            if !crate::parasolid::is_body_stream(&stream.header) {
+            if !is_site_body_stream(section, &stream.header) {
                 continue;
             }
             let description = &stream.header.description;
@@ -1621,7 +1701,9 @@ pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) 
         })
         .filter_map(GivenUpPart::name)
         .filter(|name| {
-            is_partition_section(name) || (!manifest_read && is_features_manifest_name(Some(name)))
+            is_partition_section(name)
+                || is_configuration_body_section(name)
+                || (!manifest_read && is_features_manifest_name(Some(name)))
         })
         .collect()
 }

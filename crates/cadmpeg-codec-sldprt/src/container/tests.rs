@@ -981,6 +981,27 @@ fn stock_body_section_role_requires_a_configuration_suffix() {
 }
 
 #[test]
+fn configuration_body_section_requires_a_configuration_index() {
+    for name in [
+        "Contents/Config-0-Body",
+        "Contents\\Config-12-Body",
+        "contents/config-3-body",
+    ] {
+        assert!(container::is_configuration_body_section(name));
+    }
+    for name in [
+        "Contents/Config-0-Partition",
+        "Contents/Config-0-FeatureBodies",
+        "Contents/Config-0-StockBodies",
+        "Contents/Config--Body",
+        "Contents/Config-a-Body",
+        "Contents/Body",
+    ] {
+        assert!(!container::is_configuration_body_section(name));
+    }
+}
+
+#[test]
 fn stock_body_partition_does_not_compete_for_active_geometry() {
     let payload = parasolid_with_body(
         ": TRANSMIT FILE (partition) created by modeller version 2400000",
