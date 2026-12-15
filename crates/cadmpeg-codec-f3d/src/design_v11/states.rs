@@ -115,7 +115,7 @@ macro_rules! topology_arenas {
     };
 }
 
-mod steps;
+pub(crate) mod steps;
 
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
@@ -174,13 +174,33 @@ pub(crate) fn prepare_projection(
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
+    prepare_projection_with_workers(
+        ctx,
+        ir,
+        records,
+        walk,
+        scope,
+        tails,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+pub(crate) fn prepare_projection_with_workers(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    workers: usize,
+) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut reader = Reader {
-        workers: cadmpeg_core::parallelism(),
+        workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
         ir,
@@ -1812,7 +1832,8 @@ impl<'r> Reader<'r, '_> {
                     revision_work: &Rc<WorkBudget>,
                     index: usize,
                     reach: Reach,
-                    shared: Option<&AtomicUsize>|
+                    shared: Option<&AtomicUsize>,
+                    inner_workers: usize|
          -> Result<Attempt, CodecError> {
             let history = &histories[index];
             let head = heads[index].map(|state| Want {
@@ -1855,7 +1876,14 @@ impl<'r> Reader<'r, '_> {
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let read = reader.read(ctx, &history.blob, &bodies, &wanted, &mut stepper)?;
+            let read = reader.read_with_workers(
+                ctx,
+                &history.blob,
+                &bodies,
+                &wanted,
+                &mut stepper,
+                inner_workers,
+            )?;
             let cancelled = stepper.cancelled.get();
             let walk = read.and_then(|read| {
                 if Some(read.head) != heads[index] {
@@ -1894,12 +1922,16 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
+            let inner_workers = if workers > 1 {
+                (self.workers / workers).max(1)
+            } else {
+                self.workers
+            };
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
-            }
-            .with_heavy_weight(8 << 20);
+            };
             'waves: for end in [2 * workers, 4 * workers, parallel] {
                 let end = end.min(parallel);
                 let start = out.len();
@@ -1928,6 +1960,7 @@ impl<'r> Reader<'r, '_> {
                             index,
                             Reach(shared.load(Relaxed)),
                             Some(&shared),
+                            inner_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
@@ -1982,6 +2015,7 @@ impl<'r> Reader<'r, '_> {
                 index,
                 Reach(reach.0),
                 None,
+                self.workers,
             )?;
             reach.0 = reach.0.min(attempt.stop);
             out.push(attempt.walk);

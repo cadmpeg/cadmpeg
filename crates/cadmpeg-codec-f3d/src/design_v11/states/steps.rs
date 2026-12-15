@@ -21,7 +21,8 @@ use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 
 /// What the evaluations use of one state of a history.
 #[derive(Default)]
-pub(super) struct Target {
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct Target {
     /// The ids of its bodies, in record order.
     pub(super) bodies: Vec<BodyId>,
     /// The ids of the named entities of the current state that it holds.
@@ -34,15 +35,108 @@ pub(super) struct Target {
 /// The native records that the records of a stored state leave undecoded,
 /// what their admission leaves unstated, and the helix axes its decode
 /// states.
-pub(super) struct Source {
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct Source {
     pub(super) projected_ends: usize,
     pub(super) unknowns: Vec<UnknownRecord>,
     pub(super) notes: Vec<Note>,
     pub(super) helix_axes_assumed: usize,
 }
 
+/// A pre-computed step between two consecutive states in a parallel segment,
+/// produced inside the segment worker so prior topologies can be dropped immediately.
+pub(crate) struct CompactStep {
+    pub(crate) outcome: Result<(Box<StateDelta>, Target, usize), String>,
+    pub(crate) sequence: u64,
+    pub(crate) records: Option<Box<StateRecords>>,
+}
+
+/// Immutable context shared across segment workers to compact consecutive state
+/// deltas in parallel.
+pub(crate) struct StepCompactor<'a> {
+    head_records: &'a Topology,
+    current_records: &'a Topology,
+    versions: &'a Versions<'a>,
+    names: &'a HashSet<&'a str>,
+    compactable: HashSet<(&'a Want, &'a Want)>,
+}
+
+impl StepCompactor<'_> {
+    pub(crate) fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
+        self.compactable.contains(&(prev, curr))
+    }
+
+    pub(crate) fn compact_step(
+        &self,
+        restored_prev: Option<&StateRecords>,
+        prev_sequence: u64,
+        curr: &mut StateRecords,
+        before_revs: Option<&Revisions>,
+        after_revs: Option<&Revisions>,
+        head_revs: Option<&Revisions>,
+    ) -> CompactStep {
+        let prior = match (curr.prior.take(), &mut curr.dirty) {
+            (Some(prior), Some(dirty)) if dirty.prior == prev_sequence => {
+                rebase(&mut dirty.arenas, &prior);
+                Some(prior)
+            }
+            _ => None,
+        };
+        let Some(before) = prior
+            .as_ref()
+            .or_else(|| restored_prev.map(|prev| &prev.records))
+        else {
+            return CompactStep {
+                outcome: Err("the records of the state stepped from are not held".to_owned()),
+                sequence: curr.sequence,
+                records: None,
+            };
+        };
+        let dirty = prior.as_ref().and_then(|_| {
+            curr.dirty.as_ref().map(|dirty| Dirty {
+                arenas: &dirty.arenas,
+                after_here: true,
+            })
+        });
+        let revision_charge = after_revs.map_or(0, Revisions::len);
+        let revisions = RevisionDiff::from_revisions(before_revs, after_revs, head_revs);
+        let mut delta = StateDelta::default();
+        let stepped = step_with_revisions(
+            before,
+            &curr.records,
+            Geometry {
+                head: self.head_records,
+                current: self.current_records,
+            },
+            self.versions,
+            &revisions,
+            dirty,
+            &mut delta,
+        );
+        let outcome = match stepped {
+            Ok(()) => {
+                let source = Source {
+                    projected_ends: curr.projected_ends,
+                    unknowns: std::mem::take(&mut curr.unknowns),
+                    notes: std::mem::take(&mut curr.notes),
+                    helix_axes_assumed: curr.helix_axes_assumed,
+                };
+                let target = target_from(self.names, &curr.records, Some(source));
+                Ok((Box::new(delta), target, revision_charge))
+            }
+            Err(reason) => Err(reason),
+        };
+        CompactStep {
+            outcome,
+            sequence: curr.sequence,
+            records: None,
+        }
+    }
+}
+
 /// The step of a history into one of its targets.
-pub(super) enum Change {
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) enum Change {
     /// The change from the target before, and what the evaluations use of
     /// the target.
     Stepped(Box<StateDelta>, Target),
@@ -51,19 +145,20 @@ pub(super) enum Change {
 }
 
 /// The steps of one history along its targets.
-pub(super) struct Steps {
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct Steps {
     /// Its first target.
-    pub(super) first: Target,
+    pub(crate) first: Target,
     /// The step into each later target, in order, up to the first that is
     /// not read.
-    pub(super) changes: Vec<Change>,
+    pub(crate) changes: Vec<Change>,
     /// Its first change steps from the head into the head state with the
     /// unnamed bodies of the head.
-    pub(super) unnamed: bool,
+    pub(crate) unnamed: bool,
     /// The change at which the evaluations stop, where the walk shows it:
     /// a step that fails or that the stop check stops at, or the first
     /// target that is not read.
-    pub(super) stops_at: Option<usize>,
+    pub(crate) stops_at: Option<usize>,
 }
 
 /// The records of a target that a step reads.
@@ -79,7 +174,7 @@ enum Held {
 /// Whether the evaluations stop at or before the step that changes by
 /// `change` into a target whose state leaves `source`, from what the
 /// steps before it carry.
-pub(super) trait StepStop {
+pub(crate) trait StepStop {
     fn stops(&mut self, change: &StateDelta, source: &Source) -> bool;
 }
 
@@ -95,7 +190,7 @@ enum Stopping<'c> {
 
 /// Steps one history along `targets` as the walk hands it the head and
 /// the wanted states.
-pub(super) struct Stepper<'c, 'r> {
+pub(crate) struct Stepper<'c, 'r> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
@@ -226,13 +321,119 @@ impl Sink for Stepper<'_, '_> {
             }
         }
     }
+
+    fn step_compactor<'a>(&'a self, walk_wants: &[&'a Want]) -> Option<StepCompactor<'a>> {
+        if self.stopped() || self.targets.is_empty() {
+            return None;
+        }
+        let head_want = self.targets.first().and_then(Option::as_ref);
+        let mut compactable = HashSet::new();
+        let mut w = 0usize;
+        let mut last_matched_t: Option<usize> = None;
+        for t in (self.changes.len() + 1)..self.targets.len() {
+            let Some(target) = &self.targets[t] else {
+                last_matched_t = None;
+                continue;
+            };
+            if Some(target) == head_want {
+                last_matched_t = None;
+                continue;
+            }
+            while w < walk_wants.len() && walk_wants[w] != target {
+                w += 1;
+            }
+            if w >= walk_wants.len() {
+                break;
+            }
+            if last_matched_t == Some(t - 1) && w > 0 {
+                let prev_target = self.targets[t - 1].as_ref()?;
+                if walk_wants[w - 1] == prev_target && self.uses.get(prev_target) == Some(&1) {
+                    compactable.insert((prev_target, target));
+                }
+            }
+            last_matched_t = Some(t);
+            w += 1;
+        }
+        Some(StepCompactor {
+            head_records: &self.head_records,
+            current_records: self.current.records,
+            versions: &self.versions,
+            names: self.names,
+            compactable,
+        })
+    }
+
+    fn commit_compact_step(&mut self, want: &Want, step: CompactStep) {
+        let head = self.targets.first().and_then(Option::as_ref);
+        if head.map(|head| head.state) != Some(want.state) {
+            self.settled = true;
+        }
+        if !self.uses.contains_key(want) || self.stopped() {
+            return;
+        }
+        if self
+            .targets
+            .get(self.changes.len() + 1)
+            .and_then(Option::as_ref)
+            != Some(want)
+        {
+            return;
+        }
+        let change = match step.outcome {
+            Ok((delta, target, revision_charge)) => {
+                if self.revision_work.charge_by(revision_charge) {
+                    if let Some(uses) = self.uses.get_mut(want) {
+                        if let Some(left) = uses.checked_sub(1) {
+                            *uses = left;
+                        }
+                    }
+                    if let (
+                        Stopping::Checked(stop),
+                        Target {
+                            source: Some(source),
+                            ..
+                        },
+                    ) = (&mut self.stop, &target)
+                    {
+                        if stop.stops(&delta, source) {
+                            self.stop = Stopping::Stopped;
+                        }
+                    }
+                    Change::Stepped(delta, target)
+                } else {
+                    Change::Failed("the state revision comparison work bound is reached".to_owned())
+                }
+            }
+            Err(reason) => Change::Failed(reason),
+        };
+        let failed = matches!(change, Change::Failed(_));
+        self.changes.push(change);
+        if !failed {
+            let held = match step.records {
+                Some(records) => Held::State(records),
+                None => Held::Released(step.sequence),
+            };
+            self.previous = (Some(want.clone()), held);
+            let head_state = head.map(|head| head.state);
+            let previous = self.previous.0.as_ref().map(|want| want.state);
+            let uses = &self.uses;
+            self.revisions.retain(|state, _| {
+                Some(*state) == head_state
+                    || Some(*state) == previous
+                    || uses
+                        .iter()
+                        .any(|(want, count)| want.state == *state && *count > 0)
+            });
+            self.advance();
+        }
+    }
 }
 
 impl<'c, 'r> Stepper<'c, 'r> {
     /// A stepper along `targets` of a history whose states keep the
     /// `unnamed` bodies of the head, and whose record ids begin with
     /// `space`. The first target is the head of the history.
-    pub(super) fn new(
+    pub(crate) fn new(
         targets: Vec<Option<Want>>,
         unnamed: bool,
         current: &'c Current<'r>,
@@ -286,7 +487,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 
     /// Takes no step after one that `stop` says the evaluations stop at.
-    pub(super) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
+    pub(crate) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
         self.stop = Stopping::Checked(stop);
     }
 
@@ -304,7 +505,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 
     /// The steps, once the walk has handed over every state it reads.
-    pub(super) fn finish(mut self) -> Steps {
+    pub(crate) fn finish(mut self) -> Steps {
         if self.unnamed {
             self.settled = true;
             self.advance();
@@ -544,25 +745,29 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 
     fn target(&self, records: &Topology, source: Option<Source>) -> Target {
-        let mut named = HashSet::new();
-        if !self.names.is_empty() {
-            macro_rules! collect {
-                ($($field:ident $arm:ident),*) => {$(
-                    named.extend(
-                        records.$field.iter()
-                            .map(ArenaRecord::record_identity)
-                            .filter(|id| self.names.contains(id))
-                            .map(str::to_owned),
-                    );
-                )*};
-            }
-            topology_arenas!(collect);
+        target_from(self.names, records, source)
+    }
+}
+
+fn target_from(names: &HashSet<&str>, records: &Topology, source: Option<Source>) -> Target {
+    let mut named = HashSet::new();
+    if !names.is_empty() {
+        macro_rules! collect {
+            ($($field:ident $arm:ident),*) => {$(
+                named.extend(
+                    records.$field.iter()
+                        .map(ArenaRecord::record_identity)
+                        .filter(|id| names.contains(id))
+                        .map(str::to_owned),
+                );
+            )*};
         }
-        Target {
-            bodies: records.bodies.iter().map(|body| body.id.clone()).collect(),
-            named,
-            source,
-        }
+        topology_arenas!(collect);
+    }
+    Target {
+        bodies: records.bodies.iter().map(|body| body.id.clone()).collect(),
+        named,
+        source,
     }
 }
 
@@ -601,7 +806,7 @@ macro_rules! versions {
 
         impl<'c> Current<'c> {
             /// `records`, indexed.
-            pub(super) fn new(records: &'c Topology) -> Self {
+            pub(crate) fn new(records: &'c Topology) -> Self {
                 let mut firsts = Firsts::default();
                 $(
                     for (at, record) in records.$field.iter().enumerate() {
@@ -632,7 +837,7 @@ topology_arenas!(versions);
 
 /// The current geometry of a scope, indexed once for the histories that
 /// step into it.
-pub(super) struct Current<'c> {
+pub(crate) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
     sorted: std::sync::OnceLock<Vec<&'c str>>,
@@ -941,11 +1146,22 @@ impl RevisionDiff {
         if !budget.charge_by(after.len()) {
             return Err("the state revision comparison work bound is reached".to_owned());
         }
+        Ok(Self::from_revisions(before, Some(after), head))
+    }
+
+    pub(super) fn from_revisions(
+        before: Option<&Revisions>,
+        after: Option<&Revisions>,
+        head: Option<&Revisions>,
+    ) -> Self {
+        let Some(after) = after else {
+            return Self::default();
+        };
         let (changed, historical) = after.changes(before, head);
-        Ok(Self {
+        Self {
             changed,
             historical,
-        })
+        }
     }
 
     fn contains(slots: &Slots, id: &str) -> bool {
