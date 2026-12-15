@@ -1128,15 +1128,6 @@ pub(crate) fn project(
             }
         }
     }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
-    }
     let variable = history
         .features
         .iter()

@@ -5210,18 +5210,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.variable-fillet-direction-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
