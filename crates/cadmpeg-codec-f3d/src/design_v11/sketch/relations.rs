@@ -663,13 +663,7 @@ fn offset(
     distance: Dimension<Length>,
     negated: bool,
 ) -> Option<SketchRelation<Planar>> {
-    let (first, rest) = pairs.split_first()?;
-    if rest
-        .iter()
-        .any(|pair| pair.source_reversed != first.source_reversed)
-    {
-        return None;
-    }
+    let first = pairs.first()?;
     let distance = if first.source_reversed == negated {
         distance
     } else {
@@ -682,10 +676,39 @@ fn offset(
     Some(SketchRelation::Offset(SketchOffset {
         pairs: pairs
             .iter()
+            .filter(|pair| pair.source_reversed == first.source_reversed)
             .map(|pair| [pair.source.clone(), pair.result.clone()])
             .collect(),
         distance,
     }))
+}
+
+/// The other source direction of an offset, driven by the opposite distance.
+pub(super) fn offset_companion(
+    kind: &Kind,
+    relation: &SketchRelation<Planar>,
+) -> Option<SketchRelation<Planar>> {
+    let Kind::Offset { pairs, .. } = kind else {
+        return None;
+    };
+    let SketchRelation::Offset(offset) = relation else {
+        return None;
+    };
+    let first = pairs.first()?;
+    let pairs = pairs
+        .iter()
+        .filter(|pair| pair.source_reversed != first.source_reversed)
+        .map(|pair| [pair.source.clone(), pair.result.clone()])
+        .collect::<Vec<_>>();
+    if pairs.is_empty() {
+        return None;
+    }
+    let distance = match &offset.distance {
+        Dimension::Literal(length) => Dimension::Literal(length.negated()),
+        Dimension::Parameter(parameter) => Dimension::Negated(parameter.clone()),
+        Dimension::Negated(parameter) => Dimension::Parameter(parameter.clone()),
+    };
+    Some(SketchRelation::Offset(SketchOffset { pairs, distance }))
 }
 
 /// The relation that a dimension of `kind` states beside its own: a repeated
