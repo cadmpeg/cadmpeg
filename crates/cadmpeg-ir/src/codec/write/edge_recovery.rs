@@ -782,9 +782,12 @@ fn certified_composition(
             return Composition::Refused;
         };
         let deviation = match (&bound, segment) {
-            (Some(bound), _) => uv(f64::midpoint(a, b)).and_then(|middle| {
+            (Some(bound), _) => {
+                let Some(middle) = uv(f64::midpoint(a, b)) else {
+                    return Composition::Refused;
+                };
                 bound.chord_bound([parameter(a), parameter(b)], middle, &work.work)
-            }),
+            }
             (None, Some((line, nurbs))) => {
                 let origin = line.origin().as_raw();
                 let direction = line.direction().as_raw();
@@ -792,22 +795,25 @@ fn certified_composition(
                     let t = parameter(fraction);
                     Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
                 };
-                candidate_point(candidate, a, index, work).and_then(|first| {
-                    crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
-                        work.context,
-                        nurbs,
-                        [at(a), at(b)],
-                        [first, last],
-                        &work.work,
-                    )
-                    .ok()
-                    .flatten()
-                })
+                let Some(first) = candidate_point(candidate, a, index, work) else {
+                    return Composition::Refused;
+                };
+                crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                    work.context,
+                    nurbs,
+                    [at(a), at(b)],
+                    [first, last],
+                    &work.work,
+                )
+                .ok()
+                .flatten()
             }
             (None, None) => None,
         };
-        let Some(deviation) = deviation else {
-            return Composition::Refused;
+        let deviation = match deviation {
+            Some(deviation) => deviation,
+            None if work.work.exhausted() => return Composition::Refused,
+            None => return Composition::Unbounded,
         };
         if deviation <= tolerance * (1.0 - 64.0 * f64::EPSILON) {
             points.push(last);

@@ -826,3 +826,44 @@ fn a_curved_pcurve_refuses_at_the_subdivision_cap() {
         EdgeCarrier::Free
     );
 }
+
+#[test]
+fn a_line_across_a_periodic_nurbs_seam_recovers_a_sampled_fit() {
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+
+    let rows = [
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.0),
+    ]
+    .into_iter()
+    .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+    .collect();
+    let surface = SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0], true),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial { rows },
+            false,
+        )
+        .unwrap(),
+    );
+    let line = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(0.9, 0.0), Point2::new(0.2, 1.0)).unwrap(),
+    );
+    let start = composed_point(&surface, &line, 0.0);
+    let end = composed_point(&surface, &line, 1.0);
+    assert!(start.distance(Point3::new(1.0, -0.5, 0.0)) < 1.0e-12);
+    assert!(end.distance(Point3::new(1.0, 0.5, 1.0)) < 1.0e-12);
+
+    let ir = curved_edge(surface, line, [0.0, 1.0], CURVED_TOLERANCE);
+    let recovered = recover(&ir);
+    assert_eq!(recovered.sampled_fits.len(), 1);
+    assert_ne!(
+        recovered.document.geometry.edges[0].carrier,
+        EdgeCarrier::Free
+    );
+}
