@@ -1016,19 +1016,18 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
     assert!(expected.iter().all(Option::is_some));
     assert_eq!(exp_ff.0, total_curves - 12);
 
-    for workers in [1_usize, 8_usize] {
+    for workers in [1_usize, 8_usize, 16_usize] {
         let mut ahead = Approximator::new(&ir, &context);
         ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
         ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
 
         if workers > 1 {
-            // Zero post-exhaustion curves (after the crossing wave) fall back to serial.
-            let crossing_wave = (2 * workers).max(16);
+            // Post-exhaustion curves beyond the initial in-flight batch assume strict exhaustion.
+            let post_crossing = (13 + workers).min(total_curves);
             let mut post_exhaustion_hits = 0_usize;
             let mut post_exhaustion_misses = 0_usize;
-            for &c in &curve_strs[crossing_wave..] {
-                let entry = &ahead.exact_ahead[c].value;
-                if let Some(fit) = entry {
+            for &c in &curve_strs[post_crossing..] {
+                if let Some(fit) = ahead.exact_ahead.get(c).and_then(|f| f.value.as_ref()) {
                     if fit.assumed_strict_exhausted {
                         post_exhaustion_hits += 1;
                     }
@@ -1040,9 +1039,10 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
                 post_exhaustion_misses, 0,
                 "workers={workers}: post-exhaustion curves fell back to serial"
             );
-            assert!(
-                post_exhaustion_hits >= total_curves - crossing_wave,
-                "workers={workers}: expected all post-wave curves cached, got {post_exhaustion_hits}"
+            assert_eq!(
+                post_exhaustion_hits,
+                total_curves - post_crossing,
+                "workers={workers}: expected all post-crossing curves cached"
             );
         } else {
             assert!(ahead.exact_ahead.is_empty());
@@ -1100,8 +1100,9 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
 }
 
 #[test]
-fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
-    use super::AheadRequest;
+fn ahead_prefix_sums_stop_early_without_wave_barriers() {
+    use super::{AheadPools, AheadRequest};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let (mut ir, base_curve) = cylinder_on_spline_intersection(1.0e-5);
     let base_record = ir
@@ -1115,7 +1116,7 @@ fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
     let mut curve_ids = vec![base_curve];
     for idx in 1..total_curves {
         let mut copy = base_record.clone();
-        copy.id = CurveId::mint(format!("test:approximation:curve#wave-stop-{idx}")).unwrap();
+        copy.id = CurveId::mint(format!("test:approximation:curve#prefix-stop-{idx}")).unwrap();
         curve_ids.push(copy.id.clone());
         ir.geometry.curves.push(copy);
     }
@@ -1140,7 +1141,45 @@ fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
     let exact_work_per_curve = probe_exact.evaluation.exact_curve_work.consumed();
     assert!(samples_per_curve > 0 && poles_per_curve > 0 && exact_work_per_curve > 0);
 
-    // Exhaustion in wave 0 (around curve #6) stops wave 1+ (curves 16..40) from running.
+    // 1. Direct AheadPools O(1) short-circuit once prefix 0..=5 exhausts samples, poles, or work.
+    for (label, samples_cap, poles_cap, exact_cap) in [
+        ("samples", 60, 1000, 1000),
+        ("poles", 1000, 60, 1000),
+        ("exact_work", 1000, 1000, 60),
+    ] {
+        let pools = AheadPools::new(
+            10,
+            [1000, exact_cap, 0],
+            true,
+            FitBudget::new(samples_cap, poles_cap),
+        );
+        let calls = AtomicUsize::new(0);
+        for item in 0..10 {
+            let res = pools.run(
+                &context,
+                item,
+                1,
+                |_| true,
+                |evaluation, budget| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    assert!(evaluation.exact_curve_work.charge_by(10));
+                    evaluation.settle(10);
+                    budget.samples -= 10;
+                    budget.poles -= 10;
+                    budget.largest_grid = 10;
+                    true
+                },
+            );
+            assert_eq!(res.is_some(), item < 6, "{label}: item {item}");
+        }
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            6,
+            "{label}: items 6..10 must short-circuit without invoking fit"
+        );
+    }
+
+    // 2. End-to-end 1T vs 8T vs 16T bit-identical parity and loss counts across exhaustion caps.
     for (label, sample_cap, pole_cap, exact_cap, pre_exhaust_strict) in [
         (
             "samples",
@@ -1150,7 +1189,14 @@ fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
             false,
         ),
         (
-            "poles",
+            "poles_exact",
+            super::MAX_SAMPLES,
+            poles_per_curve * 6,
+            super::MAX_EXACT_CURVE_WORK,
+            false,
+        ),
+        (
+            "poles_partial",
             super::MAX_SAMPLES,
             poles_per_curve * 6 + poles_per_curve / 2,
             super::MAX_EXACT_CURVE_WORK,
@@ -1177,37 +1223,74 @@ fn ahead_wave_stops_early_when_prefix_exhausts_samples_poles_or_work() {
             .map(|c| serial.exact_intersection(c))
             .collect();
 
-        let mut ahead = Approximator::new(&ir, &context);
-        ahead.budget.samples = sample_cap;
-        ahead.budget.poles = pole_cap;
-        ahead.evaluation.exact_curve_work = WorkBudget::new(exact_cap);
-        if pre_exhaust_strict {
-            ahead.evaluation.strict_curve_work = WorkBudget::new(0);
-            ahead.evaluation.strict_curve_work.exhaust();
-        }
-        ahead.fit_requests_ahead_with_workers(&requests, 8);
+        for workers in [8_usize, 16_usize] {
+            let mut ahead = Approximator::new(&ir, &context);
+            ahead.budget.samples = sample_cap;
+            ahead.budget.poles = pole_cap;
+            ahead.evaluation.exact_curve_work = WorkBudget::new(exact_cap);
+            if pre_exhaust_strict {
+                ahead.evaluation.strict_curve_work = WorkBudget::new(0);
+                ahead.evaluation.strict_curve_work.exhaust();
+            }
+            ahead.fit_requests_ahead_with_workers(&requests, workers);
 
-        for &late in &curve_strs[16..] {
-            assert!(
-                !ahead.exact_ahead.contains_key(late),
-                "{label}: wave 1+ curve {late} should not be dispatched after wave 0 exhausted"
+            let actual: Vec<_> = curve_strs
+                .iter()
+                .map(|c| ahead.exact_intersection(c))
+                .collect();
+            assert_eq!(actual.len(), expected.len());
+            for (idx, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                match (a, b) {
+                    (
+                        Some(SolvedCurveGeometry::Nurbs(na)),
+                        Some(SolvedCurveGeometry::Nurbs(nb)),
+                    ) => {
+                        assert_eq!(na.degree(), nb.degree(), "{label} w={workers} curve {idx}");
+                        assert_eq!(
+                            na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            "{label} w={workers} curve {idx} knots"
+                        );
+                        assert_eq!(
+                            na.pole_rows()
+                                .raw_points()
+                                .iter()
+                                .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                                .collect::<Vec<_>>(),
+                            nb.pole_rows()
+                                .raw_points()
+                                .iter()
+                                .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                                .collect::<Vec<_>>(),
+                            "{label} w={workers} curve {idx} poles"
+                        );
+                    }
+                    _ => assert_eq!(a, b, "{label} w={workers} curve {idx}"),
+                }
+            }
+            assert_eq!(
+                ahead.evaluation.counters().map(WorkBudget::consumed),
+                serial.evaluation.counters().map(WorkBudget::consumed),
+                "{label} w={workers}: work mismatch"
+            );
+            assert_eq!(
+                ahead.budget.samples, serial.budget.samples,
+                "{label} w={workers}: samples"
+            );
+            assert_eq!(
+                ahead.budget.poles, serial.budget.poles,
+                "{label} w={workers}: poles"
+            );
+            assert_eq!(
+                ahead.free_form_curve_fits(),
+                serial.free_form_curve_fits(),
+                "{label} w={workers}: free_form_curve_fits"
+            );
+            assert_eq!(
+                ahead.resource_limit(),
+                serial.resource_limit(),
+                "{label} w={workers}: resource_limit"
             );
         }
-
-        let actual: Vec<_> = curve_strs
-            .iter()
-            .map(|c| ahead.exact_intersection(c))
-            .collect();
-        assert_eq!(actual, expected, "{label}: 8T vs 1T curves mismatch");
-        assert_eq!(
-            ahead.evaluation.counters().map(WorkBudget::consumed),
-            serial.evaluation.counters().map(WorkBudget::consumed),
-            "{label}: work mismatch"
-        );
-        assert_eq!(
-            ahead.budget.samples, serial.budget.samples,
-            "{label}: samples"
-        );
-        assert_eq!(ahead.budget.poles, serial.budget.poles, "{label}: poles");
     }
 }

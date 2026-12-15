@@ -72,7 +72,7 @@ struct Offer {
 
 /// How long a worker of the process's pool waits for a copy before it
 /// ends.
-const IDLE_EXIT: Duration = Duration::from_secs(1);
+const IDLE_EXIT: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Queue {

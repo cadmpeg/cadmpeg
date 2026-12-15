@@ -161,7 +161,7 @@ pub(in crate::validate) fn visit_states<'a>(
                         .collect::<Vec<Option<Option<State<'_>>>>>(),
                 );
                 let next = std::sync::atomic::AtomicUsize::new(0);
-                let workers = cadmpeg_core::parallelism().min(jobs.len());
+                let workers = cadmpeg_core::parallelism().min(4).min(jobs.len());
                 let work = || {
                     let worker_index = DesignRecords::new(ir);
                     let worker_resolver = Resolver::new(&worker_index, &graph);

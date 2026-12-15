@@ -21,9 +21,9 @@ const MAX_SURFACE_KEY_WORDS: usize = 32 * 1024;
 // resource-cap: MAX_FOOT_BYTES = N
 const MAX_FOOT_BYTES: usize = 2 * 1024 * 1024;
 // resource-cap: MAX_REGISTRY_BYTES = N
-const MAX_REGISTRY_BYTES: usize = MAX_FOOT_BYTES / 2;
+const MAX_REGISTRY_BYTES: usize = MAX_FOOT_BYTES / 4;
 const SHARD_COUNT: usize = 64;
-const SHARD_FOOT_BYTES: usize = MAX_FOOT_BYTES / SHARD_COUNT;
+const SHARD_FOOT_BYTES: usize = (MAX_FOOT_BYTES - MAX_REGISTRY_BYTES) / SHARD_COUNT;
 
 static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -692,7 +692,7 @@ mod tests {
             .unwrap();
         let initial_id = token1.unwrap().surface_id;
 
-        // Fill registry past MAX_REGISTRY_BYTES (1 MiB) with 64x64 surfaces (~98 KiB each).
+        // Fill registry past MAX_REGISTRY_BYTES (512 KiB) with 64x64 surfaces (~98 KiB each).
         for idx in 1..=16 {
             let filler = sample_surface(f64::from(idx) + 10.0, 64);
             let mut filler_token = None;
