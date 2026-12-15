@@ -4,12 +4,116 @@
 //! The emitter allocates instance names, formats scalar values, counts entity
 //! types, and interns repeated points and directions.
 
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
+use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use cadmpeg_ir::index::FastBuildHasher;
+use hashbrown::HashTable;
 
 use crate::options::StepSchema;
+
+static NON_FINITE_EVER: AtomicBool = AtomicBool::new(false);
+
+macro_rules! step_tallies {
+    (@match $name:expr; $idx:expr; [$($arms:tt)*]) => {
+        match $name {
+            $($arms)*
+            _ => None,
+        }
+    };
+    (@match $name:expr; $idx:expr; [$($arms:tt)*] $lit:literal $(, $rest:literal)*) => {
+        step_tallies!(@match $name; $idx + 1; [$($arms)* $lit => Some(const { $idx }),] $($rest),*)
+    };
+    ($($variant:ident => $name:literal),* $(,)?) => {
+        const TALLY_NAMES: &[&str] = &[$($name,)*];
+        const N_TALLIES: usize = TALLY_NAMES.len();
+
+        fn tally_index(name: &str) -> Option<usize> {
+            step_tallies!(@match name; 0; [] $($name),*)
+        }
+    };
+}
+
+step_tallies! {
+    CartesianPoint => "CARTESIAN_POINT",
+    Direction => "DIRECTION",
+    VertexPoint => "VERTEX_POINT",
+    Vector => "VECTOR",
+    Line => "LINE",
+    Circle => "CIRCLE",
+    Ellipse => "ELLIPSE",
+    Parabola => "PARABOLA",
+    Hyperbola => "HYPERBOLA",
+    Polyline => "POLYLINE",
+    BSplineCurveWithKnots => "B_SPLINE_CURVE_WITH_KNOTS",
+    TrimmedCurve => "TRIMMED_CURVE",
+    CurveReplica => "CURVE_REPLICA",
+    OffsetCurve2d => "OFFSET_CURVE_2D",
+    OffsetCurve3d => "OFFSET_CURVE_3D",
+    CompositeCurve => "COMPOSITE_CURVE",
+    CompositeCurveSegment => "COMPOSITE_CURVE_SEGMENT",
+    Axis1Placement => "AXIS1_PLACEMENT",
+    Axis2Placement2d => "AXIS2_PLACEMENT_2D",
+    Axis2Placement3d => "AXIS2_PLACEMENT_3D",
+    CartesianTransformationOperator => "CARTESIAN_TRANSFORMATION_OPERATOR",
+    CartesianTransformationOperator2d => "CARTESIAN_TRANSFORMATION_OPERATOR_2D",
+    CartesianTransformationOperator3d => "CARTESIAN_TRANSFORMATION_OPERATOR_3D",
+    Plane => "PLANE",
+    CylindricalSurface => "CYLINDRICAL_SURFACE",
+    ConicalSurface => "CONICAL_SURFACE",
+    SphericalSurface => "SPHERICAL_SURFACE",
+    ToroidalSurface => "TOROIDAL_SURFACE",
+    DegenerateToroidalSurface => "DEGENERATE_TOROIDAL_SURFACE",
+    BSplineSurfaceWithKnots => "B_SPLINE_SURFACE_WITH_KNOTS",
+    SurfaceOfLinearExtrusion => "SURFACE_OF_LINEAR_EXTRUSION",
+    SurfaceOfRevolution => "SURFACE_OF_REVOLUTION",
+    SurfaceReplica => "SURFACE_REPLICA",
+    OffsetSurface => "OFFSET_SURFACE",
+    RectangularTrimmedSurface => "RECTANGULAR_TRIMMED_SURFACE",
+    DefinitionalRepresentation => "DEFINITIONAL_REPRESENTATION",
+    GeometricRepresentationContext => "GEOMETRIC_REPRESENTATION_CONTEXT",
+    Pcurve => "PCURVE",
+    SurfaceCurve => "SURFACE_CURVE",
+    SeamCurve => "SEAM_CURVE",
+    EdgeCurve => "EDGE_CURVE",
+    SeamEdge => "SEAM_EDGE",
+    OrientedEdge => "ORIENTED_EDGE",
+    EdgeLoop => "EDGE_LOOP",
+    VertexLoop => "VERTEX_LOOP",
+    FaceOuterBound => "FACE_OUTER_BOUND",
+    FaceBound => "FACE_BOUND",
+    AdvancedFace => "ADVANCED_FACE",
+    ClosedShell => "CLOSED_SHELL",
+    OpenShell => "OPEN_SHELL",
+    OrientedClosedShell => "ORIENTED_CLOSED_SHELL",
+    ManifoldSolidBrep => "MANIFOLD_SOLID_BREP",
+    ShellBasedSurfaceModel => "SHELL_BASED_SURFACE_MODEL",
+    BrepWithVoids => "BREP_WITH_VOIDS",
+    GeometricSet => "GEOMETRIC_SET",
+    GeometricCurveSet => "GEOMETRIC_CURVE_SET",
+    MappedItem => "MAPPED_ITEM",
+    RepresentationMap => "REPRESENTATION_MAP",
+    ShapeRepresentation => "SHAPE_REPRESENTATION",
+    AdvancedBrepShapeRepresentation => "ADVANCED_BREP_SHAPE_REPRESENTATION",
+    ManifoldSurfaceShapeRepresentation => "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+    StyledItem => "STYLED_ITEM",
+    PresentationStyleAssignment => "PRESENTATION_STYLE_ASSIGNMENT",
+    ColourRgb => "COLOUR_RGB",
+    SurfaceStyleRendering => "SURFACE_STYLE_RENDERING",
+    SurfaceSideStyle => "SURFACE_SIDE_STYLE",
+    SurfaceStyleUsage => "SURFACE_STYLE_USAGE",
+    FillAreaStyleColour => "FILL_AREA_STYLE_COLOUR",
+    FillAreaStyle => "FILL_AREA_STYLE",
+    SurfaceStyleFillArea => "SURFACE_STYLE_FILL_AREA",
+    CurveStyle => "CURVE_STYLE",
+    DraughtingPreDefinedColour => "DRAUGHTING_PRE_DEFINED_COLOUR",
+    OverRidingStyledItem => "OVER_RIDING_STYLED_ITEM",
+    MechanicalDesignGeometricPresentationRepresentation => "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+}
 
 pub(crate) mod target;
 
@@ -26,7 +130,7 @@ impl std::fmt::Display for Ref {
 /// The text [`Emitter::real`] writes for a non-finite number. No Part 21
 /// token holds a NUL character (strings write control characters as `\X\`
 /// escapes), so a line that contains it holds a value Part 21 cannot state.
-const NON_FINITE: &str = "\0";
+pub(super) const NON_FINITE: &str = "\0";
 
 /// A DATA instance [`Emitter::drop_non_finite`] left out of the section.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,24 +148,61 @@ pub(crate) struct DroppedInstance {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NonFiniteMark {
     /// The length of [`Emitter::non_finite`] at the mark.
-    non_finite: usize,
+    pub(crate) non_finite: usize,
     /// The number of instances emitted before the mark.
-    line: usize,
+    pub(crate) line: usize,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CoordinateKey {
+    pub(super) direction: bool,
+    pub(super) bits: [u64; 3],
+}
+
+/// Sink for Part 21 DATA instances.
+pub(crate) trait StepEmit {
+    fn operator_2d_entity(&self) -> &'static str;
+    fn supports_operator_3d(&self) -> bool;
+    fn non_finite_mark(&self) -> NonFiniteMark;
+    fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool;
+    fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref;
+    fn emit_entity(&mut self, type_: &'static str, params: impl FnOnce(&mut String)) -> Ref {
+        self.emit_with(type_, |out| {
+            out.push_str(type_);
+            out.push('(');
+            params(out);
+            out.push(')');
+        })
+    }
+    fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref;
+    fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref;
+    fn pcurve_context(&mut self) -> Ref;
+}
+
+type Line = Option<(Range<usize>, &'static str)>;
 
 /// Accumulates DATA instances in allocation order and counts their entity types.
 pub(crate) struct Emitter {
     schema: StepSchema,
     /// Each emitted instance, with its entity-count key; a dropped one is
     /// `None`.
-    lines: Vec<Option<(String, &'static str)>>,
-    /// The document record each instance in `lines` was written for.
-    records: Vec<Option<Rc<str>>>,
+    lines: Vec<Line>,
+    arena: String,
+    coordinates: HashMap<CoordinateKey, Ref, FastBuildHasher>,
+    last_coordinate: Option<(Ref, CoordinateKey)>,
+    /// Run-length encoded document records for emitted instances.
+    record_runs: Vec<(usize, Option<Rc<str>>)>,
     /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
-    counts: BTreeMap<&'static str, usize>,
-    /// Leaf instances keyed by encoded type and parameters.
-    interned: HashMap<String, Ref>,
+    record_dirty: bool,
+    tallies: [usize; N_TALLIES],
+    overflow_counts: HashMap<&'static str, usize, FastBuildHasher>,
+    /// Hash and instance name for each interned leaf.
+    interned: HashTable<(u64, Ref)>,
+    /// The buffer an [`Self::emit_interned`] key is written into.
+    key: String,
+    /// Whether any instance holding a non-finite number has been emitted.
+    non_finite_written: bool,
     /// The index in `lines` of each instance that holds a non-finite number,
     /// in emission order, with whether a [`Self::take_non_finite_since`]
     /// caller answered for it.
@@ -69,6 +210,8 @@ pub(crate) struct Emitter {
     /// The index ranges in `lines` of the instances emitted for a carrier
     /// that a [`Self::take_non_finite_since`] caller discarded.
     discarded: Vec<std::ops::Range<usize>>,
+    /// The shared 2D parametric representation context for pcurves.
+    pcurve_context: Option<Ref>,
 }
 
 impl Emitter {
@@ -81,13 +224,104 @@ impl Emitter {
         Emitter {
             schema,
             lines: Vec::new(),
-            records: Vec::new(),
+            record_runs: Vec::new(),
             record: None,
-            counts: BTreeMap::new(),
-            interned: HashMap::new(),
+            record_dirty: false,
+            tallies: [0; N_TALLIES],
+            overflow_counts: HashMap::default(),
+            arena: String::new(),
+            coordinates: HashMap::default(),
+            last_coordinate: None,
+            interned: HashTable::new(),
+            key: String::new(),
+            non_finite_written: false,
             non_finite: Vec::new(),
             discarded: Vec::new(),
+            pcurve_context: None,
         }
+    }
+
+    pub(crate) fn reserve_for_document(&mut self, geom: &cadmpeg_ir::document::Topology) {
+        let est_lines = geom
+            .faces
+            .len()
+            .checked_mul(16)
+            .and_then(|n| n.checked_add(geom.edges.len().checked_mul(4)?))
+            .and_then(|n| n.checked_add(geom.points.len()))
+            .unwrap_or(1 << 22)
+            .min(1 << 23);
+        if est_lines > self.lines.capacity() {
+            self.lines.reserve(est_lines - self.lines.len());
+        }
+        let est_arena = est_lines
+            .checked_mul(72)
+            .unwrap_or(512 << 20)
+            .min(512 << 20);
+        if est_arena > self.arena.capacity() {
+            self.arena.reserve(est_arena - self.arena.len());
+        }
+        let est_coords = geom
+            .points
+            .len()
+            .checked_add(geom.faces.len().checked_mul(2).unwrap_or(0))
+            .unwrap_or(1 << 20)
+            .min(1 << 22);
+        if est_coords > self.coordinates.capacity() {
+            self.coordinates
+                .reserve(est_coords - self.coordinates.len());
+        }
+    }
+
+    pub(crate) fn mark_non_finite(&mut self) {
+        self.non_finite_written = true;
+    }
+
+    pub(crate) fn push_non_finite_line(&mut self, line: usize, answered: bool) {
+        self.mark_non_finite();
+        self.non_finite.push((line, answered));
+    }
+
+    pub(crate) fn push_discarded_range(&mut self, range: Range<usize>) {
+        self.discarded.push(range);
+    }
+
+    fn increment_tally(&mut self, tally: &'static str) {
+        if let Some(idx) = tally_index(tally) {
+            self.tallies[idx] += 1;
+        } else {
+            *self.overflow_counts.entry(tally).or_insert(0) += 1;
+        }
+    }
+
+    fn decrement_tally(&mut self, tally: &'static str) {
+        if let Some(idx) = tally_index(tally) {
+            self.tallies[idx] -= 1;
+        } else if let Some(count) = self.overflow_counts.get_mut(tally) {
+            *count -= 1;
+            if *count == 0 {
+                self.overflow_counts.remove(tally);
+            }
+        }
+    }
+
+    fn record_for_line(&self, index: usize) -> Option<Rc<str>> {
+        let pos = self
+            .record_runs
+            .partition_point(|(start, _)| *start <= index);
+        pos.checked_sub(1)
+            .and_then(|i| self.record_runs[i].1.clone())
+    }
+
+    pub(crate) fn pcurve_context(&mut self) -> Ref {
+        if let Some(context) = self.pcurve_context {
+            return context;
+        }
+        let context = self.emit_raw(
+            "GEOMETRIC_REPRESENTATION_CONTEXT",
+            "( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('uv','2D') )",
+        );
+        self.pcurve_context = Some(context);
+        context
     }
 
     pub(crate) fn operator_2d_entity(&self) -> &'static str {
@@ -97,6 +331,10 @@ impl Emitter {
         }
     }
 
+    pub(crate) fn supports_operator_3d(&self) -> bool {
+        !matches!(self.schema, StepSchema::Ap203Edition1)
+    }
+
     /// Format `v` as a Part 21 real literal.
     ///
     /// A Part 21 real states a finite number only. For a non-finite `v` this
@@ -104,13 +342,26 @@ impl Emitter {
     /// out of the section with every instance that references it
     /// ([`Self::drop_non_finite`]).
     pub(crate) fn real(v: f64) -> String {
-        part21_real(v).unwrap_or_else(|| NON_FINITE.to_owned())
+        let mut text = String::new();
+        Self::push_real(&mut text, v);
+        text
+    }
+
+    /// Append [`Self::real`] of `v` to `out`.
+    pub(crate) fn push_real(out: &mut String, v: f64) {
+        if !push_part21_real(out, v) {
+            out.push_str(NON_FINITE);
+            NON_FINITE_EVER.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Names `record` as the document record the instances emitted next are
     /// written for, until the next call.
     pub(crate) fn write_for(&mut self, record: Option<&str>) {
-        self.record = record.map(Rc::from);
+        if self.record.as_deref() != record {
+            self.record = record.map(Rc::from);
+            self.record_dirty = true;
+        }
     }
 
     /// A mark for [`Self::take_non_finite_since`].
@@ -140,49 +391,219 @@ impl Emitter {
         fresh
     }
 
-    fn push(&mut self, tally: &'static str, line: String) -> Ref {
+    /// Write the body between the instance name and its terminator.
+    pub(crate) fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
+        self.emit_with_checked(tally, None, true, body)
+    }
+
+    pub(crate) fn emit_with_from_chunk(
+        &mut self,
+        tally: &'static str,
+        has_non_finite: bool,
+        body: impl FnOnce(&mut String),
+    ) -> Ref {
+        self.emit_with_checked(tally, Some(has_non_finite), false, body)
+    }
+
+    fn emit_with_checked(
+        &mut self,
+        tally: &'static str,
+        known_non_finite: Option<bool>,
+        record_non_finite: bool,
+        body: impl FnOnce(&mut String),
+    ) -> Ref {
         let index = self.lines.len();
-        if line.contains(NON_FINITE) {
-            self.non_finite.push((index, false));
+        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        let start = self.arena.len();
+        self.arena.push('#');
+        self.arena.push_str(itoa::Buffer::new().format(id));
+        self.arena.push_str(" = ");
+        body(&mut self.arena);
+        self.arena.push(';');
+        let has_non_finite = match known_non_finite {
+            Some(flag) => flag,
+            None => {
+                NON_FINITE_EVER.load(Ordering::Relaxed)
+                    && self.arena.as_bytes()[start..].contains(&0)
+            }
+        };
+        if has_non_finite {
+            self.mark_non_finite();
+            if record_non_finite {
+                self.non_finite.push((index, false));
+            }
         }
-        self.lines.push(Some((line, tally)));
-        self.records.push(self.record.clone());
-        *self.counts.entry(tally).or_insert(0) += 1;
-        Ref(cadmpeg_core::decode::u64_from_index(index) + 1)
+        self.lines.push(Some((start..self.arena.len(), tally)));
+        self.arena.push('\n');
+        if self.record_dirty {
+            self.record_runs.push((index, self.record.clone()));
+            self.record_dirty = false;
+        }
+        self.increment_tally(tally);
+        Ref(id)
     }
 
-    /// Append `#id = TYPE(params);` and return the allocated reference.
-    ///
-    /// `type_` is also the entity-count key. Complex instances use their leading
-    /// keyword as the key.
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
-        let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(type_, format!("#{id} = {type_}({params});"))
+        self.emit_with(type_, |out| {
+            out.push_str(type_);
+            out.push('(');
+            out.push_str(params);
+            out.push(')');
+        })
     }
 
-    /// Append a preformatted entity or complex-instance body.
-    ///
-    /// `tally` supplies its entity-count key.
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
-        let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
-        self.push(tally, format!("#{id} = {body};"))
+        self.emit_with(tally, |out| out.push_str(body))
+    }
+
+    /// A missing third coordinate cannot collide with a finite coordinate.
+    pub(crate) fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
+        let tally = if direction {
+            "DIRECTION"
+        } else {
+            "CARTESIAN_POINT"
+        };
+        let key = CoordinateKey {
+            direction,
+            bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
+        };
+        let finite = values.iter().all(|v| v.is_finite());
+        if let Some(&reference) = self.coordinates.get(&key).filter(|_| finite) {
+            return reference;
+        }
+        let reference = self.emit_with_checked(tally, Some(!finite), true, |out| {
+            out.push_str(tally);
+            out.push_str("('',(");
+            for (i, &value) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                Self::push_real(out, value);
+            }
+            out.push_str("))");
+        });
+        if finite {
+            self.coordinates.insert(key, reference);
+            self.last_coordinate = Some((reference, key));
+        }
+        reference
+    }
+
+    pub(crate) fn emit_coord_from_chunk(
+        &mut self,
+        key: CoordinateKey,
+        finite: bool,
+        body: &str,
+    ) -> (Ref, Option<usize>) {
+        if finite {
+            if let Some(&reference) = self.coordinates.get(&key) {
+                return (reference, None);
+            }
+        }
+        let tally = if key.direction {
+            "DIRECTION"
+        } else {
+            "CARTESIAN_POINT"
+        };
+        let line_idx = self.lines.len();
+        let reference = self.emit_with_checked(tally, Some(!finite), false, |out| {
+            out.push_str(body);
+        });
+        if finite {
+            self.coordinates.insert(key, reference);
+            self.last_coordinate = Some((reference, key));
+        }
+        (reference, Some(line_idx))
     }
 
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
     /// that holds a non-finite number is emitted each time and never reused.
     pub(crate) fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
-        if params.contains(NON_FINITE) {
-            return self.emit(type_, params);
+        if NON_FINITE_EVER.load(Ordering::Relaxed) && params.as_bytes().contains(&0) {
+            return self.emit_with_checked(type_, Some(true), true, |out| {
+                out.push_str(type_);
+                out.push('(');
+                out.push_str(params);
+                out.push(')');
+            });
         }
-        let key = format!("{type_}|{params}");
-        if let Some(r) = self.interned.get(&key) {
-            return *r;
-        }
-        let r = self.emit(type_, params);
-        self.interned.insert(key, r);
+        let mut key = std::mem::take(&mut self.key);
+        key.clear();
+        push_intern_key(&mut key, type_, params);
+        let hash = FastBuildHasher::default().hash_one(key.as_str());
+        let r = match self.interned.find(hash, |&(_, reference)| {
+            let Some(index) = usize::try_from(reference.0)
+                .ok()
+                .and_then(|id| id.checked_sub(1))
+            else {
+                return false;
+            };
+            self.lines
+                .get(index)
+                .and_then(Option::as_ref)
+                .is_some_and(|(line, tally)| {
+                    *tally == type_
+                        && self.arena[line.clone()]
+                            .split_once(" = ")
+                            .and_then(|(_, body)| body.strip_prefix(type_))
+                            .and_then(|body| body.strip_prefix('('))
+                            .and_then(|body| body.strip_suffix(");"))
+                            == Some(params)
+                })
+        }) {
+            Some(&(_, r)) => r,
+            None => {
+                let r = self.emit_with_checked(type_, Some(false), true, |out| {
+                    out.push_str(type_);
+                    out.push('(');
+                    out.push_str(params);
+                    out.push(')');
+                });
+                self.interned
+                    .insert_unique(hash, (hash, r), |entry| entry.0);
+                r
+            }
+        };
+        self.key = key;
         r
     }
+}
 
+impl StepEmit for Emitter {
+    fn operator_2d_entity(&self) -> &'static str {
+        self.operator_2d_entity()
+    }
+
+    fn supports_operator_3d(&self) -> bool {
+        self.supports_operator_3d()
+    }
+
+    fn non_finite_mark(&self) -> NonFiniteMark {
+        self.non_finite_mark()
+    }
+
+    fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool {
+        self.take_non_finite_since(mark)
+    }
+
+    fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
+        self.emit_with(tally, body)
+    }
+
+    fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
+        self.coordinates(direction, values)
+    }
+
+    fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
+        self.emit_interned(type_, params)
+    }
+
+    fn pcurve_context(&mut self) -> Ref {
+        self.pcurve_context()
+    }
+}
+
+impl Emitter {
     /// The instance `reference` with the representation item name `name`,
     /// or `None` when its name is not the unset `''`. An interned instance
     /// that an instance after it can use keeps its name and the named one is
@@ -192,7 +613,7 @@ impl Emitter {
         let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
         let (line, tally) = self.lines.get(index)?.as_ref()?;
         let tally = *tally;
-        let (_, body) = line.split_once(" = ")?;
+        let (_, body) = self.arena[line.clone()].split_once(" = ")?;
         let body = body.strip_suffix(';')?;
         let named = if body.starts_with('(') {
             let unset = "REPRESENTATION_ITEM('')";
@@ -207,19 +628,43 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        let interned = self
-            .interned
-            .iter()
-            .find(|(_, interned)| **interned == reference)
-            .map(|(key, _)| key.clone());
-        if let Some(key) = interned {
+        // An interned instance is `tally(parameters)` under the key that
+        // `emit_interned` gave it.
+        let interned = body
+            .strip_prefix(tally)
+            .and_then(|rest| rest.strip_prefix('('))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(|parameters| {
+                let mut key = String::new();
+                push_intern_key(&mut key, tally, parameters);
+                FastBuildHasher::default().hash_one(key.as_str())
+            })
+            .filter(|&hash| self.interned.find(hash, |&(_, r)| r == reference).is_some());
+        if let Some(hash) = interned {
             if index + 1 < self.lines.len() {
                 return Some(self.emit_raw(tally, &named));
             }
-            self.interned.remove(&key);
+            if let Ok(entry) = self.interned.find_entry(hash, |&(_, r)| r == reference) {
+                entry.remove();
+            }
         }
-        let id = reference.0;
-        self.lines[index] = Some((format!("#{id} = {named};"), tally));
+        if matches!(tally, "CARTESIAN_POINT" | "DIRECTION") && interned.is_none() {
+            if index + 1 < self.lines.len() {
+                return Some(self.emit_raw(tally, &named));
+            }
+            if let Some((_, key)) = self.last_coordinate.filter(|(r, _)| *r == reference) {
+                self.coordinates.remove(&key);
+                self.last_coordinate = None;
+            }
+        }
+        let start = self.arena.len();
+        self.arena.push('#');
+        self.arena.push_str(itoa::Buffer::new().format(reference.0));
+        self.arena.push_str(" = ");
+        self.arena.push_str(&named);
+        self.arena.push(';');
+        self.lines[index] = Some((start..self.arena.len(), tally));
+        self.arena.push('\n');
         Some(reference)
     }
 
@@ -244,10 +689,16 @@ impl Emitter {
     }
 
     pub(crate) fn counts(&self) -> BTreeMap<String, usize> {
-        self.counts
-            .iter()
-            .map(|(type_, count)| ((*type_).to_string(), *count))
-            .collect()
+        let mut out = BTreeMap::new();
+        for (&name, &count) in TALLY_NAMES.iter().zip(&self.tallies) {
+            if count > 0 {
+                out.insert(name.to_owned(), count);
+            }
+        }
+        for (&type_, &count) in &self.overflow_counts {
+            out.insert(type_.to_owned(), count);
+        }
+        out
     }
 
     /// Leaves out of the section every instance that holds a non-finite
@@ -270,12 +721,15 @@ impl Emitter {
             .iter()
             .filter(|(_, answered)| !*answered)
             .map(|(index, _)| *index);
-        let reported = cascade(&self.lines, unanswered).dropped;
-        let Cascade { dropped, kept } = cascade(&self.lines, all);
+        let reported = cascade(&self.arena, &self.lines, unanswered).dropped;
+        let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
         self.non_finite.clear();
         for (index, line) in kept {
             if let Some((held, _)) = self.lines.get_mut(index).and_then(Option::as_mut) {
-                *held = line;
+                let start = self.arena.len();
+                self.arena.push_str(&line);
+                *held = start..self.arena.len();
+                self.arena.push('\n');
             }
         }
         let mut out = Vec::new();
@@ -287,7 +741,7 @@ impl Emitter {
                 out.push(DroppedInstance {
                     name: Ref(cadmpeg_core::decode::u64_from_index(index) + 1),
                     tally,
-                    record: self.records.get(index).cloned().flatten(),
+                    record: self.record_for_line(index),
                 });
             }
         }
@@ -314,7 +768,7 @@ impl Emitter {
             if discarded[index] && !referenced.contains(&index) {
                 self.remove(index);
             } else {
-                referenced.extend(instance_references(line));
+                referenced.extend(instance_references(&self.arena[line.clone()]));
             }
         }
     }
@@ -323,15 +777,29 @@ impl Emitter {
     /// count, and returns its entity-count key.
     fn remove(&mut self, index: usize) -> Option<&'static str> {
         let (_, tally) = self.lines.get_mut(index)?.take()?;
-        if let Some(count) = self.counts.get_mut(tally) {
-            *count -= 1;
-            if *count == 0 {
-                self.counts.remove(tally);
-            }
-        }
+        self.decrement_tally(tally);
         Some(tally)
     }
 
+    /// Write adjacent live lines in one call, preserving allocation order
+    /// across omissions and replacements appended to the arena.
+    pub(crate) fn write_data(
+        self,
+        out: &mut (impl std::io::Write + ?Sized),
+    ) -> std::io::Result<()> {
+        let bytes = self.arena.as_bytes();
+        let mut run = 0..0;
+        for (range, _) in self.lines.into_iter().flatten() {
+            if range.start != run.end {
+                out.write_all(&bytes[run.clone()])?;
+                run.start = range.start;
+            }
+            run.end = range.end + 1;
+        }
+        out.write_all(&bytes[run])
+    }
+
+    #[cfg(test)]
     /// Consume the emitter and return one encoded DATA instance per element,
     /// without the instances [`Self::drop_non_finite`] leaves out.
     pub(crate) fn into_lines(mut self) -> Vec<String> {
@@ -339,7 +807,7 @@ impl Emitter {
         self.lines
             .into_iter()
             .flatten()
-            .map(|(line, _)| line)
+            .map(|(line, _)| self.arena[line].to_owned())
             .collect()
     }
 }
@@ -361,10 +829,7 @@ struct Cascade {
 ///
 /// An instance references only instances emitted before it, so one pass in
 /// emission order finds them all.
-fn cascade(
-    lines: &[Option<(String, &'static str)>],
-    seeds: impl Iterator<Item = usize>,
-) -> Cascade {
+fn cascade(arena: &str, lines: &[Line], seeds: impl Iterator<Item = usize>) -> Cascade {
     let mut dropped: BTreeSet<usize> = seeds.collect();
     let mut kept = BTreeMap::new();
     let Some(&first) = dropped.first() else {
@@ -374,6 +839,7 @@ fn cascade(
         let Some((line, tally)) = line else {
             continue;
         };
+        let line = &arena[line.clone()];
         if dropped.contains(&index)
             || !instance_references(line)
                 .iter()
@@ -512,36 +978,44 @@ fn instance_references(line: &str) -> Vec<usize> {
     out
 }
 
-/// Format a finite `f64` as a Part 21 real literal, or `None` for a
-/// non-finite one.
+/// The key under which [`Emitter::emit_interned`] holds an instance.
+fn push_intern_key(key: &mut String, type_: &str, params: &str) {
+    key.push_str(type_);
+    key.push('|');
+    key.push_str(params);
+}
+
+/// Appends the Part 21 real literal of a finite `v` to `out`, or returns
+/// false and appends nothing for a non-finite `v`.
 ///
-/// The result always contains a decimal point, including scientific notation.
-fn part21_real(v: f64) -> Option<String> {
+/// The literal is the shortest round-tripping decimal, which `Display` never
+/// writes in scientific notation, with a decimal point always present.
+pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
+    use std::fmt::Write as _;
     if !v.is_finite() {
-        return None;
+        return false;
     }
-    // Shortest round-tripping decimal, then normalize to Part 21 lexical rules.
-    let mut s = format!("{v}");
-    if let Some(e_pos) = s.find(['e', 'E']) {
-        // Scientific: ensure the mantissa has a decimal point and use uppercase E.
-        let (mantissa, exp) = s.split_at(e_pos);
-        let exp = &exp[1..];
-        let mantissa = if mantissa.contains('.') {
-            mantissa.to_string()
-        } else {
-            format!("{mantissa}.")
-        };
-        let exp = if let Some(rest) = exp.strip_prefix('-') {
-            format!("-{rest}")
-        } else {
-            exp.strip_prefix('+').unwrap_or(exp).to_string()
-        };
-        return Some(format!("{mantissa}E{exp}"));
+    if v == 0.0 {
+        out.push_str(if v.is_sign_negative() { "-0." } else { "0." });
+        return true;
     }
-    if !s.contains('.') {
-        s.push('.');
+    if v.abs() < 1.0e15 && v.trunc() == v {
+        if let Some(integer) = cadmpeg_core::convert::truncate_f64_to_i64(v) {
+            out.push_str(itoa::Buffer::new().format(integer));
+            out.push('.');
+            return true;
+        }
     }
-    Some(s)
+    let start = out.len();
+    if write!(out, "{v}").is_err() {
+        // Writing to a `String` cannot fail.
+        out.truncate(start);
+        return false;
+    }
+    if !out[start..].contains('.') {
+        out.push('.');
+    }
+    true
 }
 
 /// Encode a Rust string as a Part 21 single-quoted string literal.
@@ -554,16 +1028,26 @@ pub(crate) fn string(s: &str) -> String {
 
 /// Join instance references into a Part 21 aggregate such as `(#1,#2,#3)`.
 pub(crate) fn refs(items: &[Ref]) -> String {
-    let mut out = String::from("(");
+    let mut out = String::new();
+    push_refs(&mut out, items);
+    out
+}
+
+pub(crate) fn push_ref(out: &mut String, r: Ref) {
+    out.push('#');
+    out.push_str(itoa::Buffer::new().format(r.0));
+}
+
+pub(crate) fn push_refs(out: &mut String, items: &[Ref]) {
+    out.push('(');
     for (i, r) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         out.push('#');
-        out.push_str(&r.0.to_string());
+        out.push_str(itoa::Buffer::new().format(r.0));
     }
     out.push(')');
-    out
 }
 
 #[cfg(test)]

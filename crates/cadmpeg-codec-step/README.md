@@ -1,6 +1,6 @@
 # cadmpeg-codec-step
 
-Reads and writes ISO 10303-21 STEP Part 21 exchange files for AP203 (editions 1 and 2), AP214, and AP242 (editions 1 through 3) through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-step` reads and writes ISO 10303-21 STEP Part 21 exchange files for AP203 (editions 1 and 2), AP214, and AP242 (editions 1 through 3) through [`cadmpeg-ir`][ir].
 
 [`StepCodec`] implements both [`Codec`] and [`Encoder`], resolving the target [`StepSchema`] through `Encoder::plan`.
 
@@ -40,12 +40,28 @@ Decode transfers millimetre-normalized analytic and NURBS geometry, connected so
 
 ## Encode
 
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_codec_step::StepCodec;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::CadIr;
+
+fn write_step(ir: &CadIr, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = File::create(path)?;
+    StepCodec::default()
+        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("step:ap242-e2")))?
+        .write_to(&mut output)?;
+    Ok(())
+}
+```
+
 Plan and write through [`Encoder::plan`] to validate the target schema and receive both bytes and an [`ExportReport`][export-report].
 
 Supported output:
 
 - **Geometry:** planes, cylinders, cones, spheres, tori, rational and non-rational NURBS surfaces; lines, circles, ellipses, parabolas, hyperbolas, and NURBS curves. Shared carriers reuse STEP instances.
-- **Topology:** solid, sheet, and wire bodies, standalone geometry, coedge pcurves, and rigid body placement. Open edges whose endpoint gap is within context uncertainty split at their parameter midpoint so both endpoints stay distinct.
+- **Topology:** solid, sheet, and wire bodies, standalone geometry, coedge pcurves, and rigid and similarity body placement. Open edges whose endpoint gap is within context uncertainty split at their parameter midpoint so both endpoints stay distinct.
 - **Product and presentation:** product definitions and occurrences, AP242 tessellation, visibility, layers, named colors, and semantic or presentation PMI where the target protocol supports them. Unclaimed bodies attach to the root product (or a synthesized model product) with `step/product.body-without-representation`.
 - **Procedural fallback:** evaluable procedural surfaces and curves with finite domains (other than helices, which take the fitted-helix path) sample into cubic B-spline carriers while keeping source parameter domains for trim pcurves, reporting `geometry.procedural-sampled-to-bspline` (bounded by per-export refinement and sample budgets).
 - **NURBS knot joins:** internal knots of multiplicity `degree + 1` with matching endpoint poles and positive weights fold to multiplicity `degree` while keeping exact parameterization.
@@ -87,7 +103,7 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
-[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step.md#6-header
+[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/step.md
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#step-part-21
 [`Codec`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/codec/trait.Codec.html
 [`Encoder`]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/codec/write/trait.Encoder.html

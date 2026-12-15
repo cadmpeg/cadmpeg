@@ -2,6 +2,14 @@
 //! Walk the reachable topology graph, collect wire and shell chains, and
 //! classify edge curve senses.
 
+mod intcurve_recovery;
+
+use super::dense::{
+    DenseEmit, IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks,
+    FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE,
+    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_SHELL, R_FACE, R_INWARD_NORMAL, R_LOOP,
+    R_UNDECODED_CARRIER,
+};
 use super::records::{MeshSurfaceSentinel, WireMembers, WireSide, WireTopology};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs;
@@ -15,69 +23,77 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::Sense;
-use std::collections::{HashMap, HashSet};
+use intcurve_recovery::{
+    edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve, EdgeUseContext,
+    RecoveredCurve,
+};
+
+use super::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface, edge_curve_sense,
-    is_analytic_curve, is_analytic_surface, is_coedge_record, is_edge_record, is_vertex_record,
+    analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface,
     pcurve_ranges_on_domain, procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, vertex_point_ref,
+    reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
-use super::{count_kind, id, AsmBrep, Carriers, DecodePurpose, Reachable, WireShellTopology};
-/// Pass 1: classify carriers and decode analytic geometry. Returns the seeded
-/// carrier maps and the set of carriers whose native normal is inward.
-pub(super) fn decode_analytic_carriers(
-    records: &[Record],
-) -> Result<(Carriers, HashSet<i64>), cadmpeg_core::CodecError> {
-    let mut surface_geo: HashMap<i64, SurfaceGeometry> = HashMap::new();
-    let mut inward_normal_surfaces = HashSet::new();
-    let mut curve_geo: HashMap<i64, CurveGeometry> = HashMap::new();
-    for r in records {
-        if is_analytic_surface(r.head()) {
+use super::{count_kind, AsmBrep, Carriers, DecodePurpose, WireShellTopology};
+
+/// Pass 1: classify carriers and decode analytic geometry over pre-scanned
+/// carrier buckets, marking inward-normal surfaces directly in `reach`.
+pub(super) fn decode_analytic_carriers_dense(
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+) -> Carriers {
+    let mut surface_geo: FastMap<i64, SurfaceGeometry> = FastMap::default();
+    let mut curve_geo: FastMap<i64, CurveGeometry> = FastMap::default();
+    for &pos in &view.analytic_carriers {
+        let r = records[pos].as_ref();
+        let kind = view.kinds[pos];
+        if kind.is_analytic_surface() {
             if let Some((geometry, inward)) = decode_surface(r) {
                 if inward {
-                    inward_normal_surfaces.insert(i64::try_from(r.index).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "ASM record index exceeds the i64 range",
-                        )
-                    })?);
+                    reach.insert(view.canon_pos(pos), R_INWARD_NORMAL);
                 }
-                surface_geo.insert(
-                    i64::try_from(r.index).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "ASM record index exceeds the i64 range",
-                        )
-                    })?,
-                    SurfaceGeometry::Solved(geometry),
-                );
+                surface_geo.insert(view.indices[pos], SurfaceGeometry::Solved(geometry));
             }
-        } else if is_analytic_curve(r.head()) {
+        } else if kind.is_analytic_curve() {
             if let Some(g) = decode_curve(r) {
-                curve_geo.insert(
-                    i64::try_from(r.index).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "ASM record index exceeds the i64 range",
-                        )
-                    })?,
-                    g,
-                );
+                curve_geo.insert(view.indices[pos], g);
             }
         }
     }
-    let carriers = Carriers {
+    Carriers {
         surface_geo,
         curve_geo,
         ..Carriers::default()
-    };
-    Ok((carriers, inward_normal_surfaces))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn decode_analytic_carriers(
+    records: &[impl AsRef<Record>],
+) -> Result<(Carriers, FastSet<i64>), cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(None, records)?;
+    let mut reach = ReachableBits::new(&view, false);
+    let carriers = decode_analytic_carriers_dense(records, &view, &mut reach);
+    let mut inward = FastSet::default();
+    for &pos in &view.analytic_carriers {
+        if reach.has(view.canon_pos(pos), R_INWARD_NORMAL) {
+            inward.insert(view.indices[pos]);
+        }
+    }
+    Ok((carriers, inward))
 }
 
 /// Inputs shared by the topology passes of one ASM decode.
 #[derive(Clone, Copy)]
 pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
-    pub(super) by_index: &'a HashMap<i64, &'record Record>,
+    #[cfg(test)]
+    pub(super) by_index: &'a FastMap<i64, &'record Record>,
+    #[cfg(not(test))]
+    pub(super) _marker: std::marker::PhantomData<&'record Record>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     /// The decoded carriers of the stream that the decode shares.
     pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
@@ -87,20 +103,22 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
 
 /// Pass 2 (faces): keep every face whose surface reference resolves, decoding
 /// or classifying its carrier and recording surface reachability.
-pub(super) fn keep_faces_and_carriers(
+pub(super) fn keep_faces_and_carriers_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
     carriers: &mut Carriers,
-    reach: &mut Reachable,
+    reach: &mut ReachableBits,
+    id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let TopologyContext {
         ctx,
-        by_index,
         token_table,
         shared,
         purpose,
         format,
+        ..
     } = inputs;
     let decodes = super::carriers::CarrierDecodes {
         table: token_table,
@@ -111,44 +129,30 @@ pub(super) fn keep_faces_and_carriers(
         procedural_surface_defs,
         ..
     } = &mut *carriers;
-    let Reachable {
-        faces: kept_faces,
-        surfaces: kept_surfaces,
-        unknown_surface_records,
-        cached_unknown_procedural_surfaces,
-        undecoded_carriers,
-        ..
-    } = &mut *reach;
-    for r in records {
-        if r.head() != "face" {
-            continue;
-        }
+    for &pos in &view.faces {
+        let r = records[pos].as_ref();
         out.mark(super::units::Pass::Faces, r.index);
-        // A standalone face cannot supply the shell required by the neutral
-        // topology. Do not reach its children or carriers through an owner
-        // that the emit pass must omit.
-        if r.ref_at(5).is_none() {
+        if view.ref_at(pos, r, 5).is_none() {
             continue;
         }
-        let Some(surf_ref) = r.ref_at(7) else {
+        let Some(surf_ref) = view.ref_at(pos, r, 7) else {
             count_kind(&mut out.stats.missing_face_surface_kinds, "null-reference");
             continue;
         };
-        let Some(surf_rec) = by_index.get(&surf_ref) else {
-            // Dangling surface reference: a face without a resolvable surface
-            // cannot be emitted (the IR requires one), so it is dropped.
-
+        let Some(surf_pos) = view.pos_of(surf_ref) else {
             count_kind(
                 &mut out.stats.missing_face_surface_kinds,
                 "dangling-reference",
             );
             continue;
         };
-        kept_faces.insert(i64::try_from(r.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?);
+        let surf_rec = records[surf_pos].as_ref();
+        let surf_kind = view.kinds[surf_pos];
+        let surf_flags = view.flags[surf_pos];
+        reach.mark_face(view.canon_pos(pos));
         if purpose == DecodePurpose::History {
-            let native_kind = (surf_rec.head() == "spline")
+            let native_kind = (surf_kind == RecordKind::Spline
+                && (surf_flags & FLAG_HAS_SUBTYPE_OPEN) != 0)
                 .then(|| nurbs::toks::owned_construction_subtype(&surf_rec.tokens))
                 .flatten();
             if native_kind
@@ -164,10 +168,14 @@ pub(super) fn keep_faces_and_carriers(
                 .or_insert(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: None,
                 }));
-            kept_surfaces.insert(surf_ref);
+            reach.mark_surface(surf_pos);
             continue;
         }
-        if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
+        if (surf_flags & FLAG_HAS_SUBTYPE_OPEN) == 0 {
+            {
+                let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
+            }
+        } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
             procedural_surface_defs.insert(surf_ref, procedural?);
         }
         if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
@@ -182,12 +190,12 @@ pub(super) fn keep_faces_and_carriers(
                     procedural.cache_fit_tolerance().is_none()
                         && procedural_surface_definition_is_exact_carrier(procedural.definition())
                 });
-        // A non-analytic surface may still carry a decodable B-spline face
-        // cache. Exact cacheless constructions own their nested surface blocks
-        // as supports, not as evaluated face caches.
-        if !exact_cacheless_construction && !surface_geo.contains_key(&surf_ref) {
+        if !exact_cacheless_construction
+            && !surface_geo.contains_key(&surf_ref)
+            && (surf_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
+        {
             let untyped =
-                surf_rec.head() == "spline" && !procedural_surface_defs.contains_key(&surf_ref);
+                surf_kind == RecordKind::Spline && !procedural_surface_defs.contains_key(&surf_ref);
             let cache = if untyped {
                 decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
             } else {
@@ -199,7 +207,7 @@ pub(super) fn keep_faces_and_carriers(
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
                 );
                 if untyped {
-                    cached_unknown_procedural_surfaces.insert(
+                    reach.cached_unknown_procedural_surfaces.insert(
                         surf_ref,
                         nurbs::core::surface_cache_fit_tolerance_resolving_refs(
                             &surf_rec.tokens,
@@ -240,22 +248,24 @@ pub(super) fn keep_faces_and_carriers(
                 },
             );
             if !construction_is_exact_carrier {
-                undecoded_carriers.insert(surf_ref);
+                reach.insert(surf_pos, R_UNDECODED_CARRIER);
             }
         }
         if surface_geo.contains_key(&surf_ref) {
-            kept_surfaces.insert(surf_ref);
+            reach.mark_surface(surf_pos);
         } else {
-            unknown_surface_records.insert(surf_ref);
-            undecoded_carriers.insert(surf_ref);
-            if surf_rec.head() == "mesh_surface" && surf_rec.chunks().next().is_none() {
-                if !out.mesh_surface_sentinels.iter().any(|sentinel| {
-                    usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
-                }) {
+            reach.mark_unknown_surface(surf_pos);
+            reach.insert(surf_pos, R_UNDECODED_CARRIER);
+            if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
+                if !reach.neutral
+                    && !out.mesh_surface_sentinels.iter().any(|sentinel| {
+                        usize::try_from(sentinel.record_index).ok() == Some(surf_rec.index)
+                    })
+                {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
-                        surface: SurfaceId::from(id(format, surf_ref)),
+                        surface: SurfaceId::from(id_cache.for_pos(surf_pos, surf_ref)),
                         record_index: u32::try_from(surf_rec.index).map_err(|_| {
                             cadmpeg_core::CodecError::malformed(
                                 "ASM native record index exceeds the u32 range",
@@ -265,7 +275,7 @@ pub(super) fn keep_faces_and_carriers(
                 }
                 out.stats.mesh_surface_faces += 1;
             } else {
-                let native_kind = if surf_rec.head() == "spline" {
+                let native_kind = if surf_kind == RecordKind::Spline {
                     nurbs::toks::owned_construction_subtype(&surf_rec.tokens)
                 } else {
                     None
@@ -280,21 +290,43 @@ pub(super) fn keep_faces_and_carriers(
     Ok(())
 }
 
-/// Pass 2 (topology): walk each kept face's loops and coedge rings, pulling in
-/// the supporting edge/vertex/point graph and decoding curve and pcurve carriers.
-pub(super) fn walk_reachable_topology(
+/// Coedge surface/pcurve references gathered while walking loops so cacheless
+/// procedural `intcurve` recovery can see all adjacent faces.
+#[derive(Clone, Copy)]
+struct CoedgeUseRef {
+    surface: Option<i64>,
+    pcurve: Option<i64>,
+}
+
+struct FaceWalkState<'a> {
+    view: &'a RecordTableView,
+    carriers: &'a mut Carriers,
+    reach: &'a mut ReachableBits,
+    edge_coedge_uses: &'a mut super::FastMap<i64, Vec<CoedgeUseRef>>,
+    pending_intcurve_edges: &'a mut std::collections::BTreeMap<i64, Vec<i64>>,
+}
+
+fn walk_single_face(
     inputs: TopologyContext<'_, '_, '_>,
+    face_pos: usize,
     out: &mut AsmBrep,
-    carriers: &mut Carriers,
-    reach: &mut Reachable,
+    records: &[impl AsRef<Record>],
+    state: FaceWalkState<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let FaceWalkState {
+        view,
+        carriers,
+        reach,
+        edge_coedge_uses,
+        pending_intcurve_edges,
+    } = state;
     let TopologyContext {
         ctx,
-        by_index,
         token_table,
         shared,
         purpose,
         format,
+        ..
     } = inputs;
     let decodes = super::carriers::CarrierDecodes {
         table: token_table,
@@ -306,166 +338,222 @@ pub(super) fn walk_reachable_topology(
         pcurve_geo,
         pcurve_parameter_ranges,
         ..
-    } = &mut *carriers;
-    let Reachable {
-        faces: kept_faces,
-        loops: kept_loops,
-        coedges: kept_coedges,
-        edges: kept_edges,
-        vertices: kept_vertices,
-        points: kept_points,
-        curves: kept_curves,
-        pcurves: kept_pcurves,
-        undecoded_carriers,
-        ..
-    } = &mut *reach;
-    // Walk each kept face's loops and coedge rings, collecting supporting graph.
-    let mut face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
-    face_indices.sort_unstable();
-    for face_idx in face_indices {
-        let Some(face) = by_index.get(&face_idx) else {
-            continue;
+    } = carriers;
+    let face = records[face_pos].as_ref();
+    let mut face_chart: Option<Option<nurbs::support_chart::SupportChart>> = None;
+    let mut loop_ref = view.ref_at(face_pos, face, 4);
+    while let Some(li) = loop_ref {
+        let Some(lp_pos) = view.pos_of(li) else {
+            break;
         };
-        let mut loop_ref = face.ref_at(4);
-        while let Some(li) = loop_ref {
-            let Some(lp) = by_index.get(&li) else { break };
-            if lp.head() != "loop" {
-                break;
-            }
-            // A loop kept from another face was walked with the rest of its
-            // chain, so the walk ends here.
-            if !kept_loops.insert(li) {
-                break;
-            }
-            // Ring-walk coedges via chunk[3] = next.
-            if let Some(first_ce) = lp.ref_at(4) {
-                let mut ce_ref = Some(first_ce);
-                while let Some(ci) = ce_ref {
-                    let Some(ce) = by_index.get(&ci) else { break };
-                    if !is_coedge_record(ce) || !kept_coedges.insert(ci) {
-                        break;
-                    }
-                    if let Some(pc) = coedge_pcurve_ref(ce) {
-                        if let Some(prec) = by_index.get(&pc) {
-                            if purpose == DecodePurpose::History {
-                                pcurve_geo.entry(super::PcurveRecordIndex(pc)).or_insert(
-                                    PcurveGeometry::Line(
-                                        cadmpeg_ir::geometry::pcurve::LinePcurve::U_AXIS,
-                                    ),
-                                );
-                                kept_pcurves.insert(pc);
-                            } else {
-                                // An inline `exp_par_cur` owns its first BS2 field.
-                                // A wrapped subtype ref resolves that same typed
-                                // field. A nonzero-discriminator ref form names one
-                                // of the target intcurve's two pcurve slots; its
-                                // sign composes with the intcurve sense bit.
-                                let decoded = match (prec.chunk(3), prec.chunk(4)) {
-                                    (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-                                        if let Some(span) = nurbs::toks::payload_subtype_toks(
-                                            prec,
-                                            5,
-                                            "exp_par_cur",
-                                        ) {
-                                            nurbs::pcurve::explicit_pcurve_cache(span)
-                                                .map(|pcurve| Ok((pcurve, true)))
-                                        } else if let Some(span) =
-                                            nurbs::toks::payload_subtype_toks(prec, 5, "ref")
-                                        {
-                                            // The interior opens with the `ref`
-                                            // identifier the lookup matched; the
-                                            // index is the field after it.
-                                            match span.interior() {
-                                                [_name, Token::Long(index), ..] =>
-                                                    nurbs::pcurve::explicit_pcurve_cache_from_subtype_ref(
-                                                        *index,
-                                                        token_table,
-                                                    )
-                                                    .map(|pcurve| Ok((pcurve, true))),
-                                                _ => None,
-                                            }
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    (Some(Token::Long(selector)), Some(Token::Ref(reference)))
-                                        if matches!(*selector, 1 | 2 | -1 | -2) =>
-                                    {
-                                        by_index
-                                            .get(reference)
-                                            .filter(|record| record.head() == "intcurve")
-                                            .and_then(|intcurve| {
-                                                decodes.pcurve(ctx, &intcurve.tokens, *selector)
-                                                .map(|result| result.map(|(mut curve, native_chart)| {
-                                                    if (*selector < 0) ^ record_reversed(intcurve) {
-                                                        curve.reverse_parameterization();
-                                                    }
-                                                    (curve, native_chart)
-                                                }))
+        if view.kinds[lp_pos] != RecordKind::Loop {
+            break;
+        }
+        let lp = records[lp_pos].as_ref();
+        if !reach.mark_loop(lp_pos) {
+            break;
+        }
+        if let Some(first_ce) = view.ref_at(lp_pos, lp, 4) {
+            let mut ce_ref = Some(first_ce);
+            while let Some(ci) = ce_ref {
+                let Some(ce_pos) = view.pos_of(ci) else {
+                    break;
+                };
+                if !view.kinds[ce_pos].is_coedge() || !reach.mark_coedge(ce_pos) {
+                    break;
+                }
+                let ce = records[ce_pos].as_ref();
+                if let Some(pc) = coedge_pcurve_ref(ce) {
+                    if let Some(pc_pos) = view.pos_of(pc) {
+                        if purpose == DecodePurpose::History {
+                            pcurve_geo.entry(super::PcurveRecordIndex(pc)).or_insert(
+                                PcurveGeometry::Line(
+                                    cadmpeg_ir::geometry::pcurve::LinePcurve::U_AXIS,
+                                ),
+                            );
+                            reach.mark_pcurve(pc_pos);
+                        } else {
+                            let prec = records[pc_pos].as_ref();
+                            let decoded = match (view.chunk(pc_pos, prec, 3), view.chunk(pc_pos, prec, 4)) {
+                                (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
+                                    if let Some(span) =
+                                        nurbs::toks::payload_subtype_toks(prec, 5, "exp_par_cur")
+                                            .or_else(|| {
+                                                nurbs::toks::payload_subtype_toks(prec, 5, "exppc")
                                             })
-                                    }
-                                    _ => None,
-                                }.transpose()?;
-                                let edge =
-                                    ce.ref_at(6).and_then(|edge| by_index.get(&edge)).copied();
-                                let decoded = decoded.map(|(mut decoded, native_chart)| -> Result<_, cadmpeg_core::CodecError> {
-                                    let chart = match face.ref_at(7).and_then(|surface| by_index.get(&surface)) {
-                                        Some(surface) => {
-                                            let Some(chart) = nurbs::support_chart::SupportChart::of_surface_record(surface.head(), &surface.tokens) else { return Ok(None); };
-                                            chart
+                                    {
+                                        nurbs::pcurve::explicit_pcurve_cache(span)
+                                            .map(|pcurve| Ok((pcurve, true)))
+                                    } else if let Some(span) =
+                                        nurbs::toks::payload_subtype_toks(prec, 5, "ref")
+                                    {
+                                        match span.interior() {
+                                            [_, Token::Long(index), ..] | [Token::Long(index)] => {
+                                                nurbs::pcurve::explicit_pcurve_cache_from_subtype_ref(
+                                                    *index,
+                                                    token_table,
+                                                )
+                                                .map(|pcurve| Ok((pcurve, true)))
+                                            }
+                                            _ => None,
                                         }
-                                        None => nurbs::support_chart::SupportChart::Canonical,
-                                    };
-                                    let offset = super::geometry::pcurve_uv_offset(prec).unwrap_or([0.0, 0.0]);
-                                    if !offset.iter().all(|component| component.is_finite()) {
-                                        return Err(cadmpeg_core::CodecError::malformed(cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_UV_OFFSET));
+                                    } else {
+                                        None
                                     }
-                                    let Some(()) = chart.normalize_with_offset(&mut decoded, offset, native_chart) else { return Ok(None); };
+                                }
+                                (Some(Token::Long(selector)), Some(Token::Ref(reference)))
+                                    if matches!(*selector, 1 | 2 | -1 | -2) =>
+                                {
+                                    view.pos_of(*reference)
+                                        .filter(|&ip| view.kinds[ip] == RecordKind::Intcurve)
+                                        .and_then(|ip| {
+                                            let intcurve = records[ip].as_ref();
+                                            decodes.pcurve(ctx, &intcurve.tokens, *selector).map(
+                                                |result| {
+                                                    result.map(|(mut curve, native_chart)| {
+                                                        if (*selector < 0) ^ record_reversed(intcurve) {
+                                                            curve.reverse_parameterization();
+                                                        }
+                                                        (curve, native_chart)
+                                                    })
+                                                },
+                                            )
+                                        })
+                                }
+                                _ => None,
+                            }
+                            .transpose()?;
+                            let edge = view
+                                .ref_at(ce_pos, ce, 6)
+                                .and_then(|ei| view.pos_of(ei))
+                                .map(|ep| records[ep].as_ref());
+                            let decoded = decoded
+                                .map(|(mut decoded, native_chart)| -> Result<_, cadmpeg_core::CodecError> {
+                                    let Some(chart) = *face_chart.get_or_insert_with(|| {
+                                        match view
+                                            .ref_at(face_pos, face, 7)
+                                            .and_then(|s| view.pos_of(s))
+                                        {
+                                            Some(sp) => {
+                                                let surface = records[sp].as_ref();
+                                                nurbs::support_chart::SupportChart::of_surface_record(
+                                                    surface.head(),
+                                                    &surface.tokens,
+                                                )
+                                            }
+                                            None => {
+                                                Some(nurbs::support_chart::SupportChart::Canonical)
+                                            }
+                                        }
+                                    }) else {
+                                        return Ok(None);
+                                    };
+                                    let offset =
+                                        super::geometry::pcurve_uv_offset(prec).unwrap_or([0.0, 0.0]);
+                                    if !offset.iter().all(|component| component.is_finite()) {
+                                        return Err(cadmpeg_core::CodecError::malformed(
+                                            cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_UV_OFFSET,
+                                        ));
+                                    }
+                                    let Some(()) =
+                                        chart.normalize_with_offset(&mut decoded, offset, native_chart)
+                                    else {
+                                        return Ok(None);
+                                    };
                                     Ok(pcurve_ranges_on_domain(&decoded, edge)
                                         .and_then(|ranges| ranges.into_iter().next())
                                         .map(|range| (decoded, range)))
-                                }).transpose()?.flatten();
-                                if let Some((decoded, parameter_range)) = decoded {
-                                    pcurve_geo.insert(
-                                        super::PcurveRecordIndex(pc),
-                                        PcurveGeometry::Nurbs { nurbs: decoded },
-                                    );
-                                    pcurve_parameter_ranges
-                                        .insert(super::CoedgeRecordIndex(ci), parameter_range);
-                                    kept_pcurves.insert(pc);
-                                } else {
-                                    count_kind(&mut out.stats.undecoded_pcurve_kinds, prec.head());
-                                }
+                                })
+                                .transpose()?
+                                .flatten();
+                            if let Some((decoded, parameter_range)) = decoded {
+                                pcurve_geo.insert(
+                                    super::PcurveRecordIndex(pc),
+                                    PcurveGeometry::Nurbs { nurbs: decoded },
+                                );
+                                pcurve_parameter_ranges
+                                    .insert(super::CoedgeRecordIndex(ci), parameter_range);
+                                reach.mark_pcurve(pc_pos);
+                            } else {
+                                count_kind(&mut out.stats.undecoded_pcurve_kinds, prec.head());
                             }
-                        } else {
-                            count_kind(&mut out.stats.undecoded_pcurve_kinds, "dangling-reference");
                         }
+                    } else {
+                        count_kind(&mut out.stats.undecoded_pcurve_kinds, "dangling-reference");
                     }
-                    if let Some(ei) = ce.ref_at(6) {
-                        if let Some(edge) = by_index.get(&ei) {
-                            // An edge is shared by two coedges; process (and
-                            // count its curve loss) only the first time it is
-                            // reached so shared edges are not double-counted.
-                            if is_edge_record(edge) && kept_edges.insert(ei) {
+                }
+                if let Some(ei) = view.ref_at(ce_pos, ce, 6) {
+                    if let Some(e_pos) = view.pos_of(ei) {
+                        if view.kinds[e_pos].is_edge() {
+                            let edge = records[e_pos].as_ref();
+                            let curve_ref = view.ref_at(e_pos, edge, 8);
+                            if purpose != DecodePurpose::History
+                                && !curve_ref.is_some_and(|cv| curve_geo.contains_key(&cv))
+                            {
+                                edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
+                                    surface: view.ref_at(face_pos, face, 7),
+                                    pcurve: coedge_pcurve_ref(ce),
+                                });
+                            }
+                            if reach.mark_edge(e_pos) {
                                 for slot in [3usize, 5] {
-                                    if let Some(vi) = edge.ref_at(slot) {
-                                        if let Some(v) = by_index.get(&vi) {
-                                            if is_vertex_record(v) {
-                                                kept_vertices.insert(vi);
-                                                if let Some(pi) = vertex_point_ref(v) {
-                                                    kept_points.insert(pi);
+                                    if let Some(vi) = view.ref_at(e_pos, edge, slot) {
+                                        if let Some(v_pos) = view.pos_of(vi) {
+                                            if view.kinds[v_pos].is_vertex() {
+                                                reach.mark_vertex(v_pos);
+                                                if let Some(pi) =
+                                                    vertex_point_ref(records[v_pos].as_ref())
+                                                {
+                                                    if let Some(p_pos) = view.pos_of(pi) {
+                                                        reach.mark_point(p_pos);
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                match edge.ref_at(8) {
+                                match curve_ref {
                                     Some(cv) if curve_geo.contains_key(&cv) => {
-                                        kept_curves.insert(cv);
+                                        if let Some(c_pos) = view.pos_of(cv) {
+                                            reach.mark_curve(c_pos);
+                                        }
+                                    }
+                                    Some(cv) if pending_intcurve_edges.contains_key(&cv) => {
+                                        pending_intcurve_edges.entry(cv).or_default().push(ei);
                                     }
                                     Some(cv) => {
-                                        if let Some(crec) = by_index.get(&cv) {
-                                            if let Some(decoded) = decodes
+                                        if let Some(c_pos) = view.pos_of(cv) {
+                                            let crec = records[c_pos].as_ref();
+                                            let c_flags = view.flags[c_pos];
+                                            if (c_flags
+                                                & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER))
+                                                == 0
+                                            {
+                                                {
+                                                    let _d1 = ctx.enter_nested(
+                                                        "resolve ASM procedural curve reference",
+                                                    )?;
+                                                    let _d2 = ctx.enter_nested(
+                                                        "resolve ASM cacheless curve reference",
+                                                    )?;
+                                                }
+                                                if purpose == DecodePurpose::History {
+                                                    curve_geo.insert(
+                                                        cv,
+                                                        CurveGeometry::Solved(
+                                                            SolvedCurveGeometry::Unknown {
+                                                                record: None,
+                                                            },
+                                                        ),
+                                                    );
+                                                    reach.mark_curve(c_pos);
+                                                } else {
+                                                    pending_intcurve_edges
+                                                        .entry(cv)
+                                                        .or_default()
+                                                        .push(ei);
+                                                }
+                                            } else if let Some(decoded) = decodes
                                                 .procedural_curve(ctx, &crec.tokens)
                                                 .transpose()?
                                             {
@@ -474,10 +562,6 @@ pub(super) fn walk_reachable_topology(
                                                         &decoded.curve,
                                                     );
                                                 let mut curve = decoded.curve;
-                                                // A reversed intcurve parameterizes
-                                                // as the negation of its cache; the
-                                                // edge's stored range is on the
-                                                // reversed parameterization.
                                                 let reversed = record_reversed(crec);
                                                 if reversed {
                                                     curve.reverse_parameterization();
@@ -501,7 +585,7 @@ pub(super) fn walk_reachable_topology(
                                                     },
                                                 );
                                                 out.stats.nurbs_curves += 1;
-                                                kept_curves.insert(cv);
+                                                reach.mark_curve(c_pos);
                                             } else if let Some(definition) = decodes
                                                 .cacheless_curve(ctx, &crec.tokens)
                                                 .transpose()?
@@ -539,7 +623,7 @@ pub(super) fn walk_reachable_topology(
                                                         Box::new(definition),
                                                     ),
                                                 );
-                                                kept_curves.insert(cv);
+                                                reach.mark_curve(c_pos);
                                             } else if let Some(mut curve) =
                                                 decodes.isoline(ctx, &crec.tokens).transpose()?
                                             {
@@ -553,7 +637,7 @@ pub(super) fn walk_reachable_topology(
                                                     ),
                                                 );
                                                 out.stats.nurbs_curves += 1;
-                                                kept_curves.insert(cv);
+                                                reach.mark_curve(c_pos);
                                             } else if purpose == DecodePurpose::History {
                                                 curve_geo.insert(
                                                     cv,
@@ -563,14 +647,12 @@ pub(super) fn walk_reachable_topology(
                                                         },
                                                     ),
                                                 );
-                                                kept_curves.insert(cv);
+                                                reach.mark_curve(c_pos);
                                             } else {
-                                                undecoded_carriers.insert(cv);
-
-                                                count_kind(
-                                                    &mut out.stats.procedural_curve_kinds,
-                                                    crec.head(),
-                                                );
+                                                pending_intcurve_edges
+                                                    .entry(cv)
+                                                    .or_default()
+                                                    .push(ei);
                                             }
                                         } else {
                                             count_kind(
@@ -584,13 +666,166 @@ pub(super) fn walk_reachable_topology(
                             }
                         }
                     }
-                    ce_ref = ce.ref_at(3);
-                    if ce_ref == Some(first_ce) {
-                        break;
+                }
+                ce_ref = view.ref_at(ce_pos, ce, 3);
+                if ce_ref == Some(first_ce) {
+                    break;
+                }
+            }
+        }
+        loop_ref = view.ref_at(lp_pos, lp, 3);
+    }
+    Ok(())
+}
+
+/// Pass 2 (topology): walk each kept face's loops and coedge rings, pulling in
+/// the supporting edge/vertex/point graph and decoding curve and pcurve carriers.
+pub(super) fn walk_reachable_topology_dense(
+    inputs: TopologyContext<'_, '_, '_>,
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    carriers: &mut Carriers,
+    reach: &mut ReachableBits,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let TopologyContext {
+        ctx,
+        token_table,
+        shared,
+        ..
+    } = inputs;
+    let decodes = super::carriers::CarrierDecodes {
+        table: token_table,
+        shared,
+    };
+    let mut edge_coedge_uses: super::FastMap<i64, Vec<CoedgeUseRef>> = super::FastMap::default();
+    let mut pending_intcurve_edges: std::collections::BTreeMap<i64, Vec<i64>> =
+        std::collections::BTreeMap::new();
+
+    if view.is_sorted_by_index {
+        for &face_pos in &view.faces {
+            if reach.has(face_pos, R_FACE) {
+                walk_single_face(
+                    inputs,
+                    face_pos,
+                    out,
+                    records,
+                    FaceWalkState {
+                        view,
+                        carriers,
+                        reach,
+                        edge_coedge_uses: &mut edge_coedge_uses,
+                        pending_intcurve_edges: &mut pending_intcurve_edges,
+                    },
+                )?;
+            }
+        }
+    } else {
+        let mut kept = view
+            .faces
+            .iter()
+            .copied()
+            .filter(|&pos| reach.has(view.canon_pos(pos), R_FACE))
+            .map(|pos| (view.indices[pos], pos))
+            .collect::<Vec<_>>();
+        kept.sort_unstable_by_key(|(idx, _)| *idx);
+        kept.dedup_by_key(|(idx, _)| *idx);
+        for (_, face_pos) in kept {
+            walk_single_face(
+                inputs,
+                face_pos,
+                out,
+                records,
+                FaceWalkState {
+                    view,
+                    carriers,
+                    reach,
+                    edge_coedge_uses: &mut edge_coedge_uses,
+                    pending_intcurve_edges: &mut pending_intcurve_edges,
+                },
+            )?;
+        }
+    }
+
+    if pending_intcurve_edges.is_empty() {
+        return Ok(());
+    }
+    let Carriers {
+        surface_geo,
+        curve_geo,
+        pcurve_geo,
+        ..
+    } = &mut *carriers;
+    for (cv, edge_indices) in pending_intcurve_edges {
+        let Some(c_pos) = view.pos_of(cv) else {
+            continue;
+        };
+        let crec = records[c_pos].as_ref();
+        let mut uses = Vec::with_capacity(edge_indices.len());
+        for ei in edge_indices {
+            let Some(e_pos) = view.pos_of(ei) else {
+                continue;
+            };
+            let edge = records[e_pos].as_ref();
+            let (start, end, tolerance) = edge_endpoints_and_tolerance(edge, |idx| {
+                view.pos_of(idx).map(|p| records[p].as_ref())
+            });
+            let mut adjacent_surfaces = Vec::new();
+            let mut coedge_pcurves = Vec::new();
+            if let Some(ce_uses) = edge_coedge_uses.get(&ei) {
+                for &CoedgeUseRef { surface, pcurve } in ce_uses {
+                    if let Some(sr) = surface {
+                        if !adjacent_surfaces.contains(&sr) {
+                            adjacent_surfaces.push(sr);
+                        }
+                        if let Some(pc_ref) = pcurve {
+                            if let Some(PcurveGeometry::Nurbs { nurbs }) =
+                                pcurve_geo.get(&super::PcurveRecordIndex(pc_ref))
+                            {
+                                coedge_pcurves.push((sr, nurbs.clone()));
+                            }
+                        }
                     }
                 }
             }
-            loop_ref = lp.ref_at(3);
+            uses.push(EdgeUseContext {
+                start,
+                end,
+                raw_range: edge_raw_range(edge),
+                sense: sense_at(edge, 9),
+                tolerance,
+                adjacent_surfaces,
+                coedge_pcurves,
+            });
+        }
+        let embedded = decodes
+            .cacheless_curve_supports(ctx, &crec.tokens)
+            .transpose()?;
+        if let Some(recovered) = recover_cacheless_intcurve(
+            ctx,
+            record_reversed(crec),
+            embedded.as_ref(),
+            surface_geo,
+            &uses,
+        )? {
+            let curve = match recovered {
+                RecoveredCurve::Exact(curve) => curve,
+                RecoveredCurve::Approximated {
+                    curve,
+                    max_residual,
+                } => {
+                    reach
+                        .approximated_procedural_curves
+                        .insert(cv, max_residual);
+                    curve
+                }
+            };
+            curve_geo.insert(cv, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
+            out.stats.nurbs_curves += 1;
+            reach.mark_curve(c_pos);
+        } else {
+            reach.insert(c_pos, R_UNDECODED_CARRIER);
+            count_kind(&mut out.stats.procedural_curve_kinds, crec.head());
         }
     }
     Ok(())
@@ -598,80 +833,87 @@ pub(super) fn walk_reachable_topology(
 
 /// Pass 2 (wires): collect shell wire edges and free vertices, decoding wire
 /// curve carriers and emitting wire topologies.
-pub(super) fn collect_wire_topology(
+pub(super) fn collect_wire_topology_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     saved_entity_limit: Option<i64>,
+    subshell_shells: &FastMap<i64, i64>,
     carriers: &mut Carriers,
-    reach: &mut Reachable,
+    state: &mut DenseEmit<'_>,
 ) -> Result<WireShellTopology, cadmpeg_core::CodecError> {
-    let TopologyContext {
-        by_index, format, ..
-    } = inputs;
-    let mut wire_edges_by_shell = HashMap::<i64, Vec<i64>>::new();
-    let mut free_vertices_by_shell = HashMap::<i64, Vec<i64>>::new();
+    let DenseEmit {
+        view,
+        reach,
+        visited,
+        id_cache,
+    } = state;
+    let format = inputs.format;
+    let mut wire_edges_by_shell = FastMap::<i64, Vec<i64>>::default();
+    let mut free_vertices_by_shell = FastMap::<i64, Vec<i64>>::default();
     let mut saved_free_edges = Vec::new();
     if let Some(limit) = saved_entity_limit {
-        for edge in records {
-            let edge_index = i64::try_from(edge.index).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-            })?;
-            if !(1..limit).contains(&edge_index) || !is_edge_record(edge) {
+        for &e_pos in &view.edges {
+            let edge_index = view.indices[e_pos];
+            if !(1..limit).contains(&edge_index) {
                 continue;
             }
-            let already_owned = reach.edges.contains(&edge_index);
-            keep_wire_edge(inputs, out, edge_index, carriers, reach)?;
-            if !already_owned && reach.edges.contains(&edge_index) {
+            let e_canon = view.canon_pos(e_pos);
+            let already_owned = reach.has(e_canon, R_EDGE);
+            keep_wire_edge_dense(inputs, out, records, view, e_pos, carriers, reach)?;
+            if !already_owned && reach.has(e_canon, R_EDGE) {
                 saved_free_edges.push(edge_index);
             }
         }
     }
-    let subshell_shells = subshell_ancestor_shells(records, by_index)?;
-    // A coedge has one owner, so each is walked by at most one wire.
-    let mut walked_coedges = HashSet::new();
-    for shell in records.iter().filter(|record| record.head() == "shell") {
+    let mut walked_coedges = FastSet::default();
+    for &shell_pos in &view.shells {
+        let shell = records[shell_pos].as_ref();
         out.mark(super::units::Pass::WireShells, shell.index);
-        let shell_index = i64::try_from(shell.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?;
-        let mut wire_guard = HashSet::new();
-        let mut shell_edges = HashSet::new();
-        let mut shell_vertices = HashSet::new();
-        for root in shell_wire_roots(shell, by_index, &subshell_shells) {
+        let shell_index = view.indices[shell_pos];
+        let mut wire_guard = FastSet::default();
+        let mut shell_edges = FastSet::default();
+        let mut shell_vertices = FastSet::default();
+        for root in
+            shell_wire_roots_dense(shell_pos, shell, records, view, subshell_shells, visited)
+        {
             let mut wire_ref = Some(root);
             while let Some(wire_index) = wire_ref {
                 if !wire_guard.insert(wire_index) {
                     break;
                 }
-                let Some(wire) = by_index.get(&wire_index).filter(|record| {
-                    record.head() == "wire"
-                        && record.ref_at(5).is_some_and(|owner| {
-                            resolves_to_shell(owner, shell_index, &subshell_shells)
-                        })
+                let Some(w_pos) = view.pos_of(wire_index).filter(|&wp| {
+                    view.kinds[wp] == RecordKind::Wire
+                        && view
+                            .ref_at(wp, records[wp].as_ref(), 5)
+                            .is_some_and(|owner| {
+                                resolves_to_shell(owner, shell_index, subshell_shells)
+                            })
                 }) else {
                     break;
                 };
-                let side = match wire.chunk(7) {
+                let wire = records[w_pos].as_ref();
+                let side = match view.chunk(w_pos, wire, 7) {
                     Some(Token::True) => Some(WireSide::In),
                     Some(Token::False) => Some(WireSide::Out),
                     _ => None,
                 };
                 let mut wire_edges = Vec::new();
-                let mut wire_edge_set = HashSet::new();
-                if let Some(first_coedge) = wire.ref_at(4) {
+                let mut wire_edge_set = FastSet::default();
+                if let Some(first_coedge) = view.ref_at(w_pos, wire, 4) {
                     let mut coedge_ref = Some(first_coedge);
                     while let Some(coedge_index) = coedge_ref {
                         if !walked_coedges.insert(coedge_index) {
                             break;
                         }
-                        let Some(coedge) = by_index
-                            .get(&coedge_index)
-                            .filter(|record| is_coedge_record(record))
+                        let Some(ce_pos) = view
+                            .pos_of(coedge_index)
+                            .filter(|&cp| view.kinds[cp].is_coedge())
                         else {
                             break;
                         };
-                        if let Some(edge_index) = coedge.ref_at(6) {
+                        let coedge = records[ce_pos].as_ref();
+                        if let Some(edge_index) = view.ref_at(ce_pos, coedge, 6) {
                             if wire_edge_set.insert(edge_index) {
                                 wire_edges.push(edge_index);
                             }
@@ -681,62 +923,74 @@ pub(super) fn collect_wire_topology(
                                     .or_default()
                                     .push(edge_index);
                             }
-                            keep_wire_edge(inputs, out, edge_index, carriers, reach)?;
+                            if let Some(e_pos) = view
+                                .pos_of(edge_index)
+                                .filter(|&ep| view.kinds[ep].is_edge())
+                            {
+                                keep_wire_edge_dense(
+                                    inputs, out, records, view, e_pos, carriers, reach,
+                                )?;
+                            }
                         }
-                        coedge_ref = coedge.ref_at(3);
+                        coedge_ref = view.ref_at(ce_pos, coedge, 3);
                         if coedge_ref == Some(first_coedge) {
                             break;
                         }
                     }
                 }
-                let free_vertex = if wire.ref_at(4).is_none() {
-                    wire.ref_at(6).filter(|vertex| {
-                        by_index
-                            .get(vertex)
-                            .is_some_and(|record| is_vertex_record(record))
+                let free_vertex = if view.ref_at(w_pos, wire, 4).is_none() {
+                    view.ref_at(w_pos, wire, 6).filter(|&vertex| {
+                        view.pos_of(vertex)
+                            .is_some_and(|vp| view.kinds[vp].is_vertex())
                     })
                 } else {
                     None
                 };
                 if let Some(vertex) = free_vertex {
-                    reach.vertices.insert(vertex);
-
-                    if shell_vertices.insert(vertex) {
-                        free_vertices_by_shell
-                            .entry(shell_index)
-                            .or_default()
-                            .push(vertex);
-                    }
-                    if let Some(point) = by_index
-                        .get(&vertex)
-                        .and_then(|record| vertex_point_ref(record))
-                    {
-                        reach.points.insert(point);
+                    if let Some(v_pos) = view.pos_of(vertex) {
+                        reach.mark_vertex(v_pos);
+                        if shell_vertices.insert(vertex) {
+                            free_vertices_by_shell
+                                .entry(shell_index)
+                                .or_default()
+                                .push(vertex);
+                        }
+                        if let Some(point) = vertex_point_ref(records[v_pos].as_ref()) {
+                            if let Some(p_pos) = view.pos_of(point) {
+                                reach.mark_point(p_pos);
+                            }
+                        }
                     }
                 }
-                if let Some(side) = side {
+                if let Some(side) = side.filter(|_| !reach.neutral) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
-                        shell: ShellId::from(id(format, shell_index)),
+                        shell: ShellId::from(
+                            id_cache.for_pos(view.canon_pos(shell_pos), shell_index),
+                        ),
                         record_index: u32::try_from(wire.index).map_err(|_| {
                             cadmpeg_core::CodecError::malformed(
                                 "ASM native record index exceeds the u32 range",
                             )
                         })?,
                         members: match free_vertex {
-                            Some(vertex) => WireMembers::Vertex(VertexId::from(id(format, vertex))),
+                            Some(vertex) => WireMembers::Vertex(VertexId::from(
+                                id_cache.for_index(&view.lookup, vertex),
+                            )),
                             None => WireMembers::Edges(
                                 wire_edges
                                     .into_iter()
-                                    .map(|edge| EdgeId::from(id(format, edge)))
+                                    .map(|edge| {
+                                        EdgeId::from(id_cache.for_index(&view.lookup, edge))
+                                    })
                                     .collect::<Vec<_>>(),
                             ),
                         },
                         side,
                     });
                 }
-                wire_ref = wire.ref_at(3);
+                wire_ref = view.ref_at(w_pos, wire, 3);
             }
         }
     }
@@ -747,69 +1001,80 @@ pub(super) fn collect_wire_topology(
     })
 }
 
-fn keep_wire_edge(
+fn keep_wire_edge_dense(
     inputs: TopologyContext<'_, '_, '_>,
     out: &mut AsmBrep,
-    edge_index: i64,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    edge_pos: usize,
     carriers: &mut Carriers,
-    reach: &mut Reachable,
+    reach: &mut ReachableBits,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let TopologyContext {
         ctx,
-        by_index,
         token_table,
         shared,
         purpose,
         format,
+        ..
     } = inputs;
     let decodes = super::carriers::CarrierDecodes {
         table: token_table,
         shared,
     };
     let Carriers {
+        surface_geo,
         curve_geo,
         procedural_curve_defs,
         ..
     } = carriers;
-    let Reachable {
-        edges: kept_edges,
-        vertices: kept_vertices,
-        points: kept_points,
-        curves: kept_curves,
-        undecoded_carriers,
-        ..
-    } = reach;
-    let Some(edge) = by_index
-        .get(&edge_index)
-        .filter(|edge| is_edge_record(edge))
-    else {
-        return Ok(());
-    };
-    if !kept_edges.insert(edge_index) {
+    if !view.kinds[edge_pos].is_edge() {
         return Ok(());
     }
+    let e_canon = view.canon_pos(edge_pos);
+    if !reach.mark_edge(e_canon) {
+        return Ok(());
+    }
+    let edge = records[edge_pos].as_ref();
     for slot in [3usize, 5] {
-        if let Some(vertex_index) = edge.ref_at(slot) {
-            if let Some(vertex) = by_index
-                .get(&vertex_index)
-                .filter(|vertex| is_vertex_record(vertex))
+        if let Some(vertex_index) = view.ref_at(edge_pos, edge, slot) {
+            if let Some(v_pos) = view
+                .pos_of(vertex_index)
+                .filter(|&vp| view.kinds[vp].is_vertex())
             {
-                kept_vertices.insert(vertex_index);
-                if let Some(point_index) = vertex_point_ref(vertex) {
-                    kept_points.insert(point_index);
+                reach.mark_vertex(v_pos);
+                if let Some(point_index) = vertex_point_ref(records[v_pos].as_ref()) {
+                    if let Some(p_pos) = view.pos_of(point_index) {
+                        reach.mark_point(p_pos);
+                    }
                 }
             }
         }
     }
-    let Some(curve_index) = edge.ref_at(8) else {
+    let Some(curve_index) = view.ref_at(edge_pos, edge, 8) else {
         return Ok(());
     };
-    if let std::collections::hash_map::Entry::Vacant(entry) = curve_geo.entry(curve_index) {
-        let Some(curve_record) = by_index.get(&curve_index) else {
+    if !curve_geo.contains_key(&curve_index) {
+        let Some(c_pos) = view.pos_of(curve_index) else {
             count_kind(&mut out.stats.procedural_curve_kinds, "dangling-reference");
             return Ok(());
         };
-        if let Some(decoded) = decodes
+        let curve_record = records[c_pos].as_ref();
+        let c_flags = view.flags[c_pos];
+        if (c_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) == 0 {
+            {
+                let _d1 = ctx.enter_nested("resolve ASM procedural curve reference")?;
+                let _d2 = ctx.enter_nested("resolve ASM cacheless curve reference")?;
+            }
+            if purpose == DecodePurpose::History {
+                curve_geo.insert(
+                    curve_index,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                );
+                reach.mark_curve(c_pos);
+                return Ok(());
+            }
+        } else if let Some(decoded) = decodes
             .procedural_curve(ctx, &curve_record.tokens)
             .transpose()?
         {
@@ -819,7 +1084,10 @@ fn keep_wire_edge(
             if reversed {
                 curve.reverse_parameterization();
             }
-            entry.insert(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
+            curve_geo.insert(
+                curve_index,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            );
             procedural_curve_defs.insert(
                 curve_index,
                 super::ProceduralCurveSource::Cached {
@@ -829,8 +1097,9 @@ fn keep_wire_edge(
                     reversed,
                 },
             );
-            kept_curves.insert(curve_index);
+            reach.mark_curve(c_pos);
             out.stats.nurbs_curves += 1;
+            return Ok(());
         } else if let Some(definition) = decodes
             .cacheless_curve(ctx, &curve_record.tokens)
             .transpose()?
@@ -844,78 +1113,149 @@ fn keep_wire_edge(
                 Some(definition)
             })
         {
-            entry.insert(CurveGeometry::Procedural {
-                construction: brep_id!(format, ProceduralCurveId, "procedural_curve", curve_index),
-                cache: None,
-            });
+            curve_geo.insert(
+                curve_index,
+                CurveGeometry::Procedural {
+                    construction: brep_id!(
+                        format,
+                        ProceduralCurveId,
+                        "procedural_curve",
+                        curve_index
+                    ),
+                    cache: None,
+                },
+            );
             procedural_curve_defs.insert(
                 curve_index,
                 super::ProceduralCurveSource::Cacheless(Box::new(definition)),
             );
-            kept_curves.insert(curve_index);
+            reach.mark_curve(c_pos);
+            return Ok(());
+        } else if let Some(mut curve) = decodes.isoline(ctx, &curve_record.tokens).transpose()? {
+            if record_reversed(curve_record) {
+                curve.reverse_parameterization();
+            }
+            curve_geo.insert(
+                curve_index,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            );
+            out.stats.nurbs_curves += 1;
+            reach.mark_curve(c_pos);
+            return Ok(());
         } else if purpose == DecodePurpose::History {
-            entry.insert(CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                record: None,
-            }));
-            kept_curves.insert(curve_index);
+            curve_geo.insert(
+                curve_index,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            );
+            reach.mark_curve(c_pos);
+            return Ok(());
+        }
+        let (start, end, tolerance) =
+            edge_endpoints_and_tolerance(edge, |idx| view.pos_of(idx).map(|p| records[p].as_ref()));
+        let uses = [EdgeUseContext {
+            start,
+            end,
+            raw_range: edge_raw_range(edge),
+            sense: sense_at(edge, 9),
+            tolerance,
+            adjacent_surfaces: Vec::new(),
+            coedge_pcurves: Vec::new(),
+        }];
+        let embedded = decodes
+            .cacheless_curve_supports(ctx, &curve_record.tokens)
+            .transpose()?;
+        if let Some(recovered) = recover_cacheless_intcurve(
+            ctx,
+            record_reversed(curve_record),
+            embedded.as_ref(),
+            surface_geo,
+            &uses,
+        )? {
+            let curve = match recovered {
+                RecoveredCurve::Exact(curve) => curve,
+                RecoveredCurve::Approximated {
+                    curve,
+                    max_residual,
+                } => {
+                    reach
+                        .approximated_procedural_curves
+                        .insert(curve_index, max_residual);
+                    curve
+                }
+            };
+            curve_geo.insert(
+                curve_index,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            );
+            out.stats.nurbs_curves += 1;
+            reach.mark_curve(c_pos);
         } else {
-            undecoded_carriers.insert(curve_index);
-
+            reach.insert(c_pos, R_UNDECODED_CARRIER);
             count_kind(&mut out.stats.procedural_curve_kinds, curve_record.head());
         }
-    } else {
-        kept_curves.insert(curve_index);
+    } else if let Some(c_pos) = view.pos_of(curve_index) {
+        reach.mark_curve(c_pos);
     }
     Ok(())
 }
 
-/// Partition the edge uses of kept curves by sense so a carrier shared across
-/// both senses can emit a `:reversed` clone beside its forward orientation.
-///
-/// Every edge record counts, as in
-/// [`carrier_cache_reversed`](super::geometry::carrier_cache_reversed), so the patch
-/// path reaches the same reversal without the topology walk.
-pub(super) fn classify_edge_curve_senses(
-    records: &[Record],
-    reach: &Reachable,
-) -> (HashSet<i64>, HashSet<i64>) {
-    let mut reversed_curve_refs: HashSet<i64> = HashSet::new();
-    let mut forward_curve_refs: HashSet<i64> = HashSet::new();
-    for (curve, sense) in records
-        .iter()
-        .filter_map(edge_curve_sense)
-        .filter(|(curve, _)| reach.curves.contains(curve))
-    {
-        match sense {
-            Sense::Reversed => reversed_curve_refs.insert(curve),
-            Sense::Forward => forward_curve_refs.insert(curve),
+/// Partition the edge uses of kept curves by sense directly inside `reach`.
+pub(super) fn classify_edge_curve_senses_dense(
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+) {
+    for &pos in &view.edges {
+        let edge = records[pos].as_ref();
+        let Some(curve) = view.ref_at(pos, edge, 8) else {
+            continue;
         };
+        let Some(c_pos) = view.pos_of(curve) else {
+            continue;
+        };
+        if !reach.has(c_pos, R_CURVE) {
+            continue;
+        }
+        let flag = match view.sense_at(pos, edge, 9) {
+            Sense::Reversed => R_CURVE_REVERSED_USE,
+            Sense::Forward => R_CURVE_FORWARD_USE,
+        };
+        reach.insert(c_pos, flag);
     }
-    (reversed_curve_refs, forward_curve_refs)
 }
 
-pub(super) fn ring_coedges(
+pub(super) fn ring_coedges_dense(
+    loop_pos: usize,
     loop_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
-    format: IdFormat,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &ReachableBits,
+    visited: &mut VisitedMarks,
+    id_cache: &mut IdCache,
 ) -> Vec<CoedgeId> {
-    let id = |i: i64| CoedgeId::from(super::id(format, i));
     let mut out = Vec::new();
-    let Some(first) = loop_rec.ref_at(4) else {
+    let Some(first) = view.ref_at(loop_pos, loop_rec, 4) else {
         return out;
     };
+    let parent_index = view.indices[loop_pos];
+    visited.next_epoch();
     let mut cur = Some(first);
-    let mut guard = HashSet::new();
     while let Some(ci) = cur {
-        if !guard.insert(ci) || !kept.contains(&ci) {
-            break;
-        }
-        let Some(ce) = owned_child(by_index, ci, &["coedge", "tcoedge"], 8, loop_rec) else {
+        let Some(ce_pos) = view.pos_of(ci) else {
             break;
         };
-        out.push(id(ci));
-        cur = ce.ref_at(3);
+        if !visited.insert(ce_pos)
+            || !reach.has(ce_pos, R_COEDGE)
+            || !view.kinds[ce_pos].is_coedge()
+        {
+            break;
+        }
+        let ce = records[ce_pos].as_ref();
+        if view.ref_at(ce_pos, ce, 8) != Some(parent_index) {
+            break;
+        }
+        out.push(CoedgeId::from(id_cache.for_pos(ce_pos, ci)));
+        cur = view.ref_at(ce_pos, ce, 3);
         if cur == Some(first) {
             break;
         }
@@ -923,153 +1263,164 @@ pub(super) fn ring_coedges(
     out
 }
 
-pub(super) fn loop_chain(
+pub(super) fn loop_chain_dense(
+    face_pos: usize,
     face_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
-    format: IdFormat,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &ReachableBits,
+    visited: &mut VisitedMarks,
+    id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
-    let id = |i: i64| LoopId::from(super::id(format, i));
     let mut out = Vec::new();
-    let mut cur = face_rec.ref_at(4);
-    let mut guard = HashSet::new();
+    let mut cur = view.ref_at(face_pos, face_rec, 4);
+    let parent_index = view.indices[face_pos];
+    visited.next_epoch();
     while let Some(li) = cur {
-        if !guard.insert(li) {
-            break;
-        }
-        let Some(lp) = owned_child(by_index, li, &["loop"], 5, face_rec) else {
+        let Some(lp_pos) = view.pos_of(li) else {
             break;
         };
-        if kept.contains(&li) {
-            out.push(id(li));
+        if !visited.insert(lp_pos) || view.kinds[lp_pos] != RecordKind::Loop {
+            break;
         }
-        cur = lp.ref_at(3);
+        let lp = records[lp_pos].as_ref();
+        if view.ref_at(lp_pos, lp, 5) != Some(parent_index) {
+            break;
+        }
+        if reach.has(lp_pos, R_LOOP) {
+            out.push(LoopId::from(id_cache.for_pos(lp_pos, li)));
+        }
+        cur = view.ref_at(lp_pos, lp, 3);
     }
     out
 }
 
-/// Append the kept faces of the chain starting at `first` until the chain
-/// revisits a face listed anywhere in this shell or reaches a face `owned`
-/// rejects.
-fn face_chain(
+fn face_chain_dense(
     first: Option<i64>,
-    owned: impl Fn(&Record) -> bool,
-    by_index: &HashMap<i64, &Record>,
-    kept: &HashSet<i64>,
-    format: IdFormat,
-    guard: &mut HashSet<i64>,
+    owned: impl Fn(usize, &Record) -> bool,
+    records: &[impl AsRef<Record>],
+    state: &mut DenseEmit<'_>,
     out: &mut Vec<FaceId>,
 ) {
+    let DenseEmit {
+        view,
+        reach,
+        visited,
+        id_cache,
+    } = state;
     let mut cur = first;
     while let Some(fi) = cur {
-        if !guard.insert(fi) {
-            break;
-        }
-        let Some(f) = by_index
-            .get(&fi)
-            .filter(|record| record.head() == "face" && owned(record))
-        else {
+        let Some(f_pos) = view.pos_of(fi) else {
             break;
         };
-        if kept.contains(&fi) {
-            out.push(FaceId::from(super::id(format, fi)));
+        if !visited.insert(f_pos) || view.kinds[f_pos] != RecordKind::Face {
+            break;
         }
-        cur = f.ref_at(3);
+        let f = records[f_pos].as_ref();
+        if !owned(f_pos, f) {
+            break;
+        }
+        if reach.has(f_pos, R_FACE) {
+            out.push(FaceId::from(id_cache.for_pos(f_pos, fi)));
+        }
+        cur = view.ref_at(f_pos, f, 3);
     }
 }
 
-pub(super) fn subshell_ancestor_shells(
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
-) -> Result<HashMap<i64, i64>, cadmpeg_core::CodecError> {
-    let mut out = HashMap::new();
-    // A subshell's owner chain ends where its owning subshell's chain ends:
-    // at the same shell, or at none when the chain breaks or cycles.
-    let mut resolved: HashMap<i64, Option<i64>> = HashMap::new();
-    for record in records.iter().filter(|record| record.head() == "subshell") {
-        let index = i64::try_from(record.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?;
+pub(super) fn subshell_ancestor_shells_dense(
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+) -> FastMap<i64, i64> {
+    if view.subshells.is_empty() {
+        return FastMap::default();
+    }
+    let mut out = FastMap::default();
+    let mut resolved: FastMap<i64, Option<i64>> = FastMap::default();
+    for &pos in &view.subshells {
+        let index = view.indices[pos];
         let mut path = vec![index];
-        let mut on_path = HashSet::from([index]);
-        let mut current: &Record = record;
+        let mut on_path = FastSet::from_iter([index]);
+        let mut current_pos = pos;
         let shell = loop {
-            let Some(owner) = current.ref_at(3) else {
+            let Some(owner) = view.ref_at(current_pos, records[current_pos].as_ref(), 3) else {
                 break None;
             };
             if let Some(known) = resolved.get(&owner) {
                 break *known;
             }
-            let Some(parent) = by_index.get(&owner) else {
+            let Some(parent_pos) = view.pos_of(owner) else {
                 break None;
             };
-            if parent.head() == "shell" {
-                break Some(owner);
+            match view.kinds[parent_pos] {
+                RecordKind::Shell => break Some(owner),
+                RecordKind::Subshell => {
+                    if !on_path.insert(owner) {
+                        break None;
+                    }
+                    path.push(owner);
+                    current_pos = parent_pos;
+                }
+                _ => break None,
             }
-            if parent.head() != "subshell" || !on_path.insert(owner) {
-                break None;
-            }
-            path.push(owner);
-            current = *parent;
         };
         resolved.extend(path.into_iter().map(|subshell| (subshell, shell)));
         if let Some(shell) = shell {
             out.insert(index, shell);
         }
     }
-    Ok(out)
+    out
 }
 
-/// Faces of `shell`, then of its subshell tree. Only subshells whose ancestor
-/// is `shell` and faces whose owner resolves to `shell` are listed, each once,
-/// matching the shell emission assigns each face.
-pub(super) fn shell_faces(
+pub(super) fn shell_faces_dense(
+    shell_pos: usize,
     shell: &Record,
-    by_index: &HashMap<i64, &Record>,
-    subshell_shells: &HashMap<i64, i64>,
-    kept: &HashSet<i64>,
-    format: IdFormat,
+    records: &[impl AsRef<Record>],
+    subshell_shells: &FastMap<i64, i64>,
+    state: &mut DenseEmit<'_>,
 ) -> Vec<FaceId> {
     let mut out = Vec::new();
-    let Ok(shell_index) = i64::try_from(shell.index) else {
-        return out;
-    };
+    let shell_index = state.view.indices[shell_pos];
     let in_shell = |owner: i64| resolves_to_shell(owner, shell_index, subshell_shells);
-    let mut faces = HashSet::new();
-    face_chain(
-        shell.ref_at(5),
-        |face| face.ref_at(5) == Some(shell_index),
-        by_index,
-        kept,
-        format,
-        &mut faces,
+    state.visited.next_epoch();
+    face_chain_dense(
+        state.view.ref_at(shell_pos, shell, 5),
+        |f_pos, face| state.view.ref_at(f_pos, face, 5) == Some(shell_index),
+        records,
+        state,
         &mut out,
     );
-    let mut pending = shell.ref_at(4).into_iter().collect::<Vec<_>>();
-    let mut guard = HashSet::new();
+    let mut pending = state
+        .view
+        .ref_at(shell_pos, shell, 4)
+        .into_iter()
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return out;
+    }
+    let mut guard = FastSet::default();
     while let Some(index) = pending.pop() {
         if !guard.insert(index) {
             break;
         }
-        let Some(record) = by_index
-            .get(&index)
-            .filter(|record| record.head() == "subshell" && in_shell(index))
+        let Some(sub_pos) = state
+            .view
+            .pos_of(index)
+            .filter(|&sp| state.view.kinds[sp] == RecordKind::Subshell && in_shell(index))
         else {
             break;
         };
-        face_chain(
-            record.ref_at(6),
-            |face| face.ref_at(5).is_some_and(in_shell),
-            by_index,
-            kept,
-            format,
-            &mut faces,
+        let record = records[sub_pos].as_ref();
+        face_chain_dense(
+            state.view.ref_at(sub_pos, record, 6),
+            |f_pos, face| state.view.ref_at(f_pos, face, 5).is_some_and(in_shell),
+            records,
+            state,
             &mut out,
         );
-        if let Some(next) = record.ref_at(4) {
+        if let Some(next) = state.view.ref_at(sub_pos, record, 4) {
             pending.push(next);
         }
-        if let Some(child) = record.ref_at(5) {
+        if let Some(child) = state.view.ref_at(sub_pos, record, 5) {
             pending.push(child);
         }
     }
@@ -1077,105 +1428,424 @@ pub(super) fn shell_faces(
 }
 
 /// Whether `owner` is `shell` or a subshell whose ancestor is `shell`.
-fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &HashMap<i64, i64>) -> bool {
+fn resolves_to_shell(owner: i64, shell: i64, subshell_shells: &FastMap<i64, i64>) -> bool {
     owner == shell || subshell_shells.get(&owner) == Some(&shell)
 }
 
-/// First wires of `shell` and of the subshells whose ancestor is `shell`.
-pub(super) fn shell_wire_roots(
+fn shell_wire_roots_dense(
+    shell_pos: usize,
     shell: &Record,
-    by_index: &HashMap<i64, &Record>,
-    subshell_shells: &HashMap<i64, i64>,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    subshell_shells: &FastMap<i64, i64>,
+    visited: &mut VisitedMarks,
 ) -> Vec<i64> {
-    let mut out = shell.ref_at(6).into_iter().collect::<Vec<_>>();
-    let Ok(shell_index) = i64::try_from(shell.index) else {
+    let mut out = view
+        .ref_at(shell_pos, shell, 6)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let shell_index = view.indices[shell_pos];
+    let mut pending = view
+        .ref_at(shell_pos, shell, 4)
+        .into_iter()
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
         return out;
-    };
-    let mut pending = shell.ref_at(4).into_iter().collect::<Vec<_>>();
-    let mut guard = HashSet::new();
+    }
+    visited.next_epoch();
     while let Some(index) = pending.pop() {
-        if !guard.insert(index) {
-            break;
-        }
-        let Some(record) = by_index.get(&index).filter(|record| {
-            record.head() == "subshell" && subshell_shells.get(&index) == Some(&shell_index)
+        let Some(sub_pos) = view.pos_of(index).filter(|&sp| {
+            view.kinds[sp] == RecordKind::Subshell
+                && subshell_shells.get(&index) == Some(&shell_index)
         }) else {
             break;
         };
-        if let Some(wire) = record.ref_at(7) {
+        if !visited.insert(sub_pos) {
+            break;
+        }
+        let record = records[sub_pos].as_ref();
+        if let Some(wire) = view.ref_at(sub_pos, record, 7) {
             out.push(wire);
         }
-        if let Some(next) = record.ref_at(4) {
+        if let Some(next) = view.ref_at(sub_pos, record, 4) {
             pending.push(next);
         }
-        if let Some(child) = record.ref_at(5) {
+        if let Some(child) = view.ref_at(sub_pos, record, 5) {
             pending.push(child);
         }
     }
     out
 }
 
-/// Whether `index` names a record with one of `heads` whose owner slot refers
-/// back to `parent`. Emission writes exactly these records, so a parent lists
-/// only children that exist in the output.
-pub(super) fn owned_child<'a>(
-    by_index: &HashMap<i64, &'a Record>,
-    index: i64,
-    heads: &[&str],
-    owner_slot: usize,
-    parent: &Record,
-) -> Option<&'a Record> {
-    let parent = i64::try_from(parent.index).ok()?;
-    by_index.get(&index).copied().filter(|record| {
-        heads.contains(&record.head()) && record.ref_at(owner_slot) == Some(parent)
-    })
+pub(super) fn shell_chain_dense(
+    region_pos: usize,
+    region_rec: &Record,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &ReachableBits,
+    visited: &mut VisitedMarks,
+    id_cache: &mut IdCache,
+) -> Vec<ShellId> {
+    let mut out = Vec::new();
+    let mut cur = view.ref_at(region_pos, region_rec, 4);
+    let parent_index = view.indices[region_pos];
+    visited.next_epoch();
+    while let Some(si) = cur {
+        let Some(s_pos) = view.pos_of(si) else {
+            break;
+        };
+        if !visited.insert(s_pos) || view.kinds[s_pos] != RecordKind::Shell {
+            break;
+        }
+        let s = records[s_pos].as_ref();
+        if view.ref_at(s_pos, s, 7) != Some(parent_index) {
+            break;
+        }
+        if reach.has(s_pos, R_EMITTED_SHELL) {
+            out.push(ShellId::from(id_cache.for_pos(s_pos, si)));
+        }
+        cur = view.ref_at(s_pos, s, 3);
+    }
+    out
 }
 
-pub(super) fn shell_chain(
+pub(super) fn region_chain_dense(
+    body_pos: usize,
+    body_rec: &Record,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    visited: &mut VisitedMarks,
+    id_cache: &mut IdCache,
+) -> Vec<RegionId> {
+    let mut out = Vec::new();
+    let mut cur = view.ref_at(body_pos, body_rec, 3);
+    let parent_index = view.indices[body_pos];
+    visited.next_epoch();
+    while let Some(li) = cur {
+        let Some(l_pos) = view.pos_of(li) else {
+            break;
+        };
+        if !visited.insert(l_pos) || view.kinds[l_pos] != RecordKind::RegionOrLump {
+            break;
+        }
+        let l = records[l_pos].as_ref();
+        if view.ref_at(l_pos, l, 5) != Some(parent_index) {
+            break;
+        }
+        out.push(RegionId::from(id_cache.for_pos(l_pos, li)));
+        cur = view.ref_at(l_pos, l, 3);
+    }
+    out
+}
+
+#[cfg(test)]
+pub(super) fn subshell_ancestor_shells(
+    records: &[impl AsRef<Record>],
+    _by_index: &FastMap<i64, &Record>,
+) -> Result<FastMap<i64, i64>, cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(None, records)?;
+    Ok(subshell_ancestor_shells_dense(records, &view))
+}
+
+#[cfg(test)]
+pub(super) fn keep_faces_and_carriers(
+    inputs: TopologyContext<'_, '_, '_>,
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    carriers: &mut Carriers,
+    reach: &mut super::Reachable,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(Some(inputs.ctx), records)?;
+    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
+    let mut id_cache = IdCache::new(inputs.format, &view);
+    keep_faces_and_carriers_dense(
+        inputs,
+        out,
+        records,
+        &view,
+        carriers,
+        &mut reach_bits,
+        &mut id_cache,
+    )?;
+    reach_bits.sync_to_reachable(&view, reach);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn walk_reachable_topology(
+    inputs: TopologyContext<'_, '_, '_>,
+    out: &mut AsmBrep,
+    carriers: &mut Carriers,
+    reach: &mut super::Reachable,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut records_vec: Vec<&Record> = inputs.by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
+    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
+    walk_reachable_topology_dense(inputs, out, &records_vec, &view, carriers, &mut reach_bits)?;
+    reach_bits.sync_to_reachable(&view, reach);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn collect_wire_topology(
+    inputs: TopologyContext<'_, '_, '_>,
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    saved_entity_limit: Option<i64>,
+    carriers: &mut Carriers,
+    reach: &mut super::Reachable,
+) -> Result<WireShellTopology, cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(Some(inputs.ctx), records)?;
+    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(inputs.format, &view);
+    let subshells = subshell_ancestor_shells_dense(records, &view);
+    let wire = {
+        let mut dense = DenseEmit {
+            view: &view,
+            reach: &mut reach_bits,
+            visited: &mut visited,
+            id_cache: &mut id_cache,
+        };
+        collect_wire_topology_dense(
+            inputs,
+            out,
+            records,
+            saved_entity_limit,
+            &subshells,
+            carriers,
+            &mut dense,
+        )?
+    };
+    reach_bits.sync_to_reachable(&view, reach);
+    Ok(wire)
+}
+
+#[cfg(test)]
+pub(super) fn keep_wire_edge(
+    inputs: TopologyContext<'_, '_, '_>,
+    out: &mut AsmBrep,
+    edge_index: i64,
+    carriers: &mut Carriers,
+    reach: &mut super::Reachable,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut records_vec: Vec<&Record> = inputs.by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
+    let Some(edge_pos) = view.pos_of(edge_index) else {
+        return Ok(());
+    };
+    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
+    keep_wire_edge_dense(
+        inputs,
+        out,
+        &records_vec,
+        &view,
+        edge_pos,
+        carriers,
+        &mut reach_bits,
+    )?;
+    reach_bits.sync_to_reachable(&view, reach);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn loop_chain(
+    face_rec: &Record,
+    by_index: &FastMap<i64, &Record>,
+    kept: &FastSet<i64>,
+    format: IdFormat,
+) -> Vec<LoopId> {
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let mut reach = ReachableBits::new(&view, false);
+    for &idx in kept {
+        if let Some(p) = view.pos_of(idx) {
+            reach.insert(p, R_LOOP);
+        }
+    }
+    let Some(face_pos) = i64::try_from(face_rec.index)
+        .ok()
+        .and_then(|i| view.pos_of(i))
+    else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    loop_chain_dense(
+        face_pos,
+        face_rec,
+        &records_vec,
+        &view,
+        &reach,
+        &mut visited,
+        &mut id_cache,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn ring_coedges(
+    loop_rec: &Record,
+    by_index: &FastMap<i64, &Record>,
+    kept: &FastSet<i64>,
+    format: IdFormat,
+) -> Vec<CoedgeId> {
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let mut reach = ReachableBits::new(&view, false);
+    for &idx in kept {
+        if let Some(p) = view.pos_of(idx) {
+            reach.insert(p, R_COEDGE);
+        }
+    }
+    let Some(loop_pos) = i64::try_from(loop_rec.index)
+        .ok()
+        .and_then(|i| view.pos_of(i))
+    else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    ring_coedges_dense(
+        loop_pos,
+        loop_rec,
+        &records_vec,
+        &view,
+        &reach,
+        &mut visited,
+        &mut id_cache,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn shell_faces(
+    shell: &Record,
+    by_index: &FastMap<i64, &Record>,
+    subshell_shells: &FastMap<i64, i64>,
+    kept: &FastSet<i64>,
+    format: IdFormat,
+) -> Vec<FaceId> {
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let mut reach = ReachableBits::new(&view, false);
+    for &idx in kept {
+        if let Some(p) = view.pos_of(idx) {
+            reach.insert(p, R_FACE);
+        }
+    }
+    let Some(shell_pos) = i64::try_from(shell.index).ok().and_then(|i| view.pos_of(i)) else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    let mut dense = DenseEmit {
+        view: &view,
+        reach: &mut reach,
+        visited: &mut visited,
+        id_cache: &mut id_cache,
+    };
+    shell_faces_dense(shell_pos, shell, &records_vec, subshell_shells, &mut dense)
+}
+
+#[cfg(test)]
+pub(super) fn shell_wire_roots(
+    shell: &Record,
+    by_index: &FastMap<i64, &Record>,
+    subshell_shells: &FastMap<i64, i64>,
+) -> Vec<i64> {
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let Some(shell_pos) = i64::try_from(shell.index).ok().and_then(|i| view.pos_of(i)) else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    shell_wire_roots_dense(
+        shell_pos,
+        shell,
+        &records_vec,
+        &view,
+        subshell_shells,
+        &mut visited,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn shell_chain<S: std::hash::BuildHasher>(
     region_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
-    emitted_shells: &HashSet<i64>,
+    by_index: &FastMap<i64, &Record>,
+    emitted_shells: &std::collections::HashSet<i64, S>,
     format: IdFormat,
 ) -> Vec<ShellId> {
-    let id = |i: i64| ShellId::from(super::id(format, i));
-    let mut out = Vec::new();
-    let mut cur = region_rec.ref_at(4);
-    let mut guard = HashSet::new();
-    while let Some(si) = cur {
-        if !guard.insert(si) {
-            break;
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let mut reach = ReachableBits::new(&view, false);
+    for &idx in emitted_shells {
+        if let Some(p) = view.pos_of(idx) {
+            reach.insert(p, R_EMITTED_SHELL);
         }
-        let Some(s) = owned_child(by_index, si, &["shell"], 7, region_rec) else {
-            break;
-        };
-        if emitted_shells.contains(&si) {
-            out.push(id(si));
-        }
-        cur = s.ref_at(3);
     }
-    out
+    let Some(region_pos) = i64::try_from(region_rec.index)
+        .ok()
+        .and_then(|i| view.pos_of(i))
+    else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    shell_chain_dense(
+        region_pos,
+        region_rec,
+        &records_vec,
+        &view,
+        &reach,
+        &mut visited,
+        &mut id_cache,
+    )
 }
 
+#[cfg(test)]
 pub(super) fn region_chain(
     body_rec: &Record,
-    by_index: &HashMap<i64, &Record>,
+    by_index: &FastMap<i64, &Record>,
     format: IdFormat,
 ) -> Vec<RegionId> {
-    let id = |i: i64| RegionId::from(super::id(format, i));
-    let mut out = Vec::new();
-    let mut cur = body_rec.ref_at(3);
-    let mut guard = HashSet::new();
-    while let Some(li) = cur {
-        if !guard.insert(li) {
-            break;
-        }
-        let Some(l) = owned_child(by_index, li, &["region", "lump"], 5, body_rec) else {
-            break;
-        };
-        out.push(id(li));
-        cur = l.ref_at(3);
-    }
-    out
+    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
+    records_vec.sort_unstable_by_key(|r| r.index);
+    let Ok(view) = RecordTableView::new(None, &records_vec) else {
+        return Vec::new();
+    };
+    let Some(body_pos) = i64::try_from(body_rec.index)
+        .ok()
+        .and_then(|i| view.pos_of(i))
+    else {
+        return Vec::new();
+    };
+    let mut visited = VisitedMarks::new(&view);
+    let mut id_cache = IdCache::new(format, &view);
+    region_chain_dense(
+        body_pos,
+        body_rec,
+        &records_vec,
+        &view,
+        &mut visited,
+        &mut id_cache,
+    )
 }
 
 #[cfg(test)]

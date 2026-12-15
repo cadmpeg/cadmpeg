@@ -35,6 +35,8 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The addressed Drafts whose operand roles come from the wrapper order.
+    draft_roles: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -75,6 +77,18 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.draft_roles.is_empty() {
+            let features = self.draft_roles.iter();
+            notes.push(
+                SldprtLossCode::FeatureDraftAddressedRolesAssumed.note(format!(
+                "{} Drafts store addressed face-reference wrappers, whose fields do not tell a \
+                 neutral-plane Draft from a step or parting-line Draft; the first wrapper is \
+                 read as the neutral plane and the rest as the drafted faces: {}",
+                self.draft_roles.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
+        }
         if !self.native.is_empty() {
             let features = self.native.iter();
             notes.push(SldprtLossCode::DesignOperandNative.note(format!(
@@ -82,6 +96,18 @@ impl Out {
                  name alone: {}",
                 self.native.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        let profiles = self
+            .unread
+            .iter()
+            .filter(|(_, operand)| *operand == "the profile of an extrude")
+            .map(|(feature, _)| feature.as_str().to_owned())
+            .collect::<Vec<_>>();
+        if !profiles.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeProfileUnresolved.note(format!(
+                "extrudes without a resolved profile sketch or region selection: {}",
+                listed(profiles.into_iter())
             )));
         }
         let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
@@ -178,7 +204,11 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut body = false;
     for feature in features {
         let before = body;
-        body |= makes_body(feature);
+        body |= makes_body(feature)
+            && context
+                .read
+                .record(feature)
+                .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"));
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }
@@ -282,5 +312,29 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Rib => Some(swept::rib(reader)),
         OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Out, SldprtLossCode};
+
+    #[test]
+    fn unresolved_extrude_profile_has_a_specific_loss() {
+        let mut out = Out::default();
+        out.unread.push((
+            "sldprt:model:feature#1:1"
+                .to_owned()
+                .try_into()
+                .expect("feature identity"),
+            "the profile of an extrude",
+        ));
+        let notes = out.notes();
+        assert!(notes
+            .iter()
+            .any(|note| { note.code == SldprtLossCode::DesignExtrudeProfileUnresolved.kind() }));
+        assert!(notes
+            .iter()
+            .any(|note| { note.code == SldprtLossCode::DesignOperandUnread.kind() }));
     }
 }

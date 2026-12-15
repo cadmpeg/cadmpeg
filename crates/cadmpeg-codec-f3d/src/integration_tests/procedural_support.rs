@@ -80,3 +80,40 @@ fn revolution_support_keeps_native_chart_without_pcurve() {
         .iter()
         .any(|loss| { loss.code.local_code() == "geometry.procedural-support-chart-unresolved" }));
 }
+
+#[test]
+fn intersection_on_spline_support_retains_surface_and_pcurve() {
+    for referenced in [false, true] {
+        for side in 0..2 {
+            let result = decode(f3d_with_smbh(&revolution_intersection(
+                "exact_spl_sur",
+                referenced,
+                side,
+                true,
+            )));
+            let context = result
+                .ir()
+                .geometry
+                .procedural_curves
+                .iter()
+                .find_map(|curve| match curve.definition() {
+                    ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
+                    _ => None,
+                })
+                .expect("intersection construction");
+            let support = &context.sides()[side];
+            let surface = support.surface.as_ref().expect("spline support");
+            assert!(result.ir().geometry.surfaces.iter().any(|candidate| {
+                candidate.id == *surface
+                    && matches!(
+                        candidate.geometry.solved(),
+                        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_))
+                    )
+            }));
+            assert!(support.pcurve.is_some());
+            assert!(!result.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "geometry.procedural-support-chart-unresolved"
+            }));
+        }
+    }
+}

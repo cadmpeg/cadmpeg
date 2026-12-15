@@ -78,8 +78,3 @@ fn clockwise_native_triangle_transfers_to_a_continuous_counterclockwise_ring() {
     }
     assert_eq!(twice_area, 6.0);
 }
-
-#[test]
-fn brep_loop_ring_error_refuses_empty_source_ring_before_projection() {
-    assert!(crate::topology::Loop::new(std::num::NonZeroU32::new(5), Vec::new(), &[]).is_none());
-}

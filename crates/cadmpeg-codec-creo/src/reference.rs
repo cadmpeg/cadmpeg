@@ -497,7 +497,11 @@ fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, u
     scalar::decode_model_reference_coordinate(data, offset, cache)
 }
 
-fn arc_z_coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
+pub(crate) fn arc_z_coordinate(
+    data: &[u8],
+    offset: usize,
+    cache: &ScalarCache,
+) -> Option<(f64, usize)> {
     // Arc rows use the first-coordinate lane for every stored coordinate.
     // Its overlapping prefixes have different mappings in the model-reference
     // lane, so that lane is only a fallback for tokens with no arc form.

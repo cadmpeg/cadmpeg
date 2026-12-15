@@ -2,6 +2,8 @@
 
 use super::*;
 
+const EPS_TRANSFORM: f64 = 1.0e-12;
+
 #[test]
 fn part_number_carrier_depends_on_runtime_not_string_contents() {
     for runtime in [
@@ -227,7 +229,7 @@ fn parent_nonuniform_scale_precedes_rotated_array_element() {
         .flatten()
         .zip(expected.into_iter().flatten())
     {
-        assert!((actual - expected).abs() < 1e-12);
+        assert!((actual - expected).abs() < EPS_TRANSFORM);
     }
     assert_valid_document(decoded.ir());
 }
@@ -355,19 +357,19 @@ fn element_list_membership_controls_link_element_occurrence_roots() {
                     let expected_x = if expanded { 122.0 } else { 100.0 };
                     let expected_scale = if expanded { 6.0 } else { 2.0 };
                     assert!(
-                        (rows[0][3] - expected_x).abs() < 1e-12,
+                        (rows[0][3] - expected_x).abs() < EPS_TRANSFORM,
                         "{runtime}: owner={owner:?}, expanded={expanded}, transform={rows:?}"
                     );
                     assert!(
-                        (rows[0][0] - expected_scale).abs() < 1e-12,
+                        (rows[0][0] - expected_scale).abs() < EPS_TRANSFORM,
                         "{runtime}: owner={owner:?}, expanded={expanded}, transform={rows:?}"
                     );
                     assert!(
-                        (rows[1][1] - expected_scale).abs() < 1e-12,
+                        (rows[1][1] - expected_scale).abs() < EPS_TRANSFORM,
                         "{runtime}: owner={owner:?}, expanded={expanded}, transform={rows:?}"
                     );
                     assert!(
-                        (rows[2][2] - expected_scale).abs() < 1e-12,
+                        (rows[2][2] - expected_scale).abs() < EPS_TRANSFORM,
                         "{runtime}: owner={owner:?}, expanded={expanded}, transform={rows:?}"
                     );
                 }
@@ -528,7 +530,7 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
     for (occurrence, expected_x) in [(first, 111.0), (second, 211.0)] {
         let rows = occurrence.transform.unwrap().rows();
         assert!(
-            (rows[0][3] - expected_x).abs() < 1e-12,
+            (rows[0][3] - expected_x).abs() < EPS_TRANSFORM,
             "{}: transform={rows:?}",
             occurrence
                 .native_ref
@@ -537,7 +539,7 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
                 .unwrap_or_default()
         );
         assert!(
-            (rows[0][0] - 2.0).abs() < 1e-12,
+            (rows[0][0] - 2.0).abs() < EPS_TRANSFORM,
             "{}: transform={rows:?}",
             occurrence
                 .native_ref
@@ -546,7 +548,7 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
                 .unwrap_or_default()
         );
         assert!(
-            (rows[1][1] - 2.0).abs() < 1e-12,
+            (rows[1][1] - 2.0).abs() < EPS_TRANSFORM,
             "{}: transform={rows:?}",
             occurrence
                 .native_ref
@@ -555,7 +557,7 @@ fn each_link_array_uses_its_own_membership_for_a_shared_element() {
                 .unwrap_or_default()
         );
         assert!(
-            (rows[2][2] - 2.0).abs() < 1e-12,
+            (rows[2][2] - 2.0).abs() < EPS_TRANSFORM,
             "{}: transform={rows:?}",
             occurrence
                 .native_ref

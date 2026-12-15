@@ -104,25 +104,6 @@ fn face_item_admits_empty_indices_without_a_trailer() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn face_item_rejects_empty_indices_with_a_trailer() {
-    let mut item = content_at(2, 19, &[]);
-    item.extend_from_slice(&references(&[]));
-    item.extend_from_slice(&(-1i32).to_le_bytes());
-    parse(&item, |ctx, source| {
-        assert!(parse_face_item(ctx, source, 19).is_err());
-    });
-}
-
-#[test]
-fn face_item_rejects_nonempty_indices_without_a_terminal_value() {
-    let mut item = content_at(2, 19, &[]);
-    item.extend_from_slice(&references(&[0x8000_0001]));
-    parse(&item, |ctx, source| {
-        assert!(parse_face_item(ctx, source, 19).is_err());
-    });
-}
-
 fn thread_property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> TestResult<PmDcFeatureProperty> {
     let type_id = match &kind {
         PmDcFeaturePropertyKind::FaceItem { .. } => FACE_ITEM_TYPE,

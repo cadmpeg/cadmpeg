@@ -18,7 +18,12 @@ pub(crate) enum ReportScope {
     /// The member is the decoded document and owns its classified layers.
     Standalone,
     /// The containing F3Z archive owns identity and classifies every member.
-    ArchiveMember(DialectLayers),
+    ArchiveMember {
+        layers: DialectLayers,
+        /// The archive delivers design, so the member decodes its design
+        /// intent below [`cadmpeg_core::decode::DecodeDepth::Design`] too.
+        design: bool,
+    },
 }
 
 /// Record source body counts independently of geometry transfer.
@@ -82,7 +87,7 @@ pub(crate) fn classify_document(
             body.losses = losses;
             dialects
         }
-        ReportScope::ArchiveMember(dialects) => dialects,
+        ReportScope::ArchiveMember { layers, .. } => layers,
     };
     Ok(SourceMeta::classified(
         dialects,

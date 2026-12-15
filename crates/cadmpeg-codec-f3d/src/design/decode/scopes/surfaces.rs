@@ -21,6 +21,7 @@ use crate::layout::compact_flag_record as flag_record;
 use crate::layout::surface_boundary_group_tail_87 as tail_87;
 use crate::layout::surface_boundary_group_tail_88 as tail_88;
 use crate::layout::surface_extend_scope_prologue as extend;
+use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignRuledSurfaceCorner;
@@ -75,16 +76,22 @@ pub(super) fn exact_surface_extend_operation(
     })
 }
 
-/// The loss of a `SurfaceExtend` operation that stays native or projects with an unresolved method.
+/// The loss of a `SurfaceExtend` operation whose distance or method is unsettled.
 pub(super) fn surface_extend_loss(
     scope_id: &str,
     operation: &DesignSurfaceExtendOperation,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use crate::records::feature::surface_ops::SurfaceExtension;
     let distance = operation.distance.get();
-    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() {
+    let opposite_side = distance < 0.0
+        && matches!(
+            operation.extension(),
+            SurfaceExtension::Perpendicular | SurfaceExtension::Linear
+        );
+    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() && !opposite_side {
         return Some(
             crate::loss::F3dLossCode::FeatureSurfaceExtendDistanceNonpositive.note(format!(
-                "SurfaceExtend scope {scope_id} stores extension distance {distance} cm and stays native (DR-312)."
+                "SurfaceExtend scope {scope_id} stores extension distance {distance} cm; a natural, unresolved, or zero-distance extension states no limit (DR-312)."
             )),
         );
     }
@@ -95,14 +102,14 @@ pub(super) fn surface_extend_loss(
                     "SurfaceExtend scope {scope_id} stores extension method code {code} and projects with an unresolved method (DR-311)."
                 ),
                 None => format!(
-                    "SurfaceExtend scope {scope_id} has a prologue outside the fixed form and projects with an unresolved extension method (DR-311)."
+                    "SurfaceExtend scope {scope_id} has a prologue outside the fixed and short forms and projects with an unresolved extension method (DR-311)."
                 ),
             },
         )
     })
 }
 
-/// The method code of the fixed `SurfaceExtend` scope prologue and its byte offset.
+/// The method code of the fixed or short `SurfaceExtend` scope prologue and its byte offset.
 fn surface_extend_method(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -111,19 +118,31 @@ fn surface_extend_method(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let frame_end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let bytes = bytes.get(..frame_end)?;
-    let marker = start.checked_add(extend::PROLOGUE_MARKER)?;
-    let method = start.checked_add(extend::EXTENSION_METHOD)?;
-    let all_zero = |from: usize, to: usize| {
-        bytes
-            .get(from..to)
+    let at = |offset: usize| start.checked_add(offset);
+    let all_zero = |from: Option<usize>, to: Option<usize>| {
+        from.zip(to)
+            .and_then(|(from, to)| bytes.get(from..to))
             .is_some_and(|run| run.iter().all(|byte| *byte == 0))
     };
-    (all_zero(start.checked_add(extend::ZERO_RUN_9)?, marker)
-        && bytes.get(marker) == Some(&1)
-        && all_zero(start.checked_add(extend::ZERO_RUN_8)?, method)
-        && marked_record_reference(bytes, start.checked_add(extend::DISTANCE_REFERENCE)?)
-            == Some(distance_record_index))
-    .then_some(())?;
+    let names_distance = |offset: Option<usize>| {
+        offset.and_then(|offset| marked_record_reference(bytes, offset))
+            == Some(distance_record_index)
+    };
+    let method = if all_zero(at(extend::ZERO_RUN_9), at(extend::PROLOGUE_MARKER))
+        && at(extend::PROLOGUE_MARKER).and_then(|marker| bytes.get(marker)) == Some(&1)
+        && all_zero(at(extend::ZERO_RUN_8), at(extend::EXTENSION_METHOD))
+        && names_distance(at(extend::DISTANCE_REFERENCE))
+    {
+        at(extend::EXTENSION_METHOD)?
+    } else if all_zero(
+        at(short_extend::ZERO_RUN_14),
+        at(short_extend::EXTENSION_METHOD),
+    ) && names_distance(at(short_extend::DISTANCE_REFERENCE))
+    {
+        at(short_extend::EXTENSION_METHOD)?
+    } else {
+        return None;
+    };
     Some((View::u32_le_at(bytes, method)?, u64_from_index(method)))
 }
 

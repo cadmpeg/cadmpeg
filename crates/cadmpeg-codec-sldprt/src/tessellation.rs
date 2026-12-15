@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
@@ -12,6 +13,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -349,16 +351,64 @@ const CLASS_TAG_ABSENT_HIGH: u16 = 0xffff;
 /// Absent wire values, which never name a class.
 const CLASS_TAG_ABSENT_LOW: u16 = 0x8000;
 
+/// Sorted, disjoint byte intervals of `"uoTempFaceTessData_c"` class declarations
+/// for logarithmic containment probes.
+pub(crate) struct FaceTessIntervals {
+    ranges: Vec<(usize, usize)>,
+}
+
+impl FaceTessIntervals {
+    pub(crate) fn from_classes(classes: &[ClassInterval]) -> Self {
+        let mut ranges: Vec<(usize, usize)> = classes
+            .iter()
+            .filter(|class| {
+                class.name == "uoTempFaceTessData_c" && class.content.start() < class.content.end()
+            })
+            .map(|class| (class.content.start(), class.content.end()))
+            .collect();
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+        for (start, end) in ranges {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1 {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+        Self { ranges: merged }
+    }
+
+    #[inline]
+    fn contains(&self, offset: usize) -> bool {
+        let idx = self.ranges.partition_point(|&(start, _)| start <= offset);
+        idx.checked_sub(1)
+            .is_some_and(|prev| offset < self.ranges[prev].1)
+    }
+}
+
 /// Admit the reused class tag before `face` only when exactly one tag
 /// candidate survives validation: the family bit set, neither absent value,
 /// the two counts after the tag agreeing with the table's mesh, and the tag
 /// offset contained in a face-tessellation class interval. Any ambiguity
 /// withholds, so doubt never promotes bytes to an owned mesh.
+#[cfg(test)]
 pub(crate) fn admit_reused_face_tag(
     payload: &[u8],
     face: &DisplayFace,
     previous_table_end: usize,
     classes: &[ClassInterval],
+) -> ReusedTagVerdict {
+    let intervals = FaceTessIntervals::from_classes(classes);
+    admit_reused_face_tag_indexed(payload, face, previous_table_end, &intervals)
+}
+
+fn admit_reused_face_tag_indexed(
+    payload: &[u8],
+    face: &DisplayFace,
+    previous_table_end: usize,
+    intervals: &FaceTessIntervals,
 ) -> ReusedTagVerdict {
     let table_start = face.table.start();
     let Some(probe_last) = table_start.checked_sub(REUSED_TAG_PROBE_LEN) else {
@@ -386,12 +436,7 @@ pub(crate) fn admit_reused_face_tag(
         {
             continue;
         }
-        let contained = classes.iter().any(|class| {
-            class.name == "uoTempFaceTessData_c"
-                && class.content.start() <= at
-                && at < class.content.end()
-        });
-        if !contained {
+        if !intervals.contains(at) {
             continue;
         }
         if survivor.is_some() {
@@ -431,11 +476,23 @@ pub(crate) enum PersistentJoinWithhold {
 
 /// Join one display-face table to its persistent identity only when its
 /// saved references agree and at most one reused tag stands before it.
+#[cfg(test)]
 pub(crate) fn persistent_join_verdict(
     payload: &[u8],
     faces: &[DisplayFace],
     index: usize,
     classes: &[ClassInterval],
+) -> PersistentJoinVerdict {
+    let intervals = FaceTessIntervals::from_classes(classes);
+    persistent_join_verdict_indexed(payload, faces, index, &intervals)
+}
+
+/// [`persistent_join_verdict`] using precomputed [`FaceTessIntervals`].
+pub(crate) fn persistent_join_verdict_indexed(
+    payload: &[u8],
+    faces: &[DisplayFace],
+    index: usize,
+    intervals: &FaceTessIntervals,
 ) -> PersistentJoinVerdict {
     let Some(face) = faces.get(index) else {
         return PersistentJoinVerdict::Withhold(PersistentJoinWithhold::InvalidTokens);
@@ -456,7 +513,7 @@ pub(crate) fn persistent_join_verdict(
         .checked_sub(1)
         .and_then(|previous| faces.get(previous))
         .map_or(face.table.start(), |previous| previous.table.end());
-    match admit_reused_face_tag(payload, face, previous_table_end, classes) {
+    match admit_reused_face_tag_indexed(payload, face, previous_table_end, intervals) {
         ReusedTagVerdict::Absent | ReusedTagVerdict::Admit(_) => {
             PersistentJoinVerdict::Admit(identity)
         }
@@ -1156,7 +1213,7 @@ struct SurfaceCandidate<'a> {
 /// body-frame point into the surface frame when the surface is placed.
 struct NurbsPatchBoxes {
     inverse: Option<cadmpeg_ir::transform::Transform>,
-    boxes: crate::pole_hull::SurfaceBoxes,
+    boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes,
 }
 
 impl NurbsPatchBoxes {
@@ -1166,7 +1223,7 @@ impl NurbsPatchBoxes {
         match surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
                 inverse: None,
-                boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes::of(nurbs)?,
             }),
             SolvedSurfaceGeometry::Transformed(placed) => {
                 let SolvedSurfaceGeometry::Nurbs(nurbs) = placed.basis() else {
@@ -1178,7 +1235,7 @@ impl NurbsPatchBoxes {
                 }
                 Some(Self {
                     inverse: Some(transform.try_inverse_affine().ok()?),
-                    boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                    boxes: cadmpeg_parasolid::xt::emitted::pole_hull::SurfaceBoxes::of(nurbs)?,
                 })
             }
             _ => None,
@@ -1271,6 +1328,24 @@ fn assign_unique_surface_owners_within(
     losses: &mut Vec<LossNote>,
     work_limit: usize,
 ) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
+    assign_unique_surface_owners_with_workers(
+        ctx,
+        ir,
+        stored,
+        losses,
+        work_limit,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+fn assign_unique_surface_owners_with_workers(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    stored: &HashSet<BodyId>,
+    losses: &mut Vec<LossNote>,
+    work_limit: usize,
+    workers: usize,
+) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
     for face in &ir.geometry.faces {
         if let Some(stated) = face.tolerance {
             if stated.get() < EPS_DISPLAY_QUANTIZATION {
@@ -1286,30 +1361,30 @@ fn assign_unique_surface_owners_within(
     if !ir.model.tessellations.iter().any(needs_surface_owner) {
         return Ok(Vec::new());
     }
-    let surfaces = ir
+    let surfaces: HashMap<_, _, FastBuildHasher> = ir
         .geometry
         .surfaces
         .iter()
         .map(|surface| (&surface.id, &surface.geometry))
-        .collect::<HashMap<_, _>>();
-    let regions = ir
+        .collect();
+    let regions: HashMap<_, _, FastBuildHasher> = ir
         .geometry
         .regions
         .iter()
         .map(|region| (&region.id, &region.body))
-        .collect::<HashMap<_, _>>();
-    let shell_bodies = ir
+        .collect();
+    let shell_bodies: HashMap<_, _, FastBuildHasher> = ir
         .geometry
         .shells
         .iter()
         .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
-    let body_transforms = ir
+        .collect();
+    let body_transforms: HashMap<_, _, FastBuildHasher> = ir
         .geometry
         .bodies
         .iter()
         .map(|body| (&body.id, body.transform))
-        .collect::<HashMap<_, _>>();
+        .collect();
     let loops = ir
         .geometry
         .loops
@@ -1385,122 +1460,66 @@ fn assign_unique_surface_owners_within(
         })();
         if let Some(mut candidate) = candidate {
             candidate.trim = analytic_trim(face, candidate.surface, &topology, &work);
-            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
             candidates.push(candidate);
         }
     }
+    if candidates.len() >= 64 {
+        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+            candidates.len(),
+            |idx| {
+                candidates[idx]
+                    .surface
+                    .solved()
+                    .and_then(NurbsPatchBoxes::of)
+            },
+            || Some(()),
+            |(), idx| {
+                candidates[idx]
+                    .surface
+                    .solved()
+                    .and_then(NurbsPatchBoxes::of)
+            },
+        );
+        for (candidate, boxes) in candidates
+            .iter_mut()
+            .zip(ordered.serial.into_iter().chain(ordered.parallel))
+        {
+            candidate.patch_boxes = boxes;
+        }
+    } else {
+        for candidate in &mut candidates {
+            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
+        }
+    }
 
-    let solves = crate::brep::replay_solves::ReplaySolves::default();
+    let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
+    let target_indices: Vec<usize> = ir
+        .model
+        .tessellations
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, mesh)| needs_surface_owner(mesh).then_some(idx))
+        .collect();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
-    for mesh in &mut ir.model.tessellations {
-        if !needs_surface_owner(mesh) {
-            continue;
-        }
-        // A trim or containment test cut short by the budget is not an
-        // ownership answer, so an exhausted pass assigns nothing further.
-        if work.exhausted() {
-            capped += 1;
-            continue;
-        }
-        let samples = MeshSamples::of(mesh);
-        let coordinate_scale = samples
-            .vertices
-            .iter()
-            .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
-            .fold(1.0_f64, f64::max);
-        let quantization_tolerance =
-            coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
-                + EPS_DISPLAY_QUANTIZATION;
-        let mut owners = Vec::new();
-        for candidate in &candidates {
-            if !work.charge() {
-                break;
-            }
-            let tolerance = candidate.tolerance.max(quantization_tolerance);
-            let Some(surface) = candidate.surface.solved() else {
-                continue;
-            };
-            let mut fits = true;
-            for point in &samples.vertices {
-                if !work.charge() {
-                    fits = false;
-                    break;
-                }
-                let Some(local) = candidate.local_point(*point) else {
-                    fits = false;
-                    break;
-                };
-                if candidate
-                    .patch_boxes
-                    .as_ref()
-                    .is_some_and(|boxes| boxes.excludes(local, tolerance))
-                {
-                    fits = false;
-                    break;
-                }
-                let measure = || surface_residual(ctx, surface, local, tolerance);
-                let residual = if contains_nurbs_surface(surface) {
-                    solves.surface_residual(ctx, surface, local, tolerance, measure)?
-                } else {
-                    measure()?
-                };
-                let Some(residual) = residual else {
-                    fits = false;
-                    break;
-                };
-                if residual > tolerance {
-                    fits = false;
-                    break;
-                }
-            }
-            if fits
-                && candidate.trim.as_ref().is_none_or(|trim| {
-                    trim.contains_mesh(&samples, candidate.inverse, tolerance, &work)
-                })
-            {
-                owners.push(candidate);
-            }
-        }
-        if work.exhausted() {
-            capped += 1;
-            continue;
-        }
-        let (face, body, chordal_deflection) = match owners.as_slice() {
-            [owner] => (owner.face, owner.body, None),
-            _ => {
-                if owners.iter().any(|candidate| {
-                    candidate
-                        .surface
-                        .solved()
-                        .is_some_and(contains_nurbs_surface)
-                }) {
-                    continue;
-                }
-                let approximate = approximate_surface_owner(
-                    ctx,
-                    &samples,
-                    &candidates,
-                    quantization_tolerance,
-                    &work,
-                )?;
-                if work.exhausted() {
-                    capped += 1;
-                    continue;
-                }
-                let Some((index, deflection)) = approximate else {
-                    continue;
-                };
-                let owner = &candidates[index];
-                (owner.face, owner.body, Some(deflection))
-            }
+    let apply_match = |mesh: &mut cadmpeg_ir::tessellation::Tessellation,
+                       matched: MeshOwnerMatch,
+                       assigned: &mut Vec<cadmpeg_ir::tessellation::TessellationId>|
+     -> Result<(), cadmpeg_core::CodecError> {
+        let MeshOwnerMatch::Matched {
+            candidate_index,
+            deflection,
+        } = matched
+        else {
+            return Ok(());
         };
+        let owner = &candidates[candidate_index];
         let assigned_id = mesh.id.clone();
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: body.clone(),
-            faces: vec![face.clone()],
+            body: owner.body.clone(),
+            faces: vec![owner.face.clone()],
         };
-        if let Some(deflection) = chordal_deflection {
+        if let Some(deflection) = deflection {
             mesh.set_chordal_deflection(Some(deflection))
                 .map_err(|error| {
                     cadmpeg_core::CodecError::malformed(format_args!(
@@ -1509,11 +1528,200 @@ fn assign_unique_surface_owners_within(
                 })?;
         }
         assigned.push(assigned_id);
+        Ok(())
+    };
+
+    let workers = workers.min(8);
+    let start_serial = if workers > 1
+        && target_indices.len() >= 16
+        && (ir.geometry.faces.len() >= 64 || ir.model.tessellations.len() >= 64)
+        && !work.exhausted()
+    {
+        const OWNER_WAVE: usize = 512;
+        let mut committed_count = 0_usize;
+        for wave in target_indices.chunks(OWNER_WAVE) {
+            if work.exhausted() {
+                break;
+            }
+            let remaining_budget = work.remaining();
+            let forked = ctx.fork_each(workers, wave, |fork_ctx, &mesh_idx| {
+                let local_work = WorkBudget::new(remaining_budget);
+                let matched = find_mesh_surface_owner(
+                    fork_ctx,
+                    &ir.model.tessellations[mesh_idx],
+                    &candidates,
+                    &solves,
+                    &local_work,
+                )
+                .ok()?;
+                if local_work.exhausted() {
+                    return None;
+                }
+                Some((matched, local_work.consumed()))
+            });
+            let mut wave_committed = 0_usize;
+            for fork in forked {
+                let work_used = fork.value.1;
+                if work.exhausted()
+                    || work_used > work.remaining()
+                    || !ctx.commit_fork(&fork)
+                    || !work.charge_by(work_used)
+                {
+                    break;
+                }
+                apply_match(
+                    &mut ir.model.tessellations[wave[wave_committed]],
+                    fork.value.0,
+                    &mut assigned,
+                )?;
+                wave_committed += 1;
+                committed_count += 1;
+            }
+            if wave_committed < wave.len() {
+                break;
+            }
+        }
+        committed_count
+    } else {
+        0
+    };
+
+    for &mesh_idx in &target_indices[start_serial..] {
+        // A trim or containment test cut short by the budget is not an
+        // ownership answer, so an exhausted pass assigns nothing further.
+        if work.exhausted() {
+            capped += 1;
+            continue;
+        }
+        let matched = find_mesh_surface_owner(
+            ctx,
+            &ir.model.tessellations[mesh_idx],
+            &candidates,
+            &solves,
+            &work,
+        )?;
+        if work.exhausted() {
+            capped += 1;
+            continue;
+        }
+        apply_match(
+            &mut ir.model.tessellations[mesh_idx],
+            matched,
+            &mut assigned,
+        )?;
     }
     if capped > 0 {
         losses.push(owner_work_capped_loss(capped, work_limit));
     }
     Ok(assigned)
+}
+
+enum MeshOwnerMatch {
+    Matched {
+        candidate_index: usize,
+        deflection: Option<f64>,
+    },
+    Unmatched,
+}
+
+fn find_mesh_surface_owner(
+    ctx: &DecodeContext<'_>,
+    mesh: &cadmpeg_ir::tessellation::Tessellation,
+    candidates: &[SurfaceCandidate<'_>],
+    solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves,
+    work: &WorkBudget,
+) -> Result<MeshOwnerMatch, cadmpeg_core::CodecError> {
+    let samples = MeshSamples::of(mesh);
+    let coordinate_scale = samples
+        .vertices
+        .iter()
+        .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
+        .fold(1.0_f64, f64::max);
+    let quantization_tolerance =
+        coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
+            + EPS_DISPLAY_QUANTIZATION;
+    let mut owners = Vec::new();
+    for (candidate_index, candidate) in candidates.iter().enumerate() {
+        if !work.charge() {
+            break;
+        }
+        let tolerance = candidate.tolerance.max(quantization_tolerance);
+        let Some(surface) = candidate.surface.solved() else {
+            continue;
+        };
+        let mut fits = true;
+        for point in &samples.vertices {
+            if !work.charge() {
+                fits = false;
+                break;
+            }
+            let Some(local) = candidate.local_point(*point) else {
+                fits = false;
+                break;
+            };
+            if candidate
+                .patch_boxes
+                .as_ref()
+                .is_some_and(|boxes| boxes.excludes(local, tolerance))
+            {
+                fits = false;
+                break;
+            }
+            let measure = || surface_residual(ctx, surface, local, tolerance);
+            let residual = if contains_nurbs_surface(surface) {
+                solves.surface_residual(ctx, surface, local, tolerance, measure)?
+            } else {
+                measure()?
+            };
+            let Some(residual) = residual else {
+                fits = false;
+                break;
+            };
+            if residual > tolerance {
+                fits = false;
+                break;
+            }
+        }
+        if fits
+            && candidate
+                .trim
+                .as_ref()
+                .is_none_or(|trim| trim.contains_mesh(&samples, candidate.inverse, tolerance, work))
+        {
+            owners.push(candidate_index);
+        }
+    }
+    if work.exhausted() {
+        return Ok(MeshOwnerMatch::Unmatched);
+    }
+    match owners.as_slice() {
+        [owner_idx] => Ok(MeshOwnerMatch::Matched {
+            candidate_index: *owner_idx,
+            deflection: None,
+        }),
+        _ => {
+            if owners.iter().any(|&candidate_index| {
+                candidates[candidate_index]
+                    .surface
+                    .solved()
+                    .is_some_and(contains_nurbs_surface)
+            }) {
+                return Ok(MeshOwnerMatch::Unmatched);
+            }
+            let approximate =
+                approximate_surface_owner(ctx, &samples, candidates, quantization_tolerance, work)?;
+            if work.exhausted() {
+                return Ok(MeshOwnerMatch::Unmatched);
+            }
+            Ok(match approximate {
+                Some((candidate_index, deflection)) => MeshOwnerMatch::Matched {
+                    candidate_index,
+                    deflection: Some(deflection),
+                },
+                None => MeshOwnerMatch::Unmatched,
+            })
+        }
+    }
 }
 
 fn approximate_surface_owner(
@@ -3505,8 +3713,8 @@ const MIN_INDEXED_POLYGON_SCALE: f64 = 1.0e-200;
 struct TrimPolygon {
     points: Vec<Point2>,
     bands: Option<EdgeBands>,
-    /// The last tolerance whose simplicity was tested, and the answer.
-    simple_at: std::cell::Cell<Option<(u64, bool)>>,
+    /// The first tolerance whose simplicity was tested, and the answer.
+    simple_at: std::sync::OnceLock<(u64, bool)>,
 }
 
 impl TrimPolygon {
@@ -3514,28 +3722,30 @@ impl TrimPolygon {
         Self {
             bands: EdgeBands::new(&points),
             points,
-            simple_at: std::cell::Cell::new(None),
+            simple_at: std::sync::OnceLock::new(),
         }
     }
 
     fn new_simple_at(points: Vec<Point2>, tolerance: f64) -> Self {
+        let simple_at = std::sync::OnceLock::new();
+        simple_at.get_or_init(|| (tolerance.to_bits(), true));
         Self {
             bands: EdgeBands::new(&points),
             points,
-            simple_at: std::cell::Cell::new(Some((tolerance.to_bits(), true))),
+            simple_at,
         }
     }
 
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
-        if let Some((tested, simple)) = self.simple_at.get() {
-            if tested == key {
-                return simple;
-            }
+        let cached = self
+            .simple_at
+            .get_or_init(|| (key, is_simple_polygon(&self.points, tolerance)));
+        if cached.0 == key {
+            cached.1
+        } else {
+            is_simple_polygon(&self.points, tolerance)
         }
-        let simple = is_simple_polygon(&self.points, tolerance);
-        self.simple_at.set(Some((key, simple)));
-        simple
     }
 
     /// [`polygon_boundary_within`] over this polygon.
@@ -4482,16 +4692,12 @@ fn surface_measure_with(
             return Ok(None);
         }
         let Some(parameters) =
-            crate::brep::evaluation::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+            evaluate::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
         else {
             return Ok(None);
         };
-        let Some(partials) = crate::brep::evaluation::nurbs_surface_partials(
-            ctx,
-            nurbs,
-            parameters.u,
-            parameters.v,
-        )?
+        let Some(partials) =
+            evaluate::nurbs_surface_partials(ctx, nurbs, parameters.u, parameters.v)?
         else {
             return Ok(None);
         };

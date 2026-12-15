@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    hole_face_selection, schema_operation, thicken_operation, unbounded_feature_plane_operation,
+    chamfer_setback, hole_face_selection, schema_operation, thicken_operation,
+    unbounded_feature_plane_operation,
 };
 use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
 use crate::feature::schema::SchemaClass;
@@ -678,4 +679,210 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
             .expect("admitted")
             .is_none()
     );
+}
+
+#[test]
+fn shell_removed_faces_use_the_affected_surface_producer() {
+    use crate::decode::feature_history::selections::feature_face_selection;
+    use crate::feature::rows::{FeatureRow, FeatureRowBody};
+    let mut scan = thicken_scan();
+    for (payload, generated) in [
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x0b".as_slice(),
+            true,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x02\x0b\x0b".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x63".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x01\x80\xc9".as_slice(),
+            false,
+        ),
+        (
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x00".as_slice(),
+            false,
+        ),
+    ] {
+        let row = FeatureRow {
+            feature_id: 17,
+            root_schema_class: Some(SchemaClass::Shell),
+            stream_offset: 0,
+            body: FeatureRowBody::try_from(payload.to_vec()).expect("synthetic row"),
+            body_offset: 0,
+            offset: 0,
+        };
+        scan.features.affected_ids = crate::feature::rows::affected_ids(&[row], &[]);
+        let faces = feature_face_selection(&scan, 17).expect("selection");
+        if generated {
+            assert!(matches!(faces, Operand::Generated { entities, .. }
+                if entities == vec![(cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#3").expect("id"), 11)]));
+        } else {
+            assert!(matches!(faces, Operand::Native(_)));
+        }
+    }
+    scan.features.affected_ids.clear();
+    assert_eq!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Unread
+    );
+}
+
+#[test]
+fn shell_schema_preserves_wall_dimension_when_direction_is_unread() {
+    let prototype = b"\xe3\xe0\x01type\x00\x08\xe0\x01dim_type\x00\x80\xd1\xe0\x01feat_id\x00\x11\xe0\x01attr_arr\x00\xf8\x00\xe0\x00dim_dat_ptr\x00\xe3\xe0\x02value\x00\x2f\x04\x00";
+    let (bytes, _) =
+        crate::test_support::dim_array(b"", &[crate::test_support::DimSlot::Prototype(prototype)]);
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.dimensions = crate::feature::dimensions::dimensions(&bytes);
+    let operation = crate::decode::with_service_context(|ctx| {
+        schema_operation(
+            ctx,
+            &scan,
+            &CadIr::empty(),
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            17,
+            Some(SchemaClass::Shell),
+            "Shell",
+        )
+    })
+    .expect("shell operation");
+    assert!(matches!(operation, Operation::Shell {
+        removed: Operand::Unread, thickness: Some(value), side: None,
+    } if value.get() == 2.5));
+}
+
+#[test]
+fn chamfer_cone_measurement_takes_precedence_over_the_stated_distance() {
+    let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive");
+    let (distance, from_dimension) = chamfer_setback(Some(length(2.0)), || Some(length(3.0)));
+    assert_eq!(distance, Some(length(2.0)));
+    assert!(!from_dimension);
+    let (distance, from_dimension) = chamfer_setback(None, || Some(length(3.0)));
+    assert_eq!(distance, Some(length(3.0)));
+    assert!(from_dimension);
+    let (distance, from_dimension) = chamfer_setback(None, || None);
+    assert_eq!(distance, None);
+    assert!(!from_dimension);
+}
+
+fn nonvisible_plane_scan() -> crate::container::ContainerScan<'static> {
+    nonvisible_plane_scan_after_header(&[])
+}
+
+fn nonvisible_plane_scan_after_header(between: &[u8]) -> crate::container::ContainerScan<'static> {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(between);
+    payload.extend_from_slice(b"srf_prim_ptr(plane)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0xe6]);
+    payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+    crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "c",
+        &[("ND:0:NovisGeom:0", payload)],
+    ))
+}
+
+fn datum_operation(scan: &crate::container::ContainerScan<'_>, feature_id: u32) -> Operation {
+    crate::decode::with_service_context(|ctx| {
+        schema_operation(
+            ctx,
+            scan,
+            &CadIr::empty(),
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            feature_id,
+            Some(SchemaClass::DatumPlane),
+            "Datum Plane",
+        )
+    })
+    .expect("valid test fixture")
+}
+
+#[test]
+fn datum_places_its_owned_nonvisible_plane_from_the_prototype_local_system() {
+    let scan = nonvisible_plane_scan();
+    assert_eq!(
+        datum_operation(&scan, 4),
+        Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ))
+    );
+}
+
+#[test]
+fn datum_without_an_owned_nonvisible_plane_row_stays_unplaced() {
+    let scan = nonvisible_plane_scan();
+    assert_eq!(datum_operation(&scan, 9), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_with_two_owned_nonvisible_plane_rows_stays_unplaced() {
+    let mut scan = nonvisible_plane_scan();
+    let mut second = scan
+        .surfaces
+        .nonvisible_rows
+        .first()
+        .expect("plane row")
+        .clone();
+    second.id = 8;
+    second.offset += 1;
+    scan.surfaces.nonvisible_rows.push(second);
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_whose_nonvisible_plane_row_has_no_prototype_stays_unplaced() {
+    let mut scan = nonvisible_plane_scan();
+    scan.surfaces.nonvisible_prototype_records.clear();
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_whose_counted_surface_frame_is_incomplete_stays_unplaced() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"srf_prim_ptr(plane)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0xe6]);
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+    let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "c",
+        &[("ND:0:NovisGeom:0", payload)],
+    ));
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_with_duplicate_nonvisible_plane_identifiers_stays_unplaced() {
+    let mut scan = nonvisible_plane_scan();
+    let second = scan
+        .surfaces
+        .nonvisible_rows
+        .first()
+        .expect("plane row")
+        .clone();
+    scan.surfaces.nonvisible_rows.push(second);
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_with_duplicate_nonvisible_plane_prototypes_stays_unplaced() {
+    let scan = nonvisible_plane_scan_after_header(b"srf_prim_ptr(plane)\0\xe3");
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
+}
+
+#[test]
+fn datum_with_incomplete_nonvisible_local_system_stays_unplaced() {
+    let payload = b"srf_array\0\xf8\x01\x07\x22\x04\x01\0\0srf_prim_ptr(plane)\0\xe0\x02local_sys\0\xf9\x04\x03\x0fcrv_array\0\xf3\xf8\0".to_vec();
+    let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "c",
+        &[("ND:0:NovisGeom:0", payload)],
+    ));
+    assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
 }

@@ -58,6 +58,28 @@ fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejecti
 }
 
 #[test]
+fn strict_conversions_request_all_products_and_native_validation() {
+    assert!(!StrictnessFlags::default().needs_full_decode());
+    assert!(reject_errors(true).needs_full_decode());
+    assert!(EXPORT_LOSSY.needs_full_decode());
+}
+
+#[test]
+fn native_conversion_requests_only_the_writers_namespace() {
+    use cadmpeg_core::decode::NativeDemand;
+    let target = |format| super::export_target(TargetSelection::new(format, None)).demand();
+    assert_eq!(target(Format::Cadir).native(), NativeDemand::All);
+    #[cfg(feature = "fcstd")]
+    {
+        let demand = target(Format::Fcstd);
+        assert!(demand.wants_native("fcstd"));
+        assert!(!demand.wants_native("f3d"));
+    }
+    #[cfg(feature = "usd")]
+    assert_eq!(target(Format::Usd).native(), NativeDemand::None);
+}
+
+#[test]
 fn strictness_flags_set_the_decode_and_the_write_strictness() {
     use cadmpeg_ir::report::{strictness::Strictness, Severity};
 
@@ -110,7 +132,11 @@ fn convert_file_destination_discards_binary_stdout_at_clap_admission() {
     ])
     .unwrap()
     .command;
-    let crate::Command::Convert { destinations, .. } = command else {
+    let crate::Command::Convert {
+        write: crate::WriteArgs { destinations, .. },
+        ..
+    } = command
+    else {
         panic!("expected convert command");
     };
     assert_eq!(
@@ -216,9 +242,9 @@ fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
         report.losses.iter().any(
             |loss| loss.code.to_string() == "export/native.records-omitted"
                 && loss.message.ends_with(
-                    "of `f3d` arena `asm_histories` which the STEP writer does not write: \
-                         f3d:test:asm-history#0"
+                    "of `f3d` arena `asm_histories` which the STEP writer does not write"
                 )
+                && loss.count == Some(1)
         ),
         "{:?}",
         report.losses
@@ -246,20 +272,21 @@ fn step_export_losses_remain_on_the_plan_without_rejection() {
             .any(
                 |loss| loss.code.to_string() == "export/native.records-omitted"
                     && loss.message.ends_with(
-                        "of `f3d` arena `asm_histories` which the STEP writer does not \
-                             write: f3d:test:asm-history#0"
+                        "of `f3d` arena `asm_histories` which the STEP writer does not write"
                     )
+                    && loss.count == Some(1)
             ),
         "{:?}",
         planned.plan.report().losses
     );
 }
 
-/// A Rhino write omits product structure it cannot represent. The wrapper
-/// charges that omission as an export loss, so the shared gate refuses it.
+/// A Rhino write omits model arenas it cannot represent, such as physical
+/// materials. The wrapper charges that omission as an export loss, so the
+/// shared gate refuses it.
 #[cfg(feature = "rhino")]
 #[test]
-fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
+fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
@@ -268,30 +295,15 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         None,
     ));
     ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            id: "cadir:model:product#group"
-                .try_into()
+        .physical_materials
+        .push(cadmpeg_ir::physics::PhysicalMaterial {
+            id: cadmpeg_ir::ids::PhysicalMaterialId::mint("cadir:model:physical-material#steel")
                 .expect("valid identity"),
-            kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Group),
-            source_name: Some("Group".into()),
-            label: None,
-            description: None,
-            part_number: None,
-            title: None,
-            bom_properties: std::collections::BTreeMap::new(),
-            generated_from: None,
-            bodies: Vec::new(),
-            native_ref: None,
-            storage: cadmpeg_ir::products::Storage::Embedded,
-            occurrences: Vec::new(),
-            instance_bodies: Vec::new(),
-            representations: None,
-            default_representation: None,
-            units: None,
-            general_tolerance: None,
-            unstated: None,
-            active: None,
+            name: Some("Steel".into()),
+            density: None,
+            static_friction: None,
+            dynamic_friction: None,
+            restitution: None,
         });
     let conversion = prepared(
         ir,
@@ -300,7 +312,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         EXPORT_LOSSY,
     );
     let Err(error) = conversion.plan() else {
-        panic!("the omitted product definition must refuse");
+        panic!("the omitted physical material must refuse");
     };
     let refusal = error
         .refusal()
@@ -313,7 +325,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
         export_report
             .losses
             .iter()
-            .any(|loss| loss.message.contains("model arena `product_definitions`")),
+            .any(|loss| loss.message.contains("model arena `physical_materials`")),
         "{:?}",
         export_report.losses
     );
@@ -325,8 +337,11 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const FORMAT: cadmpeg_ir::codec::FormatId =
         cadmpeg_ir::codec::FormatId::new("notimplementedtest");
     const NAME: &'static str = "test";
-    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Design;
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
 
@@ -573,8 +588,12 @@ fn reject_lossy_cli_preserves_omission_and_rejects_allow_spelling() {
         let mut args = vec!["cadmpeg", "convert", "input.step"];
         args.extend(flag);
         let crate::Command::Convert {
-            reject_lossy,
-            reject_lossy_floor,
+            write:
+                crate::WriteArgs {
+                    reject_lossy,
+                    reject_lossy_floor,
+                    ..
+                },
             ..
         } = crate::Cli::try_parse_from(args).unwrap().command
         else {
@@ -593,8 +612,12 @@ fn reject_lossy_cli_preserves_omission_and_rejects_allow_spelling() {
 fn missing_states_and_reject_empty_parse() {
     use clap::Parser;
     let crate::Command::Convert {
-        missing_states,
-        reject_empty,
+        write:
+            crate::WriteArgs {
+                missing_states,
+                refusals: crate::WriteRefusals { reject_empty, .. },
+                ..
+            },
         ..
     } = crate::Cli::try_parse_from(["cadmpeg", "convert", "input.step"])
         .unwrap()
@@ -605,8 +628,12 @@ fn missing_states_and_reject_empty_parse() {
     assert_eq!(missing_states, crate::MissingStates::GeometryTrue);
     assert!(!reject_empty);
     let crate::Command::Convert {
-        missing_states,
-        reject_empty,
+        write:
+            crate::WriteArgs {
+                missing_states,
+                refusals: crate::WriteRefusals { reject_empty, .. },
+                ..
+            },
         ..
     } = crate::Cli::try_parse_from([
         "cadmpeg",
@@ -636,7 +663,10 @@ fn missing_states_and_reject_empty_parse() {
 fn reject_lossy_floor_names_a_severity_and_needs_reject_lossy() {
     use clap::Parser;
     let crate::Command::Convert {
-        reject_lossy_floor, ..
+        write: crate::WriteArgs {
+            reject_lossy_floor, ..
+        },
+        ..
     } = crate::Cli::try_parse_from([
         "cadmpeg",
         "convert",
@@ -694,7 +724,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
         .expect("plan the mutated CADIR document")
         .write_to(&mut std::fs::File::create(path).expect("create CADIR input"))
         .expect("write the mutated CADIR document");
-    super::prepare(
+    prepare(
         &InputCatalog::with_builtins(),
         &super::SourceRequest {
             path,
@@ -710,6 +740,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
+            dry_run: false,
         },
     )
     .expect("prepare must retain validation errors for the export plan gate")
@@ -1145,4 +1176,147 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     );
 
     assert_eq!(keys, [kept]);
+}
+
+#[test]
+fn dry_run_prepare_of_cadir_creates_no_spool_file() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let input = directory.path().join("input.cadir.json");
+    std::fs::write(
+        &input,
+        CadIr::empty()
+            .to_canonical_json()
+            .expect("empty CADIR serializes"),
+    )
+    .expect("write the CADIR input");
+    let output = directory.path().join("out.cadir.json");
+    let selection = TargetSelection::resolve(Some("cadir"), Some(&output)).expect("select CADIR");
+    let prepared = prepare(
+        &cadmpeg_registry::InputCatalog::with_builtins(),
+        &super::SourceRequest {
+            path: &input,
+            forced: None,
+            options: cadmpeg_ir::codec::DecodeOptions::default(),
+            work: cadmpeg_measure::WorkProfile::Desktop,
+            geometry: cadmpeg_registry::GeometryFindings::Declared,
+        },
+        super::export_target(selection),
+        &super::ConversionPolicy {
+            strictness: StrictnessFlags::default(),
+            missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            destination: DestinationPolicy::File(
+                crate::application::artifact_store::FileDestination {
+                    path: output.clone(),
+                    overwrite: false,
+                },
+            ),
+            dry_run: true,
+        },
+    )
+    .expect("prepare a dry-run");
+    let mut names = std::fs::read_dir(directory.path())
+        .expect("read the temporary directory")
+        .map(|entry| entry.expect("directory entry").file_name())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, vec![std::ffi::OsString::from("input.cadir.json")]);
+    assert!(matches!(
+        prepared.destination,
+        ResolvedDestination::File(ref path) if path == &output
+    ));
+    assert!(prepared.spool.is_none());
+}
+
+/// A writer that stores one definition per file.
+struct PerFile;
+
+impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
+    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: cadmpeg_core::decode::DecodeDemand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
+        cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = cadmpeg_ir::codec::write::target::DialectFree;
+    const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
+
+    fn plan_resolved(
+        &self,
+        _: &cadmpeg_core::decode::DecodeContext<'_>,
+        _: cadmpeg_ir::codec::write::EncodeInput<'_>,
+        (): (),
+    ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
+        Err(cadmpeg_core::CodecError::malformed(
+            "the test encoder does not plan",
+        ))
+    }
+}
+
+/// A root definition that places a part stored in a file of its own.
+fn two_file_assembly() -> CadIr {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    let id =
+        |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
+    let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
+    root.occurrences.push(occurrence.clone());
+    let part = ProductDefinition::new(
+        id("part"),
+        Storage::File {
+            document: ExternalDocument::path("part.source"),
+            source: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "identity": {"kind": "unclassified", "format": "step"},
+                "attributes": {},
+            }))
+            .unwrap(),
+        },
+    );
+    ir.model.product_definitions = vec![root, part];
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occurrence, id("part"), None));
+    ir
+}
+
+#[test]
+fn an_encode_set_to_standard_output_asks_for_a_file_name() {
+    let mut conversion = prepared(
+        two_file_assembly(),
+        Format::Cadir,
+        Box::new(PerFile),
+        StrictnessFlags::default(),
+    );
+    conversion.destination = ResolvedDestination::Stdout;
+    let error = conversion.output_names().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cadir encode writes 2 files, and standard output takes one; name an output file"
+    );
+}
+
+/// Opens and prepares a conversion, as `commands::convert` does without an
+/// edit.
+fn prepare(
+    inputs: &cadmpeg_registry::InputCatalog,
+    source: &super::SourceRequest<'_>,
+    target: super::ExportTarget,
+    policy: &super::ConversionPolicy,
+) -> Result<PreparedConversion, crate::application::refusal::ApplicationError> {
+    let opened = super::open_conversion(inputs, source, &target, policy)?;
+    super::prepare_opened(opened, inputs, source, target, policy)
+}
+
+#[cfg(feature = "xt")]
+#[test]
+fn a_read_only_output_extension_names_the_written_extension() {
+    let error = TargetSelection::resolve(None, Some(Path::new("part.x_t")))
+        .expect_err("x_t is not a written extension");
+    let message = error.to_string();
+    assert!(message.contains("reads .x_t as xt"), "{message}");
+    assert!(message.contains("only as .x_b"), "{message}");
+    assert!(message.contains("--to xt"), "{message}");
 }

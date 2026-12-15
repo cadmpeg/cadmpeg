@@ -557,6 +557,7 @@
         "design_sheet_metal_settings": [],
         "design_sketch_placements": [],
         "design_surface_trim_operations": [],
+        "design_timeline_groups": [],
         "design_types": [],
         "display_poses": [],
         "edge_continuities": [
@@ -622,6 +623,7 @@
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
         "sketch_curve_links": [],
+        "sketch_derivations": [],
         "sketch_geometry_groups": [],
         "sketch_points": [],
         "sketch_relations": [],

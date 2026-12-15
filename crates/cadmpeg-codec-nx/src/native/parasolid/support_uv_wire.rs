@@ -2,8 +2,10 @@
 //! Flat wire fields for complete support-UV tuples.
 
 use super::ParasolidSupportUvRecord;
-use crate::intersection::support_uv_values::{SupportUvPacking, SupportUvValues};
-use crate::intersection::SupportUvFraming;
+use cadmpeg_parasolid::xt::carrier::intersection::support_uv_values::{
+    SupportUvPacking, SupportUvValues,
+};
+use cadmpeg_parasolid::xt::carrier::intersection::SupportUvFraming;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]

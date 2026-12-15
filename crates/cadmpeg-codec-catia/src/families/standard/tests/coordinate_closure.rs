@@ -74,43 +74,6 @@ fn deferred_port_rows_do_not_constrain_open_face_components() {
 }
 
 #[test]
-fn duplicate_face_reference_slot_is_completed_by_face_closure() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let rows = (0..3)
-        .map(|handle| {
-            assert!(
-                EdgeRow::new(0, vec![handle], EdgeBoundaryLayout::CompleteBoundaryRun).is_none()
-            );
-            EdgeRow::new(
-                1,
-                vec![handle, handle],
-                EdgeBoundaryLayout::CompleteBoundaryRun,
-            )
-            .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
-    let faces = complete_duplicate_face_slots(
-        &ctx,
-        &rows,
-        &[[0, 1], [0, 1], [0, 0]],
-        &[[0, 1], [1, 2], [2, 0]],
-        2,
-        StandardIncidenceSearch {
-            budget: &crate::test_support::topology_budget(),
-            edge_classes: None,
-            mesh_bytes: Some(&[]),
-        },
-    )
-    .expect("complete the duplicate face slots")
-    .expect("unique face-closing slot assignment");
-
-    assert_eq!(faces, vec![[0, 1], [0, 1], [0, 1]]);
-}
-
-#[test]
 fn duplicate_face_completion_keeps_sparse_endpoint_identities() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();

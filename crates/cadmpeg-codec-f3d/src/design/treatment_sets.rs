@@ -400,16 +400,25 @@ pub(crate) fn bevels<'a>(
 }
 
 /// Whether the flag byte of `set` is the tangent-chain byte of its form: true
-/// for the equal-distance, two-distance, and distance-angle forms, false for
-/// the compact equal-distance form (`f3d.md` §3.1, DR-460).
+/// for the equal-distance form with or without a face group and the
+/// two-distance and distance-angle forms, false for the compact
+/// equal-distance form (`f3d.md` §3.1, DR-460).
 pub(crate) fn tangent_chain_byte(set: &DesignChamferSet) -> bool {
-    use crate::layout::{chamfer_set_distance_angle, chamfer_set_equal, chamfer_set_two_distances};
-    usize::try_from(set.frame_length).ok()
-        == Some(match set.spec {
-            DesignChamferSetSpec::EqualDistance { .. } => chamfer_set_equal::LEN,
-            DesignChamferSetSpec::TwoDistances { .. } => chamfer_set_two_distances::LEN,
-            DesignChamferSetSpec::DistanceAngle { .. } => chamfer_set_distance_angle::LEN,
-        })
+    use crate::layout::{
+        chamfer_set_distance_angle, chamfer_set_equal, chamfer_set_equal_face_group,
+        chamfer_set_two_distances,
+    };
+    let Ok(length) = usize::try_from(set.frame_length) else {
+        return false;
+    };
+    match set.spec {
+        DesignChamferSetSpec::EqualDistance { .. } => match set.face_group_record_index {
+            Some(_) => length == chamfer_set_equal_face_group::LEN,
+            None => length == chamfer_set_equal::LEN,
+        },
+        DesignChamferSetSpec::TwoDistances { .. } => length == chamfer_set_two_distances::LEN,
+        DesignChamferSetSpec::DistanceAngle { .. } => length == chamfer_set_distance_angle::LEN,
+    }
 }
 
 /// The sets that the scope names. The face groups beside the edge group of one
@@ -445,11 +454,16 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             reversed: Some(set.distance_reversed),
             shared: false,
         };
-        let faces = groups.iter().filter(|group| {
-            stored.len() == 1
-                && group.role() == DesignOperandRole::ROLE_0X10
-                && group.record_index != set.group_record_index
-        });
+        let faces = groups
+            .iter()
+            .filter(|group| match set.face_group_record_index {
+                Some(face) => group.record_index == face,
+                None => {
+                    stored.len() == 1
+                        && group.role() == DesignOperandRole::ROLE_0X10
+                        && group.record_index != set.group_record_index
+                }
+            });
         let first = sets.len();
         sets.push(named);
         sets.extend(faces.map(|group| BevelSet {
@@ -461,10 +475,10 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
         }
     }
     for group in groups.iter().filter(|group| {
-        !stored
-            .iter()
-            .any(|set| set.group_record_index == group.record_index)
-            && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
+        !stored.iter().any(|set| {
+            set.group_record_index == group.record_index
+                || set.face_group_record_index == Some(group.record_index)
+        }) && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
     }) {
         sets.push(BevelSet::new(Some(group), Bevel::Unread));
     }

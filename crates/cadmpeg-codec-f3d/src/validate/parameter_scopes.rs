@@ -8,7 +8,6 @@ use super::assembly::{
     valid_class_363_operand_path_link, valid_component_insert_role,
     valid_component_pattern_occurrences,
 };
-use super::links::{thread_class_pair_holds, thread_designation_offset_holds};
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
@@ -368,6 +367,9 @@ pub(super) fn validate_parameter_scopes(
                                 design_stream(binding.id()) == native_stream
                                     && binding.entity_suffix == u64::from(suffix)
                                     && (binding.body.is_some() || binding.history_only)
+                            }) || native.design_body_members.iter().any(|member| {
+                                design_stream(member.id()) == native_stream
+                                    && member.entity_suffix == u64::from(suffix)
                             })
                         })
             }
@@ -511,9 +513,9 @@ pub(super) fn validate_parameter_scopes(
                 let Some(evidence) = &origin.carrier else {
                     return false;
                 };
-                DirectJointOriginCarrier::for_scope(target)
+                usize::try_from(evidence.frame_length)
                     .into_iter()
-                    .flatten()
+                    .flat_map(|length| DirectJointOriginCarrier::for_scope(target, length))
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
@@ -992,6 +994,45 @@ pub(super) fn validate_parameter_scopes(
                         })
                         .count()
                         == 1
+                } else if let Some(count) = design::assembly::ownerless_as_built_owner_count(scope)
+                {
+                    alignment
+                        .additional_owner_run
+                        .as_ref()
+                        .map_or(count == 0, |run| {
+                            use crate::layout::assembly_as_built_scope_owner_run as layout;
+                            usize::try_from(run.count.value).ok() == Some(count)
+                                && run.count.offset
+                                    == scope.byte_offset()
+                                        + u64_from_index(layout::ADDITIONAL_OWNER_COUNT)
+                                && run.references.len() == count
+                                && run
+                                    .references
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(ordinal, reference)| {
+                                        reference.offset
+                                            == scope.byte_offset()
+                                                + u64_from_index(
+                                                    layout::ADDITIONAL_OWNER_REFERENCES
+                                                        + 11 * ordinal,
+                                                )
+                                            && scope
+                                                .reference_members()
+                                                .values()
+                                                .filter(|index| **index == reference.value)
+                                                .count()
+                                                == 1
+                                            && native.design_parameter_owners.iter().any(|owner| {
+                                                design_stream(owner.id()) == native_stream
+                                                    && owner.scope_record_index()
+                                                        == scope.record_index
+                                                    && usize::try_from(owner.local_ordinal()).ok()
+                                                        == Some(ordinal)
+                                                    && owner.record_index() == reference.value
+                                            })
+                                    })
+                        })
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
                     let mut owners = native
                         .design_parameter_owners
@@ -1017,7 +1058,8 @@ pub(super) fn validate_parameter_scopes(
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
-                        || design::assembly::placement_ordered_as_built_scope(scope))
+                        || design::assembly::placement_ordered_as_built_scope(scope)
+                        || design::assembly::ownerless_as_built_scope(scope))
                     && solved_frame_link
                     && operand_qualifiers_link
                     && additional_members_link
@@ -1028,7 +1070,16 @@ pub(super) fn validate_parameter_scopes(
         };
         let component_insert_link = match scope.component_insert_construction() {
             None => scope.component_insert_placement().is_none_or(|placement| {
+                let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && placement.carrier_record_index.is_none_or(|carrier| {
+                        relation.is_some_and(|relation| {
+                            carrier != relation
+                                && records_by_index
+                                    .get(&(native_stream, relation))
+                                    .is_some_and(|header| header.byte_offset < scope.byte_offset())
+                        })
+                    })
                     && match (
                         scope.canonical_name_frame_length(),
                         placement.matrix.as_ref(),
@@ -1366,43 +1417,20 @@ pub(super) fn validate_parameter_scopes(
         let thread_link = match scope.thread_construction() {
             None => true,
             Some(construction) => {
-                let references = scope
-                    .reference_members()
-                    .values()
-                    .copied()
-                    .collect::<Vec<_>>();
-                let expected_groups = if construction.form
-                    == records::feature::thread::DesignThreadForm::StandardExtended
-                {
-                    construction
-                        .form
-                        .owner_ordinals(scope, &native.design_parameter_owners)
-                        .map(|ordinals| {
-                            records::feature::thread::DesignThreadForm::extended_standard_face_groups(
-                                &references,
-                                ordinals,
-                            )
-                        })
-                        .unwrap_or_default()
-                } else {
-                    construction.form.face_groups(&references)
-                };
+                let expected_groups = construction
+                    .form
+                    .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
                     .owners_hold(scope, &native.design_parameter_owners)
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
-                    && thread_class_pair_holds(
-                        construction.form,
-                        &scope.class_tag,
-                        &scope.paired_class_tag,
-                    )
                     && construction.face_group_record_indices == expected_groups
-                    && thread_designation_offset_holds(
-                        construction.form,
+                    && construction.form.designation_offset_holds(
                         construction.designation_offset,
                         scope.byte_offset(),
+                        construction.class.as_str(),
                     )
                     && match construction.form {
                         records::feature::thread::DesignThreadForm::Compact(Some(reference))
@@ -1416,6 +1444,7 @@ pub(super) fn validate_parameter_scopes(
                         | records::feature::thread::DesignThreadForm::Standard
                         | records::feature::thread::DesignThreadForm::StandardLegacy
                         | records::feature::thread::DesignThreadForm::StandardExtended
+                        | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                         | records::feature::thread::DesignThreadForm::StandardCompact
                         | records::feature::thread::DesignThreadForm::CompactLegacy
                         | records::feature::thread::DesignThreadForm::CompactOwnersLeading
@@ -1435,6 +1464,7 @@ pub(super) fn validate_parameter_scopes(
                                     | records::feature::thread::DesignThreadForm::CompactLegacy
                                     | records::feature::thread::DesignThreadForm::CompactOwnersLeading
                                     | records::feature::thread::DesignThreadForm::CompactOwnersTrailing
+                                    | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                             ) {
                                 let Some(reference_ordinal) =
                                     group_ordinal.checked_mul(2).and_then(|ordinal| {
@@ -1490,19 +1520,28 @@ pub(super) fn validate_parameter_scopes(
             }
             let transform = origin.joint_origin_transform;
             let transform_offset = origin.joint_origin_transform_offset;
-            let inline = match (scope.frame_length(), &origin.reference) {
-                (385, None) => Some(transform_offset) == scope.byte_offset().checked_add(49),
-                (336 | 347, Some(reference)) => {
-                    Some(transform_offset) == scope.byte_offset().checked_add(60)
-                        && Some(reference.joint_origin_reference_offset)
-                            == scope.byte_offset().checked_add(46)
-                        && scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &reference.joint_origin_reference)
-                }
-                _ => false,
+            let member_frame = |matrix: usize, reference_at: Option<usize>| {
+                scope.reference_members().values().any(|member| {
+                    records_by_index
+                        .get(&(native_stream, *member))
+                        .is_some_and(|header| {
+                            let at = |offset: usize| {
+                                header.byte_offset.checked_add(u64_from_index(offset))
+                            };
+                            at(matrix) == Some(transform_offset)
+                                && match (reference_at, &origin.reference) {
+                                    (None, None) => true,
+                                    (Some(offset), Some(reference)) => {
+                                        at(offset) == Some(reference.joint_origin_reference_offset)
+                                            && member.checked_add(1)
+                                                == Some(reference.joint_origin_reference)
+                                    }
+                                    _ => false,
+                                }
+                        })
+                })
             };
+            let inline = member_frame(49, None) || member_frame(60, Some(46));
             let assembly_operand = origin.reference.is_none()
                 && native.design_parameter_scopes.iter().any(|assembly| {
                     design_stream(&assembly.id) == native_stream

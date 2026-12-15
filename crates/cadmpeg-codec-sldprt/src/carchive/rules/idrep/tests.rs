@@ -243,3 +243,60 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
     assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
 }
+
+#[test]
+fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
+    let mut bytes = declaration("moShellSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    bytes.extend(declaration("moSimpleSurfIdRep_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&8_u32.to_le_bytes());
+    bytes.extend_from_slice(&12_u32.to_le_bytes());
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend_from_slice(&[0xaa, 0xaa]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+        panic!("an object");
+    };
+    assert!(matches!(value.get("kid"), V::Ptr(_)));
+    assert_eq!(reader.p, end);
+}
+
+#[test]
+fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
+    for class in ["moCirPatternSurfIdRep_c", "moCirPatternSurfIdRep2_c"] {
+        for short in [false, true] {
+            let mut bytes = declaration(class);
+            bytes.extend([0; 2]);
+            bytes.extend(declaration("moFR_c"));
+            bytes.extend([0; 10]);
+            bytes.extend([0; 2]);
+            bytes.extend(5_u32.to_le_bytes());
+            bytes.extend(vec![0; if short { 2 } else { 4 }]);
+            let end = bytes.len();
+            let mut next = declaration("moFromSktEntSurfIdRep_c");
+            next[2] = 1;
+            bytes.extend(next);
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+                    .expect("context");
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+            let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+                panic!("object");
+            };
+            assert_eq!(value.get("tail"), &V::List(vec![V::Int(5), V::Int(0)]));
+            assert_eq!(reader.p, end);
+        }
+    }
+}

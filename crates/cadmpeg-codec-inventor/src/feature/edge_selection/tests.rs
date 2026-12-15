@@ -696,6 +696,13 @@ fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
     for schema in [0, 37, 39, 43, 45] {
         assert!(!names_joined(schema, true));
     }
+    for schema in [38, 40, 41, 42, 43, 44] {
+        assert!(!corner_names_joined(schema, false));
+        assert!(corner_names_joined(schema, true));
+    }
+    for schema in [0, 37, 39, 45] {
+        assert!(!corner_names_joined(schema, true));
+    }
 }
 
 /// The version-19 layout: no flags extension word and no qualifier word.
@@ -713,7 +720,7 @@ fn selector_bytes_without_qualifier() -> Vec<u8> {
 }
 
 #[test]
-fn only_versions_19_to_21_omit_the_qualifier_word() {
+fn versions_16_17_and_19_to_21_omit_the_qualifier_word() {
     let expected = Selector {
         source: 150,
         generator: 115,
@@ -721,7 +728,7 @@ fn only_versions_19_to_21_omit_the_qualifier_word() {
     };
     let without = selector_bytes_without_qualifier();
     assert_eq!(without.len() + 8, selector_bytes().len());
-    for version in [19, 20, 21] {
+    for version in [16, 17, 19, 20, 21] {
         assert!(!selector_has_qualifier(version));
         assert_eq!(
             selector(View::over_retained(&without), version).expect("no qualifier"),

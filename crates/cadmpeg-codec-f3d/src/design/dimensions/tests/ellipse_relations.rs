@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::design::dimensions::{exact_atomic_constraint, exact_counted_dimension_relation};
+use crate::design::dimensions::{
+    exact_atomic_constraint, exact_counted_dimension_relation, state_zero_group_relation,
+};
 use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
 use crate::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -62,4 +64,36 @@ fn an_equal_relation_of_two_ellipses_stays_native() {
     let first = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
     let second = ellipse("generated:test:ellipse#second", Point2::new(5.0, 2.0));
     assert!(exact_atomic_constraint(SketchConstraintKind::Equal, &[&first, &second]).is_none());
+}
+
+#[test]
+fn an_equal_owner_role_on_elliptical_loci_keeps_the_relation_of_the_loci() {
+    let first = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
+    let second = ellipse("generated:test:ellipse#second", Point2::new(1.0, 2.0));
+    for role in [0, 0x4, 0x800] {
+        assert!(matches!(
+            state_zero_group_relation(&[&first, &second], role, 0.0),
+            Some(SketchConstraintDefinition::Concentric { .. })
+        ));
+    }
+    let circle = |id, radius| {
+        entity(
+            id,
+            SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(radius).unwrap()).unwrap(),
+        )
+    };
+    let (small, large) = (
+        circle("generated:test:circle#small", 1.0),
+        circle("generated:test:circle#large", 2.0),
+    );
+    assert!(matches!(
+        state_zero_group_relation(&[&small, &large], 0x800, 0.0),
+        Some(SketchConstraintDefinition::Concentric { .. })
+    ));
+    for role in [0x4, 0x800] {
+        assert!(matches!(
+            state_zero_group_relation(&[&first, &small], role, 0.0),
+            Some(SketchConstraintDefinition::Concentric { .. })
+        ));
+    }
 }

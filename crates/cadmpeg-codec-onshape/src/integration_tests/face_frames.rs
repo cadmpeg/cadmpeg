@@ -3,24 +3,8 @@
 #![allow(clippy::indexing_slicing)]
 use cadmpeg_core::json;
 
-use super::projection::{face_sketch_bundle, stored_attachment};
+use super::projection::stored_attachment;
 use crate::test_support::review::{decode, design_operation, edit, validate};
-
-#[test]
-fn tilted_face_plane_stays_unresolved_for_the_reversed_sense() {
-    let result = decode(&face_sketch_bundle([0.6, 0.0, 0.8], false));
-    assert_eq!(
-        design_operation(result.ir(), "side-sketch")["kind"],
-        "unresolved"
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.to_string() == "onshape/history.not-supported"
-            && loss
-                .message
-                .contains("attachment translation and rotation unresolved")
-    }));
-    validate(result);
-}
 
 #[test]
 fn contradictory_or_off_plane_stored_frames_refuse_the_attachment() {

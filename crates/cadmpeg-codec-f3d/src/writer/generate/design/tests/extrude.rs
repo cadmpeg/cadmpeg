@@ -962,6 +962,7 @@ fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
         amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
+        limit: None,
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));
     assert_eq!(kinds(&decoded), ["sketch", "base"]);
@@ -1026,6 +1027,7 @@ fn planned<'a>(
         owner: id,
         kept: false,
         sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points,
@@ -1058,6 +1060,7 @@ fn whole(sketch: &SketchId) -> Selection<Ordered> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .expect("one pick"),
         ),
@@ -1124,6 +1127,7 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         owner: sketch.owner,
         kept: sketch.kept,
         sketch: sketch.sketch,
+        name: sketch.name,
         support: sketch.support,
         mirrored: sketch.mirrored,
     };
@@ -1185,6 +1189,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
         owner: &id,
         kept: false,
         sketch: &sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points: vec![[0.0, 0.0]],

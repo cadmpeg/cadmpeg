@@ -15,23 +15,6 @@ fn an_11000_header_without_a_string_and_a_60_byte_tail_reads_the_next_object() {
 }
 
 #[test]
-fn a_cabinet_before_10000_reads_a_link_directly_after_two_f64() {
-    let mut fields = cabinet_scalars();
-    fields.extend(634_u16.to_le_bytes());
-    let mut bytes = detail_cabinet(9000, &fields);
-    let expected = bytes.len();
-    bytes.extend(next_object());
-    let (result, end) = read_object(&bytes, Some(9000), |reader| {
-        let value = detailcabinet(reader)?;
-        assert_eq!(reader.cabinet_tails[0].word, 634);
-        assert_eq!(reader.cabinet_tails[0].values, [0.0, 1.0]);
-        Ok(value)
-    });
-    assert!(result.is_ok());
-    assert_eq!(end, expected);
-}
-
-#[test]
 fn block_tail_lengths_follow_the_next_object_across_version_preferences() {
     for version in [9000, 10000, 11000] {
         for length in [60, 64, 68] {

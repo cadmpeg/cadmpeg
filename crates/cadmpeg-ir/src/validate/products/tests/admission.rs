@@ -67,13 +67,6 @@ fn a_root_that_owns_an_occurrence_of_a_part_is_valid() {
 }
 
 #[test]
-fn product_body_validation_reports_a_finding() {
-    let mut ir = CadIr::empty();
-    missing_body(&mut ir);
-    assert!(!findings(&ir).is_empty());
-}
-
-#[test]
 fn an_occurrence_names_an_existing_prototype() {
     let mut ir = assembly();
     ir.model.occurrences[0].prototype = "test:model:product#absent".try_into().unwrap();

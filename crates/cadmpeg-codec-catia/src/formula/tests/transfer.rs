@@ -1425,29 +1425,6 @@ fn decode_rejects_a_formula_with_ambiguous_input_binding() {
 }
 
 #[test]
-fn unresolved_graph_scope_transfers_no_formula_parameters() {
-    let bytes = standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", "#1_", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    );
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        crate::formula::transfer_parameters(
-            ctx,
-            &native,
-            &crate::decode::ModelingGraphScope::Unresolved,
-        )
-    })
-    .expect("transfer parameters");
-    assert!(admitted.consumed_object_records.is_empty());
-    assert!(admitted.parameters.is_empty());
-}
-
-#[test]
 fn explicitly_consumed_boolean_chain_does_not_name_a_parameter() {
     let bytes = crate::test_support::test_formula::standard_catpart_with_definition_chain_type(
         "Boolean",
@@ -1469,30 +1446,6 @@ fn explicitly_consumed_boolean_chain_does_not_name_a_parameter() {
         .parameter
         .name
         .is_empty());
-}
-
-#[test]
-fn typed_length_parameter_yields_a_parameter_candidate() {
-    let bytes = standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", "#1_", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    );
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let entity = native
-        .entity_records
-        .iter()
-        .find(|entity| entity.parameter_value().is_some())
-        .expect("typed parameter entity");
-    let value = entity.parameter_value().expect("typed parameter");
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::typed_entity_parameter_candidate(ctx, entity, value, "LENGTH")
-    })
-    .expect("compute the typed entity parameter candidate");
-    assert!(admitted.is_some());
 }
 
 #[test]

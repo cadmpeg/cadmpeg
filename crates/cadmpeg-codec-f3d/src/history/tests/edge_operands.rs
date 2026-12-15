@@ -700,3 +700,22 @@ fn an_inferred_side_one_edge_names_its_operand_state_and_slot() {
         .message
         .contains("bounds none of the recipe's candidate faces"));
 }
+
+#[test]
+fn a_zero_based_one_side_edge_names_its_operand_state_and_slot() {
+    let note = crate::history::edge_operand_history::one_side_zero_based_note(
+        "f3d:test:operand#20",
+        7,
+        31,
+    );
+    assert_eq!(
+        note.code,
+        crate::loss::F3dLossCode::HistoricalEdgeOneSideBaseAssumed.kind()
+    );
+    assert!(note
+        .message
+        .starts_with("edge operand f3d:test:operand#20 reads edge slot 31 of history state 7"));
+    assert!(note
+        .message
+        .contains("zero-based prefix-reference ordinals"));
+}

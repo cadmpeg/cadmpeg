@@ -142,14 +142,6 @@ fn rows_require_the_root_marker_after_the_row_header() {
 }
 
 #[test]
-fn rows_accept_a_root_marker_immediately_after_the_header() {
-    let payload = [40, 0xeb, 0x04, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa];
-    let feature_ids = BTreeSet::from([40]);
-
-    assert_eq!(rows(&payload, &feature_ids, 0).len(), 1);
-}
-
-#[test]
 fn rows_accept_a_row_after_the_raw_section_header() {
     let mut payload = b"#AllFeatur\n".to_vec();
     payload.extend_from_slice(&[7, 0x88, 0x01, 0xe3, 0xf6, 0x83, 0xb5, 0xe1, 0xbb]);

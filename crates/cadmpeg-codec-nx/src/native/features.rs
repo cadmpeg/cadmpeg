@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::container::Container;
-use crate::grouping::group_pairs;
 use cadmpeg_core::CodecError;
+use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
 use construction_records::unique_offset_data_block_id;
@@ -66,8 +66,8 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
-use crate::om::nonempty::NonEmpty;
 use crate::om::reference_index::PayloadIndexToken;
+use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::scalar::ShiftedBinary64;
 use crate::om::scalar::ShiftedScalar;

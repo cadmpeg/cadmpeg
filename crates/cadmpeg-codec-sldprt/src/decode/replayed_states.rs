@@ -10,13 +10,15 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::brep::graph::{decode_records_with_solves, Brep, DroppedRecord};
-use crate::brep::replay_solves::ReplaySolves;
+use crate::brep::site::Brep;
+use crate::brep::xt_host::decode_written_with_solves;
 use crate::container::Section;
 use crate::loss::SldprtLossCode;
+use cadmpeg_parasolid::deltas::replay::Written;
+use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 /// The records of one stored state.
 pub(crate) struct DecodedState {
@@ -30,65 +32,56 @@ pub(crate) struct DecodedState {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Decode the transmit that `records` frames, a state of the partition site
-/// `section`, with the ids of the site's current records: qualified by
-/// `qualifier` where the site is not the active one. A transmit that does not
-/// decode gives the reason.
-pub(crate) fn decode_state(
+/// Decode a written state transmit, dropping `written` as soon as the XT
+/// driver finishes parsing it so the raw transmit bytes do not stay resident
+/// during boundary completion.
+pub(crate) fn decode_written_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     qualifier: Option<&str>,
-    records: &PrimaryRecords<'_>,
+    written: Written,
     solves: &ReplaySolves,
 ) -> Result<Result<DecodedState, String>, CodecError> {
-    solves.next_state();
-    let header = match crate::parasolid::stream_header(records.source()) {
-        Ok(Some(header)) => header,
-        Ok(None) => return Ok(Err("the state transmit has no header".to_owned())),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => return Ok(Err(error.to_string())),
-    };
-    let mut brep = match decode_records_with_solves(
-        ctx,
-        records,
-        &header,
-        section.source_stream(),
-        Some(solves),
-    ) {
+    let _active_state = solves.begin_state();
+    let brep = match decode_written_with_solves(ctx, written, section.source_stream(), solves)? {
         Ok(brep) => brep,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => return Ok(Err(error.to_string())),
+        Err(reason) => return Ok(Err(reason)),
     };
-    if let Some(site) = qualifier {
-        brep.qualify_ids(site)?;
-    }
-    super::bind_opaque_geometry(&mut brep, &section.native_id());
-    state_records(brep)
+    finish_decoded_state(ctx, section, qualifier, brep)
 }
 
-fn state_records(mut brep: Brep) -> Result<Result<DecodedState, String>, CodecError> {
+fn finish_decoded_state(
+    ctx: &DecodeContext<'_>,
+    section: Section<'_>,
+    qualifier: Option<&str>,
+    mut brep: Brep,
+) -> Result<Result<DecodedState, String>, CodecError> {
+    if let Some(site) = qualifier {
+        brep.qualify_ids(ctx, site)?;
+    }
+    super::bind_opaque_geometry(&mut brep, &section.native_id());
+    Ok(state_records(brep))
+}
+
+fn state_records(mut brep: Brep) -> Result<DecodedState, String> {
     if brep.bodies.is_empty()
-        && (!brep.dropped.is_empty()
+        && (!brep.given_up.is_empty()
             || brep.losses.iter().any(|loss| {
                 loss.code == SldprtLossCode::GeometryMeshBodyNotTransferred.kind()
                     || loss.code == SldprtLossCode::TopologyOwnershipWithheld.kind()
             }))
     {
-        return Ok(Err("the state has no readable body".to_owned()));
+        return Err("the state has no readable body".to_owned());
     }
-    for record in &mut brep.dropped {
-        if let DroppedRecord::GivenUp { at, .. } = record {
-            *at = None;
-        }
-    }
-    let mut losses = brep.take_losses()?;
+    let mut losses = brep.take_losses();
+    losses.extend(brep.given_up.iter().map(GivenUpPart::loss));
     super::append_topology_record_losses(&brep.stats, &mut losses);
     for loss in &mut losses {
         loss.provenance = None;
     }
     let mut annotations = std::mem::take(&mut brep.annotations);
     annotations.retain_provenance(|_| false);
-    Ok(Ok(DecodedState {
+    Ok(DecodedState {
         bodies: brep.bodies.iter().map(|body| body.id.clone()).collect(),
         faces: std::mem::take(&mut brep.native_face_identities),
         body_identities: std::mem::take(&mut brep.native_body_identities),
@@ -111,7 +104,7 @@ fn state_records(mut brep: Brep) -> Result<Result<DecodedState, String>, CodecEr
             pcurves: brep.pcurves,
             ..Topology::default()
         },
-    }))
+    })
 }
 
 #[cfg(test)]

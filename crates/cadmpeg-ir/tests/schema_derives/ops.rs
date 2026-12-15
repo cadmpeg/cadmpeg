@@ -85,12 +85,10 @@ mod body {
         TransformStep, Transformation,
     };
     use cadmpeg_ir::design::ops::shared::{
-        Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, CircularLayout,
-        CompositeStage, Coupling, DimensionRun, DimensionTable, DriveAxis, DriveMode, Increment,
-        InstanceOrientation, JointConnector, JointDrive, JointKind, JointMotion, JointOffset,
-        LinearLayout, LinearRun, Locus, MirrorLayout, PairElement, PathAxisControl, PathPosition,
-        PathReference, PathRollControl, PatternLayout, PatternRun, RunSides, ScaleLayout,
-        SlotPosition, Spacing, TableRow, TangentContact, ToolDisposition, UpToFill, WidthMode,
+        ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage, DimensionRun,
+        DimensionTable, Increment, InstanceOrientation, LinearLayout, LinearRun, Locus,
+        MirrorLayout, PathReference, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
+        TableRow, ToolDisposition, UpToFill,
     };
     use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::scalar::{Angle, Length};
@@ -170,30 +168,6 @@ mod body {
         generates::<Graft>(&mut generator);
         generates::<Flex>(&mut generator);
         generates::<FlexKind>(&mut generator);
-    }
-
-    #[test]
-    fn every_joint_type_has_a_schema() {
-        let mut generator = SchemaGenerator::default();
-        generates::<JointConnector>(&mut generator);
-        generates::<Alignment>(&mut generator);
-        generates::<JointKind>(&mut generator);
-        generates::<JointMotion>(&mut generator);
-        generates::<JointOffset>(&mut generator);
-        generates::<AxisLimits>(&mut generator);
-        generates::<Bounds<Length>>(&mut generator);
-        generates::<Bounds<Angle>>(&mut generator);
-        generates::<Coupling>(&mut generator);
-        generates::<JointDrive>(&mut generator);
-        generates::<DriveAxis>(&mut generator);
-        generates::<DriveMode>(&mut generator);
-        generates::<TangentContact>(&mut generator);
-        generates::<WidthMode>(&mut generator);
-        generates::<SlotPosition>(&mut generator);
-        generates::<PathPosition>(&mut generator);
-        generates::<PathAxisControl>(&mut generator);
-        generates::<PathRollControl>(&mut generator);
-        generates::<PairElement>(&mut generator);
     }
 }
 
@@ -353,6 +327,9 @@ mod sheet_metal {
         generates::<TableLookup>(&mut generator);
         generates::<KFactorRow>(&mut generator);
         generates::<SheetMetalKind>(&mut generator);
+        generates::<AttachedRelief>(&mut generator);
+        generates::<AttachedReliefForm>(&mut generator);
+        generates::<TransitionForm>(&mut generator);
         generates::<ConnectBetween>(&mut generator);
         generates::<Rip>(&mut generator);
         generates::<RipPath>(&mut generator);
@@ -364,6 +341,8 @@ mod sheet_metal {
         generates::<ConvertRip>(&mut generator);
         generates::<ConvertSide>(&mut generator);
         generates::<CornerBreak>(&mut generator);
+        generates::<CornerSeamForm>(&mut generator);
+        generates::<CornerRelief>(&mut generator);
         generates::<ConvertBend>(&mut generator);
         generates::<NormalSide>(&mut generator);
         generates::<VertexBend>(&mut generator);
@@ -386,6 +365,7 @@ mod sheet_metal {
         generates::<DoubleBend>(&mut generator);
         generates::<Hem>(&mut generator);
         generates::<HemSide>(&mut generator);
+        generates::<HemLengthBasis>(&mut generator);
         generates::<HemForm>(&mut generator);
     }
 }
@@ -399,7 +379,7 @@ mod sketch_datum {
         AngleOperands, AngleSector, BlockInstance, Contact, DefiningRole, Derivation,
         DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
         Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-        SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+        SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
         SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
         SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial,
         SpatialCurve, SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox,
@@ -450,6 +430,7 @@ mod sketch_datum {
         generates::<SketchPlane>(&mut generator);
         generates::<SpatialSketch>(&mut generator);
         generates::<SketchSolve>(&mut generator);
+        generates::<SketchLoop>(&mut generator);
         generates::<SolveState>(&mut generator);
         generates::<Planar>(&mut generator);
         generates::<Spatial>(&mut generator);

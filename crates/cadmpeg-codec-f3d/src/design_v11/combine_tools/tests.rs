@@ -189,6 +189,7 @@ fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: id.into(),
         ordinal: 0,
         occurrence_ordinal: ordinal,

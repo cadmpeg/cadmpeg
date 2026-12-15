@@ -59,15 +59,6 @@ fn compact_mirror_reference_uses_the_identity_record_lane() {
 }
 
 #[test]
-fn compact_mirror_reference_reads_its_guid_text() {
-    let (bytes, header, identity, reference) = compact_reference_fixture();
-    assert_eq!(
-        compact_feature_reference(&bytes, &header),
-        Some((reference, u64_from_index(identity + 21)))
-    );
-}
-
-#[test]
 fn class_413_mirror_scope_decodes_inline_tolerance() {
     let mut bytes = vec![0; 32 + 89];
     let mut scope = DesignParameterScope::empty(

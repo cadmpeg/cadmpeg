@@ -46,8 +46,8 @@ pub(super) fn type_family(guid: &str) -> Family {
 pub(super) fn family(kind: &Kind) -> Family {
     let family = match kind {
         Kind::Sketch => OperationFamily::Sketch,
-        Kind::Assemble | Kind::AsBuilt => OperationFamily::Joint,
-        Kind::ComponentInsert => OperationFamily::Place,
+        Kind::Assemble | Kind::AsBuilt | Kind::GeometricRelationship => OperationFamily::Joint,
+        Kind::ComponentInsert | Kind::DerivedInstance => OperationFamily::Place,
         Kind::Extrude => OperationFamily::Extrude,
         Kind::Revolve => OperationFamily::Revolve,
         Kind::Sweep | Kind::Pipe => OperationFamily::Sweep,
@@ -108,7 +108,6 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::MotionLink
         | Kind::CopyPaste
         | Kind::CopyPasteBodies
-        | Kind::DerivedInstance
         | Kind::BaseFeature
         | Kind::BaseMeshFeature
         | Kind::ReverseNormal
@@ -117,4 +116,21 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned()),
     };
     Family::Typed(family)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derived_instance_registration_establishes_placement() {
+        assert_eq!(
+            type_family("66E375EA-40F1-4115-8D83-0F23DD30593E"),
+            Family::Typed(OperationFamily::Place)
+        );
+        assert_eq!(
+            type_family("54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
+            Family::Native("NewComponent".to_owned())
+        );
+    }
 }

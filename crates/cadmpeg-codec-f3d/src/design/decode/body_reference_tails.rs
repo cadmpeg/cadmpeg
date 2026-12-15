@@ -12,6 +12,7 @@ use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
 };
+use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::references::DesignClassTag;
 
 mod tail;
@@ -22,6 +23,22 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
     pub(crate) unparsed: usize,
+    /// The body browser nodes that the second reference run of each tail
+    /// names, for tails whose every second reference names one.
+    pub(crate) nodes: Vec<TailBodyNodes>,
+    pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
+}
+
+/// The body browser nodes that the second reference run of one body-reference
+/// tail names, in run order. Node `n` is the record that the `n`th second
+/// reference of the tail targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TailBodyNodes {
+    /// Identity of the tail record.
+    pub(crate) tail_id: String,
+    /// Record index of the tail.
+    pub(crate) tail_record_index: u64,
+    pub(crate) nodes: Vec<DesignCombineBodyNode>,
 }
 
 fn reference(view: &mut View<'_>) -> Option<()> {
@@ -174,6 +191,8 @@ pub(crate) fn decode(
     let mut result = DecodedTails {
         records: Vec::new(),
         unparsed: 0,
+        nodes: Vec::new(),
+        given_up: Vec::new(),
     };
     for entry in &scan.entries {
         let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
@@ -195,6 +214,9 @@ pub(crate) fn decode(
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
+        let nodes = super::body_consumers::entities_of(&meta, |guid| {
+            crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        });
         let by_entity: std::collections::HashMap<_, _> = frames
             .into_iter()
             .map(|frame| (frame.entity_id, frame))
@@ -218,23 +240,66 @@ pub(crate) fn decode(
                     result.unparsed += 1;
                     continue;
                 };
-                let record = DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
-                    id: super::text::design_record_id(
+                let second_body_nodes = local_targets(root, fields.second)
+                    .and_then(|targets| {
+                        targets
+                            .iter()
+                            .map(|target| {
+                                if !nodes.contains(target) {
+                                    return None;
+                                }
+                                let frame = by_entity.get(target).copied()?;
+                                let node =
+                                    super::body_consumers::node_references(root.window(), frame)?;
+                                let (body, creator) = (node.entity, node.creating_scope?);
+                                Some(DesignCombineBodyNode {
+                                    record_index: u32::try_from(*target).ok()?,
+                                    body_entity_suffix: u32::try_from(body).ok()?,
+                                    creating_scope_record_index: u32::try_from(creator).ok()?,
+                                })
+                            })
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .unwrap_or_default();
+                let Some(record) = crate::design::decode::record::recover_frame(
+                    (|| -> Result<DesignBodyReferenceTail, CodecError> {
+                        DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
+                            id: super::text::design_record_id(
+                                &bulk_name,
+                                ":design-body-reference-tail#",
+                                u64_from_index(frame.start),
+                            ),
+                            record_index: *entity,
+                            byte_offset: u64_from_index(frame.start),
+                            serialization_form: fields.form,
+                            first_count_offset: fields.first.count.offset,
+                            first_references: references(ctx, root, fields.first)?,
+                            second_count_offset: fields.second.count.offset,
+                            second_references: references(ctx, root, fields.second)?,
+                            extra_zero: fields.extra_zero,
+                            trailing_form: fields.trailing,
+                        })
+                        .map_err(CodecError::Malformed)
+                    })(),
+                    &mut result.given_up,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    crate::design::decode::record::RecordFrame::new(
                         &bulk_name,
-                        ":design-body-reference-tail#",
-                        u64_from_index(frame.start),
+                        frame.start,
+                        frame.end,
                     ),
-                    record_index: *entity,
-                    byte_offset: u64_from_index(frame.start),
-                    serialization_form: fields.form,
-                    first_count_offset: fields.first.count.offset,
-                    first_references: references(ctx, root, fields.first)?,
-                    second_count_offset: fields.second.count.offset,
-                    second_references: references(ctx, root, fields.second)?,
-                    extra_zero: fields.extra_zero,
-                    trailing_form: fields.trailing,
-                })
-                .map_err(CodecError::Malformed)?;
+                    format_args!("Body reference tail record {entity} in {bulk_name}"),
+                )?
+                else {
+                    continue;
+                };
+                if !second_body_nodes.is_empty() {
+                    result.nodes.push(TailBodyNodes {
+                        tail_id: record.id.clone(),
+                        tail_record_index: record.record_index,
+                        nodes: second_body_nodes,
+                    });
+                }
                 result.records.push(record);
             }
         }

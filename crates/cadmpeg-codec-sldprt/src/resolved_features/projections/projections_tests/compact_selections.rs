@@ -359,8 +359,6 @@ fn a_blend_with_no_edge_outside_its_mark_record_keeps_the_record_edges() {
     super::super::note_blend_edge_generators(
         &[design_fillet(true)],
         std::slice::from_ref(&lane),
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
         &mut losses,
     );
     assert!(
@@ -381,8 +379,6 @@ fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
     super::super::note_blend_edge_generators(
         &[design_fillet(true)],
         std::slice::from_ref(&lane),
-        &[],
-        &crate::resolved_features::side_generators::SideGenerators::default(),
         &mut losses,
     );
     assert!(losses
@@ -394,13 +390,7 @@ fn a_blend_with_an_edge_outside_its_mark_record_assumes_no_references() {
 fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
     let noted = |fillet| {
         let mut losses = Vec::new();
-        super::super::note_blend_edge_generators(
-            &[fillet],
-            &[],
-            &[],
-            &crate::resolved_features::side_generators::SideGenerators::default(),
-            &mut losses,
-        );
+        super::super::note_blend_edge_generators(&[fillet], &[], &mut losses);
         losses
     };
     assert!(
@@ -415,107 +405,137 @@ fn a_blend_naming_edges_by_paths_charges_the_unstated_generator() {
     );
 }
 
-/// The lane of a blend over extrusion source 45: an end-face class declared
-/// inline at 100 and a side-face class at 200, then tagged identities.
-fn surface_class_lane(mut lane: FeatureInputLane) -> FeatureInputLane {
-    let class = |offset: u64, name: &str| crate::records::FeatureInputClass {
-        id: format!("class-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        name: name.into(),
-    };
-    let identity = |offset: u64, instance: Option<u16>, local: u32| {
-        crate::records::FeatureInputGeneratedSurfaceIdentity {
-            id: format!("identity-{offset}"),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset,
-            type_prefix: [0; 4].into(),
-            feature_source_id: 45.try_into().expect("source id"),
-            local_identity: local,
-            components: vec![FeatureInputComponentPathEntry {
-                instance,
-                type_signature: [0; 12].into(),
-                local_id: Some(local),
-            }],
-        }
-    };
-    lane.classes = vec![
-        class(100, "moEndFaceSurfIdRep_c"),
-        class(200, "moFromSktEntSurfIdRep_c"),
-    ];
-    lane.generated_surface_identities = vec![
-        identity(128, None, 0),
-        identity(231, None, 6),
-        identity(300, Some(0x814e), 4),
-        identity(320, Some(0x814e), 2),
-        identity(400, Some(0x814b), 1),
-    ];
-    lane
+/// The face that `feature` generated in `role`, with `generator` where it
+/// has one, and `index` where it has none.
+fn generated_face(
+    role: cadmpeg_ir::design::names::GenerationRole,
+    generator: Option<&str>,
+    index: u32,
+) -> cadmpeg_ir::design::names::TopoName {
+    use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
+    let generator = generator.map(|name| {
+        Generator::SketchEntity(
+            cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
+                .expect("identity grammar"),
+        )
+    });
+    TopoName::Generated {
+        kind: NameKind::Face,
+        feature: FeatureId::mint("synthetic:test:id#extrude").expect("identity grammar"),
+        role: Some(role),
+        index: generator.is_none().then_some(index),
+        generator,
+    }
 }
 
-fn extrusion_history() -> crate::records::FeatureHistory {
-    crate::records::FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "extrude".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: crate::records::FeatureSource::from_value(45),
-            ordinal: 0,
-            name: String::new(),
-            kind: "Feature".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
+/// The pick of the edge between `faces`, ending on `ends`.
+fn bounded_pick(
+    faces: [cadmpeg_ir::design::names::TopoName; 2],
+    ends: Vec<cadmpeg_ir::design::names::TopoName>,
+) -> cadmpeg_ir::design::selection::Picked {
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::selection::{PickTarget, Picked};
+    Picked {
+        target: PickTarget::Entity(TopoName::Bounded {
+            faces: faces.into(),
+            ends: ends.into_iter().collect(),
+            index: None,
+        }),
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
     }
+}
+
+/// The design's fillet of the edges `picks`.
+fn fillet_picking(
+    picks: Vec<cadmpeg_ir::design::selection::Picked>,
+) -> cadmpeg_ir::design::feature::Feature {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::{Members, Picks};
+    let mut feature = design_fillet(true);
+    let FeatureOperation::Fillet(fillet) = &mut feature.definition.operation else {
+        unreachable!("the fixture is a fillet");
+    };
+    let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
+        unreachable!("the fixture rounds edges");
+    };
+    edges.picks = Picks::Named(Members::new(picks).expect("distinct picks"));
+    feature
+}
+
+fn blend_losses(feature: cadmpeg_ir::design::feature::Feature) -> Vec<String> {
+    let mut losses = Vec::new();
+    super::super::note_blend_edge_generators(&[feature], &[], &mut losses);
+    losses.into_iter().map(|loss| loss.message).collect()
 }
 
 #[test]
-fn a_blend_whose_path_faces_all_have_generators_charges_no_loss() {
-    use crate::resolved_features::side_generators::SideGenerators;
+fn a_blend_whose_picked_faces_all_have_generators_charges_no_loss() {
+    use cadmpeg_ir::design::names::GenerationRole::{End, Side, Start};
+    let vertical = bounded_pick(
+        [
+            generated_face(Side, Some("four"), 4),
+            generated_face(Side, Some("two"), 2),
+        ],
+        vec![generated_face(Start, None, 0), generated_face(End, None, 0)],
+    );
+    assert!(blend_losses(fillet_picking(vec![vertical])).is_empty());
+    // A two-hop edge names its bounding faces alone.
+    let two_hop = bounded_pick(
+        [
+            generated_face(Side, Some("four"), 4),
+            generated_face(End, None, 0),
+        ],
+        Vec::new(),
+    );
+    assert!(blend_losses(fillet_picking(vec![two_hop])).is_empty());
+}
 
-    let mut vector = blend_edge_vector(0, [4, 2, 1, 0], false);
-    for (component, instance) in vector
-        .components
-        .iter_mut()
-        .zip([0x814e, 0x814e, 0x814b, 0x814b])
-    {
-        component.instance = Some(instance);
-    }
-    let lane = blend_edge_fixture(vec![vector]);
-    let lane = surface_class_lane(lane);
-    let histories = [extrusion_history()];
-    let settled = |generators: &SideGenerators| {
-        let mut losses = Vec::new();
-        super::super::note_blend_edge_generators(
-            &[design_fillet(true)],
-            std::slice::from_ref(&lane),
-            &histories,
-            generators,
-            &mut losses,
-        );
-        losses.len()
-    };
-    let entity = |name: &str| {
-        cadmpeg_ir::design::ids::SketchEntityId::mint(format!("synthetic:test:id#{name}"))
-            .expect("identity grammar")
-    };
-    let both = SideGenerators::default()
-        .with_face(45, 4, entity("four"))
-        .with_face(45, 2, entity("two"));
-    assert_eq!(settled(&both), 0);
-    let one = SideGenerators::default().with_face(45, 4, entity("four"));
-    assert_eq!(settled(&one), 1);
+#[test]
+fn a_blend_loss_names_each_face_without_a_generator() {
+    use cadmpeg_ir::design::names::{CodecName, GenerationRole};
+    let side_without = bounded_pick(
+        [
+            generated_face(GenerationRole::Side, Some("four"), 4),
+            generated_face(GenerationRole::Side, None, 2),
+        ],
+        vec![generated_face(GenerationRole::Start, None, 0)],
+    );
+    let other = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "49").expect("class name");
+    let unestablished = bounded_pick(
+        [
+            generated_face(GenerationRole::Side, Some("four"), 4),
+            generated_face(GenerationRole::Other(other), None, 1),
+        ],
+        Vec::new(),
+    );
+    let losses = blend_losses(fillet_picking(vec![side_without, unestablished]));
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("side face 2 has no unique sketch generator (1)"));
+    assert!(losses[0].contains("face of class sldprt:49 has no established role (1)"));
+    assert!(!losses[0].contains("side face 4"));
+}
+
+#[test]
+fn a_blend_loss_names_a_pick_that_keeps_its_native_path() {
+    let losses = blend_losses(design_fillet(true));
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("edge keeps its native component path (1)"));
+}
+
+#[test]
+fn blend_reason_summary_counts_duplicates_and_limits_items() {
+    let reasons = (0..20)
+        .flat_map(|at| [format!("reason {at}"), format!("reason {at}")])
+        .collect::<Vec<_>>();
+    let text = super::super::summarize_generator_reasons(&reasons);
+    assert_eq!(text.matches("(2)").count(), 8);
+    assert!(text.ends_with("12 more reason kinds"));
+    let long = super::super::summarize_generator_reasons(&["x".repeat(10_000)]);
+    assert!(long.len() < 200);
 }

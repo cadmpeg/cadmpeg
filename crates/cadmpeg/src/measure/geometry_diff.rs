@@ -10,8 +10,12 @@ use std::path::Path;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::decode::DecodeReport;
+use cadmpeg_ir::report::loss::LossTaxonomy;
 use cadmpeg_ir::DecodeOptions;
-use cadmpeg_measure::compare::{compare, CompareOptions, Comparison, Operand, Row, Verdict};
+use cadmpeg_measure::compare::{
+    compare, CompareOptions, Comparison, Operand, Pairing, Row, Verdict,
+};
+use cadmpeg_measure::reason::CompareCause;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{Selection, WorkProfile};
 use serde::Serialize;
@@ -35,6 +39,7 @@ pub(crate) struct GeometryDiff {
     a: MeasureReport,
     b: MeasureReport,
     comparison: Comparison,
+    surface_diagnostics: Vec<super::surface_diff::SurfaceDiagnostic>,
 }
 
 /// The `geometry` member of a `diff` report.
@@ -43,6 +48,12 @@ pub(crate) struct GeometryBody<'a> {
     a: MeasureBody<'a>,
     b: MeasureBody<'a>,
     comparison: &'a Comparison,
+    #[serde(skip_serializing_if = "empty_diagnostics")]
+    surface_diagnostics: &'a [super::surface_diff::SurfaceDiagnostic],
+}
+
+fn empty_diagnostics(items: &&[super::surface_diff::SurfaceDiagnostic]) -> bool {
+    items.is_empty()
 }
 
 /// The TSV header of the comparison table.
@@ -66,6 +77,7 @@ impl GeometryDiff {
         right: &LoadedDocument,
         options: &DecodeOptions,
         args: &GeometryArgs,
+        paths: [&Path; 2],
     ) -> Result<Self, ApplicationError> {
         let session = Session {
             options,
@@ -73,16 +85,17 @@ impl GeometryDiff {
             density: None,
             reject_empty: false,
         };
-        let measured = |loaded: &LoadedDocument| -> Result<MeasureReport, ApplicationError> {
-            require_geometry(loaded)?;
-            let transferred = loaded
-                .decode_report()
-                .is_none_or(DecodeReport::geometry_transferred);
-            run(session, loaded, &Selection::default(), transferred)
-        };
-        let a = measured(left)?;
-        let b = measured(right)?;
-        let comparison = compare(
+        let measured =
+            |loaded: &LoadedDocument, path: &Path| -> Result<MeasureReport, ApplicationError> {
+                require_geometry(loaded, path)?;
+                let transferred = loaded
+                    .decode_report()
+                    .is_none_or(DecodeReport::geometry_transferred);
+                run(session, loaded, &Selection::default(), transferred)
+            };
+        let a = measured(left, paths[0])?;
+        let b = measured(right, paths[1])?;
+        let mut comparison = compare(
             &left.ir,
             &a,
             &right.ir,
@@ -92,7 +105,38 @@ impl GeometryDiff {
         .map_err(|limit| {
             ApplicationError::from(CodecError::ResourceLimit(limit)).at_stage(RefusalStage::Measure)
         })?;
-        Ok(Self { a, b, comparison })
+        if [left, right].into_iter().any(|loaded| {
+            loaded.decode_report().is_some_and(|report| {
+                !report.geometry_transferred()
+                    || report.losses.iter().any(|loss| {
+                        matches!(
+                            loss.code.taxonomy(),
+                            LossTaxonomy::GeometryNotTransferred
+                                | LossTaxonomy::TopologyNotTransferred
+                                | LossTaxonomy::MissingGeometryStream
+                                | LossTaxonomy::SourceTopologyInvalid
+                                | LossTaxonomy::AssemblyComponentsExternal
+                                | LossTaxonomy::AssemblyPlacementsNotTransferred
+                        )
+                    })
+            })
+        }) {
+            comparison.add_inconclusive_cause(CompareCause::IncompleteDecode);
+        }
+        let surface_diagnostics = super::surface_diff::compare_surfaces(
+            left,
+            right,
+            &a,
+            &b,
+            &args.compare,
+            &mut comparison,
+        );
+        Ok(Self {
+            a,
+            b,
+            comparison,
+            surface_diagnostics,
+        })
     }
 
     /// The comparison verdict.
@@ -109,19 +153,43 @@ impl GeometryDiff {
         GeometryBody {
             a: MeasureBody {
                 input: input_summary(left),
+                state: None,
                 report: &self.a,
+                mesh: None,
             },
             b: MeasureBody {
                 input: input_summary(right),
+                state: None,
                 report: &self.b,
+                mesh: None,
             },
             comparison: &self.comparison,
+            surface_diagnostics: &self.surface_diagnostics,
+        }
+    }
+
+    /// Write the comparison to standard output. The last text line starts
+    /// with `label`: `verdict`, or `geometry verdict` beside a design
+    /// comparison.
+    pub(crate) fn print(
+        &self,
+        args: &GeometryArgs,
+        paths: [&Path; 2],
+        label: &str,
+    ) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        if args.tsv {
+            let mut out = io::BufWriter::new(stdout);
+            self.tsv(&mut out)?;
+            out.flush()
+        } else {
+            self.text(&mut stdout, paths, label)
         }
     }
 
     /// Human-readable blocks: inputs, pairs, unpaired bodies, document rows
     /// and the verdict.
-    pub(crate) fn text(&self, out: &mut impl Write, paths: [&Path; 2]) -> io::Result<()> {
+    fn text(&self, out: &mut impl Write, paths: [&Path; 2], label: &str) -> io::Result<()> {
         let comparison = &self.comparison;
         let count = |report: &MeasureReport| match report.bodies().len() {
             1 => "1 body".to_owned(),
@@ -143,9 +211,32 @@ impl GeometryDiff {
             name(&placement.b())
         )?;
         for pair in comparison.pairs() {
-            writeln!(out, "  pair {} = {}", pair.a(), pair.b())?;
+            let marker = match pair.pairing() {
+                Pairing::Compatible => "",
+                Pairing::Signature => " (signature)",
+            };
+            writeln!(out, "  pair {} = {}{marker}", pair.a(), pair.b())?;
             for row in pair.quantities() {
                 writeln!(out, "    {}", row_text(row))?;
+            }
+            for diagnostic in self
+                .surface_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.a == pair.a() && diagnostic.b == pair.b())
+            {
+                writeln!(
+                    out,
+                    "    surface {} {} face {} {}: {}",
+                    diagnostic.side,
+                    if diagnostic.side == "a" {
+                        &diagnostic.a
+                    } else {
+                        &diagnostic.b
+                    },
+                    diagnostic.face,
+                    diagnostic.status,
+                    diagnostic.reason,
+                )?;
             }
         }
         for (label, ids) in [
@@ -176,11 +267,11 @@ impl GeometryDiff {
             .map(|cause| cause.code())
             .collect();
         if causes.is_empty() {
-            writeln!(out, "verdict: {}", name(&comparison.verdict()))
+            writeln!(out, "{label}: {}", name(&comparison.verdict()))
         } else {
             writeln!(
                 out,
-                "verdict: {} ({})",
+                "{label}: {} ({})",
                 name(&comparison.verdict()),
                 causes.join(", ")
             )
@@ -188,48 +279,48 @@ impl GeometryDiff {
     }
 
     /// The comparison table: one row per compared value, document rows with
-    /// `document` in both ID cells, unmatched and ambiguous bodies.
-    pub(crate) fn tsv(&self) -> String {
+    /// `document` in both ID cells, signature pairs, unmatched and ambiguous
+    /// bodies.
+    fn tsv(&self, out: &mut impl Write) -> io::Result<()> {
         let comparison = &self.comparison;
-        let mut lines = vec![HEADER.join("\t")];
+        writeln!(out, "{}", HEADER.join("\t"))?;
         for pair in comparison.pairs() {
             for row in pair.quantities() {
-                lines.push(row_cells(pair.a(), pair.b(), row).join("\t"));
+                writeln!(out, "{}", row_cells(pair.a(), pair.b(), row).join("\t"))?;
             }
         }
         for row in comparison.document() {
-            lines.push(row_cells("document", "document", row).join("\t"));
+            writeln!(out, "{}", row_cells("document", "document", row).join("\t"))?;
         }
-        let marker = |a: &str, b: &str, quantity: &str| {
-            [a, b, quantity]
-                .into_iter()
-                .chain(HEADER.iter().skip(3).map(|_| ""))
-                .collect::<Vec<&str>>()
-                .join("\t")
-        };
+        let padding = "\t".repeat(HEADER.len() - 3);
+        let mut marker =
+            |a: &str, b: &str, quantity: &str| writeln!(out, "{a}\t{b}\t{quantity}{padding}");
+        for pair in comparison.pairs() {
+            if pair.pairing() == Pairing::Signature {
+                marker(pair.a(), pair.b(), "signature_pair")?;
+            }
+        }
         for id in comparison.unmatched_a() {
-            lines.push(marker(id, "", "unmatched"));
+            marker(id, "", "unmatched")?;
         }
         for id in comparison.unmatched_b() {
-            lines.push(marker("", id, "unmatched"));
+            marker("", id, "unmatched")?;
         }
         for id in comparison.unmeasured_a() {
-            lines.push(marker(id, "", "unmeasured"));
+            marker(id, "", "unmeasured")?;
         }
         for id in comparison.unmeasured_b() {
-            lines.push(marker("", id, "unmeasured"));
+            marker("", id, "unmeasured")?;
         }
         for class in comparison.ambiguous() {
             for id in class.a() {
-                lines.push(marker(id, "", "ambiguous"));
+                marker(id, "", "ambiguous")?;
             }
             for id in class.b() {
-                lines.push(marker("", id, "ambiguous"));
+                marker("", id, "ambiguous")?;
             }
         }
-        let mut text = lines.join("\n");
-        text.push('\n');
-        text
+        Ok(())
     }
 }
 

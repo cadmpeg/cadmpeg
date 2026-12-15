@@ -10,9 +10,15 @@ use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::annotations::AnnotationRecord;
-use super::records::BodyNativeKey;
+use super::records::{
+    BodyNativeKey, EdgeContinuity, EdgeOwnership, FaceNativeKey, FaceSidedness,
+    MeshSurfaceSentinel, TolerantCoedgeParameters, TolerantEdgeTail, TolerantVertexTail,
+    TransformHints, VertexOwnership, WireTopology,
+};
 use super::stats::Stats;
-use super::{AsmBrep, UnboundedFace};
+use super::{
+    ApproximatedProceduralCurveEdge, AsmBrep, UnboundedFace, UndecodedProceduralCurveEdge,
+};
 
 const ASM_NATIVE_ARENAS: [&str; 12] = [
     "edge_continuities",
@@ -43,6 +49,12 @@ pub struct AsmTransferRemainder {
     /// Records the model decode read and left out; the embedding codec
     /// gives each up as a part.
     pub withheld: Vec<super::given_up::WithheldRecord>,
+    /// Procedural curve edges left without a curve carrier; the embedding
+    /// codec names each affected edge in its undecoded-curve loss note.
+    pub undecoded_procedural_curve_edges: Vec<UndecodedProceduralCurveEdge>,
+    /// Cacheless procedural curve edges recovered by fitting an approximate
+    /// cubic B-spline curve; the embedding codec emits an approximation loss.
+    pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
 }
 
 /// Neutral geometry and source links available to an inspecting codec.
@@ -78,7 +90,7 @@ pub fn transfer_into_ir<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir mut CadIr,
     native_format: CodecId,
-    mut brep: AsmBrep,
+    brep: AsmBrep,
 ) -> Result<(&'ir NativeNamespace, AsmTransferRemainder), CodecError> {
     if ir
         .native
@@ -97,6 +109,67 @@ pub fn transfer_into_ir<'ir>(
         )));
     }
 
+    let (native, remainder) = transfer_typed(ctx, ir, brep)?;
+    let namespace = ir.native.namespace_mut(native_format);
+    namespace.set_arena(ctx, "edge_continuities", &native.edge_continuities)?;
+    namespace.set_arena(ctx, "edge_ownerships", &native.edge_ownerships)?;
+    namespace.set_arena(ctx, "vertex_ownerships", &native.vertex_ownerships)?;
+    namespace.set_arena(ctx, "face_sidedness", &native.face_sidedness)?;
+    namespace.set_arena(ctx, "face_native_keys", &native.face_native_keys)?;
+    namespace.set_arena(ctx, "tolerant_vertex_tails", &native.tolerant_vertex_tails)?;
+    namespace.set_arena(ctx, "tolerant_edge_tails", &native.tolerant_edge_tails)?;
+    namespace.set_arena(
+        ctx,
+        "tolerant_coedge_parameters",
+        &native.tolerant_coedge_parameters,
+    )?;
+    namespace.set_arena(
+        ctx,
+        "mesh_surface_sentinels",
+        &native.mesh_surface_sentinels,
+    )?;
+    namespace.set_arena(ctx, "wire_topologies", &native.wire_topologies)?;
+    namespace.set_arena(ctx, "transform_hints", &native.transform_hints)?;
+    namespace.set_arena(ctx, "body_native_keys", &native.body_native_keys)?;
+
+    Ok((namespace, remainder))
+}
+
+/// The typed ASM arenas of a solved model.
+pub struct AsmNativeRecords {
+    /// Kernel continuity classifications stored on solved edges.
+    pub edge_continuities: Vec<EdgeContinuity>,
+    /// Native owner-coedge selectors stored on solved edges.
+    pub edge_ownerships: Vec<EdgeOwnership>,
+    /// Native owner-edge and endpoint-slot fields stored on solved vertices.
+    pub vertex_ownerships: Vec<VertexOwnership>,
+    /// Native sidedness fields stored on solved faces.
+    pub face_sidedness: Vec<FaceSidedness>,
+    /// Native Design-join key field for every emitted face, including null keys.
+    pub face_native_keys: Vec<FaceNativeKey>,
+    /// Native parameter intervals stored on tolerant coedges.
+    pub tolerant_coedge_parameters: Vec<TolerantCoedgeParameters>,
+    /// Native trailing fields stored on tolerant edges.
+    pub tolerant_edge_tails: Vec<TolerantEdgeTail>,
+    /// Native trailing fields stored on tolerant vertices.
+    pub tolerant_vertex_tails: Vec<TolerantVertexTail>,
+    /// Zero-payload mesh-surface records used by emitted faces.
+    pub mesh_surface_sentinels: Vec<MeshSurfaceSentinel>,
+    /// Native rotation/reflection/shear classifications stored on transforms.
+    pub transform_hints: Vec<TransformHints>,
+    /// Native Design-join key field for every emitted body, including null keys.
+    pub body_native_keys: Vec<BodyNativeKey>,
+    /// Native wire records projected onto solved shells.
+    pub wire_topologies: Vec<WireTopology>,
+}
+
+/// Move the neutral graph into the document and give the embedding codec
+/// ownership of the typed kernel records.
+pub fn transfer_typed(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    mut brep: AsmBrep,
+) -> Result<(AsmNativeRecords, AsmTransferRemainder), CodecError> {
     let attributes = brep.attributes.len();
     transfer_geometry(ctx, &mut ir.geometry, &mut brep, attributes)?;
     let AsmBrep {
@@ -133,36 +206,35 @@ pub fn transfer_into_ir<'ir>(
         unbounded_faces,
         chain_order: _,
         withheld,
+        undecoded_procedural_curve_edges,
+        approximated_procedural_curve_edges,
         order: _,
     } = brep;
     ir.model.attributes.extend(attributes);
 
-    let namespace = ir.native.namespace_mut(native_format);
-    namespace.set_arena(ctx, "edge_continuities", &edge_continuities)?;
-    namespace.set_arena(ctx, "edge_ownerships", &edge_ownerships)?;
-    namespace.set_arena(ctx, "vertex_ownerships", &vertex_ownerships)?;
-    namespace.set_arena(ctx, "face_sidedness", &face_sidedness)?;
-    namespace.set_arena(ctx, "face_native_keys", &face_native_keys)?;
-    namespace.set_arena(ctx, "tolerant_vertex_tails", &tolerant_vertex_tails)?;
-    namespace.set_arena(ctx, "tolerant_edge_tails", &tolerant_edge_tails)?;
-    namespace.set_arena(
-        ctx,
-        "tolerant_coedge_parameters",
-        &tolerant_coedge_parameters,
-    )?;
-    namespace.set_arena(ctx, "mesh_surface_sentinels", &mesh_surface_sentinels)?;
-    namespace.set_arena(ctx, "wire_topologies", &wire_topologies)?;
-    namespace.set_arena(ctx, "transform_hints", &transform_hints)?;
-    namespace.set_arena(ctx, "body_native_keys", &body_native_keys)?;
-
     Ok((
-        namespace,
+        AsmNativeRecords {
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+        },
         AsmTransferRemainder {
             unknowns,
             stats,
             annotation_records,
             unbounded_faces,
             withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         },
     ))
 }
@@ -271,6 +343,30 @@ mod tests {
         assert!(remainder.unknowns.is_empty());
         assert!(remainder.annotation_records.is_empty());
         assert_eq!(namespace.arenas().len(), 12);
+    }
+
+    #[test]
+    fn typed_transfer_moves_native_storage_without_installing_a_namespace() {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+        let mut brep = AsmBrep::default();
+        brep.body_native_keys.push(super::BodyNativeKey {
+            source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
+                crate::asm_format!("f3d"),
+            ),
+            record_index: 17,
+            body: cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#17").unwrap(),
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(23),
+        });
+        let allocation = brep.body_native_keys.as_ptr();
+        let mut ir = CadIr::empty();
+        let (records, _) = super::transfer_typed(&ctx, &mut ir, brep).unwrap();
+        assert_eq!(records.body_native_keys.as_ptr(), allocation);
+        assert_eq!(records.body_native_keys[0].asm_body_key, Some(23));
+        assert!(ir.native.0.is_empty());
     }
 
     #[test]

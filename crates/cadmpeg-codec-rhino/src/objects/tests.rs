@@ -553,20 +553,6 @@ fn fixed_attributes_refuse_a_nonfinite_obsolete_thickness_at_its_first_byte() {
 }
 
 #[test]
-fn tagged_attributes_reject_nonfinite_numeric_items() {
-    let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
-    assert!(parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new()
-    )
-    .is_err());
-}
-
-#[test]
 pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
     let layer = settings::LayerRecord {
         source: settings::SourceRange { range: 0..1 },

@@ -221,6 +221,213 @@ fn a_partial_brep_face_is_a_loss_that_names_it() {
 }
 
 #[test]
+fn instance_bindings_are_stated_on_occurrences() {
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    let result = decode(
+        r#"#usda 1.0
+class "Proto" {
+    def Mesh "Part" {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Proto/Blue>
+    }
+    def Material "Blue" {
+        token outputs:surface.connect = </Proto/Blue/S.outputs:surface>
+        def Shader "S" {
+            uniform token info:id = "UsdPreviewSurface"
+        }
+    }
+}
+def "I1" (instanceable = true; references = </Proto>) {
+    rel material:binding = </Red> (bindMaterialAs = "strongerThanDescendants")
+}
+def "I2" (instanceable = true; references = </Proto>) {
+    rel material:binding = </Blue>
+}
+def Material "Red" {
+    token outputs:surface.connect = </Red/S.outputs:surface>
+    def Shader "S" {
+        uniform token info:id = "UsdPreviewSurface"
+    }
+}
+def Material "Blue" {
+    token outputs:surface.connect = </Blue/S.outputs:surface>
+    def Shader "S" {
+        uniform token info:id = "UsdPreviewSurface"
+    }
+}
+"#,
+    );
+    let model = &result.ir().model;
+    let occurrence = |name: &str| {
+        model
+            .occurrences
+            .iter()
+            .find(|o| o.name.as_deref() == Some(name))
+            .unwrap()
+    };
+    assert_eq!(occurrence("I1").prototype, occurrence("I2").prototype);
+    let part = occurrence("Part");
+    let inner = model
+        .appearance_bindings
+        .iter()
+        .find(|binding| binding.target.entity == AppearanceTarget::Occurrence(part.id.clone()))
+        .unwrap();
+    assert_eq!(
+        model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.id == inner.appearance)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Blue")
+    );
+    for (name, material, strength) in [
+        ("I1", "Red", AppearancePrecedence::Outer),
+        ("I2", "Blue", AppearancePrecedence::Nearest),
+    ] {
+        let binding = model
+            .appearance_bindings
+            .iter()
+            .find(|b| b.target.entity == AppearanceTarget::Occurrence(occurrence(name).id.clone()))
+            .unwrap();
+        assert_eq!(binding.target.path, None);
+        assert_eq!(binding.precedence, Some(strength));
+        assert_eq!(
+            model
+                .appearances
+                .iter()
+                .find(|a| a.id == binding.appearance)
+                .unwrap()
+                .name
+                .as_deref(),
+            Some(material)
+        );
+    }
+}
+
+#[test]
+fn preview_binding_wins_and_other_purposes_and_collections_are_named() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    let result = decode(
+        r#"#usda 1.0
+ def Mesh "Part" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </All>
+    rel material:binding:preview = </Preview>
+    rel material:binding:full = </Full>
+    rel material:binding:collection:metal = [</Collection>, </All>]
+    rel material:binding:physics = </Physics>
+ }
+ def Material "Preview" {
+    token outputs:surface.connect = </Preview/S.outputs:surface>
+    def Shader "S" {
+        uniform token info:id = "UsdPreviewSurface"
+    }
+ }
+"#,
+    );
+    let model = &result.ir().model;
+    let binding = model
+        .appearance_bindings
+        .iter()
+        .find(|b| matches!(b.target.entity, AppearanceTarget::Occurrence(_)))
+        .unwrap();
+    assert_eq!(
+        model
+            .appearances
+            .iter()
+            .find(|a| a.id == binding.appearance)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Preview")
+    );
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == UsdLossCode::MaterialNotTransferred.kind())
+        .unwrap();
+    for name in [
+        "/Part: material:binding",
+        "/Part: material:binding:full",
+        "/Part: material:binding:collection:metal",
+    ] {
+        assert!(loss.message.contains(name), "{}", loss.message);
+    }
+    assert!(!loss.message.contains("material:binding:physics"));
+}
+
+#[test]
+fn ancestor_preview_takes_priority_over_descendant_all_purpose() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    let result = decode(
+        r#"#usda 1.0
+def Xform "Root" {
+    rel material:binding:preview = </Preview>
+    def Mesh "Part" {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </All>
+    }
+}
+def Material "Preview" {
+    token outputs:surface.connect = </Preview/S.outputs:surface>
+    def Shader "S" {
+        uniform token info:id = "UsdPreviewSurface"
+    }
+}
+"#,
+    );
+    let model = &result.ir().model;
+    let root = model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("Root"))
+        .unwrap();
+    let part = model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("Part"))
+        .unwrap();
+    assert!(model
+        .appearance_bindings
+        .iter()
+        .any(|b| b.target.entity == AppearanceTarget::Occurrence(root.id.clone())));
+    assert!(!model
+        .appearance_bindings
+        .iter()
+        .any(|b| b.target.entity == AppearanceTarget::Occurrence(part.id.clone())));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == UsdLossCode::MaterialNotTransferred.kind()
+        && loss.message.contains("/Root/Part")
+        && loss.message.contains("/Preview")));
+}
+
+#[test]
+fn binding_on_a_skipped_prim_names_its_prim_and_material() {
+    let result = decode(
+        r#"#usda 1.0
+def Camera "Camera" {
+    rel material:binding = </Paint>
+}
+"#,
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == UsdLossCode::MaterialNotTransferred.kind() && loss.message.contains("/Camera")
+    }));
+}
+
+#[test]
 fn unconverted_authored_color_spaces_report_and_do_not_state_a_color() {
     for source in [
         "#usda 1.0\ndef Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"srgb_p3d65_scene\" )\n}",

@@ -20,11 +20,13 @@
 pub mod annotations;
 pub mod attributes;
 pub mod carriers;
+mod dense;
 pub mod emit;
 pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
 pub mod records;
+mod sheet_components;
 pub mod stats;
 mod subsets;
 use stats::Stats;
@@ -45,22 +47,32 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::Identity;
-use cadmpeg_ir::ids::{CurveId, FaceId, RegionId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, RegionId, SurfaceId};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use self::annotations::{charge_annotation_records, emit_annotation_records, AnnotationRecord};
+/// A hash map of the decode's own tables, under the fast deterministic
+/// hasher of [`cadmpeg_ir::index`].
+pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+/// A hash set of the decode's own tables; see [`FastMap`].
+pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
+use self::annotations::{
+    charge_annotation_records_dense, emit_annotation_records_dense,
+    emit_unknown_annotation_records_dense, AnnotationDenseInputs, AnnotationRecord,
+};
 use self::attributes::attribute_owner;
 use self::emit::{
-    count_other_records, emit_attributes, emit_carrier_records, emit_coedges, emit_containers,
-    emit_edges, emit_faces, emit_loops, emit_passthrough_unknowns, emit_pcurves, emit_points,
-    emit_vertices, CoedgeDecodeInputs, ContainerInputs, CurveSenseRefs,
+    count_other_records_dense, emit_attributes_dense, emit_carrier_records_dense,
+    emit_coedges_dense, emit_containers_dense, emit_edges_dense, emit_faces_dense,
+    emit_loops_dense, emit_passthrough_unknowns_dense, emit_pcurves_dense, emit_points_dense,
+    emit_vertices_dense, CoedgeDecodeInputs, ContainerDenseMeta,
 };
 use self::geometry::{
-    attach_point_edge_carriers, clamp_edge_ranges_to_carrier_domains, classify_body_kinds,
-    collapsed_edges,
+    attach_point_edge_carriers_dense, clamp_edge_ranges_to_carrier_domains, classify_body_kinds,
+    collapsed_edges_dense,
 };
 use self::records::{
     BodyNativeKey, EdgeContinuity, EdgeOwnership, FaceNativeKey, FaceSidedness,
@@ -68,8 +80,9 @@ use self::records::{
     TransformHints, VertexOwnership, WireTopology,
 };
 use self::topology::{
-    classify_edge_curve_senses, collect_wire_topology, decode_analytic_carriers,
-    keep_faces_and_carriers, walk_reachable_topology, TopologyContext,
+    classify_edge_curve_senses_dense, collect_wire_topology_dense, decode_analytic_carriers_dense,
+    keep_faces_and_carriers_dense, subshell_ancestor_shells_dense, walk_reachable_topology_dense,
+    TopologyContext,
 };
 /// The decoded ASM B-rep graph plus loss accounting. Every field is a fact
 /// of the ASM stream, independent of the format that references the stream.
@@ -149,6 +162,15 @@ pub struct AsmBrep {
     /// codec gives each up as a part (CADIR §3.3).
     #[serde(skip)]
     pub withheld: Vec<given_up::WithheldRecord>,
+    /// Procedural `intcurve` / `spline` edges whose 3D curve could not be
+    /// recovered; the embedding codec names each affected edge in
+    /// `geometry.procedural-curve-undecoded`.
+    #[serde(skip)]
+    pub undecoded_procedural_curve_edges: Vec<UndecodedProceduralCurveEdge>,
+    /// Cacheless procedural `intcurve` edges whose 3D curve was recovered by
+    /// fitting a B-spline approximation rather than an exact analytic curve.
+    #[serde(skip)]
+    pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
     /// The pass and record that emitted each row, where a decode by unit
     /// records them ([`units`]).
     #[serde(skip)]
@@ -189,7 +211,9 @@ macro_rules! asm_arenas {
             unknowns,
             annotation_records,
             unbounded_faces,
-            withheld
+            withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges
         }
     };
 }
@@ -206,14 +230,38 @@ pub struct UnboundedFace {
     pub surface_kind: &'static str,
 }
 
+/// An edge whose procedural 3D curve record had no decodable inline cache and
+/// could not be recovered from exact or surface-intersection geometry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndecodedProceduralCurveEdge {
+    /// The emitted edge left without an attributed curve carrier.
+    pub edge: EdgeId,
+    /// Source record index of the edge.
+    pub record_index: u32,
+    /// Native head name of the unrecovered curve record (for example `intcurve`).
+    pub kind: String,
+}
+
+/// A cacheless procedural curve edge whose 3D curve was recovered by fitting
+/// an approximate cubic B-spline to surface intersection samples.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApproximatedProceduralCurveEdge {
+    /// The emitted edge carrying the fitted B-spline curve.
+    pub edge: EdgeId,
+    /// Source record index of the edge.
+    pub record_index: u32,
+    /// Maximum model-space point/surface residual across verified samples (mm).
+    pub max_residual: f64,
+}
+
 /// The children of each body and shell record in their source chain order,
 /// keyed by the owner's record index within one ASM stream.
 #[derive(Default)]
 pub struct ChainOrder {
     /// The regions of each body record.
-    pub body_regions: HashMap<i64, Vec<RegionId>>,
+    pub body_regions: FastMap<i64, Vec<RegionId>>,
     /// The faces of each shell record, including those of its subshells.
-    pub shell_faces: HashMap<i64, Vec<FaceId>>,
+    pub shell_faces: FastMap<i64, Vec<FaceId>>,
 }
 
 /// Flat wire shape of [`AsmBrep`].
@@ -304,12 +352,19 @@ impl<'de> Deserialize<'de> for AsmBrep {
             unbounded_faces: Vec::new(),
             chain_order: ChainOrder::default(),
             withheld: Vec::new(),
+            undecoded_procedural_curve_edges: Vec::new(),
+            approximated_procedural_curve_edges: Vec::new(),
             order: None,
         })
     }
 }
 
 impl AsmBrep {
+    /// Projects each disconnected sheet face component onto a separate shell.
+    pub fn split_disconnected_sheet_shells(&mut self, format: IdFormat) {
+        sheet_components::split_sheet_shells(self, format);
+    }
+
     /// Append a disjoint, already-qualified ASM graph. The record indices of
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
@@ -352,13 +407,19 @@ impl AsmBrep {
             annotation_records,
             unbounded_faces,
             withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
     }
 }
 
 fn count_kind(counts: &mut std::collections::BTreeMap<String, usize>, kind: &str) {
-    *counts.entry(kind.to_owned()).or_insert(0) += 1;
+    if let Some(count) = counts.get_mut(kind) {
+        *count += 1;
+    } else {
+        counts.insert(kind.to_owned(), 1);
+    }
 }
 
 // ---- geometry carrier decode -------------------------------------------------
@@ -395,12 +456,12 @@ struct Carriers {
     procedural_support_sources: Vec<(i64, SurfaceId)>,
     /// Source record indices of synthetic procedural surface curves.
     procedural_curve_child_sources: Vec<(i64, CurveId)>,
-    surface_geo: HashMap<i64, SurfaceGeometry>,
-    procedural_surface_defs: HashMap<i64, DecodedProceduralSurface>,
-    curve_geo: HashMap<i64, CurveGeometry>,
-    procedural_curve_defs: HashMap<i64, ProceduralCurveSource>,
-    pcurve_geo: HashMap<PcurveRecordIndex, PcurveGeometry>,
-    pcurve_parameter_ranges: HashMap<CoedgeRecordIndex, [f64; 2]>,
+    surface_geo: FastMap<i64, SurfaceGeometry>,
+    procedural_surface_defs: FastMap<i64, DecodedProceduralSurface>,
+    curve_geo: FastMap<i64, CurveGeometry>,
+    procedural_curve_defs: FastMap<i64, ProceduralCurveSource>,
+    pcurve_geo: FastMap<PcurveRecordIndex, PcurveGeometry>,
+    pcurve_parameter_ranges: FastMap<CoedgeRecordIndex, [f64; 2]>,
 }
 
 /// Record indices reached from kept faces by the shell/loop/coedge walk,
@@ -408,29 +469,31 @@ struct Carriers {
 /// sets so only reachable entities appear in the output.
 #[derive(Default)]
 pub struct Reachable {
+    neutral: bool,
     /// Face slots admitted by the face pass.
-    pub faces: HashSet<i64>,
-    loops: HashSet<i64>,
-    coedges: HashSet<i64>,
-    edges: HashSet<i64>,
-    vertices: HashSet<i64>,
-    points: HashSet<i64>,
-    surfaces: HashSet<i64>,
-    curves: HashSet<i64>,
-    pcurves: HashSet<i64>,
-    unknown_surface_records: HashSet<i64>,
+    pub faces: FastSet<i64>,
+    loops: FastSet<i64>,
+    coedges: FastSet<i64>,
+    edges: FastSet<i64>,
+    vertices: FastSet<i64>,
+    points: FastSet<i64>,
+    surfaces: FastSet<i64>,
+    curves: FastSet<i64>,
+    pcurves: FastSet<i64>,
+    unknown_surface_records: FastSet<i64>,
     /// Cached spline surfaces whose construction is undecoded, with the fit
     /// tolerance stored after the cache in millimetres.
-    cached_unknown_procedural_surfaces: HashMap<i64, Option<f64>>,
-    undecoded_carriers: HashSet<i64>,
+    cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
+    undecoded_carriers: FastSet<i64>,
+    approximated_procedural_curves: FastMap<i64, f64>,
 }
 
 /// Wire-edge and free-vertex reachability collected per shell during the
 /// topology walk, consumed when emitting shell containers.
 #[derive(Default)]
 pub struct WireShellTopology {
-    wire_edges_by_shell: HashMap<i64, Vec<i64>>,
-    free_vertices_by_shell: HashMap<i64, Vec<i64>>,
+    wire_edges_by_shell: FastMap<i64, Vec<i64>>,
+    free_vertices_by_shell: FastMap<i64, Vec<i64>>,
     saved_free_edges: Vec<i64>,
 }
 
@@ -439,6 +502,8 @@ pub struct WireShellTopology {
 pub enum DecodePurpose {
     /// Transfer complete neutral geometry and retained native records.
     Model,
+    /// Transfer neutral model geometry, body keys, attributes and loss accounting.
+    Neutral,
     /// Transfer stable topology plus measurements used by history binding.
     History,
 }
@@ -446,6 +511,7 @@ pub enum DecodePurpose {
 #[derive(Clone, Copy)]
 enum Purpose<'a> {
     Model(&'a [u8]),
+    Neutral(&'a [u8]),
     /// A model decode whose caller keeps only the neutral geometry and the
     /// unknown records. It charges what the model decode charges, and builds
     /// no annotations, withheld records or record-kind counts.
@@ -536,7 +602,7 @@ pub fn decode_history_with_subtypes(
 /// Decode a History subset using a pre-parsed kernel header and subtype table.
 pub fn decode_history_with_header_and_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     format: IdFormat,
@@ -556,7 +622,7 @@ pub fn decode_history_with_header_and_subtypes(
 /// Keep stream subtype ordinals when decoding a materialized record table.
 pub fn decode_with_table(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
@@ -568,6 +634,7 @@ pub fn decode_with_table(
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let purpose = match purpose {
         DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::Neutral => Purpose::Neutral(bytes),
         DecodePurpose::History => Purpose::History(bytes),
     };
     decode_graph(ctx, records, tables, stream, format, purpose, None)
@@ -583,7 +650,7 @@ pub fn decode_with_table(
 /// kinds.
 pub fn decode_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -606,7 +673,7 @@ pub fn decode_with_carriers(
 #[cfg(any(test, feature = "test-support"))]
 pub fn decode_model_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
     carriers: &carriers::StreamCarriers<'_>,
@@ -646,7 +713,7 @@ pub fn inspect_with_header(
 /// record table.
 pub fn inspect_with_table(
     scratch: &ScratchContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -665,7 +732,9 @@ pub fn inspect_with_table(
     )
 }
 
-/// Inspect a materialized state with its source bytes and record locations.
+/// Inspect a materialized state with its source bytes. The graph keeps the
+/// source locations of its unknown records only, and the decode charges the
+/// annotation records of every other entity as the model decode builds them.
 pub fn inspect_with_source(
     scratch: &ScratchContext<'_>,
     records: &[Record],
@@ -689,7 +758,7 @@ pub fn inspect_with_source(
 
 fn decode_graph(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     tables: (
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
@@ -705,175 +774,276 @@ fn decode_graph(
         ..AsmBrep::default()
     };
 
-    // Index records by RecordTable index (== position for a framed slice).
-    let mut by_index: HashMap<i64, &Record> = HashMap::with_capacity(records.len());
-
-    for record in records {
-        by_index.insert(
-            i64::try_from(record.index).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-            })?,
-            record,
-        );
-    }
+    let view = dense::RecordTableView::new(Some(ctx), records)?;
     match shared {
         Some(shared) => {
-            nurbs::toks::admit_subtype_references_with(
+            nurbs::toks::admit_subtype_references_with_flags(
                 ctx,
                 records,
+                &view.flags,
+                dense::FLAG_HAS_SUBTYPE_OPEN,
                 token_table,
                 &mut shared.reach(),
             )?;
         }
-        None => nurbs::toks::admit_subtype_references(ctx, records, token_table)?,
+        None => {
+            let mut local_reach = nurbs::toks::ReferenceReach::new(token_table);
+            nurbs::toks::admit_subtype_references_with_flags(
+                ctx,
+                records,
+                &view.flags,
+                dense::FLAG_HAS_SUBTYPE_OPEN,
+                token_table,
+                &mut local_reach,
+            )?;
+        }
     }
     let save_format_major = header.and_then(crate::kernel_header::KernelHeader::save_format_major);
     let saved_entity_limit = header
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
 
-    let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
-    let mut reach = Reachable::default();
+    let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
+    let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
+    let mut visited = dense::VisitedMarks::new(&view);
+    let mut id_cache = dense::IdCache::new(format, &view);
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
-        Purpose::Model(bytes) | Purpose::State(bytes) | Purpose::Unit(bytes) => {
-            (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
-        }
+        Purpose::Model(bytes)
+        | Purpose::Neutral(bytes)
+        | Purpose::State(bytes)
+        | Purpose::Unit(bytes) => (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes)),
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
         Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
     };
     let topology_context = TopologyContext {
         ctx,
-        by_index: &by_index,
+        #[cfg(test)]
+        by_index: &FastMap::default(),
+        #[cfg(not(test))]
+        _marker: std::marker::PhantomData,
         token_table,
         shared,
         purpose: topology,
         format,
     };
-    keep_faces_and_carriers(
+    keep_faces_and_carriers_dense(
         topology_context,
         &mut out,
         records,
+        &view,
         &mut carriers,
-        &mut reach,
+        &mut reach_bits,
+        &mut id_cache,
     )?;
-    walk_reachable_topology(topology_context, &mut out, &mut carriers, &mut reach)?;
-    let wire = collect_wire_topology(
+    walk_reachable_topology_dense(
         topology_context,
         &mut out,
         records,
-        saved_entity_limit,
+        &view,
         &mut carriers,
-        &mut reach,
+        &mut reach_bits,
     )?;
-
-    let (reversed_curve_refs, forward_curve_refs) = classify_edge_curve_senses(records, &reach);
-
-    emit_carrier_records(
-        &mut out,
-        records,
-        &mut carriers,
-        &reach,
-        CurveSenseRefs {
-            reversed_curve_refs: &reversed_curve_refs,
-            forward_curve_refs: &forward_curve_refs,
-        },
-        format,
-    )?;
-    emit_pcurves(&mut out, records, &mut carriers, &reach, format)?;
-    emit_points(&mut out, records, &reach, format)?;
-    emit_vertices(&mut out, records, &by_index, &reach, format)?;
-    emit_edges(
-        &mut out,
-        records,
-        &by_index,
-        &reach,
-        CurveSenseRefs {
-            reversed_curve_refs: &reversed_curve_refs,
-            forward_curve_refs: &forward_curve_refs,
-        },
-        format,
-    )?;
-    emit_coedges(
-        &mut out,
-        records,
-        CoedgeDecodeInputs {
-            token_table,
-            save_format_major,
-        },
-        &carriers,
-        &reach,
-        format,
-    )?;
-    emit_loops(&mut out, records, &by_index, &reach, format)?;
-    emit_faces(
-        ctx,
-        &mut out,
-        records,
-        &by_index,
-        &reach,
-        &inward_normal_surfaces,
-        format,
-    )?;
-    emit_containers(
-        ctx,
-        &mut out,
-        ContainerInputs {
+    let subshell_shells = subshell_ancestor_shells_dense(records, &view);
+    let wire = {
+        let mut dense = dense::DenseEmit {
+            view: &view,
+            reach: &mut reach_bits,
+            visited: &mut visited,
+            id_cache: &mut id_cache,
+        };
+        collect_wire_topology_dense(
+            topology_context,
+            &mut out,
             records,
-            shell_bytes,
-            by_index: &by_index,
-            reach: &reach,
-            wire: &wire,
-            stream,
-            format,
-        },
+            saved_entity_limit,
+            &subshell_shells,
+            &mut carriers,
+            &mut dense,
+        )?
+    };
+
+    classify_edge_curve_senses_dense(records, &view, &mut reach_bits);
+
+    out.surfaces.reserve(reach_bits.counts.surfaces);
+    out.curves.reserve(reach_bits.counts.curves);
+    out.pcurves.reserve(reach_bits.counts.pcurves);
+    out.points.reserve(reach_bits.counts.points);
+    out.vertices.reserve(reach_bits.counts.vertices);
+    out.edges.reserve(reach_bits.counts.edges);
+    out.coedges.reserve(reach_bits.counts.coedges);
+    out.loops.reserve(reach_bits.counts.loops);
+    out.faces.reserve(reach_bits.counts.faces);
+    out.shells.reserve(view.shells.len());
+
+    let carrier_out_idx = emit_carrier_records_dense(
+        &mut out,
+        records,
+        &view,
+        &mut carriers,
+        &mut reach_bits,
+        &mut id_cache,
+        format,
     )?;
-    let emitted_attributes = emit_attributes(&mut out, records, &by_index, &reach, format)?;
-    if let Some(bytes) = source_bytes {
-        emit_passthrough_unknowns(ctx, &mut out, records, bytes, &reach, format)?;
-    }
-    if topology == DecodePurpose::Model {
-        given_up::list_withheld(
+    emit_pcurves_dense(
+        &mut out,
+        records,
+        &view,
+        &mut carriers,
+        &mut reach_bits,
+        &mut id_cache,
+    )?;
+    emit_points_dense(&mut out, records, &view, &mut reach_bits, &mut id_cache)?;
+    emit_vertices_dense(
+        &mut out,
+        records,
+        &view,
+        &mut reach_bits,
+        &mut id_cache,
+        format,
+    )?;
+    emit_edges_dense(
+        &mut out,
+        records,
+        &view,
+        &mut reach_bits,
+        &mut id_cache,
+        format,
+    )?;
+    let region_body_pos = {
+        let mut dense = dense::DenseEmit {
+            view: &view,
+            reach: &mut reach_bits,
+            visited: &mut visited,
+            id_cache: &mut id_cache,
+        };
+        emit_coedges_dense(
+            &mut out,
+            records,
+            CoedgeDecodeInputs {
+                token_table,
+                save_format_major,
+            },
+            &carriers,
+            &mut dense,
+            format,
+        )?;
+        emit_loops_dense(&mut out, records, &mut dense);
+        emit_faces_dense(
             ctx,
             &mut out,
             records,
-            withheld_bytes.map(|bytes| (bytes, keep)),
-            &by_index,
-            &reach,
+            &subshell_shells,
+            &carrier_out_idx,
+            &mut dense,
             format,
         )?;
+        emit_containers_dense(
+            ctx,
+            &mut out,
+            records,
+            ContainerDenseMeta {
+                shell_bytes,
+                subshell_shells: &subshell_shells,
+                wire: &wire,
+                stream,
+                format,
+            },
+            &mut dense,
+        )?
+    };
+    emit_attributes_dense(
+        &mut out,
+        records,
+        &view,
+        &region_body_pos,
+        &mut reach_bits,
+        &mut id_cache,
+        format,
+    )?;
+    if let Some(bytes) = source_bytes {
+        emit_passthrough_unknowns_dense(
+            ctx,
+            &mut out,
+            records,
+            &view,
+            bytes,
+            &mut reach_bits,
+            format,
+        )?;
+    }
+    if topology == DecodePurpose::Model {
+        given_up::list_withheld_dense(
+            ctx,
+            &mut out,
+            records,
+            given_up::WithheldDenseInputs {
+                source: withheld_bytes.map(|bytes| (bytes, keep)),
+                view: &view,
+                subshell_shells: &subshell_shells,
+                reach: &reach_bits,
+                format,
+            },
+            &mut id_cache,
+        )?;
         if keep {
-            count_other_records(&mut out, records, &reach, &emitted_attributes)?;
+            count_other_records_dense(&mut out, records, &view, &reach_bits);
         }
         if source_bytes.is_some() {
-            if keep {
-                emit_annotation_records(
-                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+            let ann_inputs = AnnotationDenseInputs {
+                view: &view,
+                reach: &reach_bits,
+                carriers: &carriers,
+                carrier_out_idx: &carrier_out_idx,
+                stream,
+                format,
+            };
+            if matches!(purpose, Purpose::Inspect(_)) {
+                emit_unknown_annotation_records_dense(
+                    ctx,
+                    &mut out,
+                    records,
+                    &ann_inputs,
+                    &mut id_cache,
                 )?;
+            } else if keep {
+                let emit = if reach_bits.neutral {
+                    emit_annotation_records_dense::<true>
+                } else {
+                    emit_annotation_records_dense::<false>
+                };
+                emit(ctx, &mut out, records, &ann_inputs, &mut id_cache)?;
             } else {
-                charge_annotation_records(
-                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                charge_annotation_records_dense(
+                    ctx,
+                    &mut out,
+                    records,
+                    &ann_inputs,
+                    &mut id_cache,
                 )?;
             }
         }
 
-        attach_point_edge_carriers(&mut out, records, format);
-        let collapsed = collapsed_edges(records, &by_index, &reach.edges, format)?;
+        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
+        let collapsed = collapsed_edges_dense(records, &view, &reach_bits, &mut id_cache);
         classify_body_kinds(&mut out, &collapsed);
     } else {
-        attach_point_edge_carriers(&mut out, records, format);
+        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
+    if matches!(purpose, Purpose::Neutral(_)) {
+        out.face_sidedness.clear();
+    }
     out.mark(units::Pass::End, 0);
 
     Ok(out)
 }
 
-fn inherited_attribute_target(
+fn inherited_attribute_target<S: std::hash::BuildHasher>(
     mut owner: i64,
-    by_index: &HashMap<i64, &Record>,
-    targets: &HashMap<i64, AttributeTarget>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
+    targets: &HashMap<i64, AttributeTarget, S>,
 ) -> Option<AttributeTarget> {
     for _ in 0..=by_index.len() {
         if let Some(target) = targets.get(&owner) {

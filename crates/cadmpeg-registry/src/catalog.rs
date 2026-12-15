@@ -75,37 +75,15 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_compound_match(
-        &self,
-        entries: &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-        budget: &cadmpeg_core::scan::ScanBudget<'_>,
-    ) -> Result<bool, cadmpeg_core::scan::StopReason> {
-        if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(probe) = native.compound_scan_probe {
-                return probe(entries, budget);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
         budget: &cadmpeg_core::scan::ScanBudget<'_>,
     ) -> cadmpeg_core::scan::DesignScan {
         if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(scan) = native.scanner {
-                return scan(input, budget);
-            }
+            return native.scan_with_budget(input, budget);
         }
-        let mut scan = cadmpeg_core::scan::DesignScan::new(Some(self.format_id().as_str()));
-        scan.finish(
-            budget,
-            Err(cadmpeg_core::scan::StopReason::Unsupported(
-                "reader has no design scan".into(),
-            )),
-        );
-        scan
+        crate::scan::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -263,11 +241,13 @@ impl InputCatalog {
                             feature = "step",
                             feature = "iges",
                             feature = "sat",
+                            feature = "xt",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",
                             feature = "usd",
-                            feature = "onshape"
+                            feature = "onshape",
+                            feature = "solidcraft"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -551,6 +531,9 @@ mod tests {
         }
         if cfg!(feature = "onshape") {
             expected.push("onshape");
+        }
+        if cfg!(feature = "solidcraft") {
+            expected.push("solidcraft");
         }
         assert_eq!(
             tie.candidates()

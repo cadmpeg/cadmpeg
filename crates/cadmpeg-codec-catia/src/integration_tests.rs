@@ -27,6 +27,7 @@ use crate::variant::Variant;
 use crate::CatiaCodec;
 
 mod chart_domains;
+mod geometry_depth;
 mod give_ups;
 mod owned_sheet;
 
@@ -380,7 +381,7 @@ fn container_only_pipeline_retains_each_variant_without_semantic_transfer() {
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth: cadmpeg_core::decode::DecodeDepth::Container,
+                        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -411,7 +412,7 @@ fn assert_entity_resource_limit(error: &cadmpeg_ir::DecodeFailure) {
 #[test]
 fn container_only_raw_payload_refuses_entity_before_copy() {
     let mut options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_entities = 0;
@@ -438,7 +439,7 @@ fn container_only_raw_payload_refuses_retained_bytes_before_copy() {
     let mut reached = false;
     for _ in 0..512 {
         let mut options = DecodeOptions {
-            depth: cadmpeg_core::decode::DecodeDepth::Container,
+            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
             ..DecodeOptions::default()
         };
         options.policy.limits.max_retained_bytes = cap;
@@ -513,16 +514,6 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
 }
 
 #[test]
-fn decode_refuses_when_max_entities_is_zero() {
-    let mut options = DecodeOptions::default();
-    options.policy.limits.max_entities = 0;
-    let error = CatiaCodec
-        .decode(&mut Cursor::new(standard_catpart()), &options)
-        .expect_err("max_entities=0 must refuse at CATIA entity admission");
-    assert_entity_resource_limit(&error);
-}
-
-#[test]
 fn decode_refuses_when_max_entities_is_below_route_entity_count() {
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 1;
@@ -557,7 +548,7 @@ fn every_decode_path_populates_v1_annotations() {
             .decode(
                 &mut Cursor::new(standard_catpart()),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )

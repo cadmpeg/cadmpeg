@@ -344,6 +344,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         &mut conflicting,
         &[lane.clone(), missing_origin],
+        &[],
     );
     assert!(!conflicting[0].features[1]
         .properties
@@ -355,6 +356,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
         &mut histories,
         &[lane],
+        &[],
     );
 
     assert_eq!(
@@ -386,6 +388,106 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         Some("23")
     );
 }
+
+/// A sketch-block instance record: the marker at offset 8 follows the object
+/// identifier, and the 256 bytes from the marker hold the fixed fields.
+fn block_instance_payload(source: u32, flag: u32, padding: u32, rows: [f64; 9]) -> Vec<u8> {
+    let marker = 8;
+    let mut payload = vec![0; marker + 256];
+    payload[marker - 4..marker].copy_from_slice(&source.to_le_bytes());
+    payload[marker..marker + 5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
+    payload[marker + 48..marker + 56].copy_from_slice(&1.0_f64.to_le_bytes());
+    for (index, value) in rows.into_iter().enumerate() {
+        let start = marker + 64 + index * 8;
+        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[marker + 136..marker + 140].copy_from_slice(&flag.to_le_bytes());
+    payload[marker + 140..marker + 144].copy_from_slice(&padding.to_le_bytes());
+    for (index, value) in [0.25_f64, -0.5, 0.0].into_iter().enumerate() {
+        let start = marker + 144 + index * 8;
+        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[marker + 168..marker + 176].copy_from_slice(&1.0_f64.to_le_bytes());
+    payload
+}
+
+fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
+    let mut instance = feature("instance", Some(source), 0);
+    instance.input_class = Some("moSketchBlockInst_c".into());
+    vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![instance],
+    }]
+}
+
+#[test]
+fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_padding() {
+    const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let main = feature_input_lane("lane", None);
+    let mut supplemental = feature_input_lane("lane#config-objects", None);
+    supplemental.native_payload = block_instance_payload(25, 0, 0x1234_5678, QUARTER_TURN).into();
+
+    let mut histories = block_instance_history("25");
+    crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+        &mut histories,
+        std::slice::from_ref(&main),
+        std::slice::from_ref(&supplemental),
+    );
+    let properties = &histories[0].features[0].properties;
+    assert_eq!(
+        properties.get("BlockAxes").map(String::as_str),
+        Some("0,1,0,-1,0,0,0,0,1")
+    );
+    assert_eq!(
+        properties.get("BlockOrigin").map(String::as_str),
+        Some("250mm,-500mm,0mm")
+    );
+    assert_eq!(properties.get("BlockScale").map(String::as_str), Some("1"));
+
+    let mut histories = block_instance_history("25");
+    crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+        &mut histories,
+        std::slice::from_ref(&main),
+        &[],
+    );
+    assert!(!histories[0].features[0]
+        .properties
+        .contains_key("BlockOrigin"));
+}
+
+#[test]
+fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
+    const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let main = feature_input_lane("lane", None);
+    for (flag, rows, resolved) in [
+        (1, QUARTER_TURN, false),
+        (2, QUARTER_TURN, false),
+        (2, IDENTITY, false),
+        (1, IDENTITY, true),
+        (0, QUARTER_TURN, true),
+    ] {
+        let mut lane = feature_input_lane("lane#config-objects", None);
+        lane.native_payload = block_instance_payload(25, flag, 0, rows).into();
+        let mut histories = block_instance_history("25");
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            std::slice::from_ref(&main),
+            std::slice::from_ref(&lane),
+        );
+        assert_eq!(
+            histories[0].features[0]
+                .properties
+                .contains_key("BlockOrigin"),
+            resolved
+        );
+    }
+}
+
 #[test]
 fn principal_plane_requires_the_reference_plane_native_class() {
     let mut plane = feature("plane", Some("2"), 0);
@@ -531,4 +633,90 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
         .content
         .push(FeatureContent::Dimension("missing".into()));
     assert!(hole_sketch_construction(&profile).is_none());
+}
+
+#[test]
+fn configuration_table_folder_uses_its_class_for_the_tables_role() {
+    let mut node = feature("node", Some("37"), 0);
+    node.kind = "Tables".into();
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.input_class = Some("moConfigTableFolder_c".into());
+    node.name.clear();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::Tables)
+    );
+}
+
+/// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
+fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
+    let mut entry = feature("entry", Some("36"), 0);
+    entry.kind = entry_kind.into();
+    entry.name = "entry-name".into();
+    let mut opener = feature("opener", Some("37"), 1);
+    opener.kind = opener_kind.into();
+    opener.name = "group".into();
+    let mut closer = feature("closer", Some("38"), 2);
+    closer.kind = "Folder".into();
+    closer.name = "group___EndTag___".into();
+    vec![entry, opener, closer]
+}
+
+#[test]
+fn a_mate_reference_group_has_the_mate_references_role_in_each_node() {
+    let group = mate_reference_group("any token", "MateReferences");
+    for node in &group {
+        assert_eq!(
+            feature_tree_node_role(node, &group),
+            Some(TreeNodeRole::MateReferences),
+            "{}",
+            node.id
+        );
+    }
+}
+
+#[test]
+fn a_node_outside_a_mate_reference_group_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    let mut before = feature("before", Some("30"), 0);
+    before.kind = "Other".into();
+    for node in &mut roster {
+        node.ordinal += 1;
+    }
+    roster.insert(0, before.clone());
+    assert_eq!(feature_tree_node_role(&before, &roster), None);
+    let mut after = feature("after", Some("39"), 4);
+    after.kind = "Other".into();
+    roster.push(after.clone());
+    assert_eq!(feature_tree_node_role(&after, &roster), None);
+}
+
+#[test]
+fn a_group_opener_without_its_end_tag_folder_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    roster[2].name = "other___EndTag___".into();
+    for node in &roster {
+        assert_eq!(feature_tree_node_role(node, &roster), None, "{}", node.id);
+    }
+    let mut renamed = mate_reference_group("any token", "Other");
+    renamed[2].name = "group___EndTag___".into();
+    for node in &renamed {
+        assert_eq!(feature_tree_node_role(node, &renamed), None, "{}", node.id);
+    }
+}
+
+#[test]
+fn a_mate_reference_node_with_a_class_or_a_parameter_has_no_role() {
+    let mut roster = mate_reference_group("any token", "MateReferences");
+    roster[0].input_class = Some("moRefPlane_c".into());
+    assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
+    assert_eq!(
+        feature_tree_node_role(&roster[1], &roster),
+        Some(TreeNodeRole::MateReferences)
+    );
+    roster[0].input_class = None;
+    roster[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D1"), "1".to_owned());
+    assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
 }

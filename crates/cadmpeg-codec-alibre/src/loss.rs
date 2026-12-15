@@ -57,8 +57,11 @@ pub(crate) enum AlibreLossCode {
     HistoryOperationUnmapped,
     /// A sketch constraint record has a kind or operands that the history does not map.
     HistoryConstraintUnmapped,
+    HistoryHoleShapeAssumed,
     /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
+    HistorySpatialGeometryUnmapped,
+    HistorySpatialConstraintUnmapped,
     /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
@@ -67,8 +70,16 @@ pub(crate) enum AlibreLossCode {
     HistoryFaceSelectionUnresolved,
     /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,
+    /// Chamfer side and control fields remain native.
+    HistoryChamferSettingsUnmapped,
+    /// A sweep holds attributes, or a path condition, that the history does not map.
+    HistorySweepSettingsUnmapped,
+    /// A sweep profile or path names a record without a decoded sketch state.
+    HistorySweepSketchUnresolved,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
+    /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
+    HistoryVariableFilletDirectionAssumed,
     /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
     /// A state stores an index that disagrees with its position in the state list.
@@ -101,13 +112,14 @@ pub(crate) enum AlibreLossCode {
     AssemblyNestedStateUnread,
     /// The assembly feature model holds entity families that are not read.
     AssemblyEntitiesUnread,
-    /// An occurrence names a component configuration, or the assembly holds more than one configuration, and the IR carries neither.
+    /// An occurrence names a component configuration, or the assembly holds configurations and the active one is unknown, and the IR carries neither.
     AssemblyConfigurationUnmapped,
     /// A component file declares an ACIS save format outside the verified bands.
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
-    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
+    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
+    /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
@@ -117,6 +129,10 @@ pub(crate) enum AlibreLossCode {
     AssemblyDatumsUnread,
     /// A component states document tolerances that differ from those of the assembly, which keeps its own.
     AssemblyMemberToleranceUnmerged,
+    /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
+    AssemblyConstraintUnresolved,
+    /// An assembly constraint states attributes that its joint does not carry.
+    AssemblyConstraintFieldUnmapped,
 }
 }
 
@@ -140,14 +156,23 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceStreamsUndecoded => "source.streams-undecoded",
+            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
+            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
             Self::HistoryOperationUnmapped => "history.operation-unmapped",
+            Self::HistoryHoleShapeAssumed => "history.hole-shape-assumed",
             Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
             Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
             Self::HistoryDimensionAnnotationUnmapped => "history.dimension-annotation-unmapped",
             Self::HistoryEdgeSelectionUnresolved => "history.edge-selection-unresolved",
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
+            Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
+            Self::HistorySweepSketchUnresolved => "history.sweep-sketch-unresolved",
+            Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
+            Self::HistoryVariableFilletDirectionAssumed => {
+                "history.variable-fillet-direction-assumed"
+            }
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
@@ -172,6 +197,8 @@ impl AlibreLossCode {
             Self::AssemblyUnitUnverified => "assembly.unit-unverified",
             Self::AssemblyDatumsUnread => "assembly.datums-unread",
             Self::AssemblyMemberToleranceUnmerged => "assembly.member-tolerance-unmerged",
+            Self::AssemblyConstraintUnresolved => "assembly.constraint-unresolved",
+            Self::AssemblyConstraintFieldUnmapped => "assembly.constraint-field-unmapped",
         }
     }
 
@@ -194,13 +221,20 @@ impl AlibreLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceStreamsUndecoded
             | Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
+            | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
+            | Self::HistoryVariableFilletDirectionAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -224,7 +258,9 @@ impl AlibreLossCode {
             | Self::AssemblyMemberGuidUnmapped
             | Self::AssemblyUnitUnverified
             | Self::AssemblyDatumsUnread
-            | Self::AssemblyMemberToleranceUnmerged => Severity::Warning,
+            | Self::AssemblyMemberToleranceUnmerged
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => Severity::Warning,
         }
     }
 
@@ -251,13 +287,20 @@ impl AlibreLossCode {
                 LossTaxonomy::MetadataNotTransferred
             }
             Self::HistoryOperationUnmapped
+            | Self::HistoryHoleShapeAssumed
             | Self::HistoryConstraintUnmapped
+            | Self::HistorySpatialGeometryUnmapped
+            | Self::HistorySpatialConstraintUnmapped
             | Self::HistorySketchGeometryUnmapped
             | Self::HistoryDimensionAnnotationUnmapped
             | Self::HistoryEdgeSelectionUnresolved
             | Self::HistoryFaceSelectionUnresolved
+            | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSketchUnresolved
+            | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
+            | Self::HistoryVariableFilletDirectionAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -277,7 +320,9 @@ impl AlibreLossCode {
             | Self::AssemblyEntitiesUnread
             | Self::AssemblyRecordUnreadable
             | Self::AssemblyMemberGuidUnmapped
-            | Self::AssemblyDatumsUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            | Self::AssemblyDatumsUnread
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
             Self::AssemblyConfigurationUnmapped
             | Self::AssemblyUnitUnverified
             | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
@@ -327,12 +372,19 @@ mod tests {
                 "source.streams-undecoded",
                 "history.operation-unmapped",
                 "history.sketch-constraint-unmapped",
+                "history.hole-shape-assumed",
                 "history.sketch-geometry-unmapped",
+                "history.spatial-sketch-geometry-unmapped",
+                "history.spatial-sketch-constraint-unmapped",
                 "history.dimension-annotation-unmapped",
                 "history.edge-selection-unresolved",
                 "history.face-selection-unresolved",
                 "history.loft-settings-unmapped",
+                "history.chamfer-settings-unmapped",
+                "history.sweep-settings-unmapped",
+                "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
+                "history.variable-fillet-direction-assumed",
                 "history.state-unread",
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",
@@ -357,6 +409,8 @@ mod tests {
                 "assembly.unit-unverified",
                 "assembly.datums-unread",
                 "assembly.member-tolerance-unmerged",
+                "assembly.constraint-unresolved",
+                "assembly.constraint-field-unmapped",
             ]
         );
     }

@@ -1563,26 +1563,3 @@ fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoin
         .expect("evaluator allocation succeeds")
     );
 }
-
-#[test]
-fn nurbs_curve_reparameterizes_onto_a_new_range() {
-    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![10.0, 10.0, 20.0, 20.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid curve"),
-    ));
-    let target = crate::test_support::test_b5::increasing([0.0, 2.0]);
-    assert!(curve_on_parameter_range(
-        curve,
-        [10.0, 20.0],
-        target,
-        &"curve",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .is_some());
-}

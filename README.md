@@ -1,6 +1,8 @@
 # cadmpeg
 
-Command-line tool and Rust library for inspecting, measuring, and converting native CAD files.
+cadmpeg is a standalone command-line tool and Rust library that compiles parametric CAD design history across native formats, and inspects, measures, and exports native CAD files.
+
+cadmpeg decodes proprietary native CAD files into neutral CADIR v11. Each document contains feature trees, sketches, constraints, expressions, configurations, persistent topological references, and stored geometry. Writers compile that history into editable native target files without an embedded solid-modeling kernel or a runtime dependency on any CAD application. cadmpeg also exports geometry and product data to interchange formats such as STEP, IGES, Rhino, OpenUSD, and Parasolid.
 
 Native CAD formats are proprietary and sparsely documented. cadmpeg implements standalone decoders and writers in Rust using legally possessed CAD files and public specifications. Vendor SDKs, decompiled binaries, and confidential material are prohibited ([LEGAL.md](LEGAL.md)).
 
@@ -66,11 +68,20 @@ Compare geometry between two files, such as a native part and its STEP export:
 cadmpeg diff part.f3d part.step --geometry
 ```
 
+List the parameters of a design, then change one and write a target file that keeps the design history:
+
+```sh
+cadmpeg query params corpus/f3d/join_absorbs_new_body.f3d
+cadmpeg edit corpus/f3d/join_absorbs_new_body.f3d --set d9=4mm -o join.sc --to solidcraft:json-v87
+```
+
+[`crates/cadmpeg/README.md`](crates/cadmpeg/README.md) documents every command.
+
 Measurement definitions, tolerances, and unavailable-quantity codes are specified in [`docs/measurement.md`](docs/measurement.md).
 
 ## Format support
 
-Each format carries an integer level on the support ladder (L0 to L9). Run `cadmpeg inspect <file>` for file-specific capabilities and dialect detection.
+Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg inspect <file>` for file-specific capabilities and dialect detection.
 
 <!-- generated: capability-lines -->
 
@@ -80,6 +91,7 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [STEP Part 21](docs/format-support.md#step-part-21)                                                           | L8    | Full document  | Yes   |
 | [FreeCAD `.FCStd`](docs/format-support.md#freecad-fcstd)                                                      | L5    | Shape complete | Yes   |
 | [Fusion 360 `.f3d`](docs/format-support.md#fusion-360-f3d)                                                    | L5    | Shape complete | Yes   |
+| [SolidCraft `.sc` and `.solidcraft`](docs/format-support.md#solidcraft-sc-and-solidcraft)                     | L5    | Shape complete | Yes   |
 | [Alibre Design `.AD_PRT` and `.AD_ASM`](docs/format-support.md#alibre-design-ad_prt-and-ad_asm)               | L4    | Design records | No    |
 | [Onshape bundle](docs/format-support.md#onshape-bundle)                                                       | L4    | Design records | No    |
 | [SolidWorks `.sldprt`](docs/format-support.md#solidworks-sldprt)                                              | L4    | Design records | Yes   |
@@ -94,10 +106,11 @@ Each format carries an integer level on the support ladder (L0 to L9). Run `cadm
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                    | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt` and `.easm`](docs/format-support.md#solidworks-edrawings-eprt-and-easm)         | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                          | L1    | Opened         | No    |
+| [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                   | L0    | Parsed         | Yes   |
 
 <!-- /generated: capability-lines -->
 
-Profiles and scoring rules live in [docs/format-support.md](docs/format-support.md). Byte-level format specifications and open items live in [`docs/formats/`](docs/formats/).
+Profiles and scoring rules are documented in [docs/format-support.md](docs/format-support.md); byte-level format specifications and open items are in [`docs/formats/`](docs/formats/).
 
 ## Pipeline
 
@@ -108,7 +121,6 @@ input file -> container decoder -> format decoder -> CADIR -> validator -> expor
 - [CADIR version 11](docs/cad-ir.md) and [specification](docs/cadir-v11.md)
 - [Upgrading from CADIR 10](docs/upgrading-to-cadir-11.md)
 - [Architecture](docs/architecture.md)
-- [Format support](docs/format-support.md)
 - [Roadmap](docs/roadmap.md)
 
 ## Development
@@ -129,7 +141,7 @@ cadmpeg convert cube.cadir.json -f step -o cube.step
 
 ## Contributing
 
-Public test files are the primary need. Files dedicated to the public domain under CC0 can be contributed to the [corpus](corpus/README.md). Maintainer-curated NIST MBE PMI specimens sit on a separate track under `LicenseRef-NIST-PD` ([corpus/nist-pmi/README.md](corpus/nist-pmi/README.md)).
+Public test files are the primary need. Files dedicated to the public domain under CC0 can be contributed to the [corpus](corpus/README.md). Maintainer-curated NIST MBE PMI specimens follow a separate track under `LicenseRef-NIST-PD` ([corpus/nist-pmi/README.md](corpus/nist-pmi/README.md)).
 
 Code and specification work:
 

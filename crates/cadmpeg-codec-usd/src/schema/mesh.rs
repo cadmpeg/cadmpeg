@@ -44,6 +44,9 @@ pub(crate) struct Subset {
 /// A mesh read as triangles, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MeshData {
+    pub(crate) colors: Option<(cadmpeg_ir::tessellation::ColorAddressing, Vec<[f64; 4]>)>,
+    pub(crate) color: Option<[f64; 4]>,
+    pub(crate) dropped_colors: Vec<String>,
     pub(crate) points: Vec<[f64; 3]>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) normals: Normals,
@@ -211,7 +214,11 @@ pub(crate) fn read(
             None => dropped_texture_coordinates.push(short),
         }
     }
+    let color_data = mesh_colors(prim, points.len(), &counts, &triangles, &corners, issues);
     Ok(MeshData {
+        colors: color_data.colors,
+        color: color_data.color,
+        dropped_colors: color_data.dropped,
         points,
         triangles,
         normals,
@@ -380,6 +387,172 @@ fn subsets(
         });
     }
     (kept, dropped)
+}
+
+struct ColorPrimvar<const N: usize> {
+    interpolation: Interpolation,
+    values: Vec<[f64; N]>,
+}
+
+fn color_primvar<const N: usize>(
+    prim: &Prim<'_>,
+    name: &str,
+    points: usize,
+    counts: &[i128],
+    issues: &mut Issues,
+) -> Result<Option<ColorPrimvar<N>>, ()> {
+    if !prim.has_attribute(name) {
+        return Ok(None);
+    }
+    if let Some(meta) = prim.attribute_metadata(name, "elementSize") {
+        use crate::text::syntax::{MetaValue, Value};
+        if !matches!(&meta.value, MetaValue::Value(Value::Number(n)) if n.integer == Some(1)) {
+            return Err(());
+        }
+    }
+    let flat = reals(prim, name, N, issues).ok_or(())?;
+    let values: Vec<[f64; N]> = flat
+        .chunks_exact(N)
+        .map(|chunk| std::array::from_fn(|i| chunk[i]))
+        .collect();
+    let values = if prim.has_attribute(&format!("{name}:indices")) {
+        integers(prim, &format!("{name}:indices"), issues)
+            .ok_or(())?
+            .iter()
+            .map(|i| index(*i).and_then(|i| values.get(i).copied()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(())?
+    } else {
+        values
+    };
+    if prim.attribute_metadata(name, "interpolation").is_some()
+        && prim
+            .attribute_metadata_text(name, "interpolation")
+            .is_none()
+    {
+        return Err(());
+    }
+    let interpolation = interpolation(prim, name, Interpolation::Constant).ok_or(())?;
+    let expected = match interpolation {
+        Interpolation::Constant => 1,
+        Interpolation::Uniform => counts.len(),
+        Interpolation::Vertex => points,
+        Interpolation::FaceVarying => counts
+            .iter()
+            .try_fold(0usize, |n, count| n.checked_add(index(*count)?))
+            .ok_or(())?,
+    };
+    if values.len() != expected || values.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(());
+    }
+    Ok(Some(ColorPrimvar {
+        interpolation,
+        values,
+    }))
+}
+
+struct MeshColorData {
+    color: Option<[f64; 4]>,
+    colors: Option<(cadmpeg_ir::tessellation::ColorAddressing, Vec<[f64; 4]>)>,
+    dropped: Vec<String>,
+}
+
+fn mesh_colors(
+    prim: &Prim<'_>,
+    points: usize,
+    counts: &[i128],
+    triangles: &[[u32; 3]],
+    corners: &[Corner],
+    issues: &mut Issues,
+) -> MeshColorData {
+    use cadmpeg_ir::tessellation::ColorAddressing;
+    let mut dropped = Vec::new();
+    let mut read = |name: &str, result: Result<_, ()>| match result {
+        Ok(value) => value,
+        Err(()) => {
+            dropped.push(name.to_owned());
+            None
+        }
+    };
+    let color = read(
+        "displayColor",
+        color_primvar::<3>(prim, "primvars:displayColor", points, counts, issues),
+    );
+    let opacity = match color_primvar::<1>(prim, "primvars:displayOpacity", points, counts, issues)
+    {
+        Ok(value) => value,
+        Err(()) => {
+            dropped.push("displayOpacity".to_owned());
+            None
+        }
+    };
+    let ci = color
+        .as_ref()
+        .map_or(Interpolation::Constant, |v| v.interpolation);
+    let oi = opacity
+        .as_ref()
+        .map_or(Interpolation::Constant, |v| v.interpolation);
+    let addressing = match (ci, oi) {
+        (Interpolation::Constant, Interpolation::Constant) => None,
+        (Interpolation::FaceVarying, _)
+        | (_, Interpolation::FaceVarying)
+        | (Interpolation::Vertex, Interpolation::Uniform)
+        | (Interpolation::Uniform, Interpolation::Vertex) => Some(ColorAddressing::Corner),
+        (Interpolation::Vertex, _) | (_, Interpolation::Vertex) => Some(ColorAddressing::Vertex),
+        _ => Some(ColorAddressing::Triangle),
+    };
+    let sample = |interpolation, vertex: usize, face: usize, corner: usize| match interpolation {
+        Interpolation::Constant => 0,
+        Interpolation::Uniform => face,
+        Interpolation::Vertex => vertex,
+        Interpolation::FaceVarying => corner,
+    };
+    let value = |vertex, face, corner| {
+        let [r, g, b] = color
+            .as_ref()
+            .map_or([0.5; 3], |v| v.values[sample(ci, vertex, face, corner)]);
+        let [a] = opacity
+            .as_ref()
+            .map_or([1.0], |v| v.values[sample(oi, vertex, face, corner)]);
+        [r, g, b, a]
+    };
+    let Some(addressing) = addressing else {
+        return MeshColorData {
+            color: (color.is_some() || opacity.is_some()).then(|| value(0, 0, 0)),
+            colors: None,
+            dropped,
+        };
+    };
+    let values = match addressing {
+        ColorAddressing::Vertex => Some((0..points).map(|v| value(v, 0, 0)).collect()),
+        ColorAddressing::Triangle => Some(corners.iter().map(|c| value(0, c.face, 0)).collect()),
+        ColorAddressing::Corner => triangles
+            .iter()
+            .zip(corners)
+            .flat_map(|(triangle, c)| {
+                (0..3).map(|i| {
+                    Some(value(
+                        usize::try_from(triangle[i]).ok()?,
+                        c.face,
+                        c.face_vertices[i],
+                    ))
+                })
+            })
+            .collect(),
+    };
+    if values.is_none() {
+        if color.is_some() {
+            dropped.push("displayColor".to_owned());
+        }
+        if opacity.is_some() {
+            dropped.push("displayOpacity".to_owned());
+        }
+    }
+    MeshColorData {
+        color: None,
+        colors: values.map(|values| (addressing, values)),
+        dropped,
+    }
 }
 
 /// The constant display color and opacity of a gprim, when constant.

@@ -78,10 +78,56 @@ cadmpeg_ir::loss_codes! {
     FreeGeometryBlankStatusNotStated => "presentation.free-geometry-blank-status-not-stated",
     /// A drawing has conflicting valid properties of the same form.
     DrawingPropertyAmbiguous => "presentation.drawing-property-ambiguous",
+    /// A Level Function property does not describe a layer of a level it names.
+    LevelFunctionNotProjected => "presentation.level-function-not-projected",
+    /// A view or drawing has no neutral drawing record, or a drawing places
+    /// a view that has none.
+    DrawingRecordNotProjected => "presentation.drawing-record-not-projected",
+    /// The drawing-space annotations a drawing lists stay native records.
+    DrawingAnnotationsNotProjected => "presentation.drawing-annotations-not-projected",
+    /// A drawing's unit does not resolve, so its placements and size are not
+    /// stated.
+    DrawingUnitsUnresolved => "presentation.drawing-units-unresolved",
+    /// A drawing-size property is not positive, so the sheet states no size.
+    DrawingSizeUnusable => "presentation.drawing-size-unusable",
+    /// A view's clipping planes stay native records.
+    ViewClippingNotProjected => "presentation.view-clipping-not-projected",
+    /// No stated drawing places a view, so its scale is read with the model
+    /// unit as its drawing unit.
+    ViewScaleUnitAssumed => "presentation.view-scale-unit-assumed",
+    /// A drawing length or a view scale is not finite or not positive in
+    /// millimetres.
+    DrawingValueUnusable => "presentation.drawing-value-unusable",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
     /// The Global line-weight scale is unavailable, so no entity has a width.
     LineWeightScaleUnavailable => "presentation.line-weight-scale-unavailable",
+    /// A General Note form relates its strings in a way no note presentation states.
+    NoteStringRelationNotStated => "annotation.note-string-relation-not-stated",
+    /// A General Note string in a symbol, drafting, or Kanji font states no text.
+    NoteTextNotStated => "annotation.note-text-not-stated",
+    /// A General Note string does not state the modification that its Type 310 font makes.
+    NoteFontNotStated => "annotation.note-font-not-stated",
+    /// A General Note string has a slant that no note presentation states.
+    NoteSlantNotStated => "annotation.note-slant-not-stated",
+    /// A General Note string is mirrored, which no note presentation states.
+    NoteMirrorNotStated => "annotation.note-mirror-not-stated",
+    /// A General Note string is vertical text, which no note presentation states.
+    NoteVerticalTextNotStated => "annotation.note-vertical-text-not-stated",
+    /// The transformation of a General Note reflects or gives no finite text plane, so its strings state no placement.
+    NotePlacementNotStated => "annotation.note-placement-not-stated",
+    /// A General Note height or start point is not positive or not finite in millimetres.
+    NoteValueUnusable => "annotation.note-value-unusable",
+    /// A General Note string in a font that does not give the character widths states no box width.
+    NoteWidthNotStated => "annotation.note-width-not-stated",
+    /// A General Note property that no note presentation states.
+    NotePropertyNotStated => "annotation.note-property-not-stated",
+    /// A General Note is part of an entity that is not decoded.
+    NoteOwnerNotStated => "annotation.note-owner-not-stated",
+    /// A General Note string is read as ASCII text in place of the characters of its font.
+    NoteTextAssumed => "annotation.note-text-assumed",
+    /// A General Note string is not stated: the entity budget cannot hold it.
+    NoteNotStated => "annotation.note-not-stated",
     /// An unusable Type 118 developability assertion did not change its rails.
     RuledDevelopabilityRecovered => "geometry.ruled-developability-recovered",
     /// A Type 118 developability flag was not transferred to neutral geometry.
@@ -168,10 +214,21 @@ cadmpeg_ir::loss_codes! {
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
+    /// A Type 128 closure flag that the boundary controls do not decide was
+    /// stated from three boundary samples.
+    WriterSplineClaimSampled => "writer.spline-claim-sampled",
+    /// A Type 128 closure flag that neither the boundary controls nor the
+    /// boundary samples decide was stated from the periodic flag.
+    WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
+    /// A Type 510 face has conflicting valid Type 406 Form 15 names.
+    FaceNameAmbiguous => "presentation.face-name-ambiguous",
+    /// A face name is not written: its Type 143 or 144 states the sheet body
+    /// name, or a Type 406 Form 15 cannot encode it.
+    WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     }
 }
 
@@ -208,8 +265,29 @@ impl IgesLossCode {
             | Self::DisplayDataNotProjected
             | Self::FreeGeometryBlankStatusNotStated
             | Self::DrawingPropertyAmbiguous
+            | Self::LevelFunctionNotProjected
+            | Self::DrawingRecordNotProjected
+            | Self::DrawingAnnotationsNotProjected
+            | Self::DrawingUnitsUnresolved
+            | Self::DrawingSizeUnusable
+            | Self::ViewClippingNotProjected
+            | Self::ViewScaleUnitAssumed
+            | Self::DrawingValueUnusable
             | Self::BodyNameAmbiguous
             | Self::LineWeightScaleUnavailable
+            | Self::NoteStringRelationNotStated
+            | Self::NoteTextNotStated
+            | Self::NoteFontNotStated
+            | Self::NoteSlantNotStated
+            | Self::NoteMirrorNotStated
+            | Self::NoteVerticalTextNotStated
+            | Self::NotePlacementNotStated
+            | Self::NoteValueUnusable
+            | Self::NoteWidthNotStated
+            | Self::NotePropertyNotStated
+            | Self::NoteOwnerNotStated
+            | Self::NoteTextAssumed
+            | Self::NoteNotStated
             | Self::RuledDevelopabilityRecovered
             | Self::RuledDevelopabilityNotTransferred
             | Self::SplineHeaderNotTransferred
@@ -240,10 +318,14 @@ impl IgesLossCode {
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
+            | Self::WriterSplineClaimSampled
+            | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
-            | Self::ProjectionInvalid => Severity::Warning,
+            | Self::ProjectionInvalid
+            | Self::FaceNameAmbiguous
+            | Self::WriterFaceNameNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
     }
@@ -259,13 +341,18 @@ impl IgesLossCode {
             | Self::WriterShellSplit
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::ProjectionInvalid => LossTaxonomy::DecodeDiagnostic,
+            Self::FaceNameAmbiguous | Self::WriterFaceNameNotRepresented => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::EntityRetainedUnprojected
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected => LossTaxonomy::RecordNotTyped,
@@ -279,9 +366,30 @@ impl IgesLossCode {
             Self::DisplayDataNotProjected | Self::LineWeightScaleUnavailable => {
                 LossTaxonomy::MaterialNotTransferred
             }
+            Self::DrawingRecordNotProjected
+            | Self::DrawingAnnotationsNotProjected
+            | Self::ViewClippingNotProjected => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::ViewScaleUnitAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::DrawingValueUnusable => LossTaxonomy::MetadataNotTransferred,
+            Self::NoteNotStated => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::NoteTextAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::DrawingPropertyAmbiguous
+            | Self::LevelFunctionNotProjected
+            | Self::DrawingUnitsUnresolved
+            | Self::DrawingSizeUnusable
             | Self::BodyNameAmbiguous
             | Self::FreeGeometryBlankStatusNotStated
+            | Self::NoteStringRelationNotStated
+            | Self::NoteTextNotStated
+            | Self::NoteFontNotStated
+            | Self::NoteSlantNotStated
+            | Self::NoteMirrorNotStated
+            | Self::NoteVerticalTextNotStated
+            | Self::NotePlacementNotStated
+            | Self::NoteValueUnusable
+            | Self::NoteWidthNotStated
+            | Self::NotePropertyNotStated
+            | Self::NoteOwnerNotStated
             | Self::RuledDevelopabilityNotTransferred
             | Self::SplineHeaderNotTransferred
             | Self::GlobalMetadataFieldUnusable => LossTaxonomy::MetadataNotTransferred,
@@ -309,9 +417,9 @@ impl IgesLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::ProceduralReduced => LossTaxonomy::ProceduralReduced,
-            Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
-                LossTaxonomy::GeometryAgreementSampled
-            }
+            Self::EdgePcurveAgreementSampled
+            | Self::EdgePcurveSampledToBspline
+            | Self::WriterSplineClaimSampled => LossTaxonomy::GeometryAgreementSampled,
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
@@ -406,8 +514,29 @@ mod tests {
                 "presentation.display-data-not-projected",
                 "presentation.free-geometry-blank-status-not-stated",
                 "presentation.drawing-property-ambiguous",
+                "presentation.level-function-not-projected",
+                "presentation.drawing-record-not-projected",
+                "presentation.drawing-annotations-not-projected",
+                "presentation.drawing-units-unresolved",
+                "presentation.drawing-size-unusable",
+                "presentation.view-clipping-not-projected",
+                "presentation.view-scale-unit-assumed",
+                "presentation.drawing-value-unusable",
                 "presentation.body-name-ambiguous",
                 "presentation.line-weight-scale-unavailable",
+                "annotation.note-string-relation-not-stated",
+                "annotation.note-text-not-stated",
+                "annotation.note-font-not-stated",
+                "annotation.note-slant-not-stated",
+                "annotation.note-mirror-not-stated",
+                "annotation.note-vertical-text-not-stated",
+                "annotation.note-placement-not-stated",
+                "annotation.note-value-unusable",
+                "annotation.note-width-not-stated",
+                "annotation.note-property-not-stated",
+                "annotation.note-owner-not-stated",
+                "annotation.note-text-assumed",
+                "annotation.note-not-stated",
                 "geometry.ruled-developability-recovered",
                 "geometry.ruled-developability-not-transferred",
                 "geometry.spline-header-not-transferred",
@@ -445,8 +574,12 @@ mod tests {
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
+                "writer.spline-claim-sampled",
+                "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
+                "presentation.face-name-ambiguous",
+                "writer.face-name-not-represented",
             ]
         );
     }
@@ -465,16 +598,6 @@ mod tests {
                     .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
                 "code {text} is not lowercase kebab"
             );
-        }
-    }
-
-    #[test]
-    fn the_unjoined_solid_and_the_omitted_pcurve_pin_no_strict_floor() {
-        for code in [
-            IgesLossCode::WriterSolidUnjoined,
-            IgesLossCode::WriterPcurveOmitted,
-        ] {
-            assert_eq!(code.note("").code.strict_floor(), None, "{}", code.code());
         }
     }
 

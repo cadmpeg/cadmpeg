@@ -30,12 +30,6 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
         "{:?}",
         report.losses()
     );
-    assert_eq!(
-        model.ir.geometry.bodies.len(),
-        1,
-        "intermediate bodies must not enter final geometry"
-    );
-    assert!(!has_unsupported(&report), "{:?}", report.losses());
     let root = model
         .ir
         .model
@@ -43,6 +37,17 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
         .iter()
         .find(|definition| definition.is_root())
         .unwrap();
+    assert_eq!(
+        root.bodies.len(),
+        1,
+        "intermediate bodies must not enter the root definition's final geometry"
+    );
+    assert_eq!(
+        model.ir.geometry.bodies.len(),
+        2,
+        "host and retained referenced Part Studio bodies must both be present"
+    );
+    assert!(!has_unsupported(&report), "{:?}", report.losses());
     assert_eq!(
         root.storage,
         cadmpeg_ir::products::Storage::File {
@@ -103,6 +108,42 @@ fn a_consumed_intermediate_part_name_is_reported() {
 }
 
 #[test]
+fn an_intermediate_part_name_without_a_current_body_is_charged_to_its_feature() {
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == "partstudios/studio/bodydetails/4.json" {
+            value["bodies"][0]["id"] = json!("finished");
+        }
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let charged: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss))
+        .collect();
+    assert_eq!(charged.len(), 1, "{:?}", result.report().losses);
+    assert!(
+        charged[0].message.ends_with("; subject: Plate"),
+        "{}",
+        charged[0].message
+    );
+}
+
+#[test]
+fn an_intermediate_part_name_that_matches_a_current_body_is_not_charged() {
+    let result = crate::test_support::review::decode(&fixture("derived"));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn derived_resolved_parts_can_select_the_entire_referenced_studio() {
     let bytes = changed(&fixture("derived"), |path, value| {
         if path == HOST {
@@ -134,7 +175,6 @@ fn derived_reference_mismatches_and_unresolved_boolean_bodies_stop_history() {
         "old-ui",
         "part-identity",
         "unspecified-parameter",
-        "old-derived-type",
         "old-boolean-type",
         "subset",
         "source-query",
@@ -199,7 +239,6 @@ fn derived_reference_mismatches_and_unresolved_boolean_bodies_stop_history() {
                         .as_array_mut()
                         .unwrap()
                         .push(json!({"parameterId":"mateConnector","value":true})),
-                    "old-derived-type" => value["features"][2]["featureType"] = json!("derived"),
                     "subset" => {
                         value["features"][2]["parameters"][1]["partQuery"]["queries"] =
                             json!([{"deterministicIds":["another-source-part"]}]);
@@ -579,7 +618,14 @@ fn unmatched_root_element_leaves_the_studio_to_the_assembly_selection() {
 #[test]
 fn creator_of_the_only_final_body_records_it_beside_a_derived_feature() {
     let (model, report) = read(&fixture("derived")).unwrap();
-    let body = &model.ir.geometry.bodies[0].id;
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    let body = &root.bodies[0];
     let names = model.ir.design.names.entries();
     let entry = names
         .iter()
@@ -669,4 +715,390 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         "{:?}",
         report.losses()
     );
+}
+
+#[test]
+fn derived_reference_uses_nested_bundle_with_external_entry_present() {
+    let bytes = changed(&fixture("derived"), |name, value| {
+        if name == "manifest.json" {
+            value["external_format"] = json!(1);
+            value["external"] = json!([{"documentId":"111111111111111111111111","elementId":"444444444444444444444444","versionId":"222222222222222222222222","fetched":"external/0"}]);
+        }
+    });
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"]
+    );
+    assert!(!has_unsupported(&report));
+}
+
+#[test]
+fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
+    use crate::test_support::review::{cadir_round_trip, decode, design_operation, validate};
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks};
+    use cadmpeg_ir::products::Storage;
+
+    let expected_def_id =
+        "onshape:model:definition#111111111111111111111111/222222222222222222222222/444444444444444444444444";
+    let expected_step_path =
+        "references/111111111111111111111111/222222222222222222222222/444444444444444444444444/partstudios/444444444444444444444444/export.step";
+    let ref_qualifier =
+        "111111111111111111111111/222222222222222222222222/444444444444444444444444@";
+
+    for feature_type in ["importDerived", "derived"] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == HOST {
+                value["features"][2]["featureType"] = json!(feature_type);
+            }
+        });
+        let result = decode(&bytes);
+        let ir = result.ir();
+
+        // Both the root definition and the retained File definition exist with expected storages.
+        let ref_def = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|def| def.id.as_str() == expected_def_id)
+            .expect("retained referenced Part Studio definition");
+        let Storage::File { document, source } = &ref_def.storage else {
+            panic!("expected retained Storage::File, got {:?}", ref_def.storage);
+        };
+        assert_eq!(
+            document.path.as_ref().map(NonBlankString::as_str),
+            Some(expected_step_path)
+        );
+        assert_eq!(
+            document.document_id.as_ref().map(NonBlankString::as_str),
+            Some("111111111111111111111111")
+        );
+        assert_eq!(
+            document.version.as_ref().map(NonBlankString::as_str),
+            Some("222222222222222222222222")
+        );
+        assert_eq!(
+            document.object.as_ref().map(NonBlankString::as_str),
+            Some("444444444444444444444444")
+        );
+        assert!(source.is_some());
+        assert_eq!(ref_def.bodies.len(), 1);
+        let ref_body_id = &ref_def.bodies[0];
+        assert!(
+            ref_body_id.as_str().contains(ref_qualifier),
+            "unexpected ref body id: {ref_body_id}"
+        );
+        assert!(
+            ir.model
+                .assets
+                .iter()
+                .any(|asset| asset.name.as_ref().map(NonBlankString::as_str)
+                    == Some(expected_step_path)),
+            "referenced STEP export asset must survive"
+        );
+
+        // Referenced design scope, timeline, sketch, extrude, and parameters are retained.
+        let ref_scope = ir
+            .design
+            .scopes
+            .iter()
+            .find(|scope| scope.definition == ref_def.id)
+            .expect("retained referenced design scope");
+        assert_eq!(ref_scope.roots.len(), 1);
+        let ref_feature_ids: Vec<_> = ir
+            .design
+            .features
+            .iter()
+            .filter(|f| f.id.as_str().contains(ref_qualifier))
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(ref_feature_ids.len(), 2);
+        assert!(ir
+            .design
+            .sketches
+            .iter()
+            .any(|s| s.id.as_str().contains(ref_qualifier)));
+        assert!(ir
+            .design
+            .parameters
+            .iter()
+            .any(|p| p.id.as_str().contains(ref_qualifier)));
+
+        // Check Link.document, Link.source, and source_settings["onshape:body_bindings"].
+        let derived_feature = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str() == crate::reader::id("feature", "Derived"))
+            .unwrap();
+        let FeatureOperation::Stored {
+            bodies,
+            origin: StoredOrigin::Linked(link),
+            source_settings,
+            ..
+        } = &derived_feature.definition.operation
+        else {
+            panic!("expected Stored::Linked on Derived feature");
+        };
+        assert!(bodies.is_none());
+        let Link {
+            source: Some(source_selection),
+            document: Some(doc_ref),
+            ..
+        } = link.as_ref()
+        else {
+            panic!("expected Link.source and Link.document: {link:?}");
+        };
+        assert_eq!(doc_ref.definition, ref_def.id);
+        let Picks::Named(picks) = &source_selection.picks else {
+            panic!("expected named picks in Link.source");
+        };
+        assert_eq!(picks.as_slice().len(), 1);
+        let pick = &picks.as_slice()[0];
+        assert_eq!(pick.context, Some(PickContext::Definition(doc_ref.clone())));
+        assert_eq!(
+            pick.resolved,
+            Some(vec![EntityRef::Body(ref_body_id.clone())])
+        );
+        assert!(
+            matches!(
+                &pick.target,
+                PickTarget::Entity(topo)
+                    if format!("{topo:?}").contains(ref_qualifier)
+            ),
+            "expected rescoped TopoName target, got {:?}",
+            pick.target
+        );
+
+        let bindings_key = cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            "body_bindings",
+        )
+        .unwrap();
+        let Some(NativeOption::List(bindings)) = source_settings.get(&bindings_key) else {
+            panic!("missing onshape:body_bindings in {source_settings:?}");
+        };
+        assert_eq!(bindings.len(), 1);
+        let NativeOption::List(pair) = &bindings[0] else {
+            panic!("expected [host_native, selection] pair");
+        };
+        assert!(matches!(
+            &pair[0],
+            NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(host))
+                if host.as_str() == "inserted"
+        ));
+        let NativeOption::Selection(binding_selection) = &pair[1] else {
+            panic!("expected Selection in body binding");
+        };
+        let Picks::Named(binding_picks) = &binding_selection.picks else {
+            panic!("expected named pick in body binding");
+        };
+        assert_eq!(binding_picks.as_slice(), std::slice::from_ref(pick));
+
+        // Verify wire round-trip and CADIR v11 validation pass.
+        assert_eq!(design_operation(ir, "Derived")["kind"], "stored");
+        let _ = cadir_round_trip(&result);
+        validate(result);
+    }
+}
+
+#[test]
+fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
+    use crate::test_support::review::{decode, validate};
+    use cadmpeg_ir::products::Storage;
+
+    let base_bytes = fixture("derived");
+    let mut archive = zip::ZipArchive::new(Cursor::new(&base_bytes)).unwrap();
+    let mut entries = std::collections::BTreeMap::new();
+    for i in 0..archive.len() {
+        let mut member = archive.by_index(i).unwrap();
+        let mut data = Vec::new();
+        member.read_to_end(&mut data).unwrap();
+        entries.insert(member.name().unwrap().into_owned(), data);
+    }
+
+    let doc = "111111111111111111111111";
+    let ver = "222222222222222222222222";
+    let mid_elem = "333333333333333333333333";
+    let leaf_elem = "444444444444444444444444";
+    let mid_prefix = format!("references/{doc}/{ver}/{mid_elem}/");
+    let leaf_prefix = format!("references/{doc}/{ver}/{leaf_elem}/");
+
+    // Copy Host into Mid (`3333...`) and copy Leaf (`4444...`) inside Mid's nested `references/`,
+    // editing Mid's manifest/derived feature to use the legacy `"derived"` spelling.
+    let mut nested = std::collections::BTreeMap::new();
+    for (name, data) in &entries {
+        if let Some(rest) = name.strip_prefix("partstudios/studio/") {
+            nested.insert(
+                format!("{mid_prefix}partstudios/{mid_elem}/{rest}"),
+                data.clone(),
+            );
+        } else if name == "manifest.json" {
+            let mut m: Value = json::from_slice(data).unwrap();
+            m["elements"] = json!([{"id": mid_elem, "type": "PARTSTUDIO"}]);
+            m["root_element"] = json!(mid_elem);
+            nested.insert(
+                format!("{mid_prefix}manifest.json"),
+                json::to_vec(&m).unwrap(),
+            );
+        } else if let Some(rest) = name.strip_prefix(&leaf_prefix) {
+            nested.insert(format!("{mid_prefix}{leaf_prefix}{rest}"), data.clone());
+        }
+    }
+    let mid_features_path = format!("{mid_prefix}partstudios/{mid_elem}/features.json");
+    let mut mid_features: Value = json::from_slice(&nested[&mid_features_path]).unwrap();
+    mid_features["features"][2]["featureType"] = json!("derived");
+    nested.insert(mid_features_path, json::to_vec(&mid_features).unwrap());
+    entries.extend(nested);
+
+    // Update Host to derive Mid (`importDerived`) -> Cut -> derive Leaf (`derived`) -> CutLeaf.
+    let mut host_features: Value = json::from_slice(&entries[HOST]).unwrap();
+    let base_sketch = host_features["features"][0].clone();
+    let plate = host_features["features"][1].clone();
+    let mut derived_mid = host_features["features"][2].clone();
+    derived_mid["featureId"] = json!("DerivedMid");
+    derived_mid["name"] = json!("DerivedMid");
+    derived_mid["parameters"][1]["elementId"] = json!(mid_elem);
+    let mut cut_mid = host_features["features"][3].clone();
+    cut_mid["featureId"] = json!("CutMid");
+    cut_mid["name"] = json!("CutMid");
+    cut_mid["parameters"][2]["queries"][0]["deterministicIds"] = json!(["from_mid"]);
+    let mut derived_leaf = host_features["features"][2].clone();
+    derived_leaf["featureId"] = json!("DerivedLeaf");
+    derived_leaf["name"] = json!("DerivedLeaf");
+    derived_leaf["featureType"] = json!("derived");
+    let mut cut_leaf = host_features["features"][3].clone();
+    cut_leaf["featureId"] = json!("CutLeaf");
+    cut_leaf["name"] = json!("CutLeaf");
+    cut_leaf["parameters"][2]["queries"][0]["deterministicIds"] = json!(["from_leaf"]);
+    host_features["features"] = json!([
+        base_sketch,
+        plate,
+        derived_mid,
+        cut_mid,
+        derived_leaf,
+        cut_leaf,
+    ]);
+    entries.insert(HOST.to_owned(), json::to_vec(&host_features).unwrap());
+
+    let bd = |bodies: Value| {
+        json::to_vec(&json!({
+            "bodies": bodies,
+            "microversionId": "synthetic-microversion"
+        }))
+        .unwrap()
+    };
+    entries.insert(
+        "partstudios/studio/bodydetails/0.json".into(),
+        bd(json!([])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/1.json".into(),
+        bd(json!([])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/2.json".into(),
+        bd(json!([{"id":"base","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]}])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/3.json".into(),
+        bd(json!([
+            {"id":"base","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]},
+            {"id":"from_mid","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]}
+        ])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/4.json".into(),
+        bd(json!([{"id":"base","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]}])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/5.json".into(),
+        bd(json!([
+            {"id":"base","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]},
+            {"id":"from_leaf","properties":{"name":"Tool"},"type":"SOLID","edges":[],"faces":[],"vertices":[]}
+        ])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/6.json".into(),
+        bd(json!([{"id":"base","properties":{"name":"Plate"},"type":"SOLID","edges":[],"faces":[],"vertices":[]}])),
+    );
+    entries.insert(
+        "partstudios/studio/bodydetails/index.json".into(),
+        json::to_vec(&json!([0, 1, 2, 3, 4, 5, 6])).unwrap(),
+    );
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in entries {
+        zip.start_file(&name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    let diamond_bytes = zip.finish().unwrap().into_inner();
+
+    let result = decode(&diamond_bytes);
+    let ir = result.ir();
+
+    // Expect exactly 3 definitions: root, Mid, and Leaf (Leaf is deduplicated).
+    assert_eq!(ir.model.product_definitions.len(), 3);
+    let file_defs: Vec<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|def| {
+            matches!(
+                def.storage,
+                Storage::File {
+                    source: Some(_),
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(file_defs.len(), 2, "{:?}", result.report().losses);
+    assert_eq!(ir.design.scopes.len(), 3);
+    validate(result);
+}
+
+#[test]
+fn refused_derived_reference_keeps_external_storage_without_retaining_studio() {
+    use crate::test_support::review::{decode, validate};
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::products::Storage;
+
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == HOST {
+            value["features"][2]["parameters"][1]["versionId"] = json!("666666666666666666666666");
+        }
+    });
+    let result = decode(&bytes);
+    let ir = result.ir();
+    assert_eq!(ir.design.scopes.len(), 1);
+    let ext = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| matches!(def.storage, Storage::External(_)))
+        .expect("refused derived feature keeps Storage::External");
+    let derived = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == crate::reader::id("feature", "Derived"))
+        .unwrap();
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        source_settings,
+        ..
+    } = &derived.definition.operation
+    else {
+        panic!("expected Stored::Linked");
+    };
+    assert!(link.source.is_none());
+    assert_eq!(link.document.as_ref().map(|d| &d.definition), Some(&ext.id));
+    assert!(source_settings.is_empty());
+    validate(result);
 }

@@ -26,18 +26,20 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, BlockInstance, BoundedCurve, Contact, DefiningRole, Derivation,
     DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
     Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-    SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
-    SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation, SketchSlot, SketchSolve,
-    SketchSpace, SketchText, SlotKind, SolveState, Spatial, SpatialCurve, SpatialSketch,
-    SplineHandle, TextAlign, TextContent, TextHorizontalBox, TextLayout, TextVerticalBox,
+    SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+    SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
+    SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial, SpatialCurve,
+    SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox, TextLayout,
+    TextVerticalBox,
 };
 use crate::design::options::{NativeOptions, ProjectionDirection};
-use crate::design::selection::PrincipalEntity;
+use crate::design::selection::{BoundaryUse, Fragment, PrincipalEntity};
 use crate::document::{CadIr, Design};
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::test_support::nurbs;
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
@@ -146,6 +148,28 @@ fn solves() -> Vec<SketchSolve> {
     ]
 }
 
+fn sketch_loops() -> Vec<SketchLoop> {
+    let piece = BoundaryUse {
+        fragment: Some(Fragment {
+            ends: Some([point2(1.0, 0.0), point2(0.0, 1.0)]),
+            ..Fragment::of(1, 3)
+        }),
+        reversed: Some(true),
+        ..BoundaryUse::whole(id("sketch-entity", 2))
+    };
+    vec![
+        SketchLoop::Boundary(vec![
+            BoundaryUse {
+                reversed: Some(false),
+                ..BoundaryUse::whole(id("sketch-entity", 1))
+            },
+            piece,
+        ]),
+        SketchLoop::Unread,
+        SketchLoop::Boundary(vec![BoundaryUse::whole(id("sketch-entity", 3))]),
+    ]
+}
+
 fn sketches() -> Vec<Sketch> {
     sketch_planes()
         .into_iter()
@@ -154,6 +178,7 @@ fn sketches() -> Vec<Sketch> {
         .map(|(key, (plane, solve))| {
             let named = key % 2 == 0;
             Sketch {
+                loops: if named { sketch_loops() } else { Vec::new() },
                 id: id("sketch", u32::try_from(key).unwrap()),
                 owner: id("feature", 1),
                 name: named.then(|| "Sketch1".to_owned()),
@@ -442,11 +467,29 @@ fn block_instances() -> Vec<BlockInstance> {
             block: id("sketch", 9),
             angle: Some(lit(angle(0.75))),
             scale: Some(lit(real(2.0))),
+            placement: Some(
+                Transform2::affine([[0.0, -2.0, 10.0], [2.0, 0.0, 20.0]]).expect("finite map"),
+            ),
         },
         BlockInstance {
             block: id("sketch", 9),
             angle: None,
             scale: None,
+            placement: None,
+        },
+        BlockInstance {
+            block: id("sketch", 9),
+            angle: None,
+            scale: None,
+            placement: Some(Transform2::identity()),
+        },
+        BlockInstance {
+            block: id("sketch", 9),
+            angle: None,
+            scale: None,
+            placement: Some(
+                Transform2::affine([[2.0, 0.5, 4.0], [0.0, -3.0, -5.0]]).expect("finite map"),
+            ),
         },
     ]
 }
@@ -913,6 +956,7 @@ fn every_sketch_type_round_trips() {
     report.check("SpatialSketch", spatial_sketches());
     report.check("SketchSolve", solves());
     report.check("SolveState", solve_states());
+    report.check("SketchLoop", sketch_loops());
     report.check("DefiningRole", defining_roles());
     report.check("PlanarCurve", planar_curves());
     report.check("SpatialCurve", spatial_curves());
@@ -1195,4 +1239,70 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
         }
     }
     assert_eq!(ordered.major_first(), ordered);
+}
+
+#[test]
+fn block_instance_placement_distinguishes_identity_from_unresolved_and_reads_strictly() {
+    use crate::one_zero::OneZero;
+
+    let unresolved = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: None,
+    };
+    let unresolved_json = to_value(&unresolved);
+    assert_eq!(unresolved_json, json!({"block": "test:design:sketch#9"}));
+
+    let identity = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: Some(Transform2::identity()),
+    };
+    let identity_json = to_value(&identity);
+    assert_eq!(
+        identity_json,
+        json!({
+            "block": "test:design:sketch#9",
+            "placement": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        })
+    );
+    assert_ne!(unresolved_json, identity_json);
+
+    let legacy_read: BlockInstance =
+        serde_json::from_str(r#"{"block":"test:design:sketch#9"}"#).expect("legacy reads");
+    assert_eq!(legacy_read, unresolved);
+    let identity_read: BlockInstance =
+        cadmpeg_core::serde_erase::json::from_value(identity_json.clone()).expect("identity reads");
+    assert_eq!(identity_read, identity);
+    assert_ne!(legacy_read, identity_read);
+
+    let mut nulled = identity_json.clone();
+    nulled["placement"] = serde_json::Value::Null;
+    let message = refuses::<BlockInstance>(&nulled.to_string());
+    assert!(message.contains("placement"), "{message}");
+
+    refuses::<BlockInstance>(
+        r#"{"block":"test:design:sketch#9","placement":[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]]}"#,
+    );
+    refuses::<BlockInstance>(
+        r#"{"block":"test:design:sketch#9","placement":[[1.0,0.0,0.0],[0.0,null,0.0]]}"#,
+    );
+
+    let mut neg_zero = BlockInstance {
+        block: id("sketch", 9),
+        angle: None,
+        scale: None,
+        placement: Some(
+            Transform2::affine([[1.0, -0.0, -0.0], [-0.0, 1.0, -0.0]]).expect("finite map"),
+        ),
+    };
+    neg_zero.one_zero();
+    let rows = neg_zero.placement.expect("placement").affine_rows();
+    for value in rows.into_iter().flatten() {
+        if value == 0.0 {
+            assert_eq!(value.to_bits(), 0);
+        }
+    }
 }

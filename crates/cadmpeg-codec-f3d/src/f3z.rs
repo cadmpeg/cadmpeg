@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -17,6 +17,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
+mod derives;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -66,7 +67,12 @@ pub(crate) fn decode<'a>(
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
     let session = F3zSession::open_scanned(ctx, scan.fork())?;
-    compose(ctx, &session, &mut std::collections::BTreeMap::new())
+    let mut members = if ctx.container_only() {
+        std::collections::BTreeMap::new()
+    } else {
+        session.decode_reachable_members()
+    };
+    compose(ctx, &session, &mut members)
 }
 
 fn compose(
@@ -87,7 +93,7 @@ fn compose(
         mut scene_sources,
         joints,
         walk,
-    ) = session.take_member(ctx, &model_root, members)?;
+    ) = session.take_member(ctx, &model_root, members, false)?;
     let source = ir
         .source
         .take()
@@ -98,7 +104,10 @@ fn compose(
         .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
         .map(|image| image.untyped().clone())
         .unwrap_or_default();
-    fidelity.retain_unknown_records("f3d", [crate::decode::preserve_source_image(scan)])?;
+    fidelity.retain_unknown_records(
+        "f3d",
+        [crate::decode::preserve_source_image(scan.source_image)],
+    )?;
     // The archive image holds the root member's bytes, and with them what that
     // member's image left undecoded. At container depth no member is decoded,
     // so it is marked with every class a member's parts can hold.
@@ -144,15 +153,19 @@ fn compose(
             report,
             fidelity,
             merge::Stated::default(),
-            None,
+            FinalizeReads {
+                followed: &derives::Followed::default(),
+                root: None,
+            },
         );
     }
 
+    let mut followed = derives::resolve(ctx, session)?;
     let (merged, stated) = merge::merge_archive(
         ctx,
         session,
         members,
-        (operation_poses, &mut scene_sources, joints),
+        (operation_poses, &mut scene_sources, joints, &mut followed),
         &mut ir,
         &mut report,
         &mut fidelity,
@@ -182,7 +195,10 @@ fn compose(
         report,
         fidelity,
         stated,
-        Some((session, &walk)),
+        FinalizeReads {
+            followed: &followed,
+            root: Some((session, &walk)),
+        },
     )
 }
 
@@ -233,6 +249,15 @@ fn inline_given_up_parts(
     Ok(())
 }
 
+/// The reads that `finalize_result` applies to a merged document beyond the
+/// archive's stated content: the derive sources the root follows, and the walk
+/// of the stored states of the root member.
+#[derive(Clone, Copy)]
+struct FinalizeReads<'a, 's> {
+    followed: &'a derives::Followed,
+    root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
+}
+
 fn finalize_result(
     ctx: &DecodeContext<'_>,
     mut ir: cadmpeg_ir::CadIr,
@@ -240,10 +265,12 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     stated: merge::Stated,
-    root: Option<(&F3zSession<'_>, &session::RootWalk)>,
+    reads: FinalizeReads<'_, '_>,
 ) -> Result<Decoded, CodecError> {
+    let FinalizeReads { followed, root } = reads;
     let merge::Stated {
         instance_scopes,
+        histories,
         mut joints,
         linear_tolerances,
     } = stated;
@@ -274,6 +301,22 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
+    let mut member_scope_histories = std::collections::HashMap::new();
+    for (prefix, (_, member)) in &histories {
+        let Some(key) = prefix.strip_suffix('@') else {
+            continue;
+        };
+        let map = |id: &str| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            members.map(&scoped).unwrap_or(scoped)
+        };
+        member_scope_histories.extend(
+            member
+                .scope_histories
+                .iter()
+                .map(|(id, history)| (map(id), map(history))),
+        );
+    }
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
@@ -283,7 +326,7 @@ fn finalize_result(
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                projected = crate::design_v11::project(
+                projected = crate::design_v11::project_with_states(
                     ctx,
                     ir,
                     depth,
@@ -292,6 +335,8 @@ fn finalize_result(
                     crate::design_v11::Reads {
                         document: None,
                         walk,
+                        retain_member_scopes: true,
+                        member_scope_histories: Some(&member_scope_histories),
                     },
                     losses,
                 )?;
@@ -299,31 +344,213 @@ fn finalize_result(
             },
         )
     };
-    let walked = root.map(|(session, root)| {
-        session.archive.with_charged_member_scan(
-            ctx,
-            &session.scan,
-            &session.model_root,
-            |local, scan| {
-                Ok(project(
-                    local,
-                    Some(&crate::design_v11::Walk {
-                        scan,
-                        scope_histories: &root.scope_histories,
-                        history_owners: &root.history_owners,
-                        fidelity: &source_fidelity,
-                    }),
-                ))
-            },
-        )
-    });
+    let walked = root
+        .filter(|_| depth == DecodeDepth::Design && ctx.wants(Product::StoredStates))
+        .map(|(session, root)| {
+            session.archive.with_charged_member_scan(
+                ctx,
+                &session.scan,
+                &session.model_root,
+                |local, scan| {
+                    Ok(project(
+                        local,
+                        Some(&crate::design_v11::Walk {
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
+                            scope_histories: &root.scope_histories,
+                            history_owners: &root.history_owners,
+                            fidelity: &source_fidelity,
+                        }),
+                    ))
+                },
+            )
+        });
     match walked {
         Some(Ok(projection)) => projection?,
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
+    let walks_states = ctx.wants(Product::StoredStates);
+    if histories.values().any(|(_, member)| member.skipped_history) {
+        projected.states_omitted = true;
+        projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
+    }
+    if let Some((session, root)) = root.filter(|_| walks_states) {
+        struct MemberHistoryJob {
+            path: String,
+            scope_index: usize,
+            scopes: std::collections::HashMap<String, String>,
+            owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+        }
+        let mut records = ir
+            .native
+            .namespace("f3d")
+            .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
+            .transpose()?
+            .unwrap_or_default();
+        records.body_states.clone_from(&root.body_states);
+        for (prefix, scope) in &projected.member_scopes {
+            if !histories
+                .keys()
+                .any(|old| members.map_prefix(old).as_ref().unwrap_or(old) == prefix)
+            {
+                body.losses
+                    .push(F3dLossCode::HistoryStatesUnread.note(format!(
+                        "scope {}: its document has no history sources.",
+                        scope.definition
+                    )));
+            }
+        }
+        let mut jobs = Vec::new();
+        for (old_prefix, (path, member)) in histories {
+            let prefix = members
+                .map_prefix(&old_prefix)
+                .unwrap_or(old_prefix.clone());
+            let Some(key) = old_prefix.strip_suffix('@') else {
+                continue;
+            };
+            let map = |id: &str| {
+                let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+                members.map(&scoped).unwrap_or(scoped)
+            };
+            records
+                .body_states
+                .extend(member.body_states.iter().map(|id| map(id)));
+            let scopes: std::collections::HashMap<String, String> = member
+                .scope_histories
+                .iter()
+                .map(|(id, history)| (map(id), map(history)))
+                .collect();
+            let owners = member
+                .history_owners
+                .iter()
+                .map(|(id, owner)| {
+                    let mut owner = owner.clone();
+                    owner.peers = owner
+                        .peers
+                        .iter()
+                        .map(|id| {
+                            cadmpeg_ir::ids::BodyId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .collect::<Result<_, _>>()?;
+                    owner.definition = owner
+                        .definition
+                        .map(|id| {
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .transpose()?;
+                    Ok((map(id), owner))
+                })
+                .collect::<Result<std::collections::HashMap<_, _>, CodecError>>()?;
+            for (scope_index, (scope_prefix, _)) in projected.member_scopes.iter().enumerate() {
+                if scope_prefix == &prefix {
+                    jobs.push(MemberHistoryJob {
+                        path: path.clone(),
+                        scope_index,
+                        scopes: scopes.clone(),
+                        owners: owners.clone(),
+                    });
+                }
+            }
+        }
+        let run_job =
+            |run_ctx: &DecodeContext<'_>, ir_ref: &cadmpeg_ir::CadIr, job: &MemberHistoryJob| {
+                let (_, scope) = &projected.member_scopes[job.scope_index];
+                session
+                    .archive
+                    .with_member_scan(&session.scan, &job.path, |scan| {
+                        let walk = crate::design_v11::Walk {
+                            histories: crate::design_v11::states::HistorySource::Member(scan),
+                            scope_histories: &job.scopes,
+                            history_owners: &job.owners,
+                            fidelity: &source_fidelity,
+                        };
+                        let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
+                        crate::design_v11::states::prepare_projection(
+                            run_ctx, ir_ref, &records, &walk, scope, &tails,
+                        )
+                    })
+            };
+        let mut commit_job = |ir_mut: &mut cadmpeg_ir::CadIr,
+                              job: &MemberHistoryJob,
+                              result: Result<crate::design_v11::states::PreparedScope, String>|
+         -> Result<(), CodecError> {
+            let (_, scope) = &projected.member_scopes[job.scope_index];
+            match result {
+                Ok(prepared) => {
+                    let projection = crate::design_v11::states::commit_projection(
+                        ctx,
+                        ir_mut,
+                        scope,
+                        prepared,
+                        &mut body.losses,
+                    )?;
+                    projected.carried.extend(projection.carried);
+                    projected.line_endpoints += projection.projected_ends;
+                    projected.marks.extend(projection.marks);
+                    crate::design_v11::state_picks::resolve(
+                        ir_mut,
+                        &records,
+                        &scope.definition,
+                        &crate::design_v11::state_picks::Inputs {
+                            scope_histories: &job.scopes,
+                            body_tails: &[],
+                            bound_move_faces: &projected.bound_move_faces,
+                        },
+                        &mut projected.marks,
+                        &mut body.losses,
+                    )?;
+                }
+                Err(error) => body
+                    .losses
+                    .push(F3dLossCode::HistoryStatesUnread.note(format!(
+                        "scope {}: its stored states are not read: {error}",
+                        scope.definition
+                    ))),
+            }
+            Ok(())
+        };
+        let workers = cadmpeg_core::parallelism();
+        let mut committed = 0;
+        if workers > 1 && jobs.len() > 1 {
+            let forks = ctx.fork_each(workers, &jobs, |local, job| {
+                let result = run_job(local, &ir, job);
+                if local.resource_refusal().is_some()
+                    || matches!(result, Err(CodecError::ResourceLimit(_)))
+                {
+                    return None;
+                }
+                Some(result.map_err(|error| error.to_string()))
+            });
+            for (job, fork) in jobs.iter().zip(forks) {
+                if !ctx.commit_fork(&fork) {
+                    break;
+                }
+                commit_job(&mut ir, job, fork.value)?;
+                committed += 1;
+            }
+        }
+        for job in &jobs[committed..] {
+            let result = run_job(ctx, &ir, job).map_err(|error| error.to_string());
+            commit_job(&mut ir, job, result)?;
+        }
+    }
+    if projected.modeling_history_omitted {
+        body.omit(Product::ModelingHistory);
+    }
+    if projected.states_omitted {
+        body.omit(Product::StoredStates);
+    }
+    crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
+    crate::decode::geometry_admission::record_projected(
+        &mut body.coverage,
+        projected.line_endpoints,
+    );
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
+    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
+    crate::decode::release_projection_inputs(ctx, &mut ir);
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

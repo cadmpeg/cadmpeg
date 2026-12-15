@@ -7791,6 +7791,25 @@ macro_rules! define_catia_arenas {
                     )*
                 }
             }
+
+            /// The number of records in every arena.
+            fn record_count(&self) -> usize {
+                0 $($(
+                    + define_catia_arenas!(@len self, $field, $stored)
+                )?)* $($(
+                    + define_catia_arenas!(@len self, $field, $owner)
+                )?)*
+            }
+
+            /// Keep only the records whose identity `keep` accepts.
+            fn retain_identities(&mut self, keep: impl Fn(&str) -> bool) {
+                $($(
+                    define_catia_arenas!(@retain self, $field, $stored, keep);
+                )?)*
+                $($(
+                    define_catia_arenas!(@retain self, $field, $owner, keep);
+                )?)*
+            }
         }
 
         type CatiaFamilyRow =
@@ -7821,6 +7840,10 @@ macro_rules! define_catia_arenas {
                 }
             }
         }
+    };
+    (@len $projection:ident, $field:ident, $kind:ident) => { $projection.$field.len() };
+    (@retain $projection:ident, $field:ident, $kind:ident, $keep:ident) => {
+        $projection.$field.retain(|record| $keep(record.id.as_str()))
     };
     (@native_type consolidated_edge_nodes, $kind:ident, $record:ty) => { Vec<CatiaConsolidatedEdgeNodeWire> };
     (@native_type $field:ident, $kind:ident, $record:ty) => { Vec<$record> };
@@ -8994,6 +9017,7 @@ impl CatiaNative {
             &ctx,
             bytes,
             &sources,
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")
@@ -9004,13 +9028,15 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
         sources: &[Vec<crate::wire::records::SourceExtent>],
+        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let consolidated_records = crate::wire::records::consolidated_records_in_sources(
             bytes,
             sources.iter().map(|source| source.iter()),
         )?;
-        let mut native = Self::decode_with_records(ctx, bytes, &consolidated_records, refusal)?;
+        let mut native =
+            Self::decode_with_records(ctx, bytes, &consolidated_records, edge_blocks, refusal)?;
         native.sampled_parameter_maps =
             parameter_map::derive(ctx, bytes, sources, &consolidated_records)?;
         Ok(native)
@@ -9020,6 +9046,7 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
         consolidated_records: &[ConsolidatedRecord],
+        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let outer_directory = container::parse_outer_stream_directory(bytes);
@@ -9406,6 +9433,7 @@ impl CatiaNative {
             consolidated_records,
             &consolidated_pcurves,
             &consolidated_edge_nodes,
+            edge_blocks,
             refusal,
         )?;
         let consolidated_vertex_identities =
@@ -9481,6 +9509,21 @@ impl CatiaNative {
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         let projection = CatiaArenaProjection::from_owned(self);
         store_projection(ctx, &projection, namespace)
+    }
+
+    /// Store only the records whose identity `referenced` holds, and return
+    /// the number stored and the number of records this namespace holds.
+    pub(crate) fn store_referenced(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+        referenced: &std::collections::HashSet<String>,
+    ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
+        let mut projection = CatiaArenaProjection::from_owned(self);
+        let held = projection.record_count();
+        projection.retain_identities(|id| referenced.contains(id));
+        store_projection(ctx, &projection, namespace)?;
+        Ok((projection.record_count(), held))
     }
 }
 

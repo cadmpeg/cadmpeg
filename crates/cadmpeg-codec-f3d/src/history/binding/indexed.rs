@@ -1,21 +1,115 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::FastMap;
+use super::{FastMap, Slots};
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
-    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
-    AsmHistoricalEnvelope, AsmHistoricalFaceSample, AsmHistoricalFaceSense,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane,
-    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalSurfaceAxis,
-    AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
+    AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
+    AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
+    AsmHistoricalTopology,
 };
 use std::collections::hash_map::Entry;
 
 /// One bit per topology family.
 type Families = u64;
 
+/// Dense slot-to-index map with direct array indexing for `0..direct_cap` and
+/// a hash overflow table for sparse or negative synthetic keys.
+#[derive(Default)]
+struct SlotTable {
+    direct_cap: usize,
+    overflow: FastMap<i64, u32>,
+    overflow_slots: Vec<i64>,
+    families: Vec<Families>,
+    marks: Vec<u32>,
+    written: Vec<Families>,
+    gen: u32,
+}
+
+impl SlotTable {
+    fn with_direct_cap(direct_cap: usize) -> Self {
+        Self {
+            direct_cap,
+            overflow: FastMap::default(),
+            overflow_slots: Vec::new(),
+            families: std::iter::repeat_n(0, direct_cap).collect(),
+            marks: std::iter::repeat_n(0, direct_cap).collect(),
+            written: std::iter::repeat_n(0, direct_cap).collect(),
+            gen: 0,
+        }
+    }
+
+    #[inline]
+    fn has_overflow(&self) -> bool {
+        !self.overflow_slots.is_empty()
+    }
+
+    #[inline]
+    fn get(&self, slot: i64) -> Option<usize> {
+        if slot >= 0 {
+            if let Ok(idx) = usize::try_from(slot) {
+                if idx < self.direct_cap {
+                    return Some(idx);
+                }
+            }
+        }
+        self.overflow
+            .get(&slot)
+            .and_then(|&id| usize::try_from(id).ok())
+    }
+
+    #[inline]
+    fn intern(&mut self, slot: i64) -> Option<usize> {
+        if slot >= 0 {
+            if let Ok(idx) = usize::try_from(slot) {
+                if idx < self.direct_cap {
+                    return Some(idx);
+                }
+            }
+        }
+        match self.overflow.entry(slot) {
+            Entry::Occupied(entry) => usize::try_from(*entry.get()).ok(),
+            Entry::Vacant(entry) => {
+                let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
+                let id = u32::try_from(raw).ok()?;
+                self.overflow_slots.push(slot);
+                self.families.push(0);
+                self.marks.push(0);
+                self.written.push(0);
+                entry.insert(id);
+                Some(raw)
+            }
+        }
+    }
+
+    #[inline]
+    fn slot_at(&self, idx: usize) -> i64 {
+        if idx < self.direct_cap {
+            i64::try_from(idx).unwrap_or_default()
+        } else {
+            self.overflow_slots[idx - self.direct_cap]
+        }
+    }
+
+    #[inline]
+    fn next_gen(&mut self) -> u32 {
+        if let Some(next) = self.gen.checked_add(1) {
+            self.gen = next;
+        } else {
+            self.marks.fill(0);
+            self.gen = 1;
+        }
+        self.gen
+    }
+}
+
 /// Inline storage for the common single-row key, spilling to a heap vector
 /// only when multiple rows share the same key.
+#[derive(Default)]
 enum Rows<T> {
+    #[default]
+    Empty,
     One(T),
     Many(Vec<T>),
 }
@@ -24,9 +118,10 @@ impl<T> Rows<T> {
     #[inline]
     fn push(&mut self, value: T) {
         match self {
+            Self::Empty => *self = Self::One(value),
             Self::Many(items) => items.push(value),
             Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Many(Vec::new())) else {
+                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
                     return;
                 };
                 *self = Self::Many(vec![first, value]);
@@ -37,6 +132,7 @@ impl<T> Rows<T> {
     #[inline]
     fn as_slice(&self) -> &[T] {
         match self {
+            Self::Empty => &[],
             Self::One(item) => std::slice::from_ref(item),
             Self::Many(items) => items.as_slice(),
         }
@@ -45,19 +141,27 @@ impl<T> Rows<T> {
 
 impl<T: Clone> Rows<T> {
     #[inline]
-    fn from_slice(rows: &[T]) -> Self {
+    fn assign_slice(&mut self, rows: &[T]) {
         match rows {
-            [single] => Self::One(single.clone()),
-            _ => Self::Many(rows.to_vec()),
+            [] => *self = Self::Empty,
+            [single] => *self = Self::One(single.clone()),
+            _ => match self {
+                Self::Many(vec) => {
+                    vec.clear();
+                    vec.extend_from_slice(rows);
+                }
+                _ => *self = Self::Many(rows.to_vec()),
+            },
         }
     }
 
     #[inline]
     fn extend_from_slice(&mut self, rows: &[T]) {
         match self {
+            Self::Empty => self.assign_slice(rows),
             Self::Many(items) => items.extend_from_slice(rows),
             Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Many(Vec::new())) else {
+                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
                     return;
                 };
                 let mut items = Vec::with_capacity(1 + rows.len());
@@ -69,61 +173,169 @@ impl<T: Clone> Rows<T> {
     }
 }
 
+/// Dense-indexed per-family row store backed by a compact pool with free slots.
+struct FamilyMap<T> {
+    index: Vec<u32>,
+    pool: Vec<Rows<T>>,
+    free: Vec<u32>,
+}
+
+impl<T> Default for FamilyMap<T> {
+    fn default() -> Self {
+        Self {
+            index: Vec::new(),
+            pool: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+}
+
+#[inline]
+fn pool_index(p: u32) -> Option<usize> {
+    usize::try_from(p).ok()
+}
+
+impl<T> FamilyMap<T> {
+    #[inline]
+    fn get(&self, idx: usize) -> Option<&[T]> {
+        let p = *self.index.get(idx)?;
+        if p == u32::MAX {
+            None
+        } else {
+            let pi = pool_index(p)?;
+            Some(self.pool[pi].as_slice())
+        }
+    }
+
+    #[inline]
+    fn push_row(&mut self, idx: usize, value: T) {
+        if idx >= self.index.len() {
+            self.index.resize(idx + 1, u32::MAX);
+        }
+        let p = self.index[idx];
+        if p == u32::MAX {
+            let slot_p = if let Some(recycled) = self.free.pop() {
+                if let Some(pi) = pool_index(recycled) {
+                    self.pool[pi] = Rows::One(value);
+                }
+                recycled
+            } else {
+                let Ok(next) = u32::try_from(self.pool.len()) else {
+                    return;
+                };
+                self.pool.push(Rows::One(value));
+                next
+            };
+            self.index[idx] = slot_p;
+        } else if let Some(pi) = pool_index(p) {
+            self.pool[pi].push(value);
+        }
+    }
+
+    #[inline]
+    fn remove(&mut self, idx: usize) {
+        let Some(entry) = self.index.get_mut(idx) else {
+            return;
+        };
+        let p = std::mem::replace(entry, u32::MAX);
+        if p != u32::MAX {
+            if let Some(pi) = pool_index(p) {
+                self.pool[pi] = Rows::Empty;
+                self.free.push(p);
+            }
+        }
+    }
+}
+
+impl<T: Clone> FamilyMap<T> {
+    #[inline]
+    fn set_slice(&mut self, idx: usize, rows: &[T]) {
+        if idx >= self.index.len() {
+            self.index.resize(idx + 1, u32::MAX);
+        }
+        let p = self.index[idx];
+        if p == u32::MAX {
+            let mut slot = Rows::Empty;
+            slot.assign_slice(rows);
+            let slot_p = if let Some(recycled) = self.free.pop() {
+                if let Some(pi) = pool_index(recycled) {
+                    self.pool[pi] = slot;
+                }
+                recycled
+            } else {
+                let Ok(next) = u32::try_from(self.pool.len()) else {
+                    return;
+                };
+                self.pool.push(slot);
+                next
+            };
+            self.index[idx] = slot_p;
+        } else if let Some(pi) = pool_index(p) {
+            self.pool[pi].assign_slice(rows);
+        }
+    }
+
+    #[inline]
+    fn extend_slice(&mut self, idx: usize, rows: &[T]) {
+        if let Some(&p) = self.index.get(idx).filter(|&&p| p != u32::MAX) {
+            if let Some(pi) = pool_index(p) {
+                self.pool[pi].extend_from_slice(rows);
+            }
+        } else {
+            self.set_slice(idx, rows);
+        }
+    }
+}
+
 fn group<T>(
     rows: impl IntoIterator<Item = T>,
     key: impl Fn(&T) -> i64,
     family: Families,
-    families: &mut FastMap<i64, Families>,
-) -> FastMap<i64, Rows<T>> {
-    let rows = rows.into_iter();
-    let mut groups = FastMap::<i64, Rows<T>>::default();
-    groups.reserve(rows.size_hint().0);
+    slots: &mut SlotTable,
+) -> FamilyMap<T> {
+    let mut map = FamilyMap::default();
     for row in rows {
         let slot = key(&row);
-        *families.entry(slot).or_default() |= family;
-        match groups.entry(slot) {
-            Entry::Vacant(vacant) => {
-                vacant.insert(Rows::One(row));
-            }
-            Entry::Occupied(mut occupied) => {
-                occupied.get_mut().push(row);
-            }
-        }
+        let Some(idx) = slots.intern(slot) else {
+            continue;
+        };
+        slots.families[idx] |= family;
+        map.push_row(idx, row);
     }
-    groups
+    map
 }
 
 fn ordered_rows<T>(rows: &[T], key: impl Fn(&T) -> i64) -> bool {
     rows.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1]))
 }
 
-/// One replaced key: the families it held before the replacement and the
-/// families the replacement has written.
-struct KeyEdit {
-    key: i64,
-    present: Families,
-    written: Families,
+fn strictly_sorted_slice(keys: &[i64]) -> bool {
+    keys.windows(2).all(|pair| pair[0] < pair[1])
 }
 
 /// Overwrite the rows of each edited key in place. A key's first run replaces
 /// its old rows and later runs append, so an unsorted part keeps every row.
 fn write_family<T: Clone>(
-    current: &mut FastMap<i64, Rows<T>>,
-    edits: &mut [KeyEdit],
+    current: &mut FamilyMap<T>,
+    slots: &mut SlotTable,
+    gen: u32,
     rows: &[T],
     key: impl Fn(&T) -> i64,
     family: Families,
 ) {
     for run in rows.chunk_by(|left, right| key(left) == key(right)) {
         let slot = key(&run[0]);
-        let Ok(at) = edits.binary_search_by_key(&slot, |edit| edit.key) else {
+        let Some(idx) = slots.get(slot) else {
             continue;
         };
-        if edits[at].written & family == 0 {
-            current.insert(slot, Rows::from_slice(run));
-            edits[at].written |= family;
-        } else if let Some(target) = current.get_mut(&slot) {
-            target.extend_from_slice(run);
+        if slots.marks[idx] != gen {
+            continue;
+        }
+        if slots.written[idx] & family == 0 {
+            current.set_slice(idx, run);
+            slots.written[idx] |= family;
+        } else {
+            current.extend_slice(idx, run);
         }
     }
 }
@@ -131,13 +343,13 @@ fn write_family<T: Clone>(
 macro_rules! indexed_topology {
     (entities { $($entity:ident = $ebit:literal: $ety:ty => $ekey:expr),* $(,)? }
      containers { $($container:ident = $cbit:literal: $cty:ty => $ckey:expr),* $(,)? }) => {
-        /// Rows of each family grouped by key. `families` holds the families
-        /// with rows at each slot, so a keyed edit visits only those.
+        /// Rows of each family grouped by dense slot index. `slots.families` holds
+        /// the families with rows at each slot, so a keyed edit visits only those.
         #[derive(Default)]
         pub(super) struct IndexedTopology {
-            families: FastMap<i64, Families>,
-            $($entity: FastMap<i64, Rows<$ety>>),*,
-            $($container: FastMap<i64, Rows<$cty>>),*
+            slots: SlotTable,
+            $($entity: FamilyMap<$ety>),*,
+            $($container: FamilyMap<$cty>),*
         }
         impl IndexedTopology {
             const ENTITIES: Families = $((1 << $ebit))|*;
@@ -150,10 +362,43 @@ macro_rules! indexed_topology {
         );
         impl From<AsmHistoricalTopology> for IndexedTopology {
             fn from(topology: AsmHistoricalTopology) -> Self {
-                let mut families = FastMap::default();
-                $(let $entity = group(topology.$entity, $ekey, 1 << $ebit, &mut families);)*
-                $(let $container = group(topology.$container, $ckey, 1 << $cbit, &mut families);)*
-                Self { families, $($entity),*, $($container),* }
+                let approx_keys = topology.faces.len()
+                    + topology.loops.len()
+                    + topology.coedges.len()
+                    + topology.edges.len()
+                    + topology.vertices.len()
+                    + topology.points.len()
+                    + topology.surfaces.len()
+                    + topology.curves.len()
+                    + topology.pcurves.len()
+                    + topology.bodies.len()
+                    + topology.regions.len()
+                    + topology.shells.len();
+                let mut max_slot = 0_usize;
+                $(for row in topology.$entity.iter() {
+                    if let Ok(u) = usize::try_from($ekey(row)) {
+                        max_slot = max_slot.max(u);
+                    }
+                })*
+                $(for row in topology.$container.iter() {
+                    if let Ok(u) = usize::try_from($ckey(row)) {
+                        max_slot = max_slot.max(u);
+                    }
+                })*
+                let direct_cap = if approx_keys > 0
+                    && approx_keys
+                        .max(1024)
+                        .checked_mul(4)
+                        .is_none_or(|limit| max_slot < limit)
+                {
+                    max_slot + 1
+                } else {
+                    0
+                };
+                let mut slots = SlotTable::with_direct_cap(direct_cap);
+                $(let $entity = group(topology.$entity, $ekey, 1 << $ebit, &mut slots);)*
+                $(let $container = group(topology.$container, $ckey, 1 << $cbit, &mut slots);)*
+                Self { slots, $($entity),*, $($container),* }
             }
         }
         impl IndexedTopology {
@@ -161,88 +406,421 @@ macro_rules! indexed_topology {
                 $(ordered_rows(&topology.$entity, $ekey))&&*
                     && $(ordered_rows(&topology.$container, $ckey))&&*
             }
-            pub(super) fn bodies(&self) -> impl Iterator<Item = &i64> { self.bodies.keys() }
+
+            fn emit_slot_rows(
+                &self,
+                idx: usize,
+                present: Families,
+                containers: bool,
+                out: &mut AsmHistoricalTopology,
+            ) {
+                if containers {
+                    let masked = present & Self::CONTAINERS;
+                    if masked == 0 {
+                        return;
+                    }
+                    $(if masked & (1 << $cbit) != 0 {
+                        if let Some(rows) = self.$container.get(idx) {
+                            out.$container.extend_from_slice(rows);
+                        }
+                    })*
+                } else {
+                    let masked = present & Self::ENTITIES;
+                    if masked == 0 {
+                        return;
+                    }
+                    $(if masked & (1 << $ebit) != 0 {
+                        if let Some(rows) = self.$entity.get(idx) {
+                            out.$entity.extend_from_slice(rows);
+                        }
+                    })*
+                }
+            }
+
             pub(super) fn materialize(&self) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
-                let mut keys: Vec<i64> = self.families.keys().copied().collect();
-                keys.sort_unstable();
-                for key in keys {
-                    let Some(&present) = self.families.get(&key) else {
-                        continue;
-                    };
-                    if present & Self::ENTITIES != 0 {
-                        $(if present & (1 << $ebit) != 0 {
-                            if let Some(rows) = self.$entity.get(&key) {
-                                out.$entity.extend_from_slice(rows.as_slice());
-                            }
-                        })*
+                if !self.slots.has_overflow() {
+                    for (idx, &present) in self.slots.families.iter().enumerate() {
+                        if present == 0 {
+                            continue;
+                        }
+                        if present & Self::ENTITIES != 0 {
+                            self.emit_slot_rows(idx, present, false, &mut out);
+                        }
+                        if present & Self::CONTAINERS != 0 {
+                            self.emit_slot_rows(idx, present, true, &mut out);
+                        }
                     }
-                    if present & Self::CONTAINERS != 0 {
-                        $(if present & (1 << $cbit) != 0 {
-                            if let Some(rows) = self.$container.get(&key) {
-                                out.$container.extend_from_slice(rows.as_slice());
-                            }
-                        })*
+                } else {
+                    let mut keys: Vec<(i64, usize)> = self
+                        .slots
+                        .families
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &present)| present != 0)
+                        .map(|(idx, _)| (self.slots.slot_at(idx), idx))
+                        .collect();
+                    keys.sort_unstable_by_key(|&(slot, _)| slot);
+                    for (_, idx) in keys {
+                        let present = self.slots.families[idx];
+                        if present & Self::ENTITIES != 0 {
+                            self.emit_slot_rows(idx, present, false, &mut out);
+                        }
+                        if present & Self::CONTAINERS != 0 {
+                            self.emit_slot_rows(idx, present, true, &mut out);
+                        }
                     }
                 }
                 out
             }
+
             pub(super) fn project(&self, keys: &[i64], containers: bool) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
-                for key in keys {
-                    let Some(&present) = self.families.get(key) else {
+                let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
+                for &key in keys {
+                    let Some(idx) = self.slots.get(key) else {
                         continue;
                     };
-                    if containers {
-                        $(if present & (1 << $cbit) != 0 {
-                            if let Some(rows) = self.$container.get(key) {
-                                out.$container.extend_from_slice(rows.as_slice());
-                            }
-                        })*
-                    } else {
-                        $(if present & (1 << $ebit) != 0 {
-                            if let Some(rows) = self.$entity.get(key) {
-                                out.$entity.extend_from_slice(rows.as_slice());
-                            }
-                        })*
+                    let present = self.slots.families[idx] & half;
+                    if present != 0 {
+                        self.emit_slot_rows(idx, present, containers, &mut out);
                     }
                 }
                 out
             }
-            pub(super) fn replace(&mut self, part: AsmHistoricalTopology, keys: &[i64], containers: bool) {
+
+            pub(super) fn project_both(
+                &self,
+                keys: &[i64],
+                containers: bool,
+                prior: &mut AsmHistoricalTopology,
+                older: &mut AsmHistoricalTopology,
+            ) {
                 let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
-                let mut edits = keys
-                    .iter()
-                    .map(|&key| KeyEdit {
-                        key,
-                        present: self.families.get(&key).copied().unwrap_or_default(),
-                        written: 0,
-                    })
-                    .collect::<Vec<_>>();
-                if containers {
-                    $(write_family(&mut self.$container, &mut edits, &part.$container, $ckey, 1 << $cbit);)*
-                } else {
-                    $(write_family(&mut self.$entity, &mut edits, &part.$entity, $ekey, 1 << $ebit);)*
-                }
-                for edit in edits {
-                    let stale = edit.present & half & !edit.written;
-                    if containers {
-                        $(if stale & (1 << $cbit) != 0 {
-                            self.$container.remove(&edit.key);
-                        })*
-                    } else {
-                        $(if stale & (1 << $ebit) != 0 {
-                            self.$entity.remove(&edit.key);
-                        })*
-                    }
-                    let present = (edit.present & !half) | edit.written;
-                    if present == edit.present {
+                for &key in keys {
+                    let Some(idx) = self.slots.get(key) else {
+                        continue;
+                    };
+                    let present = self.slots.families[idx] & half;
+                    if present == 0 {
                         continue;
                     }
-                    if present == 0 {
-                        self.families.remove(&edit.key);
+                    if containers {
+                        $(if present & (1 << $cbit) != 0 {
+                            if let Some(rows) = self.$container.get(idx) {
+                                prior.$container.extend_from_slice(rows);
+                                older.$container.extend_from_slice(rows);
+                            }
+                        })*
                     } else {
-                        self.families.insert(edit.key, present);
+                        $(if present & (1 << $ebit) != 0 {
+                            if let Some(rows) = self.$entity.get(idx) {
+                                prior.$entity.extend_from_slice(rows);
+                                older.$entity.extend_from_slice(rows);
+                            }
+                        })*
+                    }
+                }
+            }
+
+            pub(super) fn replace(
+                &mut self,
+                part: AsmHistoricalTopology,
+                keys: &[i64],
+                containers: bool,
+            ) {
+                let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
+                let mut marked = Vec::with_capacity(keys.len());
+                for &key in keys {
+                    if let Some(idx) = self.slots.intern(key) {
+                        marked.push(idx);
+                    }
+                }
+                let gen = self.slots.next_gen();
+                let mut unique = Vec::with_capacity(marked.len());
+                for idx in marked {
+                    if self.slots.marks[idx] != gen {
+                        self.slots.marks[idx] = gen;
+                        self.slots.written[idx] = 0;
+                        unique.push(idx);
+                    }
+                }
+                if containers {
+                    $(write_family(&mut self.$container, &mut self.slots, gen, &part.$container, $ckey, 1 << $cbit);)*
+                } else {
+                    $(write_family(&mut self.$entity, &mut self.slots, gen, &part.$entity, $ekey, 1 << $ebit);)*
+                }
+                for idx in unique {
+                    let old_present = self.slots.families[idx];
+                    let written = self.slots.written[idx];
+                    let stale = old_present & half & !written;
+                    if stale != 0 {
+                        if containers {
+                            $(if stale & (1 << $cbit) != 0 {
+                                self.$container.remove(idx);
+                            })*
+                        } else {
+                            $(if stale & (1 << $ebit) != 0 {
+                                self.$entity.remove(idx);
+                            })*
+                        }
+                    }
+                    let present = (old_present & !half) | written;
+                    if present != old_present {
+                        self.slots.families[idx] = present;
+                    }
+                }
+            }
+
+            /// Updates `self` from `part` over `keys` while emitting only the
+            /// changed keys (plus any `changed` / `restamped` keys) into `prior`
+            /// and `older` in sorted key order.
+            pub(super) fn replace_diff(
+                &mut self,
+                part: AsmHistoricalTopology,
+                keys: &[i64],
+                restamped: &[i64],
+                changed: &Slots,
+                containers: bool,
+                diff_out: (&mut AsmHistoricalTopology, &mut AsmHistoricalTopology),
+            ) {
+                let (prior, older) = diff_out;
+                if !Self::ordered(&part)
+                    || !strictly_sorted_slice(keys)
+                    || !strictly_sorted_slice(restamped)
+                {
+                    let mut merged: Vec<i64> = Vec::with_capacity(keys.len() + restamped.len());
+                    merged.extend_from_slice(keys);
+                    merged.extend_from_slice(restamped);
+                    merged.sort_unstable();
+                    merged.dedup();
+                    let p = self.project(&merged, containers);
+                    self.replace(part, keys, containers);
+                    let o = self.project(&merged, containers);
+                    if containers {
+                        $(
+                            prior.$container.extend(p.$container);
+                            older.$container.extend(o.$container);
+                        )*
+                    } else {
+                        $(
+                            prior.$entity.extend(p.$entity);
+                            older.$entity.extend(o.$entity);
+                        )*
+                    }
+                    return;
+                }
+                let mut changed_iter = changed.iter().copied().peekable();
+                let mut ki = 0_usize;
+                let mut ri = 0_usize;
+                if containers {
+                    $(let mut $container = 0_usize;)*
+                    while ki < keys.len() || ri < restamped.len() {
+                        let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
+                            (Some(&k), Some(&r)) => match k.cmp(&r) {
+                                std::cmp::Ordering::Less => {
+                                    ki += 1;
+                                    (k, true, false)
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    ri += 1;
+                                    (r, false, true)
+                                }
+                                std::cmp::Ordering::Equal => {
+                                    ki += 1;
+                                    ri += 1;
+                                    (k, true, true)
+                                }
+                            },
+                            (Some(&k), None) => {
+                                ki += 1;
+                                (k, true, false)
+                            }
+                            (None, Some(&r)) => {
+                                ri += 1;
+                                (r, false, true)
+                            }
+                            (None, None) => break,
+                        };
+                        while changed_iter.peek().is_some_and(|&c| c < key) {
+                            changed_iter.next();
+                        }
+                        let is_changed = in_restamped || changed_iter.peek() == Some(&key);
+                        if !in_keys {
+                            if let Some(idx) = self.slots.get(key) {
+                                let present = self.slots.families[idx] & Self::CONTAINERS;
+                                if present != 0 {
+                                    $(if present & (1 << $cbit) != 0 {
+                                        if let Some(rows) = self.$container.get(idx) {
+                                            prior.$container.extend_from_slice(rows);
+                                            older.$container.extend_from_slice(rows);
+                                        }
+                                    })*
+                                }
+                            }
+                            continue;
+                        }
+                        let Some(idx) = self.slots.intern(key) else {
+                            continue;
+                        };
+                        let present = self.slots.families[idx] & Self::CONTAINERS;
+                        let mut written: Families = 0;
+                        let mut diff_mask: Families = 0;
+                        $(
+                            while $container < part.$container.len()
+                                && $ckey(&part.$container[$container]) < key
+                            {
+                                $container += 1;
+                            }
+                            let c_start = $container;
+                            while $container < part.$container.len()
+                                && $ckey(&part.$container[$container]) == key
+                            {
+                                $container += 1;
+                            }
+                            let $container = &part.$container[c_start..$container];
+                            if !$container.is_empty() {
+                                let bit = 1 << $cbit;
+                                written |= bit;
+                                if present & bit == 0 || self.$container.get(idx) != Some($container)
+                                {
+                                    diff_mask |= bit;
+                                }
+                            }
+                        )*
+                        let stale = present & !written;
+                        diff_mask |= stale;
+                        if diff_mask == 0 && !is_changed {
+                            continue;
+                        }
+                        if present != 0 {
+                            $(if present & (1 << $cbit) != 0 {
+                                if let Some(rows) = self.$container.get(idx) {
+                                    prior.$container.extend_from_slice(rows);
+                                }
+                            })*
+                        }
+                        if stale != 0 {
+                            $(if stale & (1 << $cbit) != 0 {
+                                self.$container.remove(idx);
+                            })*
+                        }
+                        if written != 0 {
+                            $(if written & (1 << $cbit) != 0 {
+                                older.$container.extend_from_slice($container);
+                                if diff_mask & (1 << $cbit) != 0 {
+                                    self.$container.set_slice(idx, $container);
+                                }
+                            })*
+                        }
+                        if diff_mask != 0 {
+                            self.slots.families[idx] =
+                                (self.slots.families[idx] & !Self::CONTAINERS) | written;
+                        }
+                    }
+                } else {
+                    $(let mut $entity = 0_usize;)*
+                    while ki < keys.len() || ri < restamped.len() {
+                        let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
+                            (Some(&k), Some(&r)) => match k.cmp(&r) {
+                                std::cmp::Ordering::Less => {
+                                    ki += 1;
+                                    (k, true, false)
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    ri += 1;
+                                    (r, false, true)
+                                }
+                                std::cmp::Ordering::Equal => {
+                                    ki += 1;
+                                    ri += 1;
+                                    (k, true, true)
+                                }
+                            },
+                            (Some(&k), None) => {
+                                ki += 1;
+                                (k, true, false)
+                            }
+                            (None, Some(&r)) => {
+                                ri += 1;
+                                (r, false, true)
+                            }
+                            (None, None) => break,
+                        };
+                        while changed_iter.peek().is_some_and(|&c| c < key) {
+                            changed_iter.next();
+                        }
+                        let is_changed = in_restamped || changed_iter.peek() == Some(&key);
+                        if !in_keys {
+                            if let Some(idx) = self.slots.get(key) {
+                                let present = self.slots.families[idx] & Self::ENTITIES;
+                                if present != 0 {
+                                    $(if present & (1 << $ebit) != 0 {
+                                        if let Some(rows) = self.$entity.get(idx) {
+                                            prior.$entity.extend_from_slice(rows);
+                                            older.$entity.extend_from_slice(rows);
+                                        }
+                                    })*
+                                }
+                            }
+                            continue;
+                        }
+                        let Some(idx) = self.slots.intern(key) else {
+                            continue;
+                        };
+                        let present = self.slots.families[idx] & Self::ENTITIES;
+                        let mut written: Families = 0;
+                        let mut diff_mask: Families = 0;
+                        $(
+                            while $entity < part.$entity.len()
+                                && $ekey(&part.$entity[$entity]) < key
+                            {
+                                $entity += 1;
+                            }
+                            let e_start = $entity;
+                            while $entity < part.$entity.len()
+                                && $ekey(&part.$entity[$entity]) == key
+                            {
+                                $entity += 1;
+                            }
+                            let $entity = &part.$entity[e_start..$entity];
+                            if !$entity.is_empty() {
+                                let bit = 1 << $ebit;
+                                written |= bit;
+                                if present & bit == 0 || self.$entity.get(idx) != Some($entity) {
+                                    diff_mask |= bit;
+                                }
+                            }
+                        )*
+                        let stale = present & !written;
+                        diff_mask |= stale;
+                        if diff_mask == 0 && !is_changed {
+                            continue;
+                        }
+                        if present != 0 {
+                            $(if present & (1 << $ebit) != 0 {
+                                if let Some(rows) = self.$entity.get(idx) {
+                                    prior.$entity.extend_from_slice(rows);
+                                }
+                            })*
+                        }
+                        if stale != 0 {
+                            $(if stale & (1 << $ebit) != 0 {
+                                self.$entity.remove(idx);
+                            })*
+                        }
+                        if written != 0 {
+                            $(if written & (1 << $ebit) != 0 {
+                                older.$entity.extend_from_slice($entity);
+                                if diff_mask & (1 << $ebit) != 0 {
+                                    self.$entity.set_slice(idx, $entity);
+                                }
+                            })*
+                        }
+                        if diff_mask != 0 {
+                            self.slots.families[idx] =
+                                (self.slots.families[idx] & !Self::ENTITIES) | written;
+                        }
                     }
                 }
             }
@@ -281,6 +859,7 @@ indexed_topology! {
         face_envelopes = 34: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         edge_envelopes = 35: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         face_samples = 36: AsmHistoricalFaceSample => |row: &AsmHistoricalFaceSample| row.face,
+        surface_cones = 38: AsmHistoricalCone => |row: &AsmHistoricalCone| row.surface,
     }
     containers {
         bodies = 25: i64 => |row: &i64| *row,
@@ -430,5 +1009,185 @@ mod tests {
         indexed.replace(AsmHistoricalTopology::default(), &keys, true);
         assert!(indexed.project(&keys, true).bodies.is_empty());
         assert_eq!(indexed.project(&keys, false).surfaces, vec![5]);
+    }
+
+    #[test]
+    fn replace_diff_matches_project_replace_across_steps_and_restamps() {
+        let initial = AsmHistoricalTopology {
+            faces: vec![-5, 10, 1_000_000],
+            surfaces: vec![-5, 20, 20, 30],
+            bodies: vec![1, 50],
+            shell_faces: vec![AsmHistoricalRelation {
+                owner_ref: 3,
+                member_refs: vec![10, 1_000_000],
+            }],
+            ..Default::default()
+        };
+        let mut ref_idx = IndexedTopology::from(initial.clone());
+        let mut diff_idx = IndexedTopology::from(initial);
+
+        let steps = vec![
+            (
+                AsmHistoricalTopology {
+                    faces: vec![10, 1_000_000],
+                    surfaces: vec![20, 30],
+                    ..Default::default()
+                },
+                vec![-5, 10, 20, 30, 1_000_000],
+                AsmHistoricalTopology {
+                    bodies: vec![1, 50],
+                    shell_faces: vec![AsmHistoricalRelation {
+                        owner_ref: 3,
+                        member_refs: vec![10],
+                    }],
+                    ..Default::default()
+                },
+                vec![1, 3, 50],
+                vec![50],
+                Slots::from([-5, 50]),
+            ),
+            (
+                AsmHistoricalTopology {
+                    faces: vec![10, 40],
+                    surfaces: vec![30, 30],
+                    ..Default::default()
+                },
+                vec![10, 30, 40, 1_000_000],
+                AsmHistoricalTopology {
+                    bodies: vec![1, 50],
+                    shell_faces: vec![AsmHistoricalRelation {
+                        owner_ref: 3,
+                        member_refs: vec![10],
+                    }],
+                    ..Default::default()
+                },
+                vec![1, 3, 50],
+                vec![10],
+                Slots::from([10, 40, 1_000_000]),
+            ),
+        ];
+
+        let mut versions_prev: BTreeMap<i64, i64> = BTreeMap::from([
+            (-5, 1),
+            (1, 2),
+            (3, 3),
+            (10, 4),
+            (20, 5),
+            (30, 6),
+            (40, 7),
+            (50, 8),
+            (1_000_000, 9),
+        ]);
+        for (step_idx, (part, keys, cpart, ckeys, restamped, changed)) in
+            steps.into_iter().enumerate()
+        {
+            let mut versions_next = versions_prev.clone();
+            for &s in &changed {
+                let next_rev = versions_next.get(&s).copied().unwrap_or(100)
+                    + 100
+                    + i64::try_from(step_idx).unwrap();
+                versions_next.insert(s, next_rev);
+            }
+
+            let shown_e: Vec<i64> = keys
+                .iter()
+                .chain(&restamped)
+                .copied()
+                .collect::<Slots>()
+                .into_iter()
+                .collect();
+            let shown_c: Vec<i64> = ckeys
+                .iter()
+                .chain(&restamped)
+                .copied()
+                .collect::<Slots>()
+                .into_iter()
+                .collect();
+
+            let mut ref_prior = ref_idx.project(&shown_e, false);
+            let ref_prior_c = ref_idx.project(&shown_c, true);
+            ref_prior.bodies = ref_prior_c.bodies;
+            ref_prior.shell_faces = ref_prior_c.shell_faces;
+            ref_idx.replace(part.clone(), &keys, false);
+            ref_idx.replace(cpart.clone(), &ckeys, true);
+            let mut ref_older = ref_idx.project(&shown_e, false);
+            let ref_older_c = ref_idx.project(&shown_c, true);
+            ref_older.bodies = ref_older_c.bodies;
+            ref_older.shell_faces = ref_older_c.shell_faces;
+
+            let mut diff_prior = AsmHistoricalTopology::default();
+            let mut diff_older = AsmHistoricalTopology::default();
+            diff_idx.replace_diff(
+                part,
+                &keys,
+                &restamped,
+                &changed,
+                false,
+                (&mut diff_prior, &mut diff_older),
+            );
+            diff_idx.replace_diff(
+                cpart,
+                &ckeys,
+                &restamped,
+                &changed,
+                true,
+                (&mut diff_prior, &mut diff_older),
+            );
+
+            assert_eq!(diff_idx.materialize(), ref_idx.materialize());
+
+            let ref_transition = AsmHistoricalTransition::between(
+                Some(AsmStateSnapshot {
+                    state_id: 1,
+                    topology: &ref_older,
+                    versions: &versions_next,
+                }),
+                AsmStateSnapshot {
+                    state_id: 2,
+                    topology: &ref_prior,
+                    versions: &versions_prev,
+                },
+            )
+            .unwrap();
+            let diff_transition = AsmHistoricalTransition::between(
+                Some(AsmStateSnapshot {
+                    state_id: 1,
+                    topology: &diff_older,
+                    versions: &versions_next,
+                }),
+                AsmStateSnapshot {
+                    state_id: 2,
+                    topology: &diff_prior,
+                    versions: &versions_prev,
+                },
+            )
+            .unwrap();
+            assert_eq!(diff_transition, ref_transition);
+            versions_prev = versions_next;
+        }
+    }
+
+    #[test]
+    fn replace_diff_handles_unsorted_part_fallback() {
+        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
+            surfaces: vec![10, 20, 30],
+            ..Default::default()
+        });
+        let mut prior = AsmHistoricalTopology::default();
+        let mut older = AsmHistoricalTopology::default();
+        indexed.replace_diff(
+            AsmHistoricalTopology {
+                surfaces: vec![20, 10, 20],
+                ..Default::default()
+            },
+            &[10, 20],
+            &[],
+            &Slots::from([10, 20]),
+            false,
+            (&mut prior, &mut older),
+        );
+        assert_eq!(prior.surfaces, vec![10, 20]);
+        assert_eq!(older.surfaces, vec![10, 20, 20]);
+        assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
     }
 }

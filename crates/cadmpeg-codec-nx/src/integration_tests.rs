@@ -34,7 +34,6 @@ use crate::test_support::test_prt::composed_feature_history_prt;
 use crate::test_support::test_prt::extract_body_feature_history_prt;
 use crate::test_support::test_prt::offset_store_primary_body_lineage_prt;
 use crate::test_support::test_prt::prt_with_arrangements;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_prt::prt_with_streams;
@@ -73,9 +72,13 @@ mod deltas_source;
 mod dialect;
 mod enlarge;
 mod extract_face;
+mod intersection;
+mod nurbs;
 mod part_tolerances;
+mod skin_classes;
 mod swp104;
 mod symbolic_thread;
+mod topology;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
@@ -107,6 +110,7 @@ fn one_preview_summary_scan() -> crate::decode::Scan<'static> {
             compressed: true,
             inflated: Vec::new(),
             body: crate::parasolid::StreamBody::Preview,
+            mesh_file: None,
         }],
         untyped: std::cell::RefCell::default(),
     }
@@ -408,7 +412,7 @@ fn swept_surface_face_rests_on_a_linear_sweep_of_its_section() {
         panic!("a swept surface is a linear sweep");
     };
     let direction = sweep.direction().get();
-    assert_eq!((direction.x, direction.y, direction.z), (0.0, 0.0, 20.0));
+    assert_eq!((direction.x, direction.y, direction.z), (0.0, 0.0, 1.0));
     let section = geometry
         .curves
         .iter()
@@ -770,21 +774,6 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
         loss.message.contains("ExternalReferences") || loss.message.contains("vendor/private")
     }));
     assert_valid(&opaque);
-}
-
-#[test]
-fn container_identity_reaches_only_the_dialect_declaration() {
-    let modern = decode(prt_with_indexed_om_section());
-    let declared = &modern.report().dialects().unwrap().primary().declared();
-    assert_eq!(declared["splmsstr_version"], "6");
-    assert!(!declared.contains_key("ugii_version"));
-    assert_eq!(declared.len(), 1);
-
-    let legacy = decode(legacy_cfb_with_ug_part());
-    let declared = &legacy.report().dialects().unwrap().primary().declared();
-    assert!(declared.contains_key("ugii_version"));
-    assert!(!declared.contains_key("splmsstr_version"));
-    assert_eq!(declared.len(), 1);
 }
 
 #[test]

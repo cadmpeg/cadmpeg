@@ -110,17 +110,18 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
 }
 
 #[test]
-fn control_one_requires_the_three_property_identity_envelope() {
+fn control_one_requires_the_three_property_envelope() {
     use crate::layout::legacy_attributed_external_placement_attributes as attributes;
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;
     use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    for (properties, matrix, control) in [
-        (true, Some(crate::xref::IDENTITY_ROWS), 1_u16),
-        (false, None, 1),
-        (true, None, 2),
+    for (properties, matrix, control, admitted) in [
+        (true, Some(crate::xref::IDENTITY_ROWS), 1_u16, true),
+        (true, None, 1, true),
+        (false, None, 1, false),
+        (true, None, 2, false),
     ] {
         let mut frame =
             crate::test_support::legacy_attributed_external_placement(role, properties, matrix);
@@ -131,9 +132,12 @@ fn control_one_requires_the_three_property_identity_envelope() {
                 empty::LEN
             };
         frame[start + members::CONTROL..][..2].copy_from_slice(&control.to_le_bytes());
-        assert!(super::super::occurrence_placement(&frame, None)
-            .unwrap()
-            .is_none());
+        assert_eq!(
+            super::super::occurrence_placement(&frame, None)
+                .unwrap()
+                .is_some(),
+            admitted
+        );
     }
 }
 

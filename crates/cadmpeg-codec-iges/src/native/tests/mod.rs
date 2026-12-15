@@ -87,11 +87,10 @@ fn wire_fields(wire: &serde_json::Value, names: &[&str]) -> serde_json::Value {
         .into()
 }
 
-const PARAMETER_WIRE_FIELDS: [&str; 5] = [
+const PARAMETER_WIRE_FIELDS: [&str; 4] = [
     "parameter_line_start",
     "parameter_line_end",
     "parameter_bytes",
-    "parameters",
     "comment",
 ];
 
@@ -121,7 +120,7 @@ fn residual_status_codes_keep_their_numeric_wire_fields() {
 }
 
 #[test]
-fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
+fn native_parameter_record_keeps_bytes_comment_and_line_wire_fields_without_tokens() {
     let record = crate::parameter::ParameterRecord::from_test_tokens(
         1,
         1..2,
@@ -143,14 +142,10 @@ fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
             "parameter_line_start": 1,
             "parameter_line_end": 2,
             "parameter_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(b"abc".as_slice()),
-            "parameters": [{
-                "start": 0,
-                "end": 1,
-                "value": {"kind": "string", "value": cadmpeg_ir::native::bytes::NativeBytes::from(b"d".as_slice())},
-            }],
             "comment": cadmpeg_ir::native::bytes::NativeBytes::from(b"e".as_slice()),
         })
     );
+    assert!(wire.get("parameters").is_none());
 }
 
 mod annotations;
@@ -199,7 +194,7 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
             .decode(
                 &mut Cursor::new(bytes.to_vec()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -367,7 +362,9 @@ fn decode_preserves_native_entities_and_graph() {
         Some(bytes.as_slice())
     );
     let native = result.ir().native.namespace("iges").unwrap();
-    assert_eq!(native.arenas()["cards"].len(), 7);
+    // Start, two Global, and Terminate cards; the entity record locates its
+    // Directory Entry and Parameter Data cards.
+    assert_eq!(native.arenas()["cards"].len(), 4);
     assert_eq!(native.arenas()["entities"].len(), 1);
     assert!(native.arenas()["colors"].is_empty());
     assert_eq!(native.arenas()["display_attributes"].len(), 1);
@@ -389,6 +386,64 @@ fn decode_preserves_native_entities_and_graph() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+/// A geometry-depth decode delivers the neutral model, losses, and source
+/// image of a design-depth decode, builds no `native.iges` arena, and states
+/// each Directory entity's ledger row as an omitted native record.
+#[test]
+fn a_geometry_depth_decode_builds_no_native_arena() {
+    let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();
+    let decode = |depth: cadmpeg_core::decode::DecodeDepth| {
+        IgesCodec
+            .decode(
+                &mut Cursor::new(bytes.as_slice()),
+                &DecodeOptions {
+                    demand: depth.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap()
+    };
+    let design = decode(cadmpeg_core::decode::DecodeDepth::Design);
+    let geometry = decode(cadmpeg_core::decode::DecodeDepth::Geometry);
+
+    assert!(!design.ir().geometry.faces.is_empty());
+    assert_eq!(geometry.ir().geometry, design.ir().geometry);
+    assert_eq!(geometry.report().losses, design.report().losses);
+    assert_eq!(
+        geometry
+            .source_fidelity()
+            .retained_record(crate::SOURCE_IMAGE_ID),
+        design
+            .source_fidelity()
+            .retained_record(crate::SOURCE_IMAGE_ID)
+    );
+    assert!(geometry
+        .ir()
+        .native
+        .namespace("iges")
+        .is_none_or(|namespace| !namespace.arenas().contains_key("entities")
+            && !namespace.arenas().contains_key("cards")));
+    let ledger = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .transfer_ledger
+            .entries
+            .iter()
+            .map(|entry| (entry.source.clone(), entry.target().map(str::to_owned)))
+            .collect::<Vec<_>>()
+    };
+    let design_rows = ledger(&design);
+    assert!(!design_rows.is_empty());
+    assert!(design_rows.iter().all(|(_, target)| target.is_some()));
+    assert_eq!(
+        ledger(&geometry),
+        design_rows
+            .iter()
+            .map(|(source, _)| (source.clone(), None))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn absent_native_parameter_record_keeps_empty_wire_fields() {
     let wire = native_entity_wire(
@@ -401,8 +456,91 @@ fn absent_native_parameter_record_keeps_empty_wire_fields() {
             "parameter_line_start": null,
             "parameter_line_end": null,
             "parameter_bytes": "",
-            "parameters": [],
             "comment": "",
         })
+    );
+}
+
+#[test]
+fn directory_id_serializes_identically_to_string_uri() {
+    let wire = json::to_value(super::NativeEntity {
+        id: "iges:entity:directory#1".into(),
+        directory_sequence: 1,
+        entity_type: 116,
+        form: 0,
+        parameter_start: 1,
+        parameter_line_count: 1,
+        structure: 0,
+        line_font: Some(0),
+        level: Some(0),
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status: crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        line_weight: Some(0),
+        color: Some(0),
+        reserved: [*b"        ", *b"        "].map(cadmpeg_ir::native::bytes::NativeBytes::from),
+        label: cadmpeg_ir::native::bytes::NativeBytes::from(*b"        "),
+        subscript: Some(0),
+        parameter_record: None,
+        association_links: vec![super::DirectoryId(3), super::DirectoryId(5)],
+        property_links: vec![super::DirectoryId(7)],
+        links: vec![super::DirectoryId(9), super::DirectoryId(11)],
+        references: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(
+        wire["association_links"],
+        cadmpeg_core::json!(["iges:entity:directory#3", "iges:entity:directory#5"])
+    );
+    assert_eq!(
+        wire["property_links"],
+        cadmpeg_core::json!(["iges:entity:directory#7"])
+    );
+    assert_eq!(
+        wire["links"],
+        cadmpeg_core::json!(["iges:entity:directory#9", "iges:entity:directory#11"])
+    );
+
+    // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
+    let mut entities = Vec::with_capacity(600);
+    entities.push(OwnedTestEntity {
+        entity_type: 406,
+        form: 15,
+        label: "NAME".into(),
+        status: "00010000",
+        parameters: "406,1,4HTEST;".into(),
+    });
+    for i in 1..600 {
+        entities.push(OwnedTestEntity {
+            entity_type: 116,
+            form: 0,
+            label: format!("P{i}"),
+            status: "00000000",
+            parameters: "116,1,2,3,0,0,1,1;".into(),
+        });
+    }
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ns = decoded.ir().native.namespace("iges").unwrap();
+    assert_eq!(ns.arenas()["entities"].len(), 600);
+    assert_eq!(ns.arenas()["display_attributes"].len(), 600);
+    let second = ns.arenas()["entities"]
+        .iter()
+        .find(|record| record.id() == "iges:entity:directory#3")
+        .unwrap()
+        .fields()
+        .unwrap();
+    assert_eq!(
+        second["property_links"],
+        cadmpeg_core::json!(["iges:entity:directory#1"])
+    );
+    assert_eq!(
+        second["links"],
+        cadmpeg_core::json!(["iges:entity:directory#1"])
     );
 }

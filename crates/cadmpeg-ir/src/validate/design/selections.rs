@@ -8,7 +8,7 @@
 
 use crate::report::check::Ruled;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -19,8 +19,8 @@ use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::selection::{
-    Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
-    SelectionRule, SetSelection, StepRef,
+    Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickResolution,
+    PickTarget, Picked, SelectionRule, SetSelection, StepRef,
 };
 use crate::ids::ProductDefinitionId;
 use crate::native::view::NativeView;
@@ -79,6 +79,7 @@ pub(super) fn check<'a>(
             let site = Site::of(index, record, selection.at);
             check_anchor(index, site, selection, findings);
             check_rules(selection, site, findings);
+            check_selection_resolution(selection, site, findings);
             for pick in selection.picks() {
                 check_pick(index, matchers, site, pick, moved, findings);
                 check_witness_body(ctx, document, site.holder.record(), pick, findings)?;
@@ -97,6 +98,16 @@ pub(super) fn check<'a>(
             anchor: &Anchor::Current,
             owner: Some(&publication.scope),
         };
+        if matches!(&target.resolution, Some(PickResolution::Alias)) {
+            super::error(
+                findings,
+                publication.id.as_str(),
+                crate::rule!(
+                    "design.alias-pick-outside-selection",
+                    "a pick marked Alias sits outside a selection's member list"
+                ),
+            );
+        }
         check_pick(index, matchers, site, target, moved, findings);
         check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
@@ -412,6 +423,43 @@ fn check_pick<'a>(
     }
     check_datum_part(index, pick, at, findings);
     check_container_target(index, site, pick, findings);
+    match &pick.resolution {
+        Some(PickResolution::Alias) => {
+            if pick.resolved.as_ref().is_none_or(Vec::is_empty) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.alias-pick-without-resolved",
+                        "a pick marked Alias does not state `resolved` entities"
+                    ),
+                );
+            }
+        }
+        Some(PickResolution::Unresolved(unresolved)) => {
+            if pick.resolved.is_some() {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.unresolved-pick-with-resolved",
+                        "a pick marked Unresolved also states `resolved` entities"
+                    ),
+                );
+            }
+            if unresolved.candidates.as_ref().is_some_and(Vec::is_empty) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.unresolved-pick-empty-candidates",
+                        "an Unresolved pick states an empty `candidates` list"
+                    ),
+                );
+            }
+        }
+        None => {}
+    }
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -661,6 +709,10 @@ fn check_anchored<'a>(
     let states = matchers.states();
     let at = site.holder.record();
     let stored = anchored_states(index, states, site);
+    let candidates = match &pick.resolution {
+        Some(PickResolution::Unresolved(unresolved)) => unresolved.candidates.as_deref(),
+        _ => None,
+    };
     if stored.is_empty() && pick.resolved.is_some() && names_unstored_state(index, site) {
         super::error(
             findings,
@@ -671,9 +723,139 @@ fn check_anchored<'a>(
             ),
         );
     }
+    if stored.is_empty() && candidates.is_some() && names_unstored_state(index, site) {
+        super::error(
+            findings,
+            at,
+            crate::rule!(
+                "design.candidates-without-stored-state",
+                "a pick states `candidates`, but the document stores no state at its anchor"
+            ),
+        );
+    }
     for state in stored {
         check_in_state(states, matchers, &state, site, pick, findings);
     }
+}
+
+/// Every `Alias` pick sits directly in a selection member list with another
+/// non-alias pick that resolves to the same entities (earlier in an ordered
+/// selection). Non-member picks never carry `Alias`.
+fn check_selection_resolution<'a>(
+    selection: &SelectionView<'a>,
+    site: Site<'a>,
+    findings: &mut Vec<Finding>,
+) {
+    let at = site.holder.record();
+    match &selection.picks {
+        PicksView::Unread => {}
+        PicksView::Named(picks) => {
+            check_member_aliases(picks, selection.ordered, at, findings);
+            for pick in *picks {
+                check_no_nested_aliases(pick, at, findings);
+            }
+        }
+        PicksView::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => {
+            for term in terms.iter().chain(excluded) {
+                check_member_aliases(term.seeds, selection.ordered, at, findings);
+                for pick in term.seeds {
+                    check_no_nested_aliases(pick, at, findings);
+                }
+                for pick in super::walk::rule_picks(term.rule) {
+                    if matches!(&pick.resolution, Some(PickResolution::Alias)) {
+                        super::error(
+                            findings,
+                            at,
+                            crate::rule!(
+                                "design.alias-pick-outside-selection",
+                                "a pick marked Alias sits outside a selection's member list"
+                            ),
+                        );
+                    }
+                    check_no_nested_aliases(pick, at, findings);
+                }
+            }
+            if let Some(resolved) = resolved {
+                check_member_aliases(resolved, selection.ordered, at, findings);
+                for pick in *resolved {
+                    check_no_nested_aliases(pick, at, findings);
+                }
+            }
+        }
+    }
+}
+
+fn check_member_aliases(picks: &[Picked], ordered: bool, at: &str, findings: &mut Vec<Finding>) {
+    for (index, pick) in picks.iter().enumerate() {
+        if !matches!(&pick.resolution, Some(PickResolution::Alias)) {
+            continue;
+        }
+        let Some(resolved) = pick.resolved.as_ref().filter(|ids| !ids.is_empty()) else {
+            continue;
+        };
+        let has_canonical = picks.iter().enumerate().any(|(other_index, other)| {
+            let valid_position = if ordered {
+                other_index < index
+            } else {
+                other_index != index
+            };
+            valid_position
+                && !matches!(&other.resolution, Some(PickResolution::Alias))
+                && other.resolved.as_ref() == Some(resolved)
+        });
+        if !has_canonical {
+            super::error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.alias-pick-without-target",
+                    "a pick marked Alias has no matching canonical pick in its selection"
+                ),
+            );
+        }
+    }
+}
+
+fn check_no_nested_aliases(pick: &Picked, at: &str, findings: &mut Vec<Finding>) {
+    let mut stack = Vec::new();
+    if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+        stack.extend(start.as_deref());
+        stack.extend(end.as_deref());
+    }
+    while let Some(nested) = stack.pop() {
+        if matches!(&nested.resolution, Some(PickResolution::Alias)) {
+            super::error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.alias-pick-outside-selection",
+                    "a pick marked Alias sits outside a selection's member list"
+                ),
+            );
+        }
+        if let Some(PickDomain::Limits { start, end }) = &nested.domain {
+            stack.extend(start.as_deref());
+            stack.extend(end.as_deref());
+        }
+    }
+}
+
+/// The definition whose scope holds the states a pick of `site` resolves in:
+/// the site's owner where that definition has a scope of its own, else the one
+/// scope that spans it, which a component definition with no scope of its own
+/// has (§5.1).
+fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
+    let owner = site.owner?.as_str();
+    index.records.scopes.keys().copied().find(|definition| {
+        index
+            .records
+            .spanned_definitions(definition)
+            .contains(owner)
+    })
 }
 
 /// Whether the anchor of a pick with no context names a state of its scope
@@ -682,7 +864,7 @@ fn check_anchored<'a>(
 /// with no current state and no unproduced body. `false` where the anchor
 /// is `Native` or names no position the document states.
 fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return false;
     };
     let position = match site.anchor {
@@ -706,7 +888,7 @@ fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
 /// A stored state a pick resolves in.
 pub(super) enum Stored<'a> {
     /// The extents of current states.
-    Extents(Vec<Rc<Extent<'a>>>),
+    Extents(Vec<Arc<Extent<'a>>>),
     /// A stored evaluation, by id.
     Evaluation(&'a str),
 }
@@ -735,14 +917,15 @@ impl<'a> Stored<'a> {
 /// The stored states a pick without a context resolves in (§5.8): the
 /// current geometry of its scope for `Current`; for a position, the current
 /// state there, else each stored evaluation of it, the end of an ordered
-/// container being the position at its rollback. None where the anchor
+/// container being the position at its rollback and the state after a
+/// stateless feature being the state before it (§5.4). None where the anchor
 /// names no stored state, or is `Native`.
 pub(super) fn anchored_states<'a>(
     index: &DesignIndex<'a>,
     states: &States<'a>,
     site: Site<'_>,
 ) -> Vec<Stored<'a>> {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return Vec::new();
     };
     let position = match site.anchor {
@@ -771,13 +954,82 @@ pub(super) fn anchored_states<'a>(
     if let Some(extent) = states.extent(scope, position) {
         return vec![Stored::Extents(vec![extent])];
     }
-    index
-        .records
-        .state_evaluations(scope, position)
-        .iter()
-        .copied()
-        .map(Stored::Evaluation)
-        .collect()
+    let records = &index.records;
+    let active = records
+        .scopes
+        .get(scope)
+        .and_then(|scope| scope.active_configuration.as_ref())
+        .map(ConfigurationId::as_str);
+    let configurations: Vec<Option<&str>> = match records.scope_configurations.get(scope) {
+        Some(configurations) if !configurations.is_empty() => configurations
+            .iter()
+            .map(|configuration| Some(configuration.id.as_str()))
+            .collect(),
+        _ => vec![None],
+    };
+    let mut stored = Vec::new();
+    let mut seen_extent = false;
+    let mut seen_evaluations = BTreeSet::new();
+    for configuration in configurations {
+        let Some(effective) = effective_position(index, position, configuration) else {
+            continue;
+        };
+        if configuration == active {
+            if let Some(extent) = states.extent(scope, effective).or_else(|| {
+                states.extents_for_scope(scope).into_iter().find(|extent| {
+                    effective_position(index, PositionKey::of(&extent.state.at), configuration)
+                        == Some(effective)
+                })
+            }) {
+                if !seen_extent {
+                    seen_extent = true;
+                    stored.push(Stored::Extents(vec![extent]));
+                }
+                continue;
+            }
+        }
+        for &evaluation in records.state_evaluations(scope, effective) {
+            let matches = configuration.is_none()
+                || records.evaluations.get(evaluation).is_some_and(|record| {
+                    record.configuration.as_ref().map(ConfigurationId::as_str) == configuration
+                });
+            if matches && seen_evaluations.insert(evaluation) {
+                stored.push(Stored::Evaluation(evaluation));
+            }
+        }
+    }
+    stored
+}
+
+/// The position whose state `position` holds in `configuration` (§5.3, §5.4):
+/// stepping past stateless features in ordered containers to the state before
+/// them, and through ordered-container rollbacks.
+fn effective_position<'a, 'p>(
+    index: &DesignIndex<'a>,
+    mut position: PositionKey<'p>,
+    configuration: Option<&str>,
+) -> Option<PositionKey<'p>>
+where
+    'a: 'p,
+{
+    let records = &index.records;
+    for _ in 0..=records.features.len() {
+        position = index.rollback_position(position)?;
+        let PositionKey::After(MemberKey::Feature(feature)) = position else {
+            return Some(position);
+        };
+        let Some(record) = records.features.get(feature) else {
+            return Some(position);
+        };
+        if super::evaluations::is_stateless(records, record, configuration) != Some(true) {
+            return Some(position);
+        }
+        let Some(entering) = index.entering(feature) else {
+            return Some(position);
+        };
+        position = entering;
+    }
+    Some(position)
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the
@@ -819,6 +1071,21 @@ fn check_in_state<'a>(
             );
         }
     }
+    if let Some(PickResolution::Unresolved(unresolved)) = &pick.resolution {
+        for entity in unresolved.candidates.iter().flatten() {
+            if !holds(entity) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.pick-candidate-entity-not-record-anchored",
+                        "a pick's candidate entity {} is not a record of its anchored state",
+                        entity.id()
+                    ),
+                );
+            }
+        }
+    }
     let PickTarget::Entity(name) = &pick.target else {
         return;
     };
@@ -843,7 +1110,7 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Sketch(_) => "sketch",
         PickTarget::SketchEntity(_) => "sketch entity",
         PickTarget::SpatialSketchEntity(_) => "spatial sketch entity",
-        PickTarget::SketchRegion { .. } => "region's sketch",
+        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => "region's sketch",
         PickTarget::SketchFrame { .. } => "frame's sketch",
         PickTarget::Datum { .. } => "datum feature",
         PickTarget::Principal { .. } => "principal container",
@@ -862,6 +1129,7 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     match target {
         PickTarget::Sketch(sketch)
         | PickTarget::SketchRegion { sketch, .. }
+        | PickTarget::SketchLoopRegion { sketch, .. }
         | PickTarget::SketchFrame { sketch, .. } => {
             index.records.sketches.contains_key(sketch.as_str())
         }

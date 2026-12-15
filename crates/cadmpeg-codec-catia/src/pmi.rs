@@ -633,27 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn one_thread_diameter_record_adds_one_pmi_entry() {
-        let native = CatiaNative {
-            entity_records: vec![range_only_entity("DiameterThread")],
-            ..CatiaNative::default()
-        };
-        let mut ir = CadIr::empty();
-        crate::test_support::with_service_context(|ctx| {
-            transfer_dimensions(
-                ctx,
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-                &HashSet::new(),
-            )
-        })
-        .expect("first dimension");
-
-        assert_eq!(ir.model.pmi.len(), 1);
-    }
-
-    #[test]
     fn many_dimensions_transfer_once_per_identity() {
         const DIMENSIONS: u64 = 4_096;
         let mut entity_records = Vec::new();

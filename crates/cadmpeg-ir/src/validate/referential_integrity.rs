@@ -65,20 +65,49 @@ pub(super) fn check_typed_references(
     index: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let states = std::cell::OnceCell::new();
     check_typed_references_with(
         ctx,
         ir,
         index,
-        &super::design::states::States::new(ir),
+        || states.get_or_init(|| super::design::states::States::new(ir)),
         findings,
     )
 }
 
-pub(super) fn check_typed_references_with(
+/// [`check_typed_references`] with the stored states that `states` builds,
+/// which it asks for only when a reference names a record in a state.
+pub(super) fn check_typed_references_with<'s, 'a: 's>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
+    ir: &'a CadIr,
     index: &dyn IdentitySet,
-    states: &super::design::states::States<'_>,
+    states: impl FnOnce() -> &'s super::design::states::States<'a>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    check_typed_references_impl(ctx, ir, index, None, states, findings)
+}
+
+/// [`check_typed_references_with`] where `index` can be shared across worker
+/// threads so large arenas run in parallel.
+pub(super) fn check_typed_references_sync_with<'s, 'a: 's, I: IdentitySet + Sync>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &'a CadIr,
+    index: &I,
+    states: impl FnOnce() -> &'s super::design::states::States<'a>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    check_typed_references_impl(ctx, ir, index, Some(index), states, findings)
+}
+
+const PARALLEL_ARENA_RECORDS: usize = 8_192;
+const PARALLEL_CHUNK_RECORDS: usize = 2_048;
+
+fn check_typed_references_impl<'s, 'a: 's>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &'a CadIr,
+    index: &dyn IdentitySet,
+    sync_index: Option<&(dyn IdentitySet + Sync)>,
+    states: impl FnOnce() -> &'s super::design::states::States<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let design = design_identities(ir);
@@ -120,6 +149,7 @@ pub(super) fn check_typed_references_with(
     let mut resolved: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     if !state_targets.is_empty() {
+        let states = states();
         let mut evaluations = std::collections::HashMap::new();
         for evaluation in ir
             .design
@@ -164,28 +194,223 @@ pub(super) fn check_typed_references_with(
                 .insert(body.as_str().to_owned());
         }
     }
+    let targets = ReferenceTargets {
+        design: &design,
+        resolved: &resolved,
+        index,
+        sync_index,
+    };
     let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            $(for entity in &ir.$home.$field {
-                let owner = entity.identity();
-                let walk = entity.visit_references(ctx, &mut |target| {
-                    if design.contains(target) { return Ok(()); }
-                    if resolved.get(owner).is_some_and(|ids| ids.contains(target)) { return Ok(()); }
-                    if index.contains(target) { return Ok(()); }
-                    if owned.names(findings, owner, target) { return Ok(()); }
-                    record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.unresolved-typed-reference", "unresolved typed reference {target}"));
-                    Ok(())
-                });
-                match walk {
-                    Ok(()) => {}
-                    Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => record_finding(findings, Check::ReferentialIntegrity, Severity::Error, Some(owner), crate::rule!("referential_integrity.entity-schema-cannot-state-typed-references", "entity schema cannot state its typed references: {error}")),
-                }
-            })*
+            $(check_arena(
+                ctx,
+                &ir.$home.$field,
+                &targets,
+                &mut owned,
+                findings,
+            )?;)*
         };
     }
     crate::document::arena_registry!(check_arenas);
+    Ok(())
+}
+
+struct ReferenceTargets<'a> {
+    design: &'a std::collections::HashSet<&'a str>,
+    resolved: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
+    index: &'a dyn IdentitySet,
+    sync_index: Option<&'a (dyn IdentitySet + Sync)>,
+}
+
+fn check_entity_slice<T: EntitySchema>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    entities: &[T],
+    targets: &ReferenceTargets<'_>,
+    owned: &mut OwnerFindings,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for entity in entities {
+        let owner = entity.identity();
+        let walk = entity.visit_references(ctx, &mut |target| {
+            if targets.design.contains(target) {
+                return Ok(());
+            }
+            if targets
+                .resolved
+                .get(owner)
+                .is_some_and(|ids| ids.contains(target))
+            {
+                return Ok(());
+            }
+            if targets.index.contains(target) {
+                return Ok(());
+            }
+            if owned.names(findings, owner, target) {
+                return Ok(());
+            }
+            record_finding(
+                findings,
+                Check::ReferentialIntegrity,
+                Severity::Error,
+                Some(owner),
+                crate::rule!(
+                    "referential_integrity.unresolved-typed-reference",
+                    "unresolved typed reference {target}"
+                ),
+            );
+            Ok(())
+        });
+        match walk {
+            Ok(()) => {}
+            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => record_finding(
+                findings,
+                Check::ReferentialIntegrity,
+                Severity::Error,
+                Some(owner),
+                crate::rule!(
+                    "referential_integrity.entity-schema-cannot-state-typed-references",
+                    "entity schema cannot state its typed references: {error}"
+                ),
+            ),
+        }
+    }
+    Ok(())
+}
+
+fn check_arena<T: EntitySchema + Sync>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    entities: &[T],
+    targets: &ReferenceTargets<'_>,
+    owned: &mut OwnerFindings,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    check_arena_threshold(
+        ctx,
+        entities,
+        targets,
+        owned,
+        findings,
+        PARALLEL_ARENA_RECORDS,
+        PARALLEL_CHUNK_RECORDS,
+    )
+}
+
+fn check_arena_threshold<T: EntitySchema + Sync>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    entities: &[T],
+    targets: &ReferenceTargets<'_>,
+    owned: &mut OwnerFindings,
+    findings: &mut Vec<Finding>,
+    parallel_threshold: usize,
+    chunk_records: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = cadmpeg_core::parallelism();
+    let Some(par_index) = targets
+        .sync_index
+        .filter(|_| entities.len() >= parallel_threshold && workers >= 2)
+    else {
+        return check_entity_slice(ctx, entities, targets, owned, findings);
+    };
+    let chunk_size = chunk_records.max(1);
+    let chunks: Vec<&[T]> = entities.chunks(chunk_size).collect();
+    if chunks.len() < 2 {
+        return check_entity_slice(ctx, entities, targets, owned, findings);
+    }
+    let forks = ctx.fork_each(workers, &chunks, |fork_ctx, &chunk| {
+        let mut local_owned = OwnerFindings::default();
+        let mut local_findings = Vec::new();
+        let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
+        for entity in chunk {
+            let owner = entity.identity();
+            let walk = entity.visit_references(fork_ctx, &mut |target| {
+                if targets.design.contains(target) {
+                    return Ok(());
+                }
+                if targets
+                    .resolved
+                    .get(owner)
+                    .is_some_and(|ids| ids.contains(target))
+                {
+                    return Ok(());
+                }
+                if par_index.contains(target) {
+                    return Ok(());
+                }
+                if local_owned.names(&local_findings, owner, target) {
+                    return Ok(());
+                }
+                record_finding(
+                    &mut local_findings,
+                    Check::ReferentialIntegrity,
+                    Severity::Error,
+                    Some(owner),
+                    crate::rule!(
+                        "referential_integrity.unresolved-typed-reference",
+                        "unresolved typed reference {target}"
+                    ),
+                );
+                if let Some(finding) = local_findings.last().cloned() {
+                    chunk_entries.push((Some(target.to_owned()), finding));
+                }
+                Ok(())
+            });
+            match walk {
+                Ok(()) => {}
+                Err(cadmpeg_core::CodecError::ResourceLimit(_)) => return None,
+                Err(error) => {
+                    record_finding(
+                        &mut local_findings,
+                        Check::ReferentialIntegrity,
+                        Severity::Error,
+                        Some(owner),
+                        crate::rule!(
+                            "referential_integrity.entity-schema-cannot-state-typed-references",
+                            "entity schema cannot state its typed references: {error}"
+                        ),
+                    );
+                    if let Some(finding) = local_findings.last().cloned() {
+                        chunk_entries.push((None, finding));
+                    }
+                }
+            }
+        }
+        Some(chunk_entries)
+    });
+    if forks.is_empty() {
+        return check_entity_slice(ctx, entities, targets, owned, findings);
+    }
+    let mut committed = 0;
+    for forked in forks {
+        if !ctx.commit_fork(&forked) {
+            return check_entity_slice(
+                ctx,
+                &entities[committed * chunk_size..],
+                targets,
+                owned,
+                findings,
+            );
+        }
+        committed += 1;
+        for (target, finding) in forked.value {
+            if let (Some(target), Some(owner)) = (&target, &finding.entity) {
+                if owned.names(findings, owner, target) {
+                    continue;
+                }
+            }
+            findings.push(finding);
+        }
+    }
+    if committed < chunks.len() {
+        return check_entity_slice(
+            ctx,
+            &entities[committed * chunk_size..],
+            targets,
+            owned,
+            findings,
+        );
+    }
     Ok(())
 }
 
@@ -501,5 +726,95 @@ mod tests {
         check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
         assert_eq!(findings.len(), 1);
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn parallel_referential_integrity_matches_serial_order() {
+        use super::{check_arena_threshold, OwnerFindings, ReferenceTargets};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+        use cadmpeg_core::CodecError;
+        use std::collections::{HashMap, HashSet};
+
+        let vertices: Vec<crate::topology::Vertex> = (0..256_u32)
+            .map(|i| {
+                let point = if i % 17 == 0 {
+                    format!("test:model:point#missing_{}", i % 5)
+                } else {
+                    format!("test:model:point#ok_{i}")
+                };
+                let vertex_id = format!("test:model:vertex#v{}", i % 64);
+                crate::topology::Vertex {
+                    id: vertex_id.as_str().try_into().unwrap(),
+                    point: point.try_into().unwrap(),
+                    tolerance: None,
+                }
+            })
+            .collect();
+        let identities = crate::index::identities::BorrowedIdentities::build(|add| {
+            for (i, vertex) in vertices.iter().enumerate() {
+                if i % 17 != 0 {
+                    add(vertex.point.as_str(), ());
+                }
+            }
+        });
+        let design = HashSet::new();
+        let resolved = HashMap::new();
+        let targets_s = ReferenceTargets {
+            design: &design,
+            resolved: &resolved,
+            index: &identities,
+            sync_index: None,
+        };
+        let targets_p = ReferenceTargets {
+            design: &design,
+            resolved: &resolved,
+            index: &identities,
+            sync_index: Some(&identities),
+        };
+
+        for max_depth in [16_u64, 0] {
+            let arena_s = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_recursion_depth = max_depth;
+            let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
+            let mut owned_s = OwnerFindings::default();
+            let mut findings_s = Vec::new();
+            let res_s = check_arena_threshold(
+                &ctx_s,
+                &vertices,
+                &targets_s,
+                &mut owned_s,
+                &mut findings_s,
+                usize::MAX,
+                32,
+            );
+
+            let arena_p = DecodeArena::new();
+            let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
+            let mut owned_p = OwnerFindings::default();
+            let mut findings_p = Vec::new();
+            let res_p = check_arena_threshold(
+                &ctx_p,
+                &vertices,
+                &targets_p,
+                &mut owned_p,
+                &mut findings_p,
+                64,
+                32,
+            );
+
+            assert_eq!(findings_s, findings_p);
+            assert_eq!(format!("{res_s:?}"), format!("{res_p:?}"));
+            if max_depth == 0 {
+                assert!(matches!(
+                    res_p,
+                    Err(CodecError::ResourceLimit(limit))
+                        if limit.dimension == ResourceDimension::RecursionDepth
+                ));
+            } else {
+                res_p.unwrap();
+                assert!(!findings_p.is_empty());
+            }
+        }
     }
 }

@@ -111,6 +111,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("profile_regions", self.profile_regions);
+        emit_some!("group_profiles", self.group_profiles);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());
@@ -210,6 +211,9 @@ impl Serialize for DesignParameterScope {
             DesignScopePayload::MotionLink(Some(value)) => {
                 emit!("linked_rotations", value);
             }
+            DesignScopePayload::GeometricRelationship(Some(value)) => {
+                emit!("geometric_relationship", value);
+            }
             DesignScopePayload::SilhouetteSplit(Some(value)) => {
                 emit!("silhouette_split_operation", value);
             }
@@ -228,6 +232,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("reverse_normal_operation", self.reverse_normal_operation());
         emit_opt!("path_pattern_settings", self.path_pattern_settings());
         emit_opt!("mesh_face_groups", self.mesh_face_groups());
+        emit_opt!("unstitch_operation", self.unstitch_operation());
         if let DesignScopePayload::Split(split) = &self.payload {
             emit_opt!("split_tool_extension", split.extend_tool.as_ref());
         }
@@ -355,6 +360,10 @@ impl Serialize for DesignParameterScope {
             emit_opt!(
                 "work_plane_construction",
                 frame.work_plane_construction.as_ref()
+            );
+            emit_opt!(
+                "work_plane_input_selections",
+                frame.input_selections.as_ref()
             );
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());

@@ -1,6 +1,6 @@
 # cadmpeg-codec-f3d
 
-Reads Autodesk Fusion single-document (`.f3d`) and multi-document (`.f3z`) archives into [`cadmpeg-ir`][ir], and writes supported `CadIr` documents back to `.f3d`.
+`cadmpeg-codec-f3d` reads Autodesk Fusion single-document (`.f3d`) and multi-document (`.f3z`) archives into [`cadmpeg-ir`][ir], and writes supported `CadIr` documents back to `.f3d`.
 
 Transferred domains include ZIP container metadata, ASM B-rep topology, analytic and cached NURBS geometry, body transforms, assembly joints, design and sketch records, construction history, and Protein appearances.
 
@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata without B-rep decoding, or `DecodeDepth::Geometry` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without B-rep decoding, or `DecodeDemand::at(DecodeDepth::Geometry)` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
 
 ### Parallel `.f3z` decoding
 
@@ -59,11 +59,11 @@ Domain details:
 
 - **Appearances:** generic appearance transparency maps to the base-colour opacity channel with RGB unchanged. Absent transparency preserves the colour carrier's alpha. Prism transmission colour, attenuation distance, and IOR carry no scalar opacity.
 - **Assembly joints and rigid groups:** joint connectors hold solved frames in target coordinates. Rigid groups record locator ordinals in source order via `f3d:locator.<ordinal>` (path plus row-major 4x3 affine coefficients in millimetres) and `f3d:unresolved_member.<ordinal>` for unmatched locators.
-- **Pipe features:** project as `Sweep` with generated circular, square, or triangular sections in millimetres (other shapes use native `f3d:pipe-section` with `f3d:section_size`). Hollow pipes carry an inner thin wall; path fractions use `PathExtent` and report `feature.pipe-path-parameterization-assumed`.
+- **Pipe features:** project as `Sweep` with generated circular, square, or triangular sections in millimetres (other shapes use native `f3d:pipe-section` with `f3d:section_size`). Hollow pipes include an inner thin wall; path fractions use `PathExtent` and report `feature.pipe-path-parameterization-assumed`.
 - **Saved display poses:** root-design scene override rows land in `native.f3d.display_poses` with `stream`, `byte_offset`, alternating component/carrier `path`, row-major 4x4 `transform` (millimetres), and `binding` (`bound`, `ambiguous`, or `unbound`). Neutral occurrence transforms retain stored-pose projection so consumers can choose either pose source.
-- **Manufacture definitions:** Iron.Document XML under plain and bracketed Toolpath workspace paths yields ordered setups, operations and tools in `native.f3d.cam_setups`, `cam_operations` and `cam_tools`, with stock and WCS parameters, tool and holder attributes, selection XML, record byte ranges, strategy names and computed-path validity; `.f3z` members keep separate CAM identity namespaces. Parameters keep their Fusion CAM expressions. A unit suffix (`mm`, `cm`, `in`; `mmpm`, `cmpm`, `inpm`; `rpm`) sets the quantity, and `value` is in millimetres, millimetres per minute or revolutions per minute; feeds convert to millimetres per second and spindle speeds to radians per second. Other suffixes report `cam.parameter-unit-unread`; unitless cutter dimensions assume millimetres (`cam.tool-unit-assumed`), and an unread tool unit leaves them absent (`cam.tool-unit-unread`). Unreadable XML reports `cam.document-unreadable`; geometry selections, stock offset modes other than `simple`, and unstated record forms report `cam.selection-unresolved`, `cam.stock-offset-mode-unread` and `cam.record-form-unread`. Computed motions, NC code, machine definitions, slice data and simulation results stay in the retained archive.
-- **CAM tool document:** `native.f3d.cam_tool_documents` exposes each `<asset-folder>/Iron.Document/theIronDoc.irondoc` member as records with a stable `id`, the archive member path in `stream`, and the complete document in `bytes` (lowercase hexadecimal), so XML attributes, tool fields and encoding stay in their stored form. Inserted member occurrences have separate record identities. The source-less generator reports these documents as omitted. It adds no neutral process entities.
-- **Source body counts:** report coverage keys `f3d/source.mesh-bodies` and `f3d/source.brep-bodies` count current source bodies. A missing key means the count is unknown; zero means a decoded collection or selected body-map set is empty. Mesh counts use collection members and exclude retained operation inputs; B-rep counts use selected body-map pairs. They need no geometry payloads or projected history.
+- **Manufacture definitions:** `Iron.Document` XML under plain and bracketed Toolpath workspace paths decodes into `native.f3d.cam_setups`, `cam_operations`, and `cam_tools` (using separate namespaces per `.f3z` member), preserving Fusion CAM parameter expressions alongside normalized feed/spindle quantities and raw tool/holder/selection records. Computed motions, NC code, machine definitions, slice data, and simulation results stay in the retained archive; see [the F3D specification][spec] for unit-suffix conversion and `cam.*` loss rules.
+- **CAM tool document:** `native.f3d.cam_tool_documents` retains each `<asset-folder>/Iron.Document/theIronDoc.irondoc` member as hex-encoded bytes alongside its `id` and archive `stream` path, with distinct identities per inserted occurrence; source-less generation omits these documents and adds no neutral process entities.
+- **Source body counts:** report coverage keys `f3d/source.mesh-bodies` and `f3d/source.brep-bodies` count active source mesh and selected B-rep bodies without requiring geometry payloads or projected history (an absent key indicates an unknown count, while `0` indicates an empty collection or binding set).
 
 ## Encode
 

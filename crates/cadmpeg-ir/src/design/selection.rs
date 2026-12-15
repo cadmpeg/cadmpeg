@@ -27,8 +27,8 @@ use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::structural_order::StructuralOrd;
-use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
+use crate::units::{FinitePoint2, FinitePoint3};
 
 mod sealed {
     pub trait Order {}
@@ -295,6 +295,59 @@ pub struct Picked {
     /// identifies them there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<Vec<EntityRef>>,
+    /// How the pick resolved in its anchored state, where it is an alias of
+    /// another pick in the same selection or remained unresolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<PickResolution>,
+}
+
+/// How a pick resolved in its anchored state, where it is not a standalone
+/// unique resolution.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PickResolution {
+    /// Another pick in the same selection resolved to the same entity, making
+    /// this pick a proven alias of that selection.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Alias,
+    /// The pick failed to resolve uniquely in its anchored state.
+    Unresolved(UnresolvedPick),
+}
+
+/// Why a pick remained unresolved against its anchored state.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UnresolvedPick {
+    /// The cause of the unresolved outcome.
+    pub reason: UnresolvedPickReason,
+    /// Candidate entities in the anchored state matched by the pick's evidence,
+    /// where candidates exist but do not identify a unique target.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_candidates"
+    )]
+    pub candidates: Option<Vec<EntityRef>>,
+}
+
+/// The reason a pick failed to resolve uniquely against its anchored state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UnresolvedPickReason {
+    /// No entity in the anchored state matched the pick's operand or identity.
+    NotFound,
+    /// Two naming sources for the pick resolved to different entities.
+    ConflictingIdentities,
+    /// Multiple candidate entities in the anchored state matched the pick.
+    MultipleCandidates,
+    /// The pick's operand identity resolved in a different evaluation than its
+    /// anchored state.
+    DifferentEvaluation,
 }
 
 /// The identity key of a [`Picked`], `(target, context, native, domain)`, in
@@ -377,6 +430,10 @@ struct PickedWire {
     /// identifies them there.
     #[serde(default, deserialize_with = "deserialize_resolved_entities")]
     resolved: Option<Vec<EntityRef>>,
+    /// How the pick resolved in its anchored state, where it is an alias or
+    /// remained unresolved.
+    #[serde(default, deserialize_with = "deserialize_pick_resolution")]
+    resolution: Option<PickResolution>,
 }
 
 impl From<PickedWire> for Picked {
@@ -388,6 +445,7 @@ impl From<PickedWire> for Picked {
             domain,
             witness,
             resolved,
+            resolution,
         } = wire;
         Self {
             target,
@@ -396,6 +454,7 @@ impl From<PickedWire> for Picked {
             domain,
             witness,
             resolved,
+            resolution,
         }
     }
 }
@@ -436,6 +495,17 @@ pub enum PickTarget {
         sketch: SketchId,
         /// The region.
         region: SketchRegion,
+    },
+    /// One region of a sketch, by the loops of the sketch's loop inventory
+    /// that bound it.
+    SketchLoopRegion {
+        /// The sketch.
+        sketch: SketchId,
+        /// The index in the sketch's `loops` of the outer boundary.
+        outer: u32,
+        /// The index in the sketch's `loops` of the boundary of each hole, in
+        /// source order.
+        holes: Vec<u32>,
     },
     /// A sketch's plane, axes, normal, or origin.
     SketchFrame {
@@ -996,10 +1066,30 @@ pub struct BoundaryUse {
         deserialize_with = "deserialize_fragment"
     )]
     pub fragment: Option<Fragment>,
+    /// Whether the ring runs the use against the entity's parameter
+    /// direction. `None` means not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_reversed"
+    )]
+    pub reversed: Option<bool>,
+}
+
+impl BoundaryUse {
+    /// A use of the whole entity, with no stated direction.
+    #[must_use]
+    pub const fn whole(entity: SketchEntityId) -> Self {
+        Self {
+            entity,
+            fragment: None,
+            reversed: None,
+        }
+    }
 }
 
 /// One fragment of a curve that its neighbours cut into pieces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Fragment {
@@ -1007,10 +1097,48 @@ pub struct Fragment {
     pub index: u32,
     /// The number of fragments.
     pub count: u32,
+    /// The start and the end of the fragment, in sketch coordinates, in the
+    /// curve's parameter direction. `None` means not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ends"
+    )]
+    pub ends: Option<[FinitePoint2; 2]>,
+}
+
+impl Fragment {
+    /// The `index`-th of `count` fragments, with no stated ends.
+    #[must_use]
+    pub const fn of(index: u32, count: u32) -> Self {
+        Self {
+            index,
+            count,
+            ends: None,
+        }
+    }
+}
+
+impl Eq for Fragment {}
+
+impl PartialOrd for Fragment {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Fragment {
+    /// By its fields in declared order, the ends by value (§2.5).
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.index, self.count)
+            .cmp(&(other.index, other.count))
+            .then_with(|| self.ends.structural_cmp(&other.ends))
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_angle, Dimension<Angle>, "angle");
 cadmpeg_core::named_optional_field!(deserialize_body, Box<Topology>, "body");
+cadmpeg_core::named_optional_field!(deserialize_candidates, Vec<EntityRef>, "candidates");
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
 cadmpeg_core::named_optional_field!(deserialize_container, ContainerId, "container");
 cadmpeg_core::named_optional_field!(deserialize_context, PickContext, "context");
@@ -1019,6 +1147,7 @@ cadmpeg_core::named_optional_field!(deserialize_direction, UnitVector3, "directi
 cadmpeg_core::named_optional_field!(deserialize_domain, PickDomain, "domain");
 cadmpeg_core::named_optional_field!(deserialize_end, Box<Picked>, "end");
 cadmpeg_core::named_optional_field!(deserialize_endpoints, [FinitePoint3; 2], "endpoints");
+cadmpeg_core::named_optional_field!(deserialize_ends, [FinitePoint2; 2], "ends");
 cadmpeg_core::named_optional_field!(deserialize_fragment, Fragment, "fragment");
 cadmpeg_core::named_optional_field!(deserialize_frame, FrameValue, "frame");
 cadmpeg_core::named_optional_field!(deserialize_gap, Dimension<Length>, "gap");
@@ -1026,10 +1155,12 @@ cadmpeg_core::named_optional_field!(deserialize_native_name, NativeName, "native
 cadmpeg_core::named_optional_field!(deserialize_native_selections, NativeSelections, "native");
 cadmpeg_core::named_optional_field!(deserialize_own, OccurrencePath, "own");
 cadmpeg_core::named_optional_field!(deserialize_part, DatumPart, "part");
+cadmpeg_core::named_optional_field!(deserialize_pick_resolution, PickResolution, "resolution");
 cadmpeg_core::named_optional_field!(deserialize_point, FinitePoint3, "point");
 cadmpeg_core::named_optional_field!(deserialize_propagation, Propagation, "propagation");
 cadmpeg_core::named_optional_field!(deserialize_resolved_members<O>, Members<Picked, O>, "resolved");
 cadmpeg_core::named_optional_field!(deserialize_resolved_entities, Vec<EntityRef>, "resolved");
+cadmpeg_core::named_optional_field!(deserialize_reversed, bool, "reversed");
 cadmpeg_core::named_optional_field!(deserialize_start, Box<Picked>, "start");
 cadmpeg_core::named_optional_field!(deserialize_surface, InlineSurface, "surface");
 cadmpeg_core::named_optional_field!(deserialize_target, OccurrencePath, "target");

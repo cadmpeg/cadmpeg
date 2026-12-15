@@ -136,6 +136,7 @@ impl Part {
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
                 active: configured.first().map(|(id, _)| id),
+                sheet: crate::design_v11::sheet_metal::Inputs::default(),
             },
             no_ids(),
         )
@@ -401,6 +402,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     ir.design.features = timeline.features;
@@ -910,5 +912,78 @@ fn an_offset_plane_from_a_frame_of_no_datum_is_offset_from_that_plane() {
     assert_eq!(
         plane.resolved.as_ref().map(|value| value.origin.get()),
         Some(Point3::new(0.0, 0.0, 9.0))
+    );
+}
+
+#[test]
+fn offset_planes_keep_resolved_frames_and_live_inputs() {
+    for flipped in [false, true] {
+        let mut part = part();
+        let front = part.record("Front");
+        part.store(
+            "Plane1",
+            Plane {
+                d1: Length::new(5.0),
+                source: Some(front),
+                head: Some((
+                    Point3::new(0.0, 0.0, if flipped { -5.0 } else { 5.0 }),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )),
+                ..Plane::default()
+            },
+        );
+        let (timeline, _, _) = part.typed();
+        for (name, z) in [
+            ("Plane1", if flipped { -5.0 } else { 5.0 }),
+            ("Plane3", if flipped { 5.0 } else { 15.0 }),
+        ] {
+            let DatumElement::Plane(plane) = element(&timeline, name) else {
+                panic!("a plane datum");
+            };
+            assert_eq!(
+                plane.resolved.as_ref().map(|value| value.origin.get()),
+                Some(Point3::new(0.0, 0.0, z))
+            );
+            assert_eq!(plane.inputs.len(), 1);
+            assert_eq!(
+                plane.inputs[0].role.as_ref().unwrap().relation,
+                Relation::Offset
+            );
+            assert!(matches!(
+                plane.inputs[0].reference,
+                Some(InputReference::Picks(Selection {
+                    picks: Picks::Named(_),
+                    ..
+                }))
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_face_offset_keeps_its_known_frame_and_face_input() {
+    let mut part = part();
+    part.store("Plane2", face_offset(ALIAS));
+    let (timeline, _, _) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane2") else {
+        panic!("a plane datum");
+    };
+    assert_eq!(
+        plane.resolved.as_ref().map(|value| value.origin.get()),
+        Some(Point3::new(0.0, 0.0, 5.0))
+    );
+    assert_picks_the_alias(&plane.inputs[0]);
+}
+
+#[test]
+fn an_offset_frame_uses_distance_independent_of_normal_length() {
+    let part = part();
+    let (timeline, _, _) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane3") else {
+        panic!("a plane datum");
+    };
+    assert_eq!(
+        plane.resolved.as_ref().map(|value| value.origin.get()),
+        Some(Point3::new(0.0, 0.0, 15.0))
     );
 }

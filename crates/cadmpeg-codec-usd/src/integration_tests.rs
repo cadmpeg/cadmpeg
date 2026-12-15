@@ -314,14 +314,19 @@ fn the_encoder_targets_each_usda_version_a_package_and_a_crate_layer() {
     );
 }
 
+mod derived_trims;
 mod intrinsics;
 mod layers;
 mod losses;
 mod patches;
 mod physics;
+mod placed_trims;
 mod scene;
+mod seam_turns;
+mod sphere_caps;
 mod subsets;
 mod textures;
+mod torus_bands;
 mod usdc;
 
 /// The writer meshes a body with no tessellation in the encode session, so a
@@ -360,4 +365,27 @@ fn a_refused_encode_session_refuses_the_meshed_write() {
         String::from_utf8_lossy(&body.bytes).contains("def Mesh"),
         "the cube is meshed"
     );
+}
+
+#[test]
+fn mesh_colors_survive_a_round_trip() {
+    for (interpolation, values) in [
+        ("vertex", "(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)"),
+        ("uniform", "(1, 0, 0)"),
+        ("faceVarying", "(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)"),
+    ] {
+        let text = format!("#usda 1.0\ndef Mesh \"M\"\n{{\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]\nint[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]\nuniform token subdivisionScheme = \"none\"\ncolor3f[] primvars:displayColor = [{values}] (\n interpolation = \"{interpolation}\"\n)\nfloat[] primvars:displayOpacity = [0.5]\n}}\n");
+        let original = decode(&text);
+        let colors = original.ir().model.tessellations[0]
+            .colors()
+            .unwrap()
+            .clone();
+        let (written, _) = encode(original.ir());
+        let roundtrip = decode(&written);
+        assert_eq!(
+            roundtrip.ir().model.tessellations[0].colors(),
+            Some(&colors),
+            "{interpolation}\n{written}"
+        );
+    }
 }

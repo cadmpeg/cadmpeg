@@ -275,19 +275,11 @@ pub(crate) fn decode_vertex_normals(
         let normals = if expected_bits == 0 {
             let mut components = Vec::new();
             for _ in 0..3 {
-                let (exponents, exponent_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (exponents, exponent_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (mantissae, mantissa_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(mantissa_len)?;
                 if exponents.len() != count || mantissae.len() != count {
                     return None;
@@ -302,12 +294,8 @@ pub(crate) fn decode_vertex_normals(
         } else {
             let mut codes = Vec::new();
             for _ in 0..4 {
-                let (values, byte_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (values, byte_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(byte_len)?;
                 if values.len() != count {
                     return None;
@@ -361,19 +349,11 @@ pub(crate) fn decode_vertex_texture_coordinates(
         let mut components = Vec::new();
         if expected_bits == 0 {
             for _ in 0..component_count {
-                let (exponents, exponent_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (exponents, exponent_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (mantissae, mantissa_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(mantissa_len)?;
                 if exponents.len() != count || mantissae.len() != count {
                     return None;
@@ -393,12 +373,8 @@ pub(crate) fn decode_vertex_texture_coordinates(
                 cursor = cursor.checked_add(9)?;
             }
             for range in ranges {
-                let (residuals, byte_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (residuals, byte_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(byte_len)?;
                 if residuals.len() != count {
                     return None;
@@ -458,19 +434,11 @@ pub(crate) fn decode_vertex_colors(
         let colors = if expected_bits == 0 {
             let mut components = Vec::new();
             for _ in 0..component_count {
-                let (exponents, exponent_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (exponents, exponent_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (mantissae, mantissa_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(mantissa_len)?;
                 if exponents.len() != count || mantissae.len() != count {
                     return None;
@@ -527,12 +495,8 @@ pub(crate) fn decode_vertex_colors(
             }
             let mut components = Vec::new();
             for component in 0..4 {
-                let (residuals, byte_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(cursor..)?,
-                    0
-                ))?;
+                let (residuals, byte_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
                 cursor = cursor.checked_add(byte_len)?;
                 if residuals.len() != count {
                     return None;
@@ -613,7 +577,7 @@ pub(crate) fn decode_vertex_flags(
             return None;
         }
         let (values, byte_len) =
-            propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(4..)?, 0))?;
+            propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(4..)?))?;
         if values.len() != count {
             return None;
         }
@@ -654,70 +618,63 @@ pub(crate) fn decode_vertex_coordinates(
     ranges: [QuantizedRange; 3],
     quantization_bits: [u8; 3],
 ) -> Result<Option<DecodedVertexArray<[FiniteBinary32; 3]>>, CodecError> {
-    let decoded: Option<Result<_, CodecError>> =
-        (|| {
-            let mut cursor = 0usize;
-            let mut components = Vec::new();
-            for component in 0..3 {
-                if quantization_bits[component] == 0 {
-                    let (exponent_residuals, exponent_len) = propagate_resource!(
-                        decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?, 0)
-                    )?;
-                    cursor = cursor.checked_add(exponent_len)?;
-                    let (mantissa_residuals, mantissa_len) = propagate_resource!(
-                        decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?, 0)
-                    )?;
-                    cursor = cursor.checked_add(mantissa_len)?;
-                    if exponent_residuals.len() != vertex_count
-                        || mantissa_residuals.len() != vertex_count
-                    {
-                        return None;
-                    }
-                    components.push(lossless_coordinate_component(
-                        &unpack_predictor(&exponent_residuals, Predictor::Lag1),
-                        &unpack_predictor(&mantissa_residuals, Predictor::Lag1),
-                    )?);
-                } else {
-                    let (residuals, byte_len) = propagate_resource!(decode_int32_cdp2(
-                        ctx,
-                        work_bound,
-                        bytes.get(cursor..)?,
-                        0
-                    ))?;
-                    cursor = cursor.checked_add(byte_len)?;
-                    if residuals.len() != vertex_count {
-                        return None;
-                    }
-                    let mut values = Vec::new();
-                    for code in unpack_predictor(&residuals, Predictor::Lag1)
-                        .iter()
-                        .copied()
-                    {
-                        values.push(dequantize_uniform(
-                            u32::try_from(code).ok()?,
-                            ranges[component],
-                            quantization_bits[component],
-                        )?);
-                    }
-                    components.push(values);
+    let decoded: Option<Result<_, CodecError>> = (|| {
+        let mut cursor = 0usize;
+        let mut components = Vec::new();
+        for component in 0..3 {
+            if quantization_bits[component] == 0 {
+                let (exponent_residuals, exponent_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
+                cursor = cursor.checked_add(exponent_len)?;
+                let (mantissa_residuals, mantissa_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
+                cursor = cursor.checked_add(mantissa_len)?;
+                if exponent_residuals.len() != vertex_count
+                    || mantissa_residuals.len() != vertex_count
+                {
+                    return None;
                 }
+                components.push(lossless_coordinate_component(
+                    &unpack_predictor(&exponent_residuals, Predictor::Lag1),
+                    &unpack_predictor(&mantissa_residuals, Predictor::Lag1),
+                )?);
+            } else {
+                let (residuals, byte_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
+                cursor = cursor.checked_add(byte_len)?;
+                if residuals.len() != vertex_count {
+                    return None;
+                }
+                let mut values = Vec::new();
+                for code in unpack_predictor(&residuals, Predictor::Lag1)
+                    .iter()
+                    .copied()
+                {
+                    values.push(dequantize_uniform(
+                        u32::try_from(code).ok()?,
+                        ranges[component],
+                        quantization_bits[component],
+                    )?);
+                }
+                components.push(values);
             }
-            let coordinate_hash = read_u32(bytes, cursor)?;
-            cursor = cursor.checked_add(4)?;
-            let mut points = Vec::new();
-            for index in 0..vertex_count {
-                points.push([
-                    *components.first()?.get(index)?,
-                    *components.get(1)?.get(index)?,
-                    *components.get(2)?.get(index)?,
-                ]);
-            }
-            Some(Ok(DecodedVertexArray {
-                values: points,
-                hash: coordinate_hash,
-                byte_len: cursor,
-            }))
-        })();
+        }
+        let coordinate_hash = read_u32(bytes, cursor)?;
+        cursor = cursor.checked_add(4)?;
+        let mut points = Vec::new();
+        for index in 0..vertex_count {
+            points.push([
+                *components.first()?.get(index)?,
+                *components.get(1)?.get(index)?,
+                *components.get(2)?.get(index)?,
+            ]);
+        }
+        Some(Ok(DecodedVertexArray {
+            values: points,
+            hash: coordinate_hash,
+            byte_len: cursor,
+        }))
+    })();
     decoded.transpose()
 }
 
@@ -729,12 +686,8 @@ pub(crate) fn frame_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
-    depth: u8,
 ) -> Result<Option<(u32, u8, usize)>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
-        if depth > 3 {
-            return None;
-        }
         let _depth = propagate_resource!(ctx.enter_nested("frame JT integer packet"));
         let value_count = read_u32(bytes, 0)?;
         if usize::try_from(value_count).ok()? > MAX_ARITHMETIC_VALUES {
@@ -747,12 +700,8 @@ pub(crate) fn frame_int32_cdp2(
         if codec == 4 {
             let &chop_bits = bytes.get(5)?;
             if chop_bits == 0 {
-                let (nested_count, _, nested_len) = propagate_resource!(frame_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(6..)?,
-                    depth + 1
-                ))?;
+                let (nested_count, _, nested_len) =
+                    propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(6..)?))?;
                 return (nested_count == value_count).then_some(Ok((
                     value_count,
                     codec,
@@ -763,17 +712,12 @@ pub(crate) fn frame_int32_cdp2(
             if chop_bits > span_bits || span_bits > 32 {
                 return None;
             }
-            let (msb_count, _, msb_len) = propagate_resource!(frame_int32_cdp2(
-                ctx,
-                work_bound,
-                bytes.get(11..)?,
-                depth + 1
-            ))?;
+            let (msb_count, _, msb_len) =
+                propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(11..)?))?;
             let (lsb_count, _, lsb_len) = propagate_resource!(frame_int32_cdp2(
                 ctx,
                 work_bound,
-                bytes.get(11 + msb_len..)?,
-                depth + 1
+                bytes.get(11 + msb_len..)?
             ))?;
             return (msb_count == value_count && lsb_count == value_count)
                 .then_some((value_count, codec, 11 + msb_len + lsb_len))
@@ -800,12 +744,8 @@ pub(crate) fn frame_int32_cdp2(
             work_bound,
         )?;
         let escape_count = symbols.iter().filter(|value| value.is_none()).count();
-        let (out_of_band_count, _, out_of_band_len) = propagate_resource!(frame_int32_cdp2(
-            ctx,
-            work_bound,
-            bytes.get(cursor..)?,
-            depth + 1
-        ))?;
+        let (out_of_band_count, _, out_of_band_len) =
+            propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
         if usize::try_from(out_of_band_count).ok()? != escape_count {
             return None;
         }
@@ -1082,12 +1022,8 @@ pub(crate) fn decode_int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
-    depth: u8,
 ) -> Result<Option<(Vec<i32>, usize)>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
-        if depth > 3 {
-            return None;
-        }
         let _depth = propagate_resource!(ctx.enter_nested("decode JT integer packet"));
         let value_count = usize::try_from(read_u32(bytes, 0)?).ok()?;
         if value_count > MAX_ARITHMETIC_VALUES {
@@ -1100,12 +1036,8 @@ pub(crate) fn decode_int32_cdp2(
         if codec == 4 {
             let &chop_bits = bytes.get(5)?;
             if chop_bits == 0 {
-                let (values, nested_len) = propagate_resource!(decode_int32_cdp2(
-                    ctx,
-                    work_bound,
-                    bytes.get(6..)?,
-                    depth + 1
-                ))?;
+                let (values, nested_len) =
+                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(6..)?))?;
                 return (values.len() == value_count).then_some(Ok((values, 6 + nested_len)));
             }
             let bias = read_u32(bytes, 6)?.cast_signed();
@@ -1113,17 +1045,12 @@ pub(crate) fn decode_int32_cdp2(
             if chop_bits > span_bits || span_bits > 32 {
                 return None;
             }
-            let (msb, msb_len) = propagate_resource!(decode_int32_cdp2(
-                ctx,
-                work_bound,
-                bytes.get(11..)?,
-                depth + 1
-            ))?;
+            let (msb, msb_len) =
+                propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(11..)?))?;
             let (lsb, lsb_len) = propagate_resource!(decode_int32_cdp2(
                 ctx,
                 work_bound,
-                bytes.get(11 + msb_len..)?,
-                depth + 1
+                bytes.get(11 + msb_len..)?
             ))?;
             if msb.len() != value_count || lsb.len() != value_count {
                 return None;
@@ -1166,12 +1093,8 @@ pub(crate) fn decode_int32_cdp2(
         let symbols =
             decode_arithmetic(code_words, code_bit_len, value_count, &entries, work_bound)?;
         let escape_count = symbols.iter().filter(|value| value.is_none()).count();
-        let (out_of_band, oob_len) = propagate_resource!(decode_int32_cdp2(
-            ctx,
-            work_bound,
-            bytes.get(cursor..)?,
-            depth + 1
-        ))?;
+        let (out_of_band, oob_len) =
+            propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
         if out_of_band.len() != escape_count {
             return None;
         }

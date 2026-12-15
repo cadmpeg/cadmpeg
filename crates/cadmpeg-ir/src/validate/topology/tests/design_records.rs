@@ -88,3 +88,60 @@ fn an_attribute_resolves_a_design_configuration_and_parameter() {
         ]
     );
 }
+
+/// The "references missing" messages of an attribute on the face of a body
+/// that only a stored state holds, targeted with `state` or without it.
+fn missing_state_face(stated: bool) -> Vec<String> {
+    use crate::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use crate::design::refs::{Evaluated, StateRef};
+    use crate::references::InstanceTarget;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    ir.set_scope(ContentScope::design());
+    let geometry = std::mem::take(&mut ir.geometry);
+    let face = geometry.faces[0].id.clone();
+    let of = Evaluated::Tool("test:state:feature#1".try_into().unwrap());
+    ir.design.evaluations.push(Evaluation {
+        id: "test:state:evaluation#1".try_into().unwrap(),
+        scope: "test:state:product#1".try_into().unwrap(),
+        configuration: None,
+        of: of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: geometry,
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    ir.model.attributes.push(SourceAttribute {
+        id: AttributeId::mint("test:model:attribute#colour").unwrap(),
+        target: InstanceTarget {
+            entity: AttributeTarget::Face(face),
+            path: None,
+            state: stated.then_some(StateRef {
+                configuration: None,
+                of,
+            }),
+        },
+        name: "Colour".into(),
+        values: vec![Some(AttributeValue::Integer(1))],
+    });
+    validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|finding| finding.message)
+        .filter(|message| message.starts_with("references missing"))
+        .collect()
+}
+
+#[test]
+fn an_attribute_on_a_state_record_resolves_in_that_state() {
+    assert_eq!(missing_state_face(true), Vec::<String>::new());
+    assert_eq!(missing_state_face(false).len(), 1);
+}

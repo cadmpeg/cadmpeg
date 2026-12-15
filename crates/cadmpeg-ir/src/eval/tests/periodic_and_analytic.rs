@@ -1016,3 +1016,47 @@ fn spindle_torus_parameters_return_points_on_both_sheets() {
         );
     }
 }
+
+#[test]
+fn a_spindle_torus_inverse_selects_the_tube_circle_that_carries_the_point() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::eval::analytic_surface_parameters_solved;
+    use crate::eval::decode::surface_point;
+    for reversed in [false, true] {
+        let base = crate::geometry::analytic::TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            crate::math::Vector3::new(0.0, 0.0, 1.0),
+            crate::math::Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            2.0,
+        )
+        .unwrap();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            crate::geometry::analytic::TorusSurface::with_parameter_frame_reversed(
+                base.center(),
+                *base.frame(),
+                base.major_radius(),
+                base.minor_radius(),
+                reversed,
+            ),
+        ));
+        let SurfaceGeometry::Solved(solved) = &surface else {
+            panic!("a solved torus")
+        };
+        for (u, v) in [(0.3, 2.5), (0.3, 0.5), (4.0, -2.2)] {
+            let point = surface_point(EvaluationAdmission::Standard, &surface, u, v)
+                .unwrap()
+                .get();
+            let uv = analytic_surface_parameters_solved(solved, point)
+                .unwrap()
+                .get();
+            let back = surface_point(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
+                .unwrap()
+                .get();
+            assert!(
+                Point3::distance(back, point) <= 1.0e-12,
+                "reversed {reversed}, ({u}, {v}) maps back {back:?} for {point:?}"
+            );
+        }
+    }
+}

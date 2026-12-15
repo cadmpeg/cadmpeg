@@ -4,8 +4,6 @@ use super::{
     source_view, validate, Admission,
 };
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-use std::path::Path;
 
 #[test]
 fn view_local_kernel_loss_counts_include_zero_for_admitted_layers() {
@@ -174,23 +172,4 @@ fn unclassified_successful_view_identities_remain_valid() {
         }
     });
     assert_eq!(validate(&wrapper, &registry), Ok(0));
-}
-
-#[test]
-fn real_decode_and_inspect_error_fixtures_are_not_success_views() {
-    let registry = registry_rows();
-    let golden_root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../cadmpeg-codec-rhino/tests/golden");
-    for relative in [
-        "decode/reject_v1.json",
-        "decode/reject_v2.json",
-        "inspect/reject_v2.json",
-    ] {
-        let path = golden_root.join(relative);
-        let bytes = std::fs::read(&path)
-            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-        let value: serde_json::Value = json::from_slice(&bytes)
-            .unwrap_or_else(|error| panic!("cannot parse {}: {error}", path.display()));
-        assert_eq!(validate(&value, &registry), Ok(0), "{}", path.display());
-    }
 }

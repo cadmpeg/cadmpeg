@@ -129,8 +129,9 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 97);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 99);
     assert!(catalogue_names.contains("cam_tool_documents"));
+    assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
@@ -1727,20 +1728,20 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
     .unwrap();
     let changes = [
         AsmEntityChange {
-            id: "f3d:brep:change#0".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#0".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 42,
             kind: AsmEntityChangeKind::Insert { new: 7 },
         },
         AsmEntityChange {
-            id: "f3d:brep:change#1".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#1".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 99,
             kind: AsmEntityChangeKind::Delete { old: -1 },
         },
         AsmEntityChange {
-            id: "f3d:brep:change#2".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#2".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 123_456,
             kind: AsmEntityChangeKind::Update { old: 100, new: 12 },
         },
@@ -1760,8 +1761,8 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
 
     let records = [
         AsmHistoryRecord {
-            id: "f3d:brep:rec#0".to_owned(),
-            parent: "f3d:brep:state#0".to_owned(),
+            id: "f3d:brep:rec#0".to_owned().into(),
+            parent: "f3d:brep:state#0".to_owned().into(),
             revision_id: Some(15),
             byte_offset: 512,
             framing: AsmHistoryRecordFraming::Framed {
@@ -1772,8 +1773,8 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
             raw_bytes: vec![0x00, 0xab, 0xcd, 0xff].into(),
         },
         AsmHistoryRecord {
-            id: "f3d:brep:rec#1".to_owned(),
-            parent: "f3d:brep:state#0".to_owned(),
+            id: "f3d:brep:rec#1".to_owned().into(),
+            parent: "f3d:brep:state#0".to_owned().into(),
             revision_id: None,
             byte_offset: 0,
             framing: AsmHistoryRecordFraming::Framed {
@@ -1816,4 +1817,28 @@ fn geometry_record_count_counts_geometry_records_only() {
         .sketch_texts
         .push(crate::test_support::sketch_text::neutral_text_record());
     assert_eq!(native.geometry_record_count(), 2);
+}
+
+#[test]
+fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
+    let rows = (0..600)
+        .map(|index| cadmpeg_core::json!({"id": format!("f3d:native:row#{}", index % 7), "n": index}))
+        .collect::<Vec<_>>();
+    let store = |rows: &[_], batched| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut ns = cadmpeg_ir::NativeNamespace::default();
+        if batched {
+            super::store_rows(&mut ns, &ctx, "rows", rows)?;
+        } else {
+            ns.set_arena(&ctx, "rows", rows)?;
+        }
+        Ok::<_, cadmpeg_ir::NativeConvertError>(ns)
+    };
+    assert_eq!(store(&rows, true).unwrap(), store(&rows, false).unwrap());
+    let mut malformed = rows;
+    malformed[540] = cadmpeg_core::json!({"n":540});
+    assert_eq!(
+        store(&malformed, true).unwrap_err().to_string(),
+        store(&malformed, false).unwrap_err().to_string()
+    );
 }

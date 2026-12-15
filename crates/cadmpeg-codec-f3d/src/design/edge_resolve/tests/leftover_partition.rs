@@ -362,3 +362,15 @@ fn fillet_scope_without_a_leftover_partition_keeps_radius_candidate_proofs() {
     );
     assert!(losses.is_empty());
 }
+
+#[test]
+fn fillet_scope_keeps_a_resolved_face_group_beside_a_lost_sibling_group() {
+    let mut scope = scope();
+    scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
+    scope.identities[1].resolved_edge_slots = vec![101, 102, 103];
+    scope.identities[2].resolved_edge_slots = vec![103, 104, 105];
+    let (selections, losses) = resolve_scope(&scope);
+    assert_eq!(selections[0], GroupEdges::Unresolved);
+    assert_eq!(selections[1], historical(&TRANSITION));
+    assert!(losses.is_empty());
+}

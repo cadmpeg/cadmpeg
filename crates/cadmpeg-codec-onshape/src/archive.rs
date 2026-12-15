@@ -40,26 +40,33 @@ pub(super) struct Bundle<'a> {
 fn failure(detail: impl std::fmt::Display) -> Error {
     Error::Decode(format!("Onshape bundle: {detail}"))
 }
+fn over_limit(detail: impl std::fmt::Display) -> Error {
+    Error::Refused {
+        message: format!("Onshape bundle: {detail}"),
+        schema: None,
+    }
+}
 impl<'a> Bundle<'a> {
     pub(super) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, Error> {
-        directory(root).ok_or_else(|| {
-            failure("the ZIP directory exceeds the bundle limits or cannot be read")
-        })?;
+        admit_directory(root)?;
         let snapshot = ArchiveSnapshot::with_repeated_names(ctx, root)?;
-        if snapshot.recovery_reason().is_some() || snapshot.entries().len() > MEMBERS {
+        if snapshot.recovery_reason().is_some() {
             return Err(failure("the ZIP directory is invalid"));
+        }
+        if snapshot.entries().len() > MEMBERS {
+            return Err(over_limit("the member count exceeds the bundle limit"));
         }
         let manifest_entry = snapshot
             .entry("manifest.json")
             .ok_or_else(|| failure("manifest.json is missing"))?;
         if manifest_entry.uncompressed_size > JSON_BYTES {
-            return Err(failure("the expanded data exceeds the bundle limit"));
+            return Err(over_limit("the expanded data exceeds the bundle limit"));
         }
         if !matches!(
             manifest_entry.compression,
             ZipCompression::Stored | ZipCompression::Deflate
         ) {
-            return Err(failure("the manifest compression method is unsupported"));
+            return Err(over_limit("the manifest compression method is unsupported"));
         }
         let manifest_view = snapshot.open(ctx, "manifest.json")?;
         let manifest_text = std::str::from_utf8(manifest_view.window())
@@ -79,6 +86,9 @@ impl<'a> Bundle<'a> {
                 prefixes.push(root);
             }
         }
+        prefixes.extend(
+            crate::reader::external::entries(&manifest).map(|(_, prefix)| format!("{prefix}/")),
+        );
         let mut members = BTreeMap::new();
         let mut json = BTreeMap::from([("manifest.json".to_owned(), manifest)]);
         let mut remaining = EXPANDED_BYTES;
@@ -245,6 +255,7 @@ impl<'a> Bundle<'a> {
             let captured = reference_manifest(name);
             if captured
                 || prefixes.iter().any(|prefix| schema_response(name, prefix))
+                || variable_studio_response(name)
                 || (name.starts_with("assemblies/")
                     && (name.ends_with("/definition.json") || name.ends_with("/features.json")))
             {
@@ -356,13 +367,29 @@ impl<'a> Bundle<'a> {
             if path.strip_suffix("manifest.json").is_some() {
                 continue;
             }
+            let external_pin = self.json.get("manifest.json").and_then(|manifest| {
+                crate::reader::external::entries(manifest).find_map(|(entry, prefix)| {
+                    path.strip_prefix(prefix)
+                        .filter(|tail| tail.starts_with('/'))
+                        .map(|_| entry.get("microversionId").and_then(Value::as_str))
+                })
+            });
+            if external_pin == Some(None) {
+                continue;
+            }
             let owner = studios
                 .iter()
                 .filter(|(prefix, _)| path.starts_with(prefix.as_str()))
                 .max_by_key(|(prefix, _)| prefix.len())
-                .map(|(_, folder)| *folder);
+                .map(|(_, folder)| *folder)
+                .or_else(|| {
+                    pins.keys()
+                        .filter(|folder| !folder.is_empty() && path.starts_with(folder.as_str()))
+                        .max_by_key(|folder| folder.len())
+                        .map(String::as_str)
+                });
             let expected = match owner {
-                Some("") | None => expected,
+                Some("") | None => external_pin.flatten().unwrap_or(expected),
                 Some(folder) => match pins.get(folder) {
                     Some(mid) => mid.as_str(),
                     None => {
@@ -443,7 +470,7 @@ impl<'a> Bundle<'a> {
         let mut count = 0usize;
         let mut omitted = Vec::new();
         for (path, response) in &self.json {
-            if !path.contains("/bodydetails/") {
+            if !path.contains("/bodydetails/") && !path.ends_with("/bodydetails.json") {
                 continue;
             }
             let Some(bodies) = response.get("bodies").and_then(Value::as_array) else {
@@ -642,9 +669,18 @@ pub(super) fn directory(root: View<'_>) -> Option<()> {
     )
 }
 
+fn admit_directory(root: View<'_>) -> Result<(), Error> {
+    if directory(root).is_some() {
+        return Ok(());
+    }
+    if ArchiveSnapshot::admit_directory(root, u64::MAX, u64::MAX).is_some() {
+        return Err(over_limit("the ZIP directory exceeds the bundle limits"));
+    }
+    Err(failure("the ZIP directory cannot be read"))
+}
+
 pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value, Error> {
-    directory(root)
-        .ok_or_else(|| failure("the ZIP directory exceeds the bundle limits or cannot be read"))?;
+    admit_directory(root)?;
     let snapshot = ArchiveSnapshot::with_repeated_names(ctx, root)?;
     let entry = snapshot
         .entry("manifest.json")
@@ -655,7 +691,7 @@ pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value,
             ZipCompression::Stored | ZipCompression::Deflate
         )
     {
-        return Err(failure("manifest.json exceeds its admission limit"));
+        return Err(over_limit("manifest.json exceeds its admission limit"));
     }
     let view = snapshot.open(ctx, "manifest.json")?;
     let text =
@@ -716,6 +752,8 @@ fn schema_response(name: &str, prefix: &str) -> bool {
     if matches!(
         member,
         "features.json"
+            | "bodydetails.json"
+            | "featurescript.json"
             | "sketches.json"
             | "configuration.json"
             | "variables.json"
@@ -731,6 +769,49 @@ fn schema_response(name: &str, prefix: &str) -> bool {
                 && !ordinal.is_empty()
                 && ordinal.bytes().all(|b| b.is_ascii_digit())
         })
+}
+
+fn variable_studio_response(name: &str) -> bool {
+    let mut rest = name;
+    while let Some(after_ref) = rest.strip_prefix("references/") {
+        let mut parts = after_ref.splitn(4, '/');
+        let ok = (0..3).all(|_| {
+            parts
+                .next()
+                .is_some_and(|id| id.len() == 24 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        if !ok {
+            return false;
+        }
+        let Some(tail) = parts.next() else {
+            return false;
+        };
+        if tail == "variables.json" {
+            return true;
+        }
+        rest = tail;
+    }
+    if let Some(after_ext) = rest.strip_prefix("external/") {
+        if let Some((idx, tail)) = after_ext.split_once('/') {
+            if !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()) {
+                if tail == "variables.json" {
+                    return true;
+                }
+                rest = tail;
+            }
+        }
+    }
+    let Some(tail) = rest.strip_prefix("variablestudios/") else {
+        return false;
+    };
+    let Some((elem, file)) = tail.split_once('/') else {
+        return false;
+    };
+    !elem.is_empty()
+        && elem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && file == "variables.json"
 }
 
 #[cfg(test)]

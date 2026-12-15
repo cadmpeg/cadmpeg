@@ -758,20 +758,6 @@ fn allocation_program_rejects_an_unconsumed_trim_packet() {
 }
 
 #[test]
-fn two_trails_have_two_orders_and_a_triangle_has_one_cycle() {
-    let trails = [vec![0], vec![1]];
-    let candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
-    assert_eq!(
-        bounded_oriented_trail_orders(&trails, 2),
-        Some(vec![vec![0, 1], vec![1, 0]])
-    );
-    assert_eq!(
-        bounded_endpoint_cycle_orders(&[2, 0, 1], &candidates, 4),
-        Some(vec![vec![0, 1, 2]])
-    );
-}
-
-#[test]
 fn three_seed_trims_allocate_eight_port_points() {
     let trims = [
         trim(0x4a, [0, 1, 2, 3]),

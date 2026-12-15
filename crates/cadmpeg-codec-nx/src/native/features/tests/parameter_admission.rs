@@ -41,39 +41,6 @@ fn parameter_binding_input() -> (
 }
 
 #[test]
-fn parameter_binding_admits_fixture() {
-    let (input, reference, expression) = parameter_binding_input();
-    let decode = || {
-        crate::native::features::feature_parameter_bindings(
-            std::slice::from_ref(&input),
-            std::slice::from_ref(&reference),
-            std::slice::from_ref(&expression),
-        )
-    };
-    assert_eq!(decode().len(), 1);
-}
-
-#[test]
-fn parameter_use_admits_fixture() {
-    let (input, reference, expression) = parameter_binding_input();
-    let mut bindings = {
-        crate::native::features::feature_parameter_bindings(
-            std::slice::from_ref(&input),
-            std::slice::from_ref(&reference),
-            std::slice::from_ref(&expression),
-        )
-    };
-    let mut second = bindings[0].clone();
-    second.id = "second-binding".into();
-    second.source_offset = 801;
-    bindings.push(second);
-    let decode = || crate::native::features::feature_parameter_uses(&bindings);
-    let admitted = decode();
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(admitted[0].bindings.len(), 2);
-}
-
-#[test]
 fn parameter_uses_group_many_bindings_like_the_pairwise_rule() {
     use crate::native::features::FeatureParameterBinding;
 

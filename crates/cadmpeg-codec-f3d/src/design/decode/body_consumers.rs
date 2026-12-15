@@ -246,7 +246,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
         ) == Some(crate::records::feature::extrude::DesignExtrudeOperation::Join)
 }
 
-fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
+pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
     meta.types
         .iter()
         .filter(|kind| selected(kind.type_guid.as_str()))
@@ -266,13 +266,13 @@ fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Opti
 
 /// The references of a browser node: its hidden flag, its body entity, and
 /// the creating scope that it names next.
-struct NodeReferences {
+pub(super) struct NodeReferences {
     hidden: bool,
-    entity: u64,
-    creating_scope: Option<u64>,
+    pub(super) entity: u64,
+    pub(super) creating_scope: Option<u64>,
 }
 
-fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
+pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
     let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
     let mut cursor = guid_end.checked_add(2)?;

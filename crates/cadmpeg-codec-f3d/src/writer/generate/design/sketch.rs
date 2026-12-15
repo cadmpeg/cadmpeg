@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, Sketch,
+    Contact, DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::regions::Arrangements;
@@ -341,6 +341,9 @@ pub(super) struct PlannedSketch<'a> {
     /// has no such sketch: its item precedes the owner's in the timeline.
     pub(super) kept: bool,
     pub(super) sketch: &'a SketchId,
+    /// The display name the sketch's Geometry member states, or `None` for
+    /// Fusion's default sketch name.
+    pub(super) name: Option<&'a str>,
     pub(super) support: Support,
     /// Whether the source normal is opposite the plane's, so that the
     /// sketch is written as its reflection.
@@ -855,6 +858,18 @@ impl Frame {
     }
 }
 
+/// The curve that the writer stores for `entity`: its free curve, or the
+/// solved curve of a derivation.
+fn written_curve(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
+    match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { form, solved } if matches!(**form, EntityForm::Derived(_)) => {
+            solved.as_ref()
+        }
+        EntityDefinition::Defined { .. } => None,
+    }
+}
+
 /// The omitted content of one sketch, by reason.
 #[derive(Default)]
 struct Notes {
@@ -879,6 +894,34 @@ impl Notes {
     }
 }
 
+/// The names that `sketch` states, in the order the writer tries them for
+/// its one display name: the name of the sketch feature that is `feature`,
+/// unless the sketch is `kept` inside it, then the sketch's own name. The
+/// writer stores the first that the slot holds.
+fn sketch_names<'a>(feature: &'a Feature, kept: bool, sketch: &'a Sketch) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for name in [
+        (!kept).then_some(feature.name.as_deref()).flatten(),
+        sketch.name.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Whether the sketch display name slot (f3d.md §3.1) holds `name`: one to
+/// 256 UTF-16 code units, not all blank, and no control character.
+fn storable(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.encode_utf16().count() <= 256
+        && !name.chars().any(char::is_control)
+}
+
 impl<'a> PlannedSketch<'a> {
     fn new(
         target: &'a CadIr,
@@ -895,10 +938,13 @@ impl<'a> PlannedSketch<'a> {
             .iter()
             .filter(|entity| entity.sketch == sketch.id)
             .collect::<Vec<_>>();
+        let names = sketch_names(feature, kept, sketch);
+        let stated = names.iter().copied().find(|name| storable(name));
         let mut planned = Self {
             owner: &feature.id,
             kept,
             sketch: &sketch.id,
+            name: stated,
             support,
             mirrored: frame.sense < 0.0,
             points: Vec::new(),
@@ -909,42 +955,54 @@ impl<'a> PlannedSketch<'a> {
             dimensions: Vec::new(),
             losses: Vec::new(),
         };
-        if let Some(name) = feature
-            .name
-            .as_deref()
-            .filter(|name| !kept && !name.trim().is_empty())
-        {
-            notes.omit(
-                format!("its name {name}"),
-                "the writer stores Fusion's default sketch name",
-            );
+        for name in names {
+            if Some(name) == stated {
+                continue;
+            }
+            let reason = match (stated.is_some(), storable(name)) {
+                (true, true) => {
+                    "Fusion stores one name for a sketch and its timeline item, and the writer stores the other name"
+                }
+                (true, false) => {
+                    "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores the other name"
+                }
+                (false, _) => {
+                    "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores Fusion's default sketch name"
+                }
+            };
+            notes.omit(format!("its name {name}"), reason);
         }
         let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
         let origin = frame.origin[0].hypot(frame.origin[1]) <= tolerance;
         let mut written = HashMap::<&SketchEntityId, Entity>::new();
         for entity in &entities {
-            if let EntityDefinition::Free(PlanarCurve::Point(point)) = &entity.definition {
+            if let Some(PlanarCurve::Point(point)) = written_curve(entity) {
                 let point = point.get();
                 written.insert(&entity.id, Entity::Point(planned.points.len()));
                 planned.points.push(frame.point(point.u, point.v));
             }
         }
         for entity in &entities {
-            match &entity.definition {
-                EntityDefinition::Free(PlanarCurve::Point(_)) => {}
-                EntityDefinition::Free(curve) => {
-                    match planned.curve(curve, &entity.id, &entities, &written, frame) {
-                        Ok(geometry) => {
-                            written.insert(&entity.id, Entity::Curve(planned.curves.len()));
-                            planned.curves.push(PlannedCurve {
-                                geometry,
-                                construction: entity.construction == Some(true),
-                            });
-                        }
-                        Err(reason) => notes.omit(entity.id.to_string(), reason),
+            let curve = written_curve(entity);
+            if curve.is_some() && matches!(entity.definition, EntityDefinition::Defined { .. }) {
+                notes.omit(
+                    format!("{}'s derivation", entity.id),
+                    "the writer stores no derivation record, so it writes the solved curve of a derived entity as free geometry",
+                );
+            }
+            match curve {
+                Some(PlanarCurve::Point(_)) => {}
+                Some(curve) => match planned.curve(curve, &entity.id, &entities, &written, frame) {
+                    Ok(geometry) => {
+                        written.insert(&entity.id, Entity::Curve(planned.curves.len()));
+                        planned.curves.push(PlannedCurve {
+                            geometry,
+                            construction: entity.construction == Some(true),
+                        });
                     }
-                }
-                EntityDefinition::Defined { .. } => {
+                    Err(reason) => notes.omit(entity.id.to_string(), reason),
+                },
+                None => {
                     notes.omit(
                         entity.id.to_string(),
                         "Fusion stores no defining form of a sketch entity",
@@ -1296,7 +1354,7 @@ fn relations<'a>(
         | SketchRelation::Length { .. } => {
             return dimensions::candidate(constraint, &member, geometry).map(Written::Dimension)
         }
-        SketchRelation::Fixed { .. } => Err("Fusion stores no fix relation"),
+        SketchRelation::Fixed { .. } => Err("the writer writes no fixed sketch entity"),
         SketchRelation::EqualDistance { .. }
         | SketchRelation::Offset(_)
         | SketchRelation::Pattern(_)

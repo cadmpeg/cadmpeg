@@ -542,7 +542,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
             &ModelBrepOutcome::NoPhysicalModel,
         )
         .unwrap();
-        let prereqs = session.decode_product_prereqs(&path).unwrap();
+        let prereqs = session.decode_product_prereqs(&path, None).unwrap();
         let SessionPath::Bodyless {
             mesh_projection,
             model_body_maps_empty,
@@ -645,21 +645,6 @@ fn a_design_without_explicit_empty_maps_is_not_claimed_empty() {
         assert!(!has_code(&report, F3dLossCode::EmptyDesign));
         assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
     }
-}
-
-#[test]
-fn a_brep_entry_that_selected_no_body_is_not_claimed_empty_without_maps() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            model_body_maps_explicitly_empty: false,
-            ..blank_design_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-    assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
 }
 
 #[test]

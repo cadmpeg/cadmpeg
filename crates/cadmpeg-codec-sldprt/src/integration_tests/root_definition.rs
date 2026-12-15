@@ -245,7 +245,7 @@ fn resolved_partition_bodies_stay_in_their_configuration_evaluation() {
 #[test]
 fn geometry_depth_keeps_unresolved_partition_body_owners() {
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+        demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
         ..DecodeOptions::default()
     };
     let decoded = EditableDecodeResult::from(

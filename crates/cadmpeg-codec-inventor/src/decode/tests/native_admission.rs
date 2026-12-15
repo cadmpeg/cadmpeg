@@ -13,7 +13,7 @@ use crate::decode::{
     project_property_set_issue, project_protein_records, project_protein_state,
     project_root_product, project_ufrx_embedded_reference, project_ufrx_external_reference,
     project_ufrx_model_state, project_ufrx_occurrence, project_ufrx_representation,
-    project_ufrx_state, property_set_name, structural_issue, Rejections,
+    project_ufrx_state, property_set_name, structural_issue, AnnotationStreams, Rejections,
 };
 
 use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
@@ -44,6 +44,7 @@ fn property_set_name_is_absent_without_property_255() {
         fmtid: [0; 16],
         code_page: None,
         offsets_ordered: true,
+        code_page_assumed: false,
         dictionary_entries: 0,
         properties: vec![Property {
             id: 1,
@@ -131,6 +132,7 @@ fn selected_active_carrier_projects_its_native_record() {
 #[test]
 fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: vec![AssemblyOccurrence {
             segment_token: "segment".into(),
             record_ordinal: 1,
@@ -172,6 +174,7 @@ fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
 fn assembly_placement_native_record_refuses_entity_limit_before_creation() {
     let suffix = [1_u8];
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: Vec::new(),
         placements: vec![AssemblyPlacement {
             segment_token: "segment".into(),
@@ -243,9 +246,27 @@ fn kernel_annotation_is_admitted() {
     };
     admit_kernel_annotation(
         &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+        &mut AnnotationStreams::default(),
         &record,
     )
     .expect("admitted annotation");
+}
+
+#[test]
+fn annotations_of_one_kernel_stream_share_its_stream_name() {
+    let mut streams = AnnotationStreams::default();
+    let names = ["a", "a", "b", "a"].map(|stream| {
+        streams
+            .handle(stream)
+            .expect("stream name")
+            .name()
+            .as_str()
+            .to_owned()
+    });
+    assert_eq!(
+        names,
+        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
+    );
 }
 
 #[test]
@@ -547,6 +568,7 @@ fn ufrx_occurrence_is_admitted() {
         header_value: 0,
         title: None,
         header_padding_words: 0,
+        header_name: None,
         prototype_document_id: None,
         component_name: None,
         source,
@@ -556,6 +578,32 @@ fn ufrx_occurrence_is_admitted() {
             .expect("admitted occurrence")
             .is_some()
     );
+}
+
+#[test]
+fn an_occurrence_name_block_is_retained_in_the_native_record() {
+    let bytes = [0_u8; 1];
+    let arena = DecodeArena::new();
+    let (ctx, source) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+        .expect("source context");
+    let occurrence = UfrxOccurrence {
+        reference_id: 0,
+        occurrence_id: 1,
+        occurrence_key: 1,
+        header_value: 1,
+        title: None,
+        header_padding_words: 3,
+        header_name: Some("root".to_owned()),
+        prototype_document_id: None,
+        component_name: None,
+        source,
+    };
+    let record = project_ufrx_occurrence(&ctx, 0, &occurrence, &mut Rejections::default())
+        .expect("admitted occurrence")
+        .expect("record is kept");
+    assert_eq!(record.header_name.as_deref(), Some("root"));
+    let json = cadmpeg_core::serde_erase::json::to_value(&record).expect("record serializes");
+    assert_eq!(json["header_name"], "root");
 }
 
 #[test]
@@ -866,6 +914,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
         section_versions: vec![1],
         original_file_name: "part.ipt".into(),
         caption: "part".into(),
+        extended_lod_table_entries: 0,
         representation: Some(UfrxRepresentationState {
             prefix: 0,
             design_views: Some(Vec::new()),
@@ -917,10 +966,12 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
             header_value: 0,
             title: None,
             header_padding_words: 0,
+            header_name: None,
             prototype_document_id: None,
             component_name: None,
             source,
         }],
+        occurrence_stop: None,
         unparsed_tail: root.child(0, 0).expect("empty tail"),
     };
     edit(&mut document);

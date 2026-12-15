@@ -541,7 +541,7 @@ impl Item<'_> {
             .byte(0)
             .byte(1)
             .reference(super::SKETCHES)
-            .lp_utf16("")?
+            .lp_utf16(self.planned.name.unwrap_or(""))?
             .byte(0)
             .u32(count(members.len())?);
         for member in members {

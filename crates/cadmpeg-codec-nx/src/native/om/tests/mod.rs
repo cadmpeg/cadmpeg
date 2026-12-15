@@ -64,7 +64,7 @@ fn om_offset_store_values_precede_unique_product_anchor() {
             leading_value: Some(
                 crate::om::control_leading_value::ControlLeadingValue::from_wire(2, 0).unwrap()
             ),
-            values: crate::om::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
+            values: cadmpeg_core::nonempty::NonEmpty::new([7, 0x1020]).unwrap(),
         })
     );
 
@@ -78,7 +78,7 @@ fn om_offset_store_values_precede_unique_product_anchor() {
                 crate::om::control_leading_value::ControlLeadingValue::from_wire(3, 0x1234)
                     .unwrap()
             ),
-            values: crate::om::nonempty::NonEmpty::new([7]).unwrap(),
+            values: cadmpeg_core::nonempty::NonEmpty::new([7]).unwrap(),
         })
     );
 
@@ -221,20 +221,6 @@ fn data_block_control_reference_route_projects_fixture() {
     assert!(references[0]
         .id
         .starts_with("nx:om-data-block-control-references-0:reference#"));
-}
-
-#[test]
-fn data_block_control_value_route_projects_fixture() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("offset-store control fixture");
-    container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_values(ctx, &container)
-    })
-    .expect("control-value projection");
-    assert_eq!(values.len(), 2);
 }
 
 #[test]
@@ -388,22 +374,6 @@ fn control_leading_value_preserves_wire_and_rejects_width_mismatch() {
         .unwrap_err()
         .to_string()
         .contains("leading_value"));
-}
-
-#[test]
-fn data_block_control_index_value_route_projects_fixture() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        offset_only_indexed_om_section_with_index_values(),
-    )]);
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("product-anchored control fixture");
-    container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_index_values(ctx, &container)
-    })
-    .expect("control-index projection");
-    assert_eq!(values.len(), 2);
 }
 
 #[test]

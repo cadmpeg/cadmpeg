@@ -4,15 +4,17 @@ use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Every chamfer set names a reference-table member of its scope as its edge
-/// group, the scope itself, and owners of its scope whose parameters belong to
-/// the namespace of its specification.
+/// Every chamfer set names reference-table members of its scope as its edge
+/// and face groups, the scope itself, and owners of its scope whose parameters belong to
+/// the namespace of its specification. A set with a face group names a
+/// role-`0x08` edge group and a role-`0x10` face group.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
         two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
         SECOND_DISTANCE_KINDS,
     };
     use crate::records::feature::chamfer_set::DesignChamferSetSpec;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
         let Some(list) = scope.chamfer_sets() else {
             continue;
@@ -39,6 +41,11 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         .get(&(native_stream, owner.parameter_record_index()))
                 })
                 .map(|parameter| parameter.source_kind_str())
+        };
+        let has_role = |group: u32, role: DesignOperandRole| {
+            ctx.operand_groups_by_index
+                .get(&(native_stream, group))
+                .is_some_and(|group| group.role() == role)
         };
         let mut groups = HashSet::new();
         let valid = list.sets.iter().all(|set| {
@@ -69,17 +76,26 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         && owned_kind(angle_owner_record_index, ANGLE_KINDS)
                 }
             };
-            spec && groups.insert(set.group_record_index)
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|member| *member == set.group_record_index)
+            let roles = set.face_group_record_index.is_none_or(|face_group| {
+                has_role(set.group_record_index, DesignOperandRole::BODIES_B)
+                    && has_role(face_group, DesignOperandRole::ROLE_0X10)
+            });
+            spec && roles
+                && std::iter::once(set.group_record_index)
+                    .chain(set.face_group_record_index)
+                    .all(|group| {
+                        groups.insert(group)
+                            && scope
+                                .reference_members()
+                                .values()
+                                .any(|member| *member == group)
+                    })
         }) && list.sets.iter().all(|set| set.entry_count > 0)
             && list
                 .sets
                 .iter()
                 .try_fold(0_u32, |sum, set| sum.checked_add(set.entry_count))
-                == Some(list.entry_count)
+                == list.entry_count()
             && crate::design::design_feature_family(&scope.kind())
                 == Some(crate::design::DesignFeatureFamily::Chamfer);
         if !valid {

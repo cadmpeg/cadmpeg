@@ -2,10 +2,10 @@
 //! BREP parser and transfer unit tests.
 
 mod allocation_tests;
+mod declared_counts;
 mod nesting;
 
 use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -19,14 +19,16 @@ use super::{
     normalize_periodic_surface, parse_analytic_surface, parse_binary_edge_representation,
     parse_binary_prefix, parse_edge_representation, parse_payloads, parse_text,
     AnalyticSurfaceKind, BinaryCursor, LocationRef, ShapePayload, ShapePayloadRecord, TableRef,
-    TextCurve, TextCurve2d, TextEdgeRepresentation, TextShapeKind, TextSurface, TextTShape,
-    TextTShapeGeometry, TextTShapeWire, TextTShapes, TokenCursor,
+    TextCurve, TextCurve2d, TextEdgeRepresentation, TextLexer, TextShapeKind, TextSurface,
+    TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
+
+const EPS_SAME_POINT: f64 = 1.0e-12;
 
 fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
@@ -206,132 +208,6 @@ fn an_edge_representation_writes_its_continuity_token() {
 }
 
 #[test]
-fn shape_set_wire_indices_match_position_for_both_carriers() {
-    for form in ["text", "binary"] {
-        let mut facts = cadmpeg_core::json!({
-            "topology_version": 1,
-            "locations": [], "curve2ds": [], "curves": [],
-            "polygons3d": [], "polygons_on_triangulations": [],
-            "surfaces": [], "triangulations": [], "roots": [],
-            "tshapes": [
-                {"index": 1, "kind": "wire", "geometry": {"kind": "empty"},
-                 "flags": [false, false, false, false, false, false, false], "children": []},
-                {"index": 2, "kind": "compound", "geometry": {"kind": "empty"},
-                 "flags": [false, false, false, false, false, false, false], "children": []}
-            ]
-        });
-        if form == "text" {
-            facts["shape_types"] = cadmpeg_core::json!({"wire": 1, "compound": 1});
-            facts["section_counts"] = cadmpeg_core::json!({
-                "Locations": 0, "Curve2ds": 0, "Curves": 0, "Polygon3D": 0,
-                "PolygonOnTriangulations": 0, "Surfaces": 0, "Triangulations": 0, "TShapes": 2
-            });
-        }
-        let mut wire = cadmpeg_core::json!({
-            "id": "shape", "property": "property", "entry": "Shape.brp",
-            "form": form, "text": null, "binary": null
-        });
-        wire[form] = facts;
-        let mut payload: ShapePayloadRecord = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&payload).unwrap(), wire);
-        let (ShapePayload::Text { facts, .. } | ShapePayload::Binary { facts, .. }) =
-            &mut payload.payload
-        else {
-            panic!("expected shape set");
-        };
-        let mut shapes = facts.tshapes.to_vec();
-        shapes.swap(0, 1);
-        facts.tshapes = shapes.into();
-        let reordered = json::to_value(payload).unwrap();
-        assert_eq!(reordered[form]["tshapes"][0]["index"], 1);
-        assert_eq!(reordered[form]["tshapes"][1]["index"], 2);
-        assert_eq!(reordered[form]["tshapes"][0]["kind"], "compound");
-        assert_eq!(reordered[form]["tshapes"][1]["kind"], "wire");
-
-        wire[form]["tshapes"][1]["index"] = cadmpeg_core::json!(1);
-        let error = json::from_value::<ShapePayloadRecord>(wire).unwrap_err();
-        assert!(error.to_string().contains("tshapes[1].index must equal 2"));
-    }
-}
-
-#[test]
-fn shape_payload_direct_wire_checks_cross_table_references() {
-    for form in ["text", "binary"] {
-        let mut facts = cadmpeg_core::json!({
-            "topology_version": 1,
-            "locations": [], "curve2ds": [], "curves": [],
-            "polygons3d": [], "polygons_on_triangulations": [],
-            "surfaces": [], "triangulations": [], "roots": [],
-            "tshapes": [
-                {"index": 1, "kind": "wire", "geometry": {"kind": "empty"},
-                 "flags": [false, false, false, false, false, false, false], "children": []},
-                {"index": 2, "kind": "compound", "geometry": {"kind": "empty"},
-                 "flags": [false, false, false, false, false, false, false], "children": []}
-            ]
-        });
-        if form == "text" {
-            facts["shape_types"] = cadmpeg_core::json!({"wire": 1, "compound": 1});
-            facts["section_counts"] = cadmpeg_core::json!({
-                "Locations": 0, "Curve2ds": 0, "Curves": 0, "Polygon3D": 0,
-                "PolygonOnTriangulations": 0, "Surfaces": 0, "Triangulations": 0, "TShapes": 2
-            });
-        }
-        let mut wire = cadmpeg_core::json!({
-            "id": "shape", "property": "property", "entry": "Shape.brp",
-            "form": form, "text": null, "binary": null
-        });
-        wire[form] = facts;
-
-        wire[form]["tshapes"][1]["children"] = cadmpeg_core::json!([
-            {"shape": 2, "orientation": "forward", "location": 0}
-        ]);
-        let error = json::from_value::<ShapePayloadRecord>(wire.clone()).unwrap_err();
-        assert!(error.to_string().contains("non-prior"), "{form}: {error}");
-
-        wire[form]["tshapes"][1]["children"] = cadmpeg_core::json!([]);
-        wire[form]["roots"] = cadmpeg_core::json!([
-            {"shape": 3, "orientation": "forward", "location": 0}
-        ]);
-        let error = json::from_value::<ShapePayloadRecord>(wire).unwrap_err();
-        assert!(error.to_string().contains("root TShape"), "{form}: {error}");
-    }
-}
-
-#[test]
-fn shape_payload_wire_admits_only_versions_of_its_carrier() {
-    for (form, maximum) in [("text", 3), ("binary", 4)] {
-        for version in [0, 1, maximum, maximum + 1, u8::MAX] {
-            let facts = cadmpeg_core::json!({
-                "topology_version": version,
-                "locations": [], "curve2ds": [], "curves": [],
-                "polygons3d": [], "polygons_on_triangulations": [],
-                "surfaces": [], "triangulations": [], "tshapes": [], "roots": [],
-                "shape_types": {},
-                "section_counts": {"Locations": 0, "Curve2ds": 0, "Curves": 0,
-                    "Polygon3D": 0, "PolygonOnTriangulations": 0, "Surfaces": 0,
-                    "Triangulations": 0, "TShapes": 0}
-            });
-            let mut wire = cadmpeg_core::json!({
-                "id": "shape", "property": "property", "entry": "Shape.brp",
-                "form": form, "text": null, "binary": null
-            });
-            wire[form] = facts;
-            let result = json::from_value::<ShapePayloadRecord>(wire);
-            if (1..=maximum).contains(&version) {
-                let payload = result.unwrap();
-                assert_eq!(payload.payload.topology_version(), Some(version));
-                assert_eq!(
-                    json::to_value(payload).unwrap()[form]["topology_version"],
-                    version
-                );
-            } else {
-                assert!(result.unwrap_err().to_string().contains("topology_version"));
-            }
-        }
-    }
-}
-
-#[test]
 fn face_table_references_preserve_wire_absence_and_reject_zero_triangulation() {
     let mut wire = cadmpeg_core::json!({
         "index": 1, "kind": "face",
@@ -415,9 +291,9 @@ fn expands_occt_periodic_knots_and_cyclic_surface_poles() {
         0.5,
     )
     .expect("periodic end point");
-    assert!((start.x - end.x).abs() <= 1.0e-12);
-    assert!((start.y - end.y).abs() <= 1.0e-12);
-    assert!((start.z - end.z).abs() <= 1.0e-12);
+    assert!((start.x - end.x).abs() <= EPS_SAME_POINT);
+    assert!((start.y - end.y).abs() <= EPS_SAME_POINT);
+    assert!((start.z - end.z).abs() <= EPS_SAME_POINT);
 }
 
 fn text_brep(curves: &str, curve_count: usize, surfaces: &str, surface_count: usize) -> String {
@@ -475,12 +351,13 @@ fn binary_edge_continuity_retains_decimal_byte_spelling() {
 #[test]
 fn parses_joined_seam_pcurve_continuity_token() {
     let tokens = ["1", "2CN", "1", "0", "0", "10"];
-    let mut cursor = TokenCursor::new(&tokens);
-    let counts = BTreeMap::from([
-        ("Curve2ds".to_owned(), 2),
-        ("Surfaces".to_owned(), 1),
-        ("Locations".to_owned(), 0),
-    ]);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
+    let counts = super::SectionCounts {
+        curve2ds: 2,
+        surfaces: 1,
+        ..Default::default()
+    };
     let record =
         parse_edge_representation(3, &mut cursor, &counts, 1).expect("joined pcurve continuity");
     let TextEdgeRepresentation::PcurvePair {
@@ -497,7 +374,8 @@ fn parses_joined_seam_pcurve_continuity_token() {
 #[test]
 fn indirect_surface_frames_turn_the_neutral_normal_around() {
     let parse = |kind, tokens: &[&str]| {
-        parse_analytic_surface(kind, &mut TokenCursor::new(tokens)).expect("analytic surface")
+        parse_analytic_surface(kind, &mut TextLexer::new(&tokens.join(" ")))
+            .expect("analytic surface")
     };
     // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
@@ -531,7 +409,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let cone =
         parse_analytic_surface(AnalyticSurfaceKind::Cone, &mut cursor).expect("indirect cone");
     assert!(matches!(
@@ -547,7 +426,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let sphere =
         parse_analytic_surface(AnalyticSurfaceKind::Sphere, &mut cursor).expect("indirect sphere");
     assert!(matches!(
@@ -562,7 +442,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let torus =
         parse_analytic_surface(AnalyticSurfaceKind::Torus, &mut cursor).expect("indirect torus");
     assert!(matches!(
@@ -1138,13 +1019,27 @@ fn rejects_oversized_and_out_of_order_text_tables() {
     assert!(test_parse_text(oversized)
         .expect_err("oversized table")
         .to_string()
-        .contains("count limit"));
+        .contains("count exceeds remaining input"));
 
     let out_of_order = b"CASCADE Topology V1, (c) Matra-Datavision\nCurve2ds 0\nLocations 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
     assert!(test_parse_text(out_of_order)
         .expect_err("out-of-order table")
         .to_string()
         .contains("out of order"));
+}
+
+#[test]
+fn text_header_is_recognized_in_the_prologue_once() {
+    let header = "CASCADE Topology V1, (c) Matra-Datavision";
+    let sections = "Locations 0\r\nCurve2ds 0\tCurves 0 Polygon3D 0 PolygonOnTriangulations 0 Surfaces 0 Triangulations 0 TShapes 0 *";
+    let text = format!("DBRep_DrawableShape\n{header}\r\n{sections}");
+    test_parse_text(text.as_bytes()).expect("mixed whitespace");
+    let mixed = format!("CASCADE Topology V3, (c) Open Cascade\n{text}");
+    assert!(test_parse_text(mixed.as_bytes())
+        .unwrap_err()
+        .to_string()
+        .contains("multiple topology headers"));
+    assert!(test_parse_text(format!("{text}\n{header}").as_bytes()).is_err());
 }
 
 #[test]

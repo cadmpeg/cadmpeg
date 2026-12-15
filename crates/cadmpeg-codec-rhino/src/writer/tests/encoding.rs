@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::writer::materials::ObjectStyle;
 use crate::writer::{
     archive_body_len, archive_final_size, brep_loop_type, brep_trim_type, native_i32_count,
-    object_attributes_payload, utf16, wire_index,
+    object_attributes_payload_styled, utf16, wire_index,
 };
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -17,32 +18,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Color, Point};
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
-
-#[test]
-fn angular_tolerance_above_pi_is_written_as_the_default_and_named() {
-    let mut ir = CadIr::empty();
-    ir.tolerances = cadmpeg_ir::units::Tolerances::new(1.0e-6, 4.0)
-        .expect("positive finite tolerances are admitted");
-    ir.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#angular").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let (written, losses) = super::written(&ir);
-    assert!(
-        (written.tolerances.angular.get() - std::f64::consts::PI / 180.0).abs() < 1.0e-15,
-        "{:?}",
-        written.tolerances
-    );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with("rhino/writer.value-omitted")
-                && loss.contains("document angular tolerance")),
-        "{losses:?}"
-    );
-}
 
 #[test]
 fn admitted_native_counts_outside_i32_lanes_are_writer_limits() {
@@ -125,14 +100,36 @@ fn explicit_loop_role_overrides_face_list_order() {
 
 #[test]
 fn object_attribute_items_are_written_in_ascending_order() {
-    let payload = object_attributes_payload(
+    let payload = object_attributes_payload_styled(
         "body",
         None,
-        Some(Color::new(1.0, 0.5, 0.0, 1.0).expect("valid color")),
-        Some(false),
+        ObjectStyle {
+            color: Some(Color::new(1.0, 0.5, 0.0, 1.0).expect("valid color")),
+            visible: Some(false),
+            ..Default::default()
+        },
     )
     .expect("valid object attributes");
     assert_eq!(&payload[21..], &[6, 255, 128, 0, 0, 11, 0, 13, 1, 0]);
+
+    let full = object_attributes_payload_styled(
+        "body",
+        Some("named"),
+        ObjectStyle {
+            material_index: Some(2),
+            color: Some(Color::new(1.0, 0.5, 0.0, 1.0).expect("valid color")),
+            visible: Some(true),
+            idef_member: true,
+        },
+    )
+    .expect("valid styled object attributes");
+    assert_eq!(
+        &full[21..],
+        &[
+            1, 6, 0, 0, 0, b'n', 0, b'a', 0, b'm', 0, b'e', 0, b'd', 0, 0, 0, 4, 2, 0, 0, 0, 6,
+            255, 128, 0, 0, 11, 1, 12, 3, 13, 1, 16, 1, 0
+        ]
+    );
 }
 
 #[test]

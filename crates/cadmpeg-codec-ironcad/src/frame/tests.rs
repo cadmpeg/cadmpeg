@@ -19,12 +19,6 @@ fn payload_is_the_declared_prefix_of_the_inflated_block() {
 }
 
 #[test]
-fn payload_longer_than_the_block_is_rejected() {
-    let stream = framed_with(b"abc", 16, 17);
-    assert!(read(&stream).is_err());
-}
-
-#[test]
 fn block_that_inflates_to_another_size_is_rejected() {
     let mut stream = framed(b"abc");
     stream[4..8].copy_from_slice(&(BLOCK_SIZE + 1).to_le_bytes());

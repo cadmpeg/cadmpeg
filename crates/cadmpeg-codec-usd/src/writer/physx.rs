@@ -15,7 +15,7 @@ use crate::schema::physx::{find, holder, split, Attribute, Holder, Value};
 /// The solver whose settings the writer writes.
 const SOLVER: &str = "physx";
 /// The delimiter of a relationship-target placeholder.
-const MARK: char = '\u{1}';
+pub(super) const MARK: char = '\u{1}';
 
 /// The placeholder of the prim of a target record.
 pub(super) fn placeholder(target: &SolverTarget) -> Option<String> {

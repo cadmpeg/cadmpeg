@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::ids::{IdentityKey, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
@@ -27,12 +28,12 @@ use crate::records::feature::scope_joint::ScopeJoint;
 
 /// The definition key of each placement scope of a member read from a file.
 pub(super) struct MemberKeys {
-    keys: HashMap<String, String>,
+    keys: HashMap<String, String, FastBuildHasher>,
     /// The scopes the merge read a member at.
-    read: HashSet<String>,
+    read: HashSet<String, FastBuildHasher>,
     /// The key of the member whose record each member's `File` definition
     /// is, by the scope the member was read at; `None` for the root file.
-    placers: HashMap<String, Option<String>>,
+    placers: HashMap<String, Option<String>, FastBuildHasher>,
 }
 
 impl MemberKeys {
@@ -49,8 +50,8 @@ impl MemberKeys {
             .iter()
             .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
             .collect::<HashMap<_, _>>();
-        let mut keys = HashMap::new();
-        let mut read = HashSet::new();
+        let mut keys = HashMap::default();
+        let mut read = HashSet::default();
         let mut placing_scopes = HashMap::<String, Vec<Option<&str>>>::new();
         for (placing, scope) in instance_scopes {
             let Some(scope) = scope.strip_prefix(SCHEME_PREFIX) else {
@@ -206,7 +207,7 @@ impl MemberKeys {
                 Ok(self.rekey_text(id).unwrap_or_else(|| id.to_owned()))
             })?;
         }
-        let mut taken = HashSet::new();
+        let mut taken = HashSet::<String, FastBuildHasher>::default();
         let mut mapped = Vec::new();
         for occurrence in &ir.model.occurrences {
             let id = occurrence.id.as_str();
@@ -221,7 +222,8 @@ impl MemberKeys {
             }
         }
         mapped.sort_unstable();
-        let mut occurrences = HashMap::with_capacity(mapped.len());
+        let mut occurrences =
+            HashMap::with_capacity_and_hasher(mapped.len(), FastBuildHasher::default());
         for (_, id, target) in mapped {
             let mut free = target.clone();
             let mut instance = 0usize;

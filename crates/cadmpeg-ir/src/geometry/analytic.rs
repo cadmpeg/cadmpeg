@@ -576,7 +576,9 @@ impl TryFrom<SphereSurfaceWire> for SphereSurface {
     }
 }
 
-/// Torus with a positive major radius, signed tube radius, and orthonormal frame.
+/// Torus with a positive major radius, signed tube radius, orthonormal frame,
+/// and parameter frame; `docs/cadir-v11.md` (Carriers) states the
+/// parameterization of a reversed parameter frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TorusSurfaceWire", into = "TorusSurfaceWire")]
@@ -585,6 +587,8 @@ pub struct TorusSurface {
     major_radius: PositiveLength,
     minor_radius: NonZeroLength,
     frame: OrthonormalFrame3,
+    /// Whether the source parameters run in the opposite handedness.
+    parameter_frame_reversed: bool,
 }
 
 #[derive(Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
@@ -601,7 +605,38 @@ struct TorusSurfaceWire {
     major_radius: f64,
     /// Signed tube radius.
     minor_radius: f64,
+    /// The parameter frame, absent for the standard frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_parameter_frame"
+    )]
+    parameter_frame: Option<TorusParameterFrame>,
 }
+
+/// A torus parameter frame other than the standard one.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    cadmpeg_derive::DeserializeName,
+    cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+enum TorusParameterFrame {
+    /// The source parameters run in the opposite handedness.
+    Reversed,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_parameter_frame,
+    TorusParameterFrame,
+    "parameter_frame"
+);
 
 impl TorusSurface {
     /// Build a torus from checked parts. The argument types state the whole
@@ -664,6 +699,25 @@ impl TorusSurface {
             major_radius,
             minor_radius,
             frame,
+            parameter_frame_reversed: false,
+        }
+    }
+
+    /// Build a torus whose source parameters run in the opposite handedness.
+    #[must_use]
+    pub const fn with_parameter_frame_reversed(
+        center: FinitePoint3,
+        frame: OrthonormalFrame3,
+        major_radius: PositiveLength,
+        minor_radius: NonZeroLength,
+        parameter_frame_reversed: bool,
+    ) -> Self {
+        Self {
+            center,
+            major_radius,
+            minor_radius,
+            frame,
+            parameter_frame_reversed,
         }
     }
 
@@ -709,6 +763,12 @@ impl TorusSurface {
     pub const fn minor_radius(&self) -> NonZeroLength {
         self.minor_radius
     }
+
+    /// Whether the source parameters run in the opposite handedness.
+    #[must_use]
+    pub const fn parameter_frame_reversed(&self) -> bool {
+        self.parameter_frame_reversed
+    }
 }
 
 impl From<TorusSurface> for TorusSurfaceWire {
@@ -719,6 +779,9 @@ impl From<TorusSurface> for TorusSurfaceWire {
             ref_direction: *value.frame().reference().as_raw(),
             major_radius: value.major_radius().get(),
             minor_radius: value.minor_radius().get(),
+            parameter_frame: value
+                .parameter_frame_reversed()
+                .then_some(TorusParameterFrame::Reversed),
         }
     }
 }
@@ -726,13 +789,20 @@ impl From<TorusSurface> for TorusSurfaceWire {
 impl TryFrom<TorusSurfaceWire> for TorusSurface {
     type Error = &'static str;
     fn try_from(wire: TorusSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.axis,
-            wire.ref_direction,
-            wire.major_radius,
-            wire.minor_radius,
-        )
+        let frame = OrthonormalFrame3::new(wire.axis, wire.ref_direction)
+            .ok_or("TorusSurface.axis/ref_direction must form an orthonormal frame")?;
+        let center = FinitePoint3::new(wire.center).ok_or("TorusSurface.center must be finite")?;
+        let major_radius = PositiveLength::new(wire.major_radius)
+            .ok_or("TorusSurface.major_radius must be positive and finite")?;
+        let minor_radius = NonZeroLength::new(wire.minor_radius)
+            .ok_or("TorusSurface.minor_radius must be finite and nonzero")?;
+        Ok(Self::with_parameter_frame_reversed(
+            center,
+            frame,
+            major_radius,
+            minor_radius,
+            wire.parameter_frame == Some(TorusParameterFrame::Reversed),
+        ))
     }
 }
 

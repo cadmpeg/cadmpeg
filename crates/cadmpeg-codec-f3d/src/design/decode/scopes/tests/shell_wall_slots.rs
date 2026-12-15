@@ -19,6 +19,7 @@ const OUTSIDE: u32 = 94;
 enum Prefix {
     Cornered,
     Compact,
+    CompactTwelveZero,
     Marked,
     Counted(Vec<u32>),
 }
@@ -38,6 +39,7 @@ struct Fixture {
     scalars: Vec<(u32, f64)>,
     corrupt: Option<(usize, u8)>,
     lead: usize,
+    typed: bool,
 }
 
 impl Fixture {
@@ -59,15 +61,26 @@ impl Fixture {
             scalars: vec![(INSIDE, 0.25), (OUTSIDE, 0.5)],
             corrupt: None,
             lead: 0,
+            typed: false,
         }
     }
 
     fn bytes(&self) -> Vec<u8> {
-        fn marked(bytes: &mut Vec<u8>, record: u32) {
-            bytes.push(1);
-            bytes.extend_from_slice(&record.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
+        self.encode().0
+    }
+
+    /// The frame and the offset of its reference-table count.
+    fn encode(&self) -> (Vec<u8>, usize) {
+        let typed = self.typed;
+        let marked = move |bytes: &mut Vec<u8>, record: u32| {
+            if typed {
+                crate::test_support::typed_reference_scopes::typed_reference(bytes, record);
+            } else {
+                bytes.push(1);
+                bytes.extend_from_slice(&record.to_le_bytes());
+                bytes.extend_from_slice(&[0; 6]);
+            }
+        };
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, self.class_tag, 90);
         match self.prefix {
@@ -76,7 +89,7 @@ impl Fixture {
                 bytes.push(self.tangent_chain);
                 bytes.push(self.rounded_corners);
             }
-            Prefix::Compact => {
+            Prefix::Compact | Prefix::CompactTwelveZero => {
                 bytes.extend_from_slice(&[0; 10]);
                 bytes.push(self.flag);
             }
@@ -97,7 +110,7 @@ impl Fixture {
             }
         }
         match &self.prefix {
-            Prefix::Cornered => bytes.extend_from_slice(&[0; 12]),
+            Prefix::Cornered | Prefix::CompactTwelveZero => bytes.extend_from_slice(&[0; 12]),
             Prefix::Compact | Prefix::Marked => bytes.extend_from_slice(&[0; 8]),
             Prefix::Counted(auxiliary) => {
                 bytes.extend_from_slice(&[0; 4]);
@@ -112,32 +125,72 @@ impl Fixture {
         marked(&mut bytes, self.group_reference);
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.resize(bytes.len() + 3 + self.gap_before_table, 0);
+        let table_at = bytes.len();
         bytes.extend_from_slice(&u32::try_from(self.table.len()).unwrap().to_le_bytes());
         for record in &self.table {
             marked(&mut bytes, *record);
         }
         bytes.extend_from_slice(&17_u32.to_le_bytes());
         lp_utf16(&mut bytes, "Coque");
-        let mut tail = [0; 78];
+        let mut tail = vec![
+            0;
+            if self.typed {
+                crate::layout::typed_reference_parameter_scope_tail::LEN
+            } else {
+                78
+            }
+        ];
         tail[0..4].copy_from_slice(&2_u32.to_le_bytes());
-        tail[31..35].copy_from_slice(&16_u32.to_le_bytes());
+        if self.typed {
+            use crate::layout::typed_reference_parameter_scope_tail as layout;
+            for at in [
+                layout::FIRST_REFERENCE,
+                layout::SECOND_REFERENCE,
+                layout::THIRD_REFERENCE,
+            ] {
+                tail[at] = 1;
+                tail[at + 1..at + 9].copy_from_slice(&91_u64.to_le_bytes());
+                tail[at + 9..at + 13].copy_from_slice(&36_u32.to_le_bytes());
+                tail[at + 13..at + 49].copy_from_slice(SHELL_TYPE_GUID.as_bytes());
+            }
+            tail[layout::PREVIOUS_HISTORY_STATE_ID..layout::PREVIOUS_HISTORY_STATE_ID + 4]
+                .copy_from_slice(&16_u32.to_le_bytes());
+        } else {
+            tail[31..35].copy_from_slice(&16_u32.to_le_bytes());
+        }
         bytes.extend_from_slice(&tail);
         indexed_header(&mut bytes, *b"259", 90);
         for (record, value) in &self.scalars {
-            let mut scalar = vec![0; 105];
+            let mut scalar = vec![0; if self.typed { 303 } else { 105 }];
             scalar[0..4].copy_from_slice(&3_u32.to_le_bytes());
             scalar[4..7].copy_from_slice(b"321");
             scalar[7..11].copy_from_slice(&record.to_le_bytes());
-            scalar[24] = 1;
-            scalar[25..29].copy_from_slice(&42_u32.to_le_bytes());
-            scalar[40..48].copy_from_slice(&value.to_le_bytes());
+            if self.typed {
+                scalar[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
+                let mut reference = |at: usize, target: u32, guid: &[u8; 36]| {
+                    scalar[at] = 1;
+                    scalar[at + 1..at + 9].copy_from_slice(&u64::from(target).to_le_bytes());
+                    scalar[at + 9..at + 13].copy_from_slice(&36_u32.to_le_bytes());
+                    scalar[at + 13..at + 49].copy_from_slice(guid);
+                };
+                for at in [24, 147, 252] {
+                    reference(at, 90, SHELL_TYPE_GUID.as_bytes().try_into().unwrap());
+                }
+                reference(88, record + 1, b"7A6A3D31-BE74-4E19-9115-20642944C2E4");
+                reference(200, record + 2, b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
+                scalar[80..88].copy_from_slice(&value.to_le_bytes());
+            } else {
+                scalar[24] = 1;
+                scalar[25..29].copy_from_slice(&42_u32.to_le_bytes());
+                scalar[40..48].copy_from_slice(&value.to_le_bytes());
+            }
             bytes.extend_from_slice(&scalar);
             indexed_header(&mut bytes, *b"265", *record);
         }
         if let Some((offset, value)) = self.corrupt {
             bytes[offset] = value;
         }
-        bytes
+        (bytes, table_at)
     }
 
     fn decode(&self) -> Option<DesignShellOperation> {
@@ -171,6 +224,81 @@ impl Fixture {
 }
 
 #[test]
+fn typed_references_read_as_the_plain_slots_group_and_table() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let decode = |typed: bool| {
+        let mut fixture = Fixture::new(Some(INSIDE), None);
+        fixture.prefix = Prefix::Compact;
+        fixture.flag = 1;
+        fixture.typed = typed;
+        let (bytes, table_at) = fixture.encode();
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let mut scope =
+            DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
+        scope
+            .try_edit(|draft| {
+                // The table stores its references at the stride of their
+                // spelling; the kind follows the last reference, and the
+                // fixed tail closes the frame.
+                let (stride, tail_length) = if typed {
+                    (
+                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                        crate::layout::typed_reference_parameter_scope_tail::LEN,
+                    )
+                } else {
+                    (11, 72)
+                };
+                let stride = cadmpeg_core::decode::u64_from_index(stride);
+                draft.reference_count_offset = cadmpeg_core::decode::u64_from_index(table_at);
+                draft.reference_members = crate::records::identity::ReferenceRun::located(
+                    fixture
+                        .table
+                        .iter()
+                        .zip(0_u64..)
+                        .map(|(value, ordinal)| crate::records::identity::Located {
+                            value: *value,
+                            offset: draft.reference_count_offset + 5 + stride * ordinal,
+                        })
+                        .collect(),
+                );
+                draft.kind_offset = draft.reference_count_offset
+                    + 12
+                    + stride * cadmpeg_core::decode::u64_from_index(fixture.table.len());
+                draft.frame_length = cadmpeg_core::decode::u64_from_index(bytes.len());
+                draft.paired_byte_offset = draft.frame_length;
+                draft.feature_ordinal_offset =
+                    draft.paired_byte_offset - cadmpeg_core::decode::u64_from_index(tail_length);
+            })
+            .unwrap();
+        let mut losses = Vec::new();
+        let operation = crate::design::decode::scopes::thicken_shell::exact_shell_wall_slots(
+            &bytes,
+            &records,
+            &scope,
+            &mut losses,
+        );
+        (operation, losses)
+    };
+    let (plain, _) = decode(false);
+    let (typed, losses) = decode(true);
+    let Some(DesignDirectFaceOperation::Shell(typed)) = typed else {
+        panic!("a typed-reference Shell frame decodes");
+    };
+    let Some(DesignDirectFaceOperation::Shell(plain)) = plain else {
+        panic!("the plain Shell frame decodes");
+    };
+    assert_eq!(typed.thickness.get(), 0.25);
+    assert_eq!(typed.thickness_record_index, INSIDE);
+    assert!(!typed.outward);
+    assert_eq!(typed.outward_offset, plain.outward_offset);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.shell-prefix-flag-assumed"
+    );
+}
+
+#[test]
 fn each_wall_slot_selects_its_direction_and_scalar() {
     let inside = Fixture::new(Some(INSIDE), None).decode().unwrap();
     assert_eq!(inside.thickness.get(), 0.25);
@@ -193,24 +321,6 @@ fn each_wall_slot_selects_its_direction_and_scalar() {
     let wall = both.wall_slots.unwrap().outside.unwrap();
     assert_eq!(wall.thickness.get(), 0.5);
     assert_eq!(wall.thickness_record_index, OUTSIDE);
-}
-
-#[test]
-fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
-    let operation = Fixture::new(Some(INSIDE), Some(OUTSIDE)).decode().unwrap();
-    assert_eq!(operation.thickness.get(), 0.25);
-    assert_eq!(
-        operation
-            .wall_slots
-            .as_ref()
-            .unwrap()
-            .outside
-            .as_ref()
-            .unwrap()
-            .thickness
-            .get(),
-        0.5
-    );
 }
 
 #[test]
@@ -485,12 +595,53 @@ fn the_marked_prefix_constants_admit_the_form() {
         fixture.class_tag = class_tag;
         assert_eq!(fixture.decode().unwrap().thickness_record_index, INSIDE);
     }
-    for (offset, value) in [(11, 1), (20, 0), (22, 1), (25, 0), (37, 1)] {
+    for (offset, value) in [(11, 1), (20, 0), (22, 1), (25, 2), (37, 1)] {
         let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
         fixture.corrupt = Some((offset, value));
         assert_eq!(fixture.decode(), None, "offset {offset}");
     }
+    let mut marked_zero = prefixed(Prefix::Marked, Some(INSIDE), None);
+    marked_zero.corrupt = Some((25, 0));
+    assert_eq!(marked_zero.decode().unwrap().thickness_record_index, INSIDE);
+
+    let mut counted_unmarked = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
+    counted_unmarked.corrupt = Some((25, 0));
+    assert_eq!(counted_unmarked.decode(), None);
+
     let mut counted_separator = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
     counted_separator.corrupt = Some((26, 2));
     assert_eq!(counted_separator.decode(), None);
+}
+
+#[test]
+fn compact_shell_prefix_admits_twelve_zero_tail() {
+    for outside in [None, Some(OUTSIDE)] {
+        let inside = outside.is_none().then_some(INSIDE);
+        let mut fixture = prefixed(Prefix::CompactTwelveZero, inside, outside);
+        fixture.class_tag = *b"511";
+        let actual = fixture.decode().expect("compact 12-zero shell");
+        assert_eq!(actual.outward, outside.is_some());
+        assert_eq!(
+            actual.thickness_record_index,
+            if outside.is_some() { OUTSIDE } else { INSIDE }
+        );
+    }
+}
+
+#[test]
+fn shell_wall_slots_accept_typed_local_references() {
+    for prefix in [
+        Prefix::Cornered,
+        Prefix::Compact,
+        Prefix::Marked,
+        Prefix::Counted(vec![97]),
+    ] {
+        let mut fixture = Fixture::new(Some(INSIDE), None);
+        fixture.prefix = prefix;
+        fixture.typed = true;
+        let actual = fixture.decode().expect("typed wall slots");
+        assert_eq!(actual.thickness.get(), 0.25);
+        assert_eq!(actual.thickness_record_index, INSIDE);
+        assert!(!actual.outward);
+    }
 }

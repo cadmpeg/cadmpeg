@@ -196,7 +196,8 @@ impl<'a> Owners<'a> {
 fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {
     let (sketch, native) = match operation {
         Operation::Extrude(Extrude { profile, .. })
-        | Operation::Revolve(Revolve { profile, .. }) => match profile {
+        | Operation::Revolve(Revolve { profile, .. })
+        | Operation::Wall { profile, .. } => match profile {
             Profile::Sketch(sketch) => (Some(sketch), None),
             Profile::Native(native) => (None, Some(native)),
             Profile::Unread => return None,
@@ -363,6 +364,7 @@ fn project_sketch(
         }]
     };
     Sketch {
+        loops: Vec::new(),
         id: section.id.clone(),
         owner: owner.clone(),
         name: None,

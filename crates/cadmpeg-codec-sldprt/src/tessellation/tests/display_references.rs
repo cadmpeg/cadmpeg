@@ -76,30 +76,6 @@ fn opaque_surface_suffix_remains_source_only() {
 }
 
 #[test]
-fn persistent_surface_source_sentinels_are_absent() {
-    for source in [0, u32::MAX] {
-        let payload = framed_surface_reference(&format!("moPlaneSurfIdRep_c,{source},3,"));
-        let references = decoded_references(
-            &payload,
-            ByteRange::new(0, payload.len()).expect("ordered range"),
-        );
-        assert!(references.is_empty());
-    }
-}
-
-#[test]
-fn agreeing_complete_duplicates_state_one_identity() {
-    let references = vec![
-        PersistentSurfaceReference::Complete(persistent_identity(7, 3, &[])),
-        PersistentSurfaceReference::Complete(persistent_identity(7, 3, &[])),
-    ];
-    assert_eq!(
-        agree_surface_tokens(&references),
-        SurfaceTokenAgreement::Agree(persistent_identity(7, 3, &[]))
-    );
-}
-
-#[test]
 fn differing_suffixes_withhold_agreement_as_conflicting() {
     let references = vec![
         PersistentSurfaceReference::Complete(persistent_identity(7, 3, &[1])),

@@ -28,6 +28,7 @@ pub(crate) mod act_links;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
+pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;

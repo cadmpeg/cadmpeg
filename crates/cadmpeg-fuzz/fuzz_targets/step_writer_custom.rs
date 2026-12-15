@@ -38,6 +38,8 @@ fuzz_target!(|data: &[u8]| {
             data[4] % 24
         )),
         originating_system: format!("System {}", data[5]),
+        file_description: Vec::new(),
+        preserve_source_product_ids: data[6] & 1 != 0,
     };
 
     let mut out = Cursor::new(Vec::new());

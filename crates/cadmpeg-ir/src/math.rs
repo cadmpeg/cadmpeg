@@ -166,6 +166,13 @@ impl Vector3 {
     /// Dot product with another vector.
     #[inline]
     pub fn dot(self, other: Vector3) -> f64 {
+        sum::plain_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
+            .map_or_else(|| self.exact_dot(other), FiniteReal::get)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn exact_dot(self, other: Vector3) -> f64 {
         // A dot product that is not finite is the plain sum of the products.
         sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
             .map_or_else(|plain| plain, FiniteReal::get)
@@ -175,14 +182,10 @@ impl Vector3 {
     #[inline]
     #[must_use]
     pub fn cross(self, other: Vector3) -> Vector3 {
-        // A component that is not finite is the plain `a * c - b * d`.
-        let component = |a: f64, b: f64, c: f64, d: f64| {
-            sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
-        };
         Vector3::new(
-            component(self.y, self.z, other.z, other.y),
-            component(self.z, self.x, other.x, other.z),
-            component(self.x, self.y, other.y, other.x),
+            cross_component(self.y, self.z, other.z, other.y),
+            cross_component(self.z, self.x, other.x, other.z),
+            cross_component(self.x, self.y, other.y, other.x),
         )
     }
 
@@ -197,10 +200,46 @@ impl Vector3 {
     /// non-finite or the length is within [`f64::EPSILON`] of zero.
     #[must_use]
     pub fn unit(self) -> Option<Vector3> {
-        if self.norm() <= f64::EPSILON {
+        // A component above `2ε` puts the norm above `ε`.
+        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        if largest <= 2.0 * f64::EPSILON && self.norm() <= f64::EPSILON {
             return None;
         }
         crate::units::FiniteVector3::new(self)?.unit_nonzero()
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    // A component that is not finite is the plain `a * c - b * d`.
+    sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
+}
+
+#[inline]
+fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    match plain_cross_component(a, b, c, d) {
+        Some(value) => value,
+        None => exact_cross_component(a, b, c, d),
+    }
+}
+
+/// `a * c - b * d` where [`sum::plain_dot`] of `[a, -b]` and `[c, d]`
+/// states it, with the same bits; `None` where that dot product does not.
+#[inline]
+fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
+    let left = a * c;
+    let right = -b * d;
+    let sum = 0.0 + left + right;
+    let abs_l = left.abs();
+    let abs_r = right.abs();
+    let scale = abs_l.max(abs_r);
+    if abs_l >= f64::MIN_POSITIVE && abs_r >= f64::MIN_POSITIVE {
+        (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+    } else {
+        let rounded = (abs_l < f64::MIN_POSITIVE && a != 0.0 && c != 0.0)
+            || (abs_r < f64::MIN_POSITIVE && b != 0.0 && d != 0.0);
+        (!rounded && sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
     }
 }
 

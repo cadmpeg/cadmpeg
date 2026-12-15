@@ -15,7 +15,6 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, PlanarCurve, RadialMeasure, SketchRelation,
 };
-use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 
 pub(super) fn read(bytes: &[u8]) -> Result<(Model, Report), cadmpeg_core::CodecError> {
@@ -46,12 +45,34 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
     zip.finish().unwrap().into_inner()
 }
 
-/// The design operation kind of each member of the timeline, in order.
+/// The design operation kind of each member of the root timeline, in order.
 pub(super) fn design_kinds(model: &Model) -> Vec<String> {
-    let [cadmpeg_ir::design::container::Container::Ordered { members, .. }] =
-        model.ir.design.containers.as_slice()
+    use cadmpeg_ir::schema::ArenaRecord;
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("one root definition");
+    let root_scope = model
+        .ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root.id)
+        .expect("one root scope");
+    let [root_container_id] = root_scope.roots.as_slice() else {
+        panic!("one root timeline");
+    };
+    let Some(cadmpeg_ir::design::container::Container::Ordered { members, .. }) = model
+        .ir
+        .design
+        .containers
+        .iter()
+        .find(|container| container.record_identity() == root_container_id.as_str())
     else {
-        panic!("one timeline");
+        panic!("one root timeline");
     };
     members
         .iter()
@@ -308,7 +329,7 @@ fn wrong_magic_schema_and_manifest_identity_are_refused() {
 }
 
 #[test]
-fn consistency_flag_reports_mixed_snapshots_and_preserves_legacy_v1() {
+fn consistency_flag_keeps_mixed_snapshots_and_legacy_v1() {
     // The checked-in v1 fixtures predate the optional consistency/provenance fields.
     let legacy = fixture("revolve");
     let (original, _) = read(&legacy).unwrap();
@@ -325,24 +346,9 @@ fn consistency_flag_reports_mixed_snapshots_and_preserves_legacy_v1() {
         if path == "manifest.json" {
             value["consistent"] = json!(false);
         }
-        if path.ends_with("features.json") {
-            value["features"] = Value::Null;
-        }
     });
-    let (model, report) = read(&inconsistent).unwrap();
-    assert!(model.ir.design.features.is_empty());
-    assert_eq!(
-        model.ir.geometry.bodies.len(),
-        original.ir.geometry.bodies.len()
-    );
-    assert!(report.losses().iter().any(|loss| loss.states(
-        "onshape/history.not-supported",
-        Charge::GivenUp(Cause::Unreadable)
-    )));
-    assert!(report
-        .losses()
-        .iter()
-        .any(|loss| loss.states("onshape/record.malformed", Charge::Note)));
+    let (inconsistent, _) = read(&inconsistent).unwrap();
+    assert_eq!(inconsistent.ir, original.ir);
     for flag in [Value::Null, json!("false"), json!(0)] {
         let malformed = changed(&legacy, |path, value| {
             if path == "manifest.json" {
@@ -1393,14 +1399,11 @@ fn overlapping_dividers_are_not_lost_as_a_zero_area_ring() {
 fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
     for (query_string, mapped) in [
         ("query = qSketchRegion(id + \"Base sketch\", false);", true),
-        (
-            "query = qSketchRegion(id + \"Other sketch\", false);",
-            false,
-        ),
-        ("query = qSketchRegion(id + \"Base sketch\", true);", false),
+        ("query = qSketchRegion(id + \"Other sketch\", false);", true),
+        ("query = qSketchRegion(id + \"Base sketch\", true);", true),
         (
             "query = qUnion([qSketchRegion(id + \"Base sketch\", false)]);",
-            false,
+            true,
         ),
     ] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
@@ -1425,6 +1428,92 @@ fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
             assert!(!deterministic, "{query_string}: {:?}", report.losses());
         } else {
             assert!(deterministic, "{query_string}: {:?}", report.losses());
+        }
+    }
+}
+
+#[test]
+fn a_deterministic_subset_maps_only_a_single_resolved_region() {
+    let whole = changed(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("features.json") {
+            let query = &mut value["features"][1]["parameters"][2]["queries"][0];
+            query["deterministicIds"] = json!(["JGC"]);
+            query["queryString"] = json!("query = qSketchRegion(id + \"Base sketch\", false);");
+        }
+    });
+    let (whole_model, _) = read(&whole).unwrap();
+    let expected = review::design_operation(&whole_model.ir, "Plate")["value"]["profile"].clone();
+    for (two_regions, query_type, filter, mapped) in [
+        (false, "BTMIndividualSketchRegionQuery-140", None, true),
+        (
+            false,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(false),
+            true,
+        ),
+        (
+            true,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(false),
+            false,
+        ),
+        (false, "BTMIndividualCreatedByQuery-137", Some(false), false),
+        (
+            false,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(true),
+            false,
+        ),
+    ] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            if two_regions {
+                let mut second = value["features"][0]["entities"].as_array().unwrap().clone();
+                for entity in &mut second {
+                    for key in ["entityId", "startPointId", "endPointId"] {
+                        entity[key] = json!(format!("second-{}", entity[key].as_str().unwrap()));
+                    }
+                    let x = entity["geometry"]["pntX"].as_f64().unwrap();
+                    entity["geometry"]["pntX"] = json!(x + 0.04);
+                }
+                value["features"][0]["entities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(second);
+            }
+            let query = &mut value["features"][1]["parameters"][2]["queries"][0];
+            query["btType"] = json!(query_type);
+            query["deterministicIds"] = json!(["JGC"]);
+            query["queryString"] =
+                json!("query = qUnion([qSketchRegion(id + \"Base sketch\", false)]);");
+            if let Some(filter) = filter {
+                query["filterInnerLoops"] = json!(filter);
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = review::design_operation(&model.ir, "Plate");
+        if mapped {
+            assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
+            assert_eq!(operation["value"]["profile"], expected);
+            assert!(
+                !report.losses().iter().any(|loss| loss
+                    .code
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("onshape/"))),
+                "{:?}",
+                report.losses()
+            );
+        } else {
+            assert!(
+                report.losses().iter().any(|loss| {
+                    loss.detail
+                        .contains("deterministic sketch-region subsets are not supported yet")
+                }),
+                "{:?}",
+                report.losses()
+            );
         }
     }
 }

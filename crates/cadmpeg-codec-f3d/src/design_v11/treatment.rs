@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{MemberOrder, Selection, SelectionRule};
+use cadmpeg_ir::design::selection::{MemberOrder, Picks, RuleTerm, Selection, SelectionRule};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{
     Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, PositiveReal,
@@ -127,7 +127,8 @@ fn edges<O: MemberOrder>(
     source: &mut Source<'_>,
 ) -> Selection<O> {
     let picks = source.members(group, "the edges of a set");
-    let picks = if group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10) {
+    let face_role = group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10);
+    let picks = if face_role {
         ruled(
             picks,
             &SelectionRule::Of {
@@ -137,10 +138,43 @@ fn edges<O: MemberOrder>(
     } else {
         picks
     };
-    match chain {
+    let selection = match chain {
         Some(chain) => chained(picks, chain),
         None => picks,
+    };
+    if chain == Some(true) && !face_role {
+        explicit_chained_group(selection)
+    } else {
+        selection
     }
+}
+
+fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<O> {
+    let group_rule = cadmpeg_ir::codec_name!("f3d:operand_group");
+    let picks = match selection.picks {
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|term| {
+                    let rule = match term.rule {
+                        SelectionRule::Native(name) if name == group_rule => {
+                            SelectionRule::Explicit
+                        }
+                        other => other,
+                    };
+                    RuleTerm { rule, ..term }
+                })
+                .collect(),
+            excluded,
+            resolved,
+        },
+        other => other,
+    };
+    Selection { picks, ..selection }
 }
 
 pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> FeatureOperation {
@@ -163,6 +197,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
             sets
         }
     };
+    lost_groups(source);
     let corner_style = stored
         .sets
         .as_ref()
@@ -180,6 +215,33 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// Reports each group whose every member is a lost edge reference and whose
+/// selection states no edge, so the group selects nothing.
+fn lost_groups(source: &mut Source<'_>) {
+    let lost = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| {
+            !group.members().is_empty()
+                && group.lost_edge_references.len() == group.members().len()
+                && group.selected.as_ref().is_none_or(|selected| {
+                    selected.slots.is_empty() && selected.member_slots.iter().all(Option::is_none)
+                })
+        })
+        .map(|(ordinal, _)| ordinal)
+        .collect::<Vec<_>>();
+    for ordinal in lost {
+        source.assume(
+            F3dLossCode::FeatureEdgeGroupMembersLost,
+            format!(
+                "Fillet group {ordinal} selects no edge: every member is a lost edge reference"
+            ),
+        );
+    }
 }
 
 /// The weights of the scope that no set names go to its short sets by order.

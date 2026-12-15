@@ -7,6 +7,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 #[test]
 fn trimmed_sphere_face_uses_unrestricted_support_without_healing_pcurves() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
@@ -132,7 +134,7 @@ Co 1001000 +2 {face_location} *
                 expected
             };
             assert!(
-                Point3::distance(actual, expected) < 1.0e-12,
+                Point3::distance(actual, expected) < EPS_SAME_POINT,
                 "longitude={longitude}, latitude={parameter}, placed={placed}: {actual:?} != {expected:?}",
             );
         }

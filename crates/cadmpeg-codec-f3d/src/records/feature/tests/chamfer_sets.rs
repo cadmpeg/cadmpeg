@@ -2,8 +2,8 @@
 use crate::records::feature::chamfer_set::DesignChamferSetList;
 use cadmpeg_core::serde_erase::json;
 
-fn wire(entry_count: u32, sets: &serde_json::Value) -> serde_json::Value {
-    cadmpeg_core::json!({"form": "current", "corner_type": "miter", "entry_count": entry_count, "sets": sets})
+fn wire(entry_keys: &[u64], sets: &serde_json::Value) -> serde_json::Value {
+    cadmpeg_core::json!({"form": "current", "corner_type": "miter", "entry_keys": entry_keys, "sets": sets})
 }
 
 fn set() -> serde_json::Value {
@@ -21,17 +21,26 @@ fn set() -> serde_json::Value {
 
 #[test]
 fn chamfer_set_list_round_trips_and_refuses_empty_runs_and_unknown_keys() {
-    let value = wire(1, &cadmpeg_core::json!([set()]));
+    let value = wire(&[1, 5, 70], &cadmpeg_core::json!([set()]));
     let list: DesignChamferSetList = json::from_value(value.clone()).unwrap();
+    assert_eq!(list.entry_keys, [1, 5, 70]);
+    assert_eq!(list.entry_count(), Some(3));
     assert_eq!(json::to_value(&list).unwrap(), value);
-    assert!(json::from_value::<DesignChamferSetList>(wire(1, &cadmpeg_core::json!([]))).is_err());
     assert!(
-        json::from_value::<DesignChamferSetList>(wire(0, &cadmpeg_core::json!([set()]))).is_err()
+        json::from_value::<DesignChamferSetList>(wire(&[1], &cadmpeg_core::json!([]))).is_err()
     );
+    for keys in [&[][..], &[0][..], &[2, 2][..], &[5, 1][..]] {
+        assert!(
+            json::from_value::<DesignChamferSetList>(wire(keys, &cadmpeg_core::json!([set()])))
+                .is_err(),
+            "{keys:?}"
+        );
+    }
     let mut extra = set();
     extra["distance"] = cadmpeg_core::json!(1.0);
     assert!(
-        json::from_value::<DesignChamferSetList>(wire(1, &cadmpeg_core::json!([extra]))).is_err()
+        json::from_value::<DesignChamferSetList>(wire(&[1], &cadmpeg_core::json!([extra])))
+            .is_err()
     );
 }
 
@@ -42,7 +51,7 @@ fn distance_angle_reversal_round_trips_and_defaults_to_false() {
         if reversed {
             value["distance_reversed"] = cadmpeg_core::json!(true);
         }
-        let value = wire(1, &cadmpeg_core::json!([value]));
+        let value = wire(&[1], &cadmpeg_core::json!([value]));
         let list: DesignChamferSetList = json::from_value(value.clone()).unwrap();
         assert_eq!(list.sets[0].distance_reversed, reversed);
         assert_eq!(json::to_value(&list).unwrap(), value);

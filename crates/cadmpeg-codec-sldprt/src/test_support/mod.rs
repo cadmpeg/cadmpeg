@@ -386,12 +386,12 @@ pub(crate) mod datums;
 pub(crate) mod history;
 pub(crate) mod hops;
 pub(crate) mod ir;
+pub(crate) mod mirror;
 pub(crate) mod native;
 pub(crate) mod nist;
 pub(crate) mod parasolid;
 pub(crate) mod pmi;
 pub(crate) mod sketch_records;
-pub(crate) mod surfaces;
 pub(crate) mod swift;
 pub(crate) mod tessellation;
 

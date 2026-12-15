@@ -22,7 +22,7 @@ fn brep_merge_moves_arena_records_without_copying_identities() {
 
 /// The derived-hierarchy note of merged sites whose derived bodies take
 /// their kind as `kinds` say.
-fn merged_derived_note(kinds: [crate::brep::graph::DerivedKind; 2]) -> String {
+fn merged_derived_note(kinds: [crate::brep::site::DerivedKind; 2]) -> String {
     let [first, second] = kinds.map(|kind| {
         let mut brep = Brep::default();
         brep.stats.synthetic_body_grouping = true;
@@ -31,7 +31,7 @@ fn merged_derived_note(kinds: [crate::brep::graph::DerivedKind; 2]) -> String {
     });
     let mut target = first;
     merge_brep(&mut target, second).unwrap();
-    let losses = super::super::brep_losses(&mut target).unwrap();
+    let losses = super::super::brep_losses(&mut target);
     let derived: Vec<_> = losses
         .iter()
         .filter(|loss| {
@@ -45,17 +45,17 @@ fn merged_derived_note(kinds: [crate::brep::graph::DerivedKind; 2]) -> String {
     message.clone()
 }
 
-const AGREED: crate::brep::graph::DerivedKind = crate::brep::graph::DerivedKind {
+const AGREED: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     agreed: true,
     disagree: false,
     absent: false,
 };
-const DISAGREE: crate::brep::graph::DerivedKind = crate::brep::graph::DerivedKind {
+const DISAGREE: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     agreed: false,
     disagree: true,
     absent: false,
 };
-const ABSENT: crate::brep::graph::DerivedKind = crate::brep::graph::DerivedKind {
+const ABSENT: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     agreed: false,
     disagree: false,
     absent: true,

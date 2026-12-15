@@ -39,9 +39,7 @@ use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::pmi::{
-    FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
-};
+use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
 use crate::units::FinitePoint3;
@@ -51,6 +49,7 @@ mod configuration_switch;
 mod configurations;
 mod contract;
 mod created_occurrences;
+mod dependencies;
 mod held_errors;
 mod product_members;
 mod rollback;
@@ -318,78 +317,6 @@ fn timeline() -> CadIr {
         }
     }
     document
-}
-
-#[test]
-fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
-    let mut document = timeline();
-    document.design.parameters[1] = length(2, neutral("5[mm]", &[], &[]), Some(5.0));
-    let deviations = Deviations {
-        upper: real(0.1),
-        lower: real(0.0),
-    };
-    let fit = |cached: FitDeviations| Tolerance::Fit {
-        fit: LimitsAndFits {
-            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-            zone: FitZone::Hole,
-            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-            source: None,
-        },
-        mate: None,
-        deviations: Some(cached),
-    };
-    let annotation = |key: u32, nominal: Dimension<_>, tolerance: Tolerance| {
-        let mut dimension = PmiDimension::new(PmiDimensionKind::Diameter);
-        dimension.nominal = Some(nominal);
-        dimension.tolerance = Some(tolerance);
-        PmiAnnotation {
-            unstated: None,
-            id: id("pmi", key),
-            name: None,
-            visible: None,
-            targets: Vec::new(),
-            definition: PmiDefinition::Dimension(dimension),
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }
-    };
-    document.model.pmi = vec![
-        annotation(
-            1,
-            Dimension::Parameter(parameter_id(1)),
-            fit(FitDeviations::Cell(deviations.clone())),
-        ),
-        annotation(
-            2,
-            Dimension::Parameter(parameter_id(1)),
-            fit(FitDeviations::Own(deviations.clone())),
-        ),
-        annotation(
-            3,
-            Dimension::Parameter(parameter_id(2)),
-            fit(FitDeviations::Unchecked(deviations.clone())),
-        ),
-    ];
-    document
-        .set_dimension(
-            &parameter_id(1),
-            Literal::Number {
-                value: real(20.0),
-                unit: mm(),
-            },
-        )
-        .unwrap();
-    let cached = |key: usize| match &document.model.pmi[key].definition {
-        PmiDefinition::Dimension(dimension) => match &dimension.tolerance {
-            Some(Tolerance::Fit { deviations, .. }) => deviations.clone(),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(cached(0), None);
-    assert_eq!(cached(1), Some(FitDeviations::Own(deviations.clone())));
-    assert_eq!(cached(2), Some(FitDeviations::Unchecked(deviations)));
 }
 
 /// Gives the timeline's scope configuration 9, a base with no overrides,
@@ -798,6 +725,26 @@ fn an_edit_whose_result_holds_an_error_is_refused() {
         other => panic!("a stateless feature with evaluations is an Error: {other:?}"),
     }
     assert_eq!(document, before, "a refused edit changes nothing");
+}
+
+/// A bare number is dimensionless. A length parameter refuses it.
+#[test]
+fn set_dimension_refuses_a_bare_number_on_a_length() {
+    let mut document = timeline();
+    let result = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_dimension(
+            &parameter_id(1),
+            Literal::Number {
+                value: FiniteReal::new(20.0).unwrap(),
+                unit: Unit::default(),
+            },
+        );
+    assert!(
+        matches!(result, Err(EditError::KindMismatch { .. })),
+        "{result:?}"
+    );
 }
 
 /// Parameter 7, an integer whose expression is the literal 3.
@@ -1735,6 +1682,7 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let lost = Measure {
         kind: MeasureKind::Length,

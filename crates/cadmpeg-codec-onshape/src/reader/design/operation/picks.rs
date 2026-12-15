@@ -35,6 +35,7 @@ pub(super) fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -52,28 +53,39 @@ pub(in crate::reader::design) fn support(
     source: &Source<'_>,
     key: &str,
 ) -> Mapping<Vec<ConstructionInput>> {
-    let producers = source
-        .dependencies
-        .get(key)
-        .into_iter()
-        .flat_map(|owners| owners.values())
-        .collect::<std::collections::BTreeSet<_>>();
-    producers
-        .into_iter()
-        .map(|native| {
-            let feature =
-                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
-                    .map_err(|_| "invalid support feature")?;
-            Ok(ConstructionInput {
+    let Some(owners) = source.dependencies.get(key) else {
+        return Ok(Vec::new());
+    };
+    let mut feature_only = std::collections::BTreeSet::new();
+    let mut inputs = Vec::new();
+    for (selected, producer) in owners {
+        let feature =
+            cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", producer))
+                .map_err(|_| "invalid support feature")?;
+        if selected == producer {
+            if feature_only.insert(feature.clone()) {
+                inputs.push(ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(selection(vec![pick(
+                        PickTarget::Feature(feature),
+                    )])?)),
+                    value: None,
+                    reversed: None,
+                });
+            }
+        } else {
+            inputs.push(ConstructionInput {
                 role: None,
-                reference: Some(InputReference::Picks(selection(vec![pick(
-                    PickTarget::Feature(feature),
-                )])?)),
+                reference: Some(InputReference::Picks(selection(vec![native(
+                    selected,
+                    Some(NativeOwner::Feature(feature)),
+                )?])?)),
                 value: None,
                 reversed: None,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(inputs)
 }
 
 /// A `Native` pick named by the Onshape id `id`.
@@ -282,11 +294,12 @@ pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<Ordere
         path.entities
             .iter()
             .map(|curve| {
-                context
+                let owner = context
                     .entities
-                    .contains_key(curve.as_str())
-                    .then(|| pick(PickTarget::SketchEntity(curve.clone())))
-                    .ok_or("a path curve is not stated in the design")
+                    .get(curve.as_str())
+                    .ok_or("a path curve is not stated in the design")?;
+                stated_before(owner, context)?;
+                Ok(pick(PickTarget::SketchEntity(curve.clone())))
             })
             .collect::<Mapping<_>>()?,
     )

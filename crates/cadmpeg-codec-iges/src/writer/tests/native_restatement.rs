@@ -84,33 +84,6 @@ fn entity(ir: &CadIr, sequence: u32) -> String {
     id
 }
 
-/// The ids of the Directory and Parameter cards of the entity at `sequence`.
-fn entity_cards(ir: &CadIr, sequence: u32) -> Vec<String> {
-    let arenas = ir.native.namespace("iges").unwrap().arenas();
-    let record = arenas["entities"]
-        .iter()
-        .find(|record| record.id() == format!("iges:entity:directory#{sequence}"))
-        .unwrap();
-    let field = |name: &str| record.field(name).unwrap().as_u64().unwrap();
-    let parameters =
-        field("parameter_start")..field("parameter_start") + field("parameter_line_count");
-    let directory = u64::from(sequence)..u64::from(sequence) + 2;
-    let cards = arenas["cards"]
-        .iter()
-        .filter(|card| {
-            let sequence = card.field("sequence").unwrap().as_u64().unwrap();
-            match card.field("section").unwrap().as_str().unwrap() {
-                "directory" => directory.contains(&sequence),
-                "parameter" => parameters.contains(&sequence),
-                _ => false,
-            }
-        })
-        .map(|card| card.id().to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(cards.len(), 2 + parameters.count());
-    cards
-}
-
 /// `trimmed_plane` without its Type 144, so that no face writes the Type
 /// 142 boundary.
 fn trimmed_plane_without_its_face() -> Vec<u8> {
@@ -163,13 +136,6 @@ fn a_parameter_curve_a_written_boundary_carries_is_regenerated() {
                 NativeDisposition::Regenerated,
                 "{name} {id}"
             );
-            for card in entity_cards(&ir, *sequence) {
-                assert_eq!(
-                    native.disposition("iges", "cards", &card),
-                    NativeDisposition::Regenerated,
-                    "{name} {card}"
-                );
-            }
         }
     }
 }
@@ -197,10 +163,10 @@ fn a_parameter_curve_no_written_boundary_carries_is_dropped() {
     assert!(named, "{messages:#?}");
 }
 
-/// A Type 406 the writer does not encode leaves the file with its Directory
-/// and Parameter cards, for a reason that names its form.
+/// A Type 406 the writer does not encode leaves the file with its entity
+/// and property records, for a reason that names its form.
 #[test]
-fn a_dropped_property_drops_its_entity_and_cards() {
+fn a_dropped_property_drops_its_entity_and_property_records() {
     let ir = decode(SCALAR_PROPERTY_FORMS);
     let native = dispositions(&ir, IgesVersion::V5_3);
     let (_, messages) = write(&ir, IgesVersion::V5_3);
@@ -220,16 +186,9 @@ fn a_dropped_property_drops_its_entity_and_cards() {
             NativeDisposition::Dropped,
             "{id}"
         );
-        for card in entity_cards(&ir, sequence) {
-            assert_eq!(
-                native.disposition("iges", "cards", &card),
-                NativeDisposition::Dropped,
-                "{card}"
-            );
-        }
     }
     let reason = "that are properties of a form the semantic writer does not encode";
-    for arena in ["entities", "properties", "cards"] {
+    for arena in ["entities", "properties"] {
         assert!(
             messages
                 .iter()

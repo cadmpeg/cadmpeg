@@ -574,7 +574,12 @@ pub fn procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
-    procedural_curve_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+    procedural_curve_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
 }
 
 /// Resolve the signed pcurve slot carried by an `intcurve` reference.
@@ -602,7 +607,7 @@ pub fn pcurve_for_selector_with_chart(
         toks,
         slot,
         table,
-        &mut std::collections::HashSet::new(),
+        &mut crate::nurbs::toks::SmallSeen::default(),
     )
 }
 
@@ -611,7 +616,7 @@ fn pcurve_for_selector_recursive(
     toks: &[Token],
     slot: usize,
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM pcurve reference"));
     // A record-level intcurve wrapper can carry only a compact `{ref N}`
@@ -619,8 +624,7 @@ fn pcurve_for_selector_recursive(
     // wrapper. Typed constructions may contain support references, but their
     // own ordered slots remain authoritative and must not be searched here.
     if let Some(index) = direct_subtype_reference(toks) {
-        if !seen.contains(&index) {
-            seen.insert(index);
+        if seen.insert(index) {
             // Not the search refusal the four `for` loops over
             // `subtype_refs` state. This is the single record-level
             // delegation, and the wrapper's own routes below run whenever the
@@ -633,6 +637,19 @@ fn pcurve_for_selector_recursive(
                 {
                     return Some(result);
                 }
+            }
+        }
+    }
+    if let Some(context) = par_int_cur_supports(ctx, toks, Some(table), true) {
+        let context = propagate_resource!(context);
+        if matches!(
+            context.supports.get(slot),
+            Some(Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                _
+            ))))
+        ) {
+            if let Some(pcurve) = context.pcurves.get(slot)?.as_ref() {
+                return Some(Ok((pcurve.clone(), true)));
             }
         }
     }
@@ -819,21 +836,26 @@ pub fn cacheless_procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
-    cacheless_procedural_curve_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+    cacheless_procedural_curve_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
 }
 
 fn cacheless_procedural_curve_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM cacheless curve reference"));
     if let Some(definition) = helix_definition(toks) {
         return Some(Ok(definition));
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
         // The doc states what the index means. `docs/formats/asm.md`: "A named
@@ -846,7 +868,6 @@ fn cacheless_procedural_curve_recursive(
         // decoder does about it is the decoder's decision: the search refuses
         // the stream rather than skipping the reference and reading the one
         // behind it.
-        seen.insert(index);
         let target = table.span(index)?;
         if let Some(decoded) =
             cacheless_procedural_curve_recursive(ctx, target.tokens(), table, seen)
@@ -861,18 +882,61 @@ fn procedural_curve_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
+    const B_VEC_OFFSET: u32 = 1 << 0;
+    const B_SUBSET: u32 = 1 << 1;
+    const B_COMPOUND: u32 = 1 << 2;
+    const B_TWO_SIDED_OFF: u32 = 1 << 3;
+    const B_INTERSECTION: u32 = 1 << 4;
+    const B_THREE_SURF: u32 = 1 << 5;
+    const B_SURF_CURVE: u32 = 1 << 6;
+    const B_SILHOUETTE: u32 = 1 << 7;
+    const B_SURF_OFFSET: u32 = 1 << 8;
+    const B_SPRING: u32 = 1 << 9;
+    const B_DEFORMABLE: u32 = 1 << 10;
+    const B_PROJECTION: u32 = 1 << 11;
+    const B_LAW: u32 = 1 << 12;
+    const B_HELIX: u32 = 1 << 13;
+
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural curve reference"));
-    let vector_offset = vector_offset_definition(toks);
-    let subset = subset_definition(toks);
-    let compound = compound_definition(toks);
+    let owned = crate::nurbs::toks::OwnedDefs::collect(toks)?;
+    let mut present = 0_u32;
+    for &(_, name) in owned.as_slice() {
+        present |= match name {
+            "offset_int_cur" | "offsetintcur" => B_VEC_OFFSET,
+            "subset_int_cur" | "subsetintcur" => B_SUBSET,
+            "comp_int_cur" => B_COMPOUND,
+            "off_int_cur" | "offintcur" => B_TWO_SIDED_OFF,
+            "int_int_cur" | "surf_surf_int_cur" | "surfintcur" => B_INTERSECTION,
+            "sss_int_cur" => B_THREE_SURF,
+            "blend_int_cur" | "bldcur" | "surf_int_cur" | "surfcur" | "par_int_cur" | "parcur"
+            | "skin_int_cur" | "d5c2_cur" => B_SURF_CURVE,
+            "silh_int_cur" | "para_silh_int_cur" | "parasil" | "taper_silh_int_cur" => B_SILHOUETTE,
+            "off_surf_int_cur" | "offsurfintcur" => B_SURF_OFFSET,
+            "spring_int_cur" | "blndsprngcur" => B_SPRING,
+            "defm_int_cur" => B_DEFORMABLE,
+            "proj_int_cur" | "projcur" => B_PROJECTION,
+            "law_int_cur" | "lawintcur" => B_LAW,
+            "helix_int_cur" => B_HELIX,
+            _ => 0,
+        };
+    }
+    let vector_offset = (present & B_VEC_OFFSET != 0)
+        .then(|| vector_offset_definition(toks))
+        .flatten();
+    let subset = (present & B_SUBSET != 0)
+        .then(|| subset_definition(toks))
+        .flatten();
+    let compound = (present & B_COMPOUND != 0)
+        .then(|| compound_definition(toks))
+        .flatten();
     // Wrapper constructions serialize their source curves before the record's
     // own cache, so the cache is the last decodable curve block. Every other
     // intcurve opens with its cache — the first block, followed by the fit
     // tolerance; later blocks belong to nested construction machinery
     // (support surfaces, blend spines, progenitors) and are not the carrier.
-    let cache_scope = crate::nurbs::toks::cache_scope(toks)?;
+    let cache_scope = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
     let positions = crate::nurbs::toks::owned_marker_positions(cache_scope)?;
     let solved = if vector_offset.is_some() || subset.is_some() || compound.is_some() {
         positions
@@ -895,60 +959,103 @@ fn procedural_curve_recursive(
             .map(Ok)
             .or_else(|| subset.map(ProceduralCurveConstruction::Subset).map(Ok))
             .or_else(|| {
-                embedded_two_sided_offset(toks)
-                    .map(ProceduralCurveConstruction::TwoSidedOffset)
-                    .map(Ok)
-            })
-            .or_else(|| {
-                embedded_intersection(ctx, toks, &curve, table).map(|result| {
-                    result.map(|(context, flag)| {
-                        ProceduralCurveConstruction::Intersection(context, flag)
+                (present & B_TWO_SIDED_OFF != 0)
+                    .then(|| {
+                        embedded_two_sided_offset(toks)
+                            .map(ProceduralCurveConstruction::TwoSidedOffset)
+                            .map(Ok)
                     })
-                })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_three_surface_intersection(toks)
-                    .map(ProceduralCurveConstruction::ThreeSurface)
-                    .map(Ok)
+                (present & B_INTERSECTION != 0)
+                    .then(|| {
+                        embedded_intersection(ctx, toks, &curve, table).map(|result| {
+                            result.map(|(context, flag)| {
+                                ProceduralCurveConstruction::Intersection(context, flag)
+                            })
+                        })
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_surface_curve(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                (present & B_THREE_SURF != 0)
+                    .then(|| {
+                        embedded_three_surface_intersection(toks)
+                            .map(ProceduralCurveConstruction::ThreeSurface)
+                            .map(Ok)
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_silhouette(toks)
-                    .map(ProceduralCurveConstruction::Silhouette)
-                    .map(Ok)
+                (present & B_SURF_CURVE != 0)
+                    .then(|| {
+                        embedded_surface_curve(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_surface_offset(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
+                (present & B_SILHOUETTE != 0)
+                    .then(|| {
+                        embedded_silhouette(toks)
+                            .map(ProceduralCurveConstruction::Silhouette)
+                            .map(Ok)
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_spring(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::Spring))
+                (present & B_SURF_OFFSET != 0)
+                    .then(|| {
+                        embedded_surface_offset(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_deformable(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::Deformable))
+                (present & B_SPRING != 0)
+                    .then(|| {
+                        embedded_spring(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::Spring))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_projection(toks)
-                    .map(ProceduralCurveConstruction::Projection)
-                    .map(Ok)
+                (present & B_DEFORMABLE != 0)
+                    .then(|| {
+                        embedded_deformable(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::Deformable))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_law_curve(ctx, toks)
-                    .map(|result| result.map(ProceduralCurveConstruction::Law))
+                (present & B_PROJECTION != 0)
+                    .then(|| {
+                        embedded_projection(toks)
+                            .map(ProceduralCurveConstruction::Projection)
+                            .map(Ok)
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_LAW != 0)
+                    .then(|| {
+                        embedded_law_curve(ctx, toks)
+                            .map(|result| result.map(ProceduralCurveConstruction::Law))
+                    })
+                    .flatten()
             })
             .or_else(|| compound.map(ProceduralCurveConstruction::Compound).map(Ok))
             .unwrap_or_else(|| {
-                let native_kind = crate::nurbs::toks::owned_construction_subtype(toks)
+                let native_kind = owned
+                    .construction_subtype()
                     .unwrap_or_else(|| "intcurve".to_string());
                 if native_kind == "exact_int_cur" {
                     Ok(ProceduralCurveConstruction::Exact)
                 } else {
-                    Ok(helix_definition(toks)
+                    Ok((present & B_HELIX != 0)
+                        .then(|| helix_definition(toks))
+                        .flatten()
                         .map(ProceduralCurveConstruction::Helix)
                         .unwrap_or(ProceduralCurveConstruction::Unknown(native_kind)))
                 }
@@ -964,7 +1071,7 @@ fn procedural_curve_recursive(
         }));
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
         // The doc states what the index means. `docs/formats/asm.md`: "A named
@@ -977,7 +1084,6 @@ fn procedural_curve_recursive(
         // decoder does about it is the decoder's decision: the search refuses
         // the stream rather than skipping the reference and reading the one
         // behind it.
-        seen.insert(index);
         let target = table.span(index)?;
         if let Some(decoded) = procedural_curve_recursive(ctx, target.tokens(), table, seen) {
             return Some(decoded);
@@ -2005,26 +2111,572 @@ pub fn decode_par_int_cur_isoline(
     .transpose()
 }
 
-/// Decode a form-2 `par_int_cur` scope into the curve it denotes. Token-space
-/// counterpart of [`decode_par_int_cur_isoline`].
+/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
+/// Token-space counterpart of [`decode_par_int_cur_isoline`], extended with
+/// analytic support isolines and planar linear pcurves.
 pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
     reference_context: Option<&SubtypeTable>,
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
+    let ParametricCurveSupports { supports, pcurves } =
+        propagate_resource!(par_int_cur_supports(ctx, scope, reference_context, false)?);
+    // The support-slot selector puts the parametric support and its parameter
+    // curve in the same slot and nulls the other; a support without its pcurve,
+    // or two occupied slots, is not this construction.
+    let occupied: Vec<usize> = (0..2)
+        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
+        .collect();
+    let [slot] = occupied.as_slice() else {
+        return None;
+    };
+    let (Some(SurfaceGeometry::Solved(support)), Some(pcurve)) =
+        (&supports[*slot], &pcurves[*slot])
+    else {
+        return None;
+    };
+    match support {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => surface_isoline_along(ctx.into(), nurbs, pcurve)
+            .transpose()
+            .map(|result| result.map_err(Into::into)),
+        other => analytic_surface_isoline_along(other, pcurve).map(Ok),
+    }
+}
+
+/// Embedded support surfaces, normalized pcurves, and optional parameter range
+/// extracted from a cacheless procedural `intcurve` construction.
+#[derive(Clone)]
+pub(crate) struct CachelessCurveSupports {
+    pub(crate) surfaces: [Option<SurfaceGeometry>; 2],
+    pub(crate) pcurves: [Option<PcurveNurbs>; 2],
+    pub(crate) parameter_range: Option<[f64; 2]>,
+}
+
+/// Extract embedded support surfaces and pcurves from a cacheless procedural
+/// `intcurve` record, following subtype-table references.
+pub(crate) fn cacheless_curve_supports_resolving_refs(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    cacheless_curve_supports_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
+}
+
+fn cacheless_curve_supports_recursive(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+    seen: &mut crate::nurbs::toks::SmallSeen,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    let _depth = propagate_resource!(ctx.enter_nested("resolve ASM cacheless curve supports"));
+    if let Some(supports) = cacheless_curve_supports(ctx, toks, table) {
+        return Some(supports);
+    }
+    for index in crate::nurbs::toks::subtype_refs(toks) {
+        if !seen.insert(index) {
+            continue;
+        }
+        let target = table.span(index)?;
+        if let Some(decoded) = cacheless_curve_supports_recursive(ctx, target.tokens(), table, seen)
+        {
+            return Some(decoded);
+        }
+    }
+    None
+}
+
+fn cacheless_curve_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    let (marker, name) = crate::nurbs::toks::find_owned_subtype_marker(
+        toks,
+        &[
+            "int_int_cur",
+            "surf_surf_int_cur",
+            "surfintcur",
+            "blend_int_cur",
+            "bldcur",
+            "surf_int_cur",
+            "surfcur",
+            "par_int_cur",
+            "parcur",
+            "skin_int_cur",
+            "d5c2_cur",
+            "off_surf_int_cur",
+            "offsurfintcur",
+            "spring_int_cur",
+            "blndsprngcur",
+            "defm_int_cur",
+            "exact_int_cur",
+            "exactcur",
+            "off_int_cur",
+            "offintcur",
+            "proj_int_cur",
+            "projcur",
+            "sss_int_cur",
+            "law_int_cur",
+            "lawintcur",
+            "silh_int_cur",
+            "para_silh_int_cur",
+            "parasil",
+            "taper_silh_int_cur",
+        ],
+    )?;
+    let mut cur = Cur::at(toks, marker + 2);
+    // Cache-first forms begin with a positive revision integer and a leading
+    // cache-form enum (1 = summary, 2 = parameterization without a solved cache).
+    if matches!(cur.peek(), Some(Token::Long(rev)) if *rev > 0) {
+        cur.take_long()?;
+        let cache_enum = cur.take_enum()?;
+        let cache_interval = match cache_enum {
+            1 => {
+                cur.take_long()?;
+                cur.take_long()?;
+                let lo = cur.take_f64()?;
+                let hi = cur.take_f64()?;
+                cur.take_f64()?;
+                cur.take_enum()?;
+                (lo.is_finite() && hi.is_finite()).then_some([lo, hi])
+            }
+            2 => {
+                let lo = cur.take_optional_range_value()?.value();
+                let hi = cur.take_optional_range_value()?.value();
+                cur.take_enum()?;
+                lo.zip(hi).map(|(a, b)| [a, b])
+            }
+            _ => return None,
+        };
+        let first =
+            propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+        let second =
+            propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+        let mut pcurves = [
+            nullable_embedded_pcurve(&mut cur)?.value(),
+            nullable_embedded_pcurve(&mut cur)?.value(),
+        ];
+        for (pcurve, chart) in pcurves.iter_mut().zip([first.chart, second.chart]) {
+            if let Some(pcurve) = pcurve {
+                chart.normalize(pcurve)?;
+            }
+        }
+        let solved_range = [
+            cur.take_optional_range_value()?.value(),
+            cur.take_optional_range_value()?.value(),
+        ];
+        let parameter_range = solved_range[0]
+            .zip(solved_range[1])
+            .map(|(a, b)| [a, b])
+            .or(cache_interval);
+        let surfaces = [
+            first
+                .into_curve_support(pcurves[0].is_some())
+                .into_surface(),
+            second
+                .into_curve_support(pcurves[1].is_some())
+                .into_surface(),
+        ];
+        return Some(Ok(CachelessCurveSupports {
+            surfaces,
+            pcurves,
+            parameter_range,
+        }));
+    }
+    match name {
+        "off_int_cur" | "offintcur" => {
+            let supports = [
+                optional_embedded_surface(&mut cur)?.value(),
+                optional_embedded_surface(&mut cur)?.value(),
+            ];
+            let mut pcurves = [
+                optional_pcurve(&mut cur)?.value(),
+                optional_pcurve(&mut cur)?.value(),
+            ];
+            for (pcurve, support) in pcurves.iter_mut().zip(&supports) {
+                if let (Some(pcurve), Some(support)) = (pcurve, support) {
+                    support.chart.normalize(pcurve)?;
+                }
+            }
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: supports.map(|s| s.map(|s| s.surface)),
+                pcurves,
+                parameter_range,
+            }))
+        }
+        "spring_int_cur" | "blndsprngcur" => {
+            let mut take_support = || -> Option<(Option<SurfaceGeometry>, SupportChart)> {
+                let saved = cur.pos();
+                if cur.take_ident() == Some("null_surface") {
+                    for _ in 0..4 {
+                        cur.take_range_value()?;
+                    }
+                    Some((None, SupportChart::Canonical))
+                } else {
+                    cur.set_pos(saved);
+                    let EmbeddedSupport { surface, chart, .. } = embedded_support(&mut cur)?;
+                    Some((Some(surface), chart))
+                }
+            };
+            let [(s0, c0), (s1, c1)] = [take_support()?, take_support()?];
+            let saved = cur.pos();
+            let p0 = if cur.take_ident() == Some("nullbs") {
+                cur.take_range_value()?;
+                cur.take_range_value()?;
+                None
+            } else {
+                cur.set_pos(saved);
+                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
+                cur.set_pos(end);
+                c0.normalize(&mut p)?;
+                Some(p)
+            };
+            let saved = cur.pos();
+            let p1 = if cur.take_ident() == Some("nullbs") {
+                None
+            } else {
+                cur.set_pos(saved);
+                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
+                cur.set_pos(end);
+                c1.normalize(&mut p)?;
+                Some(p)
+            };
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: [s0, s1],
+                pcurves: [p0, p1],
+                parameter_range,
+            }))
+        }
+        "law_int_cur" | "lawintcur" | "exact_int_cur" | "exactcur" | "defm_int_cur" => None,
+        _ => {
+            let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: surfaces.map(Some),
+                pcurves: pcurves.map(Some),
+                parameter_range,
+            }))
+        }
+    }
+}
+
+/// Build an exact degree-1 NURBS line segment over `[domain[0], domain[1]]`.
+pub(crate) fn exact_line_nurbs(start: Point3, end: Point3, domain: [f64; 2]) -> Option<NurbsCurve> {
+    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
+        return None;
+    }
+    NurbsCurve::new(
+        1,
+        vec![domain[0], domain[0], domain[1], domain[1]],
+        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+            points: vec![start, end],
+        },
+        false,
+    )
+    .ok()
+}
+
+/// Build an exact degree-2 rational NURBS arc for `C(theta) = center + cos(theta)*major + sin(theta)*minor`
+/// as `theta` sweeps linearly from `theta0` to `theta1` over `[domain[0], domain[1]]`.
+pub(crate) fn exact_conic_arc_nurbs(
+    center: Point3,
+    major: Vector3,
+    minor: Vector3,
+    theta0: f64,
+    theta1: f64,
+    domain: [f64; 2],
+) -> Option<NurbsCurve> {
+    const EPS_CONIC_ARC_MIN: f64 = 1.0e-12;
+    if !(domain[0].is_finite()
+        && domain[1].is_finite()
+        && domain[0] < domain[1]
+        && theta0.is_finite()
+        && theta1.is_finite())
+    {
+        return None;
+    }
+    let delta = theta1 - theta0;
+    if !delta.is_finite() || delta.abs() <= EPS_CONIC_ARC_MIN {
+        return None;
+    }
+    let spans = (1_usize..=16).find(|&k| {
+        f64::from(u32::try_from(k).unwrap_or(16)) * std::f64::consts::FRAC_PI_2
+            >= delta.abs() - EPS_CONIC_ARC_MIN
+    })?;
+    let span_angle = delta / f64::from(u32::try_from(spans).ok()?);
+    let half_angle = 0.5 * span_angle;
+    let w_mid = cadmpeg_ir::scalar::NonZeroReal::new(half_angle.cos())?;
+    let w_end = cadmpeg_ir::scalar::NonZeroReal::ONE;
+    let eval = |angle: f64| {
+        let (s, c) = angle.sin_cos();
+        Point3::new(
+            center.x + c * major.x + s * minor.x,
+            center.y + c * major.y + s * minor.y,
+            center.z + c * major.z + s * minor.z,
+        )
+    };
+    let mut poles = Vec::with_capacity(2 * spans + 1);
+    let mut knots = Vec::with_capacity(2 * spans + 4);
+    knots.push(domain[0]);
+    knots.push(domain[0]);
+    knots.push(domain[0]);
+    poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+        point: eval(theta0),
+        weight: w_end,
+    });
+    let span_count = f64::from(u32::try_from(spans).ok()?);
+    for k in 0..spans {
+        let a = theta0 + span_angle * f64::from(u32::try_from(k).ok()?);
+        let b = theta0 + span_angle * f64::from(u32::try_from(k + 1).ok()?);
+        let mid = 0.5 * (a + b);
+        let (sm, cm) = mid.sin_cos();
+        let inv_w = 1.0 / w_mid.get();
+        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+            point: Point3::new(
+                center.x + (cm * major.x + sm * minor.x) * inv_w,
+                center.y + (cm * major.y + sm * minor.y) * inv_w,
+                center.z + (cm * major.z + sm * minor.z) * inv_w,
+            ),
+            weight: w_mid,
+        });
+        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+            point: eval(b),
+            weight: w_end,
+        });
+        let knot = if k + 1 == spans {
+            domain[1]
+        } else {
+            domain[0]
+                + (domain[1] - domain[0]) * (f64::from(u32::try_from(k + 1).ok()?) / span_count)
+        };
+        knots.push(knot);
+        knots.push(knot);
+    }
+    knots.push(domain[1]);
+    NurbsCurve::new(
+        2,
+        knots,
+        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points: poles },
+        false,
+    )
+    .ok()
+}
+
+/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface (plane
+/// line, or constant-parameter ruling / circle / ellipse on cylinder, cone,
+/// sphere, or torus).
+pub(crate) fn analytic_surface_isoline_along(
+    support: &SolvedSurfaceGeometry,
+    pcurve: &PcurveNurbs,
+) -> Option<NurbsCurve> {
+    let poles = pcurve.pole_rows();
+    if pcurve.degree() != 1 || poles.count() != 2 || poles.weight_at(0).is_some() {
+        return None;
+    }
+    let start = poles.point_at(0)?.get();
+    let end = poles.point_at(1)?.get();
+    let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
+    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
+        return None;
+    }
+    match support {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let u_axis = *plane.frame().reference().as_raw();
+            let v_axis = plane.frame().axis().as_raw().cross(u_axis);
+            let origin = plane.origin().get();
+            let at = |u: f64, v: f64| {
+                Point3::new(
+                    origin.x + u * u_axis.x + v * v_axis.x,
+                    origin.y + u * u_axis.y + v * v_axis.y,
+                    origin.z + u * u_axis.z + v * v_axis.z,
+                )
+            };
+            exact_line_nurbs(at(start.u, start.v), at(end.u, end.v), domain)
+        }
+        SolvedSurfaceGeometry::Cylinder(cyl) => {
+            let axis = *cyl.frame().axis().as_raw();
+            let ref_dir = *cyl.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let r = cyl.radius().get();
+            let origin = cyl.origin().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let at = |v: f64| {
+                    Point3::new(
+                        origin.x + r * (cu * ref_dir.x + su * v_dir.x) + v * axis.x,
+                        origin.y + r * (cu * ref_dir.y + su * v_dir.y) + v * axis.y,
+                        origin.z + r * (cu * ref_dir.z + su * v_dir.z) + v * axis.z,
+                    )
+                };
+                exact_line_nurbs(at(start.v), at(end.v), domain)
+            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
+                let center = Point3::new(
+                    origin.x + start.v * axis.x,
+                    origin.y + start.v * axis.y,
+                    origin.z + start.v * axis.z,
+                );
+                let major = Vector3::new(r * ref_dir.x, r * ref_dir.y, r * ref_dir.z);
+                let minor = Vector3::new(r * v_dir.x, r * v_dir.y, r * v_dir.z);
+                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let axis = *cone.frame().axis().as_raw();
+            let ref_dir = *cone.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let origin = cone.origin().get();
+            let tan_half = cone.half_angle().get().tan();
+            let base_r = cone.radius().get();
+            let ratio = cone.ratio().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let at = |v: f64| {
+                    let lr = base_r + v * tan_half;
+                    Point3::new(
+                        origin.x + lr * (cu * ref_dir.x + ratio * su * v_dir.x) + v * axis.x,
+                        origin.y + lr * (cu * ref_dir.y + ratio * su * v_dir.y) + v * axis.y,
+                        origin.z + lr * (cu * ref_dir.z + ratio * su * v_dir.z) + v * axis.z,
+                    )
+                };
+                exact_line_nurbs(at(start.v), at(end.v), domain)
+            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
+                let lr = base_r + start.v * tan_half;
+                let center = Point3::new(
+                    origin.x + start.v * axis.x,
+                    origin.y + start.v * axis.y,
+                    origin.z + start.v * axis.z,
+                );
+                let major = Vector3::new(lr * ref_dir.x, lr * ref_dir.y, lr * ref_dir.z);
+                let minor = Vector3::new(
+                    lr * ratio * v_dir.x,
+                    lr * ratio * v_dir.y,
+                    lr * ratio * v_dir.z,
+                );
+                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Sphere(sphere) => {
+            let axis = *sphere.frame().axis().as_raw();
+            let ref_dir = *sphere.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let r = sphere.radius().get();
+            let center = sphere.center().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let radial = Vector3::new(
+                    r * (cu * ref_dir.x + su * v_dir.x),
+                    r * (cu * ref_dir.y + su * v_dir.y),
+                    r * (cu * ref_dir.z + su * v_dir.z),
+                );
+                let minor = Vector3::new(r * axis.x, r * axis.y, r * axis.z);
+                exact_conic_arc_nurbs(center, radial, minor, start.v, end.v, domain)
+            } else if agree(start.v, end.v, std::f64::consts::PI) {
+                let (sv, cv) = start.v.sin_cos();
+                let ring_r = r * cv;
+                let ring_center = Point3::new(
+                    center.x + r * sv * axis.x,
+                    center.y + r * sv * axis.y,
+                    center.z + r * sv * axis.z,
+                );
+                let major =
+                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
+                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
+                exact_conic_arc_nurbs(ring_center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let (u0, v0, u1, v1) = if torus.parameter_frame_reversed() {
+                (
+                    start.u + std::f64::consts::PI,
+                    std::f64::consts::PI - start.v,
+                    end.u + std::f64::consts::PI,
+                    std::f64::consts::PI - end.v,
+                )
+            } else {
+                (start.u, start.v, end.u, end.v)
+            };
+            let axis = *torus.frame().axis().as_raw();
+            let ref_dir = *torus.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let center = torus.center().get();
+            let major_r = torus.major_radius().get();
+            let minor_r = torus.minor_radius().get();
+            if agree(u0, u1, std::f64::consts::TAU) {
+                let (su, cu) = u0.sin_cos();
+                let radial_unit = Vector3::new(
+                    cu * ref_dir.x + su * v_dir.x,
+                    cu * ref_dir.y + su * v_dir.y,
+                    cu * ref_dir.z + su * v_dir.z,
+                );
+                let tube_center = Point3::new(
+                    center.x + major_r * radial_unit.x,
+                    center.y + major_r * radial_unit.y,
+                    center.z + major_r * radial_unit.z,
+                );
+                let major = Vector3::new(
+                    minor_r * radial_unit.x,
+                    minor_r * radial_unit.y,
+                    minor_r * radial_unit.z,
+                );
+                let minor = Vector3::new(minor_r * axis.x, minor_r * axis.y, minor_r * axis.z);
+                exact_conic_arc_nurbs(tube_center, major, minor, v0, v1, domain)
+            } else if agree(v0, v1, std::f64::consts::TAU) {
+                let (sv, cv) = v0.sin_cos();
+                let ring_r = major_r + minor_r * cv;
+                let ring_center = Point3::new(
+                    center.x + minor_r * sv * axis.x,
+                    center.y + minor_r * sv * axis.y,
+                    center.z + minor_r * sv * axis.z,
+                );
+                let major =
+                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
+                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
+                exact_conic_arc_nurbs(ring_center, major, minor, u0, u1, domain)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+struct ParametricCurveSupports {
+    supports: [Option<SurfaceGeometry>; 2],
+    pcurves: [Option<PcurveNurbs>; 2],
+}
+
+fn par_int_cur_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scope: &[Token],
+    reference_context: Option<&SubtypeTable>,
+    summary_only: bool,
+) -> Option<Result<ParametricCurveSupports, cadmpeg_core::CodecError>> {
     let (start, _) =
         crate::nurbs::toks::find_owned_subtype_marker(scope, &["par_int_cur", "parcur"])?;
     let mut cur = Cur::at(scope, start + 2);
     (cur.take_long()? > 0).then_some(())?;
-    match cur.take_enum()? {
-        1 => {
+    match (cur.take_enum()?, summary_only) {
+        (1, _) => {
             cur.take_long()?;
             cur.take_long()?;
             cur.take_f64()?;
             cur.take_f64()?;
             cur.take_f64()?;
         }
-        2 => {
+        (2, false) => {
             cur.take_range_value()?;
             cur.take_range_value()?;
         }
@@ -2051,23 +2703,7 @@ pub(crate) fn par_int_cur_isoline(
         nullable_embedded_pcurve(&mut cur)?.value(),
         nullable_embedded_pcurve(&mut cur)?.value(),
     ];
-    // The support-slot selector puts the parametric support and its parameter
-    // curve in the same slot and nulls the other; a support without its pcurve,
-    // or two occupied slots, is not this construction.
-    let occupied: Vec<usize> = (0..2)
-        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
-        .collect();
-    let [slot] = occupied.as_slice() else {
-        return None;
-    };
-    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
-        (&supports[*slot], &pcurves[*slot])
-    else {
-        return None;
-    };
-    surface_isoline_along(ctx.into(), support, pcurve)
-        .transpose()
-        .map(|result| result.map_err(Into::into))
+    Some(Ok(ParametricCurveSupports { supports, pcurves }))
 }
 
 /// The support isoline a uv pcurve selects, or `None` when the pcurve is not an
@@ -3369,6 +4005,93 @@ mod cache_form_tests {
     use cadmpeg_ir::math::Point3;
 
     #[test]
+    fn summary_parametric_curve_exposes_its_support_pcurve() {
+        use crate::nurbs::toks::SubtypeTable;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::math::Point2;
+
+        let mut tokens = vec![
+            Token::SubtypeOpen,
+            Token::Ident("parcur".into()),
+            Token::Long(1),
+            Token::Enum(1),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Enum(0),
+            Token::Ident("spline".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+        ];
+        for _ in 0..2 {
+            tokens.extend([
+                Token::Double(0.0),
+                Token::Long(1),
+                Token::Double(1.0),
+                Token::Long(1),
+            ]);
+        }
+        for point in [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ] {
+            tokens.extend(point.map(Token::Double));
+        }
+        tokens.extend([
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::Ident("null_surface".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Ident("nullbs".into()),
+            Token::False,
+            Token::False,
+            Token::SubtypeClose,
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let table = SubtypeTable::from_records(&[]);
+        let (curve, native_chart) = super::pcurve_for_selector_with_chart(&ctx, &tokens, 1, &table)
+            .unwrap()
+            .unwrap();
+        assert!(native_chart);
+        assert_eq!(
+            curve
+                .control_points()
+                .into_iter()
+                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .collect::<Vec<_>>(),
+            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]
+        );
+        assert!(super::pcurve_for_selector_with_chart(&ctx, &tokens, 2, &table).is_none());
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
     fn cache_first_support_decodes_the_solved_nurbs_support() {
         use crate::nurbs::toks::SubtypeTable;
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -3796,5 +4519,66 @@ mod cache_form_tests {
                 .expect("decode the cache-first curve context")
                 .is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn curve_nubs_tokens() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    #[test]
+    fn single_pass_dispatch_matches_all_constructions() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+
+        // Legacy alias `exactcur` with owned `nubs` cache inside its scope + `ref 1` delegation.
+        let mut exact_scope = vec![Token::SubtypeOpen, Token::Ident("exactcur".into())];
+        exact_scope.extend(curve_nubs_tokens());
+        exact_scope.push(Token::Double(0.01));
+        exact_scope.push(Token::SubtypeClose);
+        let ref_wrapper = vec![
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ];
+        let table = SubtypeTable::from_definitions(vec![(exact_scope.clone().into(), 0)]);
+
+        for toks in [&exact_scope, &ref_wrapper] {
+            let decoded = procedural_curve_resolving_refs(&ctx, toks, &table)
+                .expect("curve candidate")
+                .expect("curve decodes");
+            assert!(matches!(
+                decoded.construction,
+                ProceduralCurveConstruction::Exact
+            ));
+        }
+
+        // Unbalanced tokens return None while restoring headroom.
+        let before = ctx.nesting_headroom();
+        assert!(procedural_curve_resolving_refs(&ctx, &[Token::SubtypeClose], &table).is_none());
+        assert_eq!(ctx.nesting_headroom(), before);
     }
 }

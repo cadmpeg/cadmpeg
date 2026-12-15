@@ -33,9 +33,9 @@ pub(super) fn state(
         inputs: read
             .reference
             .iter()
-            .map(|name| ConstructionInput {
+            .map(|selection| ConstructionInput {
                 role: None,
-                reference: Some(InputReference::Picks(unread(Some(name), &stating.anchor))),
+                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                 value: None,
                 reversed: None,
             })
@@ -62,6 +62,7 @@ pub(super) fn state(
             Limit::Amount(amount) => Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             },
             limit => Span::Between {
                 start: Box::new(limit.clone()),
@@ -127,8 +128,8 @@ fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angl
         ReadAngular::ThroughAll => Limit::ThroughAll,
         ReadAngular::ToFirst => Limit::Next,
         ReadAngular::ToLast => Limit::Last,
-        ReadAngular::ToFace(property) => Limit::ToGeometry {
-            target: unread(Some(property), &stating.anchor),
+        ReadAngular::ToFace(selection) => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
             offset: None,
             extend: None,
             far: None,

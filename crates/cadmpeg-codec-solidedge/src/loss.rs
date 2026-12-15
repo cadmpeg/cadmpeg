@@ -11,13 +11,33 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     BodiesPending,
+    UnitsUnread,
+    SettingsNotTransferred,
+    UnitCodeUnknown,
+    UnitNotNeutral,
+    FeatureStorageUnread,
+    FeatureTypeRelationUnread,
+    FeatureNavigatorAbsent,
+    FeatureOperandsPending,
+    FeatureKindUnknown,
+    FeatureRollbackUnread,
+    FeatureFolderUnread,
+    FeatureFolderNameUnread,
+    FeatureSuppressionUnread,
+    SketchUnread,
+    SketchRelationsUnread,
+    FeatureExtentUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
+    SurfaceSweptScaleAssumed,
+    SurfaceSweptScaleUnsupported,
+    SurfaceSweptSectionUnsupported,
+    SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
-    FeaturesPending,
+    KernelSchemaFieldsAssumed,
     AttributesPending,
     WireTopologyUnsupported,
     BodyKindAssumed,
@@ -39,6 +59,13 @@ pub(crate) enum SolidEdgeLossCode {
     CurveConstructionDropped,
     RegionFacesUntransferred,
     BodyPlacementUnread,
+    BodyConstruction,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    BodyRoleAssumed,
+    BodyDisplayUnread,
+    BodyNameAssumed,
 }
 }
 
@@ -49,6 +76,53 @@ impl SolidEdgeLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::SettingsNotTransferred => (
+                "settings.not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
+            Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::FeatureStorageUnread => {
+                ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeatureTypeRelationUnread => (
+                "feature.type-relation-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeatureNavigatorAbsent => {
+                ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeatureOperandsPending => {
+                ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
+            Self::FeatureFolderUnread => (
+                "feature.folder-unread",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureFolderNameUnread => (
+                "feature.folder-name-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeatureSuppressionUnread => (
+                "feature.suppression-unread",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureRollbackUnread => (
+                "feature.rollback-unread",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -59,11 +133,31 @@ impl SolidEdgeLossCode {
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceSweptScaleAssumed => (
+                "surface.swept-scale-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSweptScaleUnsupported => (
+                "surface.swept-scale-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptSectionUnsupported => (
+                "surface.swept-section-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptVectorUnsupported => (
+                "surface.swept-vector-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::CurveUnsupported => ("curve.unsupported", LossTaxonomy::GeometryNotTransferred),
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelSchemaFieldsAssumed => (
+                "kernel.schema-fields-assumed",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
@@ -112,10 +206,6 @@ impl SolidEdgeLossCode {
                 "topology.wire-unsupported",
                 LossTaxonomy::TopologyNotTransferred,
             ),
-            Self::FeaturesPending => (
-                "feature.decode-pending",
-                LossTaxonomy::MetadataNotTransferred,
-            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (
@@ -139,6 +229,12 @@ impl SolidEdgeLossCode {
                 "body.placement-unread",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
+            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayUnread => {
+                ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };
         LossNote::new(

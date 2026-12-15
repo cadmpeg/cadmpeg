@@ -43,12 +43,14 @@ fn read(
                 .find(|p| p.identity.record_ordinal + 1 == index)
         },
         |ordinal| (ordinal == PLANE).then(plane_id),
+        |_| None,
     )
 }
 
 #[test]
 fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
     for (side, version, keep) in [
+        (false, 16, TrimSide::Reverse),
         (false, 19, TrimSide::Reverse),
         (false, 23, TrimSide::Reverse),
         (true, 19, TrimSide::Forward),
@@ -68,6 +70,7 @@ fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
             matches!(targets.decision, BodyDecision::Unread { native } if native == properties[7].id())
         );
         assert_eq!(plane, plane_id());
+        assert!(!super::side_assumed(&source, actual));
         assert!(
             matches!(
                 (actual, keep),
@@ -81,17 +84,30 @@ fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
 }
 
 #[test]
-fn plane_trim_refuses_the_unmeasured_side_and_version_pairs() {
+fn plane_trim_applies_and_marks_the_side_rule_for_other_versions() {
     for version in [18, 20, 21, 25, 31] {
         for side in [false, true] {
             let (mut source, properties) = plane_trim_fixture(side);
             set_version(&mut source, version);
-            assert!(admit(&source, &properties).is_err(), "{version} {side}");
+            let Operation::TrimAtPlane { keep, .. } = admit(&source, &properties).expect("trim")
+            else {
+                panic!("plane trim")
+            };
+            assert!(matches!(
+                (side, keep),
+                (true, TrimSide::Forward) | (false, TrimSide::Reverse)
+            ));
+            assert!(super::side_assumed(&source, keep));
         }
     }
     let (mut source, properties) = plane_trim_fixture(true);
-    set_version(&mut source, 23);
-    assert!(admit(&source, &properties).is_err());
+    for version in [16, 23] {
+        set_version(&mut source, version);
+        let Operation::TrimAtPlane { keep, .. } = admit(&source, &properties).expect("trim") else {
+            panic!("plane trim")
+        };
+        assert!(super::side_assumed(&source, keep), "version {version}");
+    }
 }
 
 #[test]
@@ -135,6 +151,7 @@ fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
         },
+        |_| None,
         |_| None,
     );
     assert!(unresolved.is_err());

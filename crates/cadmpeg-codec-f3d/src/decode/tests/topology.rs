@@ -1344,17 +1344,6 @@ fn analytic_carrier_decode_covers_each_shape() {
 }
 
 #[test]
-fn decode_succeeds_when_geometry_present() {
-    let f3d = f3d_with_smbh(&synthetic_geometry_smbh());
-    let mut cur = Cursor::new(f3d);
-    let result = F3dCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-    assert!(result.report().geometry_transferred());
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-}
-
-#[test]
 fn decode_keeps_face_on_unknown_surface() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 

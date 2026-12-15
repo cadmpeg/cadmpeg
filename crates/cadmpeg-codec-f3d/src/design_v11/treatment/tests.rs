@@ -48,7 +48,7 @@ fn chamfer_scope(sets: &Value) -> DesignParameterScope {
     };
     slot.sets = Some(
         json::from_value(cadmpeg_core::json!({
-            "form": "current", "corner_type": "miter", "entry_count": 1, "sets": sets
+            "form": "current", "corner_type": "miter", "entry_keys": [1], "sets": sets
         }))
         .unwrap(),
     );
@@ -140,6 +140,52 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
     assert!(unread.marked);
     assert!(unread.lost("the size of a set"));
     assert_eq!(section(&fillet(&unread).sets[0]).1.size, None);
+}
+
+#[test]
+fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordinal() {
+    let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": false,
+        "sets": [constant_set(200, 100, 20), constant_set(201, 110, 24)]
+    }))])
+    .groups([
+        group(0, 100, &[101], EDGES),
+        group(1, 110, &[111, 112], EDGES),
+    ])
+    .owners([(20, 0.2), (24, 0.3)]);
+    let note = |stated: &Stated| {
+        let code = F3dLossCode::FeatureEdgeGroupMembersLost.kind();
+        stated
+            .losses
+            .iter()
+            .find(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+    };
+    for (lost, expected) in [(0, None), (1, None), (2, Some(" group 1 "))] {
+        document.records.design_construction_operand_groups[1].lost_edge_references = (0..lost)
+            .map(|index| format!("f3d:test:lost-edge-reference#{index}"))
+            .collect();
+        let stated = document.stated();
+        let message = note(&stated);
+        assert_eq!(
+            message.is_some(),
+            expected.is_some(),
+            "{lost} lost references"
+        );
+        if let (Some(message), Some(fragment)) = (message, expected) {
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+
+    document.records.design_construction_operand_groups[1].selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 7,
+        member_slots: vec![Some(3), Some(4)],
+        slots: vec![3, 4],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    assert_eq!(note(&document.stated()), None, "a historical selection");
 }
 
 #[test]
@@ -411,6 +457,7 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
             member_slots: vec![Some(7)],
             slots,
             inferred: false,
+            member_evidence: Vec::new(),
         });
         Document::new([scope.clone()]).groups([edges]).stated()
     };
@@ -562,6 +609,43 @@ fn a_face_group_takes_the_size_of_the_one_set() {
     assert_eq!(seeds(&held.sets[1].edges), [111]);
 }
 
+#[test]
+fn each_set_gives_its_size_to_the_face_group_that_it_names() {
+    let set = |record: u32, group: u32, face: u32, owner: u32| {
+        let mut set = bevel(
+            record,
+            group,
+            &cadmpeg_core::json!({
+                "kind": "equal_distance", "distance_owner_record_index": owner
+            }),
+        );
+        set["frame_length"] = 93.into();
+        set["face_group_record_index"] = face.into();
+        set
+    };
+    let scope = chamfer_scope(&cadmpeg_core::json!([
+        set(200, 100, 110, 20),
+        set(201, 120, 130, 24)
+    ]));
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+            group(2, 120, &[121], EDGES),
+            group(3, 130, &[131], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1), (24, 0.2)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(held.sets.len(), 4);
+    assert_eq!(held.sets[0].size, held.sets[1].size);
+    assert_eq!(held.sets[2].size, held.sets[3].size);
+    assert_ne!(held.sets[0].size, held.sets[2].size);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+    assert_eq!(seeds(&held.sets[3].edges), [131]);
+}
+
 /// The one term of `selection`: its rule, and whether it chains its edges.
 fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
@@ -644,6 +728,32 @@ fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
             );
         }
     }
+}
+
+#[test]
+fn the_flag_byte_of_a_face_group_set_states_the_tangent_chain() {
+    let mut set = bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        }),
+    );
+    set["frame_length"] = 93.into();
+    set["face_group_record_index"] = 110.into();
+    set["tangent_chain"] = true.into();
+    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1)])
+        .stated();
+    assert_eq!(
+        term(&chamfer(&stated).sets[0].edges),
+        (&SelectionRule::Explicit, true)
+    );
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
 }
 
 #[test]
@@ -899,4 +1009,115 @@ fn a_bounded_center_face_without_a_scalar_owner_is_a_full_round() {
             "owned {owned}, face {face}"
         );
     }
+}
+
+#[test]
+fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chain_and_incomplete_members(
+) {
+    use crate::records::topology::construction::{
+        DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
+    };
+    use cadmpeg_ir::design::selection::{
+        Continuity, PickResolution, Propagation, SelectionRule, UnresolvedPick,
+        UnresolvedPickReason,
+    };
+
+    let mut scope = fillet_scope(cadmpeg_core::json!({
+        "form": "current",
+        "rolling_ball_corner": false,
+        "sets": [constant_set(200, 100, 20)]
+    }));
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = |slot: i64| {
+        FinitePoint3::new(Point3::new(if slot == 7 { 7.0 } else { 8.0 }, 0.0, 0.0)).unwrap()
+    };
+    scope.input_states = vec![state(
+        4,
+        vec![edge_at(7, interior(7)), edge_at(8, interior(8))],
+    )];
+
+    // Complete tangent chain: Explicit rule + G1 Connected propagation + resolved chain [7, 8].
+    let mut chained_group = group(0, 100, &[101], EDGES);
+    chained_group.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let complete = Document::new([scope.clone()])
+        .groups([chained_group])
+        .owners([(20, 0.2), (30, 0.9)])
+        .stated();
+    let (complete_edges, _) = section(&fillet(&complete).sets[0]);
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = &complete_edges.picks
+    else {
+        panic!("expected Rule picks with resolved tangent chain")
+    };
+    assert_eq!(terms[0].rule, SelectionRule::Explicit);
+    assert_eq!(
+        terms[0].propagation,
+        Some(Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        })
+    );
+    assert_eq!(terms[0].seeds.as_slice().len(), 1);
+    assert_eq!(resolved.as_slice().len(), 2);
+
+    // Incomplete chain: seed 101 resolved to 7, seed 102 is NotFound -> propagation stays G1 on seeds, resolved is None.
+    let mut partial_group = group(0, 100, &[101, 102], EDGES);
+    partial_group.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7), None],
+        slots: Vec::new(),
+        inferred: false,
+        member_evidence: vec![
+            None,
+            Some(DesignMemberEvidence::Unresolved(DesignUnresolvedMember {
+                reason: DesignUnresolvedMemberReason::NotFound,
+                candidate_slots: Vec::new(),
+            })),
+        ],
+    });
+    let incomplete = Document::new([scope])
+        .groups([partial_group])
+        .owners([(20, 0.2), (30, 0.9)])
+        .stated();
+    let (incomplete_edges, _) = section(&fillet(&incomplete).sets[0]);
+    let Picks::Rule {
+        terms, resolved, ..
+    } = &incomplete_edges.picks
+    else {
+        panic!("expected Rule picks for incomplete chained selection")
+    };
+    assert_eq!(terms[0].rule, SelectionRule::Explicit);
+    assert_eq!(
+        terms[0].propagation,
+        Some(Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        })
+    );
+    assert!(resolved.is_none());
+    assert_eq!(
+        terms[0].seeds.as_slice()[1].resolution,
+        Some(PickResolution::Unresolved(UnresolvedPick {
+            reason: UnresolvedPickReason::NotFound,
+            candidates: None,
+        }))
+    );
 }

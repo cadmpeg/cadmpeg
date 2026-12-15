@@ -874,8 +874,10 @@ mod tests {
                 id: format!("nx:test:object-uuid#{ordinal}"),
                 section_ordinal: 0,
                 uuid: uuids[0].uuid.clone(),
-                records: crate::om::nonempty::NonEmpty::new([format!("nx:test:record#{ordinal}")])
-                    .unwrap(),
+                records: cadmpeg_core::nonempty::NonEmpty::new([format!(
+                    "nx:test:record#{ordinal}"
+                )])
+                .unwrap(),
                 source_entry: "om".into(),
                 source_offset: 200 + ordinal,
             })

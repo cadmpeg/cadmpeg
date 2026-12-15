@@ -54,7 +54,18 @@ pub(super) fn loft(
             spine_point: None,
         })
         .collect();
-    let body = source.form(stored.operation);
+    let body = source.stored_form(stored.operation, stored.solid_flag);
+    let closed = match stored
+        .closed_flag
+        .map(crate::records::feature::path_features::DesignStoredFlag::set)
+    {
+        Some(Some(closed)) => Some(cadmpeg_ir::design::dimension::Dimension::Literal(closed)),
+        Some(None) => {
+            source.unstated("the closed setting");
+            None
+        }
+        None => None,
+    };
     let targets = match stored.operation {
         DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
         _ => Targets::Selected(source.role_members(
@@ -105,7 +116,7 @@ pub(super) fn loft(
             max_degree: None,
             rebuild: None,
             ruled: None,
-            closed: None,
+            closed,
             relimit: None,
             merge_tangent_faces: None,
             smoothing: None,
@@ -119,13 +130,14 @@ pub(super) fn loft(
 
 fn point(group: &DesignConstructionOperandGroup, source: &mut Source<'_>) -> PointSection {
     let selection = source.members(Some(group), "a point section");
+    let resolved = source.read.point_position(&selection);
     PointSection {
         point: construction(
             vec![input(
                 selection,
                 Some((Subject::Whole, Relation::Coincident)),
             )],
-            None,
+            resolved,
         ),
         condition: None,
     }

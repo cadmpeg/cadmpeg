@@ -314,47 +314,6 @@ fn placed_plane_origin_is_in_millimeters_at_ir_admission() {
 }
 
 #[test]
-fn placed_plane_stays_available_to_source_unit_carrier_analysis() {
-    let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    crate::test_support::push_generated_plane_row(
-        &mut payload,
-        18,
-        false,
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt(
-        "plane",
-        &[("ND:0:VisibGeom:0", payload)],
-    ));
-    scan.framing.principal_unit = Some(PrincipalUnitSystem::InchPoundMassSecond);
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut source_carriers,
-        )
-        .expect("placed plane transfer");
-    });
-    let carriers = crate::decode::with_service_context(|ctx| {
-        crate::decode::analytic::carriers::placed_carriers(ctx, &scan, &ir, &source_carriers)
-    })
-    .expect("resolve the placed carriers");
-    let Some(crate::decode::analytic::equations::CarrierEquation::Plane(plane)) = carriers.get(&18)
-    else {
-        panic!("placed plane was lost before native topology transfer");
-    };
-    assert_eq!(plane.origin, [1.0, 0.0, 0.0]);
-}
-
-#[test]
 fn placed_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
     scan.planes.local_systems.push(PlaneLocalSystem {

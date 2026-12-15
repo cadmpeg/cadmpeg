@@ -4,28 +4,31 @@
 //! Default output is pretty-printed JSON records (blank-line separated), not
 //! TSV: nested records do not fit the other views' table convention.
 //! `--fields` projects a closed list of dotted paths as TSV; cell escaping is
-//! projection-specific (see [`project_fields`]).
+//! projection-specific (see [`project_fields`]). `--where` keeps records whose
+//! field equals a typed scalar and applies before `--head`.
 
 use cadmpeg_core::serde_erase::json;
 use std::fmt;
+use std::io::{self, Write};
+use std::str::FromStr;
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{ArenaHome, ArenaName};
 use clap::Args;
-use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::document::{reject_non_cadir, RecordSelection};
+use super::document::{RecordArgs, RecordSelection};
 use super::output::{Output, OutputArgs};
-use super::{print_json, read_input};
+use super::print_json;
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
 /// Input selection for `query item`.
 #[derive(Debug, Args)]
 pub(crate) struct ItemArgs {
-    /// JSON file, or `-` for standard input.
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
     /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
     /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
@@ -34,10 +37,22 @@ pub(crate) struct ItemArgs {
     arena: String,
     /// Which records of the arena to print.
     #[command(flatten)]
-    records: RecordSelection,
+    records: RecordArgs,
+    /// Keep records where PATH equals VALUE.
+    ///
+    /// Repeat to require every predicate. `null`, `true`, `false`, and a finite
+    /// JSON number are typed (`1` matches `1.0`). Any other unquoted text is a
+    /// string. A double-quoted value is a JSON string (`"true"`, `"null"`,
+    /// `"42"`, `""`). A missing field matches nothing, including `null`.
+    /// The filter runs before `--head`.
+    #[arg(long = "where", value_name = "PATH=VALUE")]
+    where_clauses: Vec<WhereClause>,
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection.
+    #[command(flatten)]
+    decode: super::load::QueryDecodeArgs,
 }
 
 /// Where the requested arena lives in the document.
@@ -91,27 +106,266 @@ fn unaddressable(spec: &str) -> String {
     )
 }
 
-/// Result of one targeted deserialize of a CADIR document.
-struct Capture {
-    /// Present when the target key held a JSON array.
-    target: Option<TargetCapture>,
-    /// Dotted names of every addressable (JSON-array) arena, with entry counts.
-    addressable: Vec<(String, u64)>,
+/// Dotted object-key path (`kind`, `surface.kind`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FieldPath(String);
+
+impl FieldPath {
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
-struct TargetCapture {
-    entry_count: u64,
-    kept: Kept,
+impl FromStr for FieldPath {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        reject_empty_segment(text)?;
+        Ok(Self(text.to_owned()))
+    }
 }
 
-enum Kept {
-    Head(Vec<Box<RawValue>>),
+fn reject_empty_segment(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.split('.').any(str::is_empty) {
+        return Err(format!(
+            "field path {path:?} has an empty segment; use a dotted object-key path \
+             such as kind or surface.kind"
+        ));
+    }
+    Ok(())
+}
+
+/// One `PATH=VALUE` equality predicate.
+#[derive(Debug, Clone)]
+pub(super) struct WhereClause {
+    path: FieldPath,
+    expected: PredicateValue,
+}
+
+impl FromStr for WhereClause {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, String> {
+        let Some((path, value)) = raw.split_once('=') else {
+            return Err(format!(
+                "predicate {raw:?} needs PATH=VALUE; split the path and the value on the first '='"
+            ));
+        };
+        if path.is_empty() {
+            return Err(format!("predicate {raw:?} has an empty path"));
+        }
+        reject_empty_segment(path)?;
+        Ok(Self {
+            path: FieldPath(path.to_owned()),
+            expected: parse_predicate_value(value)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum PredicateValue {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+}
+
+fn parse_predicate_value(value: &str) -> Result<PredicateValue, String> {
+    if let Some(text) = quoted_string(value)? {
+        return Ok(PredicateValue::String(text));
+    }
+    if value.chars().any(char::is_whitespace) {
+        return Ok(PredicateValue::String(value.to_owned()));
+    }
+    match value {
+        "null" => return Ok(PredicateValue::Null),
+        "true" => return Ok(PredicateValue::Bool(true)),
+        "false" => return Ok(PredicateValue::Bool(false)),
+        _ => {}
+    }
+    if let Ok(number) = serde_json::from_str::<serde_json::Number>(value) {
+        return Ok(PredicateValue::Number(number));
+    }
+    Ok(PredicateValue::String(value.to_owned()))
+}
+
+fn quoted_string(value: &str) -> Result<Option<String>, String> {
+    if !value.starts_with('"') {
+        return Ok(None);
+    }
+    if !value.ends_with('"') {
+        return Err(format!(
+            "predicate value {value:?} is not a JSON string; quote the whole value, as \"text\""
+        ));
+    }
+    match serde_json::from_str::<String>(value) {
+        Ok(text) => Ok(Some(text)),
+        Err(_) => Err(format!(
+            "predicate value {value:?} is not a JSON string; quote the whole value, as \"text\""
+        )),
+    }
+}
+
+impl WhereClause {
+    /// Any value at the path equals the expected value. An absent field
+    /// matches nothing, including `null`.
+    fn matches(&self, record: &serde_json::Value) -> bool {
+        reach(record, self.path.as_str())
+            .values()
+            .iter()
+            .any(|found| self.expected.matches(found))
+    }
+
+    pub(super) fn path(&self) -> &str {
+        self.path.as_str()
+    }
+}
+
+impl PredicateValue {
+    fn matches(&self, found: &serde_json::Value) -> bool {
+        match (self, found) {
+            (Self::Null, serde_json::Value::Null) => true,
+            (Self::Bool(expected), serde_json::Value::Bool(found)) => expected == found,
+            (Self::Number(expected), serde_json::Value::Number(found)) => {
+                numbers_equal(expected, found)
+            }
+            (Self::String(expected), serde_json::Value::String(found)) => expected == found,
+            _ => false,
+        }
+    }
+}
+
+/// Every predicate matches. An empty list matches every record.
+pub(super) fn record_matches(record: &serde_json::Value, clauses: &[WhereClause]) -> bool {
+    clauses.iter().all(|clause| clause.matches(record))
+}
+
+/// The integer a number states, also when it is written as a float (`1.0`, `1e2`).
+pub(super) fn exact_integer(number: &serde_json::Number) -> Option<i128> {
+    if let Some(value) = number.as_i64() {
+        return Some(i128::from(value));
+    }
+    if let Some(value) = number.as_u64() {
+        return Some(i128::from(value));
+    }
+    let float = number.as_f64()?;
+    if float.fract() != 0.0 {
+        return None;
+    }
+    cadmpeg_core::convert::truncate_f64_to_i128(float)
+}
+
+fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool {
+    match (exact_integer(left), exact_integer(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => match (left.as_f64(), right.as_f64()) {
+            (Some(left), Some(right)) => left.is_finite() && right.is_finite() && left == right,
+            _ => false,
+        },
+    }
+}
+
+struct Capture<'a, 'de> {
+    target: &'a ArenaTarget,
+    addressable: Vec<String>,
+    found: bool,
+    where_clauses: &'a [WhereClause],
+    paths: PathCheck<'a>,
+    kept: Kept<'a, 'de>,
+}
+
+/// Whether each field path reaches a value in at least one record of an arena.
+pub(super) struct PathCheck<'p> {
+    paths: Vec<&'p str>,
+    seen: Vec<bool>,
+    parent_keys: Vec<std::collections::BTreeSet<String>>,
+    records: u64,
+}
+
+impl<'p> PathCheck<'p> {
+    pub(super) fn new(paths: impl IntoIterator<Item = &'p str>) -> Self {
+        let paths: Vec<&str> = paths.into_iter().collect();
+        Self {
+            seen: vec![false; paths.len()],
+            parent_keys: vec![std::collections::BTreeSet::new(); paths.len()],
+            paths,
+            records: 0,
+        }
+    }
+
+    pub(super) fn observe(&mut self, record: &serde_json::Value) {
+        self.records += 1;
+        for ((path, seen), keys) in self
+            .paths
+            .iter()
+            .zip(&mut self.seen)
+            .zip(&mut self.parent_keys)
+        {
+            if *seen {
+                continue;
+            }
+            if reach(record, path).values().is_empty() {
+                let parents = match path.rsplit_once('.') {
+                    Some((parent, _)) => reach(record, parent).values().to_vec(),
+                    None => vec![record],
+                };
+                for map in parents.iter().filter_map(|node| node.as_object()) {
+                    keys.extend(map.keys().cloned());
+                }
+            } else {
+                *seen = true;
+            }
+        }
+    }
+
+    /// Refuses a path that reaches no value in any record. An empty arena
+    /// refuses nothing.
+    pub(super) fn finish(&self, arena: &str) -> Result<()> {
+        if self.records == 0 {
+            return Ok(());
+        }
+        let mut parts = Vec::new();
+        for ((path, seen), keys) in self.paths.iter().zip(&self.seen).zip(&self.parent_keys) {
+            if *seen {
+                continue;
+            }
+            let observed = if keys.is_empty() {
+                "; its parent path reaches no object".to_owned()
+            } else {
+                format!(
+                    "; observed fields: {}",
+                    keys.iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            parts.push(format!(
+                "field path {path:?} reaches no value in any of the {} records of {arena}{observed}",
+                self.records
+            ));
+        }
+        if parts.is_empty() {
+            return Ok(());
+        }
+        parts.push(LIST_FIELDS_HINT.to_owned());
+        bail!("{}", parts.join("\n"))
+    }
+}
+
+const LIST_FIELDS_HINT: &str = "list fields with `cadmpeg query schema file FILE ARENA` \
+     (native records) or `cadmpeg query schema types <home>.<arena>` (IR types)";
+
+enum Kept<'a, 'de> {
+    Head {
+        limit: usize,
+        records: Vec<&'de RawValue>,
+    },
     Ids {
-        /// Each matched record beside the id the capture read out of it, so
-        /// no record's id is parsed twice.
-        matched: Vec<(String, Box<RawValue>)>,
-        /// Every string id in the arena, for the miss message.
+        requests: &'a [String],
+        matched: Vec<(String, &'de RawValue)>,
         all_ids: Vec<String>,
+        entry_count: u64,
     },
 }
 
@@ -132,60 +386,88 @@ fn string_id(raw: &RawValue) -> Option<String> {
     }
 }
 
-/// Runs `query item` against one artifact.
-pub(super) fn run(args: &ItemArgs) -> Result<()> {
-    let output = args.output.mode();
-    let bytes = read_input(&args.file)?;
-    reject_non_cadir(&bytes, &args.file, "item")?;
+/// Runs `query item` against one CADIR document or native CAD file.
+pub(super) fn run(
+    inputs: &cadmpeg_registry::InputCatalog,
+    args: &ItemArgs,
+) -> Result<(), crate::application::refusal::ApplicationError> {
+    let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "item")?;
+    project(args, &bytes).map_err(crate::application::refusal::ApplicationError::from)
+}
 
+fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
+    let output = args.output.mode();
+    let (values, errors) = select(args, bytes)?;
+    if !errors.is_empty() && (output == Output::Json || values.is_empty()) {
+        bail!("{}", errors.join("\n"));
+    }
+    match (emit_values("item", output, &values), errors.is_empty()) {
+        (Ok(()), true) => Ok(()),
+        (Ok(()), false) => bail!("{}", errors.join("\n")),
+        (Err(err), true) => Err(err),
+        (Err(err), false) => bail!("{err}\n{}", errors.join("\n")),
+    }
+}
+
+fn select(args: &ItemArgs, bytes: &[u8]) -> Result<(Vec<serde_json::Value>, Vec<String>)> {
     let target = ArenaTarget::parse(&args.arena)?;
-    let text = std::str::from_utf8(&bytes)
+    let text = std::str::from_utf8(bytes)
         .with_context(|| format!("{} is not valid UTF-8", args.file.display()))?;
 
-    let capture = CaptureSeed {
+    let mut capture = Capture {
         target: &target,
-        mode: &args.records,
+        found: false,
+        addressable: Vec::new(),
+        where_clauses: &args.where_clauses,
+        paths: PathCheck::new(args.where_clauses.iter().map(WhereClause::path)),
+        kept: match args.records.selection(if args.where_clauses.is_empty() {
+            1
+        } else {
+            usize::MAX
+        }) {
+            RecordSelection::Head(limit) => Kept::Head {
+                limit,
+                records: Vec::new(),
+            },
+            RecordSelection::Ids(requests) => Kept::Ids {
+                requests,
+                matched: Vec::new(),
+                all_ids: Vec::new(),
+                entry_count: 0,
+            },
+        },
+    };
+    ArenaMap {
+        level: Level::Document,
+        capture: &mut capture,
     }
     .deserialize(&mut serde_json::Deserializer::from_str(text))
     .with_context(|| format!("parsing the CADIR document {}", args.file.display()))?;
 
-    let Some(target_capture) = capture.target else {
+    if !capture.found {
         bail!("{}", unknown_arena_message(&target, &capture.addressable));
-    };
+    }
+    capture.paths.finish(&target.dotted())?;
 
-    match target_capture.kept {
-        Kept::Head(records) => {
-            let values = parse_kept(&records)?;
-            emit_values("item", output, &values)
-        }
-        Kept::Ids { matched, all_ids } => {
-            let dotted = target.dotted();
-            let (values, errors) = resolve_ids(
-                requested_ids(&args.records),
-                &matched,
-                &all_ids,
-                target_capture.entry_count,
-                &dotted,
-            )?;
-            match (emit_values("item", output, &values), errors.is_empty()) {
-                (Ok(()), true) => Ok(()),
-                (Ok(()), false) => bail!("{}", errors.join("\n")),
-                (Err(err), true) => Err(err),
-                (Err(err), false) => bail!("{err}\n{}", errors.join("\n")),
-            }
-        }
+    match capture.kept {
+        Kept::Head { records, .. } => Ok((parse_kept(&records)?, Vec::new())),
+        Kept::Ids {
+            requests,
+            matched,
+            all_ids,
+            entry_count,
+        } => resolve_ids(
+            requests,
+            &matched,
+            &all_ids,
+            entry_count,
+            &target.dotted(),
+            &args.where_clauses,
+        ),
     }
 }
 
-/// Returns the requested IDs, empty when the selection is a head count.
-fn requested_ids(selection: &RecordSelection) -> &[String] {
-    match selection {
-        RecordSelection::Ids(ids) => ids.as_slice(),
-        RecordSelection::Head(_) => &[],
-    }
-}
-
-fn parse_kept(kept: &[Box<RawValue>]) -> Result<Vec<serde_json::Value>> {
+fn parse_kept(kept: &[&RawValue]) -> Result<Vec<serde_json::Value>> {
     kept.iter()
         .map(|raw| {
             serde_json::from_str(raw.get())
@@ -198,10 +480,11 @@ fn parse_kept(kept: &[Box<RawValue>]) -> Result<Vec<serde_json::Value>> {
 /// of which already carries the id the capture parsed out of it.
 fn resolve_ids(
     ids: &[String],
-    matched: &[(String, Box<RawValue>)],
+    matched: &[(String, &RawValue)],
     all_ids: &[String],
     entry_count: u64,
     dotted: &str,
+    where_clauses: &[WhereClause],
 ) -> Result<(Vec<serde_json::Value>, Vec<String>)> {
     let mut values = Vec::new();
     let mut errors = Vec::new();
@@ -209,14 +492,20 @@ fn resolve_ids(
     for request in ids {
         match resolve_one(
             request,
-            matched
-                .iter()
-                .map(|(id, raw)| (Some(id.as_str()), raw.as_ref())),
+            matched.iter().map(|(id, raw)| (Some(id.as_str()), *raw)),
         ) {
             Ok(raw) => {
                 let value: serde_json::Value = serde_json::from_str(raw.get())
                     .with_context(|| format!("parsing record for id {request:?}"))?;
-                values.push(value);
+                if record_matches(&value, where_clauses) {
+                    values.push(value);
+                } else {
+                    let id = value
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(request.as_str());
+                    errors.push(where_rejected_message(dotted, id));
+                }
             }
             Err(ResolveError::Ambiguous(matches)) => {
                 errors.push(ambiguous_message(request, dotted, &matches));
@@ -229,50 +518,47 @@ fn resolve_ids(
     Ok((values, errors))
 }
 
+fn where_rejected_message(arena: &str, id: &str) -> String {
+    format!("record {id} in {arena} does not match --where")
+}
+
 /// Pretty-print records, TSV `--fields`, or the `--json` envelope.
 pub(super) fn emit_values(
     view: &str,
     output: Output<'_>,
     values: &[serde_json::Value],
 ) -> Result<()> {
-    if output == Output::Json {
-        print_json(view, serde_json::Value::Array(values.to_vec()))?;
-        return Ok(());
+    match output {
+        Output::Json => print_json(view, values)?,
+        Output::Tsv(paths) => {
+            let empty_paths = project_fields(values, paths)?;
+            if !empty_paths.is_empty() {
+                bail!("{}", empty_fields_message(values, &empty_paths));
+            }
+        }
+        Output::Pretty => {
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                println!(
+                    "{}",
+                    json::to_string_pretty(value).context("serializing a record")?
+                );
+            }
+        }
     }
-    // Empty arena / no matches: empty stdout (no TSV header), exit 0 unless a
-    // caller layers ID or --fields teaching errors on top.
     if values.is_empty() {
-        return Ok(());
-    }
-    if let Output::Tsv(paths) = output {
-        let (tsv, empty_paths) = project_fields(values, paths)?;
-        print!("{tsv}");
-        if !empty_paths.is_empty() {
-            bail!("{}", empty_fields_message(values, &empty_paths));
-        }
-        return Ok(());
-    }
-    for (i, value) in values.iter().enumerate() {
-        if i > 0 {
-            println!();
-        }
-        println!(
-            "{}",
-            json::to_string_pretty(value).context("serializing a record")?
-        );
+        eprintln!("(no matching records)");
     }
     Ok(())
 }
 
-pub(super) fn unknown_arena_message(target: &ArenaTarget, addressable: &[(String, u64)]) -> String {
+pub(super) fn unknown_arena_message(target: &ArenaTarget, addressable: &[String]) -> String {
     let list = if addressable.is_empty() {
         "(none — this document has no array arenas)".to_owned()
     } else {
-        addressable
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        addressable.join(", ")
     };
     format!(
         "unknown arena {}; addressable arenas in this document: {}; run \
@@ -295,11 +581,7 @@ fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) ->
             "field path {path:?} was empty in every projected row{key_note}"
         ));
     }
-    parts.push(
-        "list fields with `cadmpeg query schema file FILE ARENA` (native records) or \
-         `cadmpeg query schema types <home>.<arena>` (IR types)"
-            .to_owned(),
-    );
+    parts.push(LIST_FIELDS_HINT.to_owned());
     parts.join("\n")
 }
 
@@ -309,51 +591,45 @@ fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<Str
         None => "",
     };
     for value in values {
-        let node = if parent.is_empty() {
-            Some(value)
+        let parents = if parent.is_empty() {
+            vec![value]
         } else {
-            navigate(value, parent)
+            reach(value, parent).values().to_vec()
         };
-        if let Some(serde_json::Value::Object(map)) = node {
+        if let Some(map) = parents.iter().find_map(|node| node.as_object()) {
             return Some(map.keys().cloned().collect());
         }
     }
     None
 }
 
-/// Projects records to TSV. Returns the full TSV text (including header) and
-/// every path that was empty in all rows.
+/// Projects records to TSV. Returns every path that was empty in all rows.
 ///
 /// Cell rules (projection-specific; not the other views' [`super::cell`]):
 /// JSON strings/numbers/bools are bare; tab/newline in a string become `\t`/
 /// `\n`; null or absent is an empty cell; arrays/objects are compact JSON.
-fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<(String, Vec<String>)> {
+fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<String>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
     if paths.is_empty() {
         bail!("--fields requires at least one dotted path");
     }
-    let mut out = String::new();
-    out.push_str(&paths.join("\t"));
-    out.push('\n');
-
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    writeln!(out, "{}", paths.join("\t"))?;
     let mut empty_counts = ctx.alloc_filled(paths.len(), 0usize, "cli query field counts")?;
     let row_count = values.len();
     for value in values {
         for (i, path) in paths.iter().enumerate() {
             if i > 0 {
-                out.push('\t');
+                out.write_all(b"\t")?;
             }
-            let cell = match navigate(value, path) {
-                None | Some(serde_json::Value::Null) => {
-                    empty_counts[i] += 1;
-                    String::new()
-                }
-                Some(v) => field_cell(v),
-            };
-            out.push_str(&cell);
+            let cell = path_cell(value, path).unwrap_or_else(|| {
+                empty_counts[i] += 1;
+                String::new()
+            });
+            out.write_all(cell.as_bytes())?;
         }
-        out.push('\n');
+        out.write_all(b"\n")?;
     }
 
     let empty_paths = if row_count == 0 {
@@ -366,148 +642,155 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<(Str
             .map(|(path, _)| path.clone())
             .collect()
     };
-    Ok((out, empty_paths))
+    out.flush()?;
+    Ok(empty_paths)
 }
 
-fn navigate<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
-    let mut cur = value;
-    for part in path.split('.') {
-        cur = cur.as_object()?.get(part)?;
+/// The values at a dotted path.
+///
+/// An array on the way fans out over its elements, so `members.kind` reaches
+/// the `kind` of every object in `members`. `query schema file` prints paths in
+/// this spelling.
+pub(super) enum Reached<'a> {
+    /// The path crosses no array: the value, or `None` when a key is absent.
+    One(Option<&'a serde_json::Value>),
+    /// The path crosses an array: every value it reaches, in record order.
+    Many(Vec<&'a serde_json::Value>),
+}
+
+impl<'a> Reached<'a> {
+    pub(super) fn values(&self) -> &[&'a serde_json::Value] {
+        match self {
+            Self::One(value) => value.as_slice(),
+            Self::Many(values) => values,
+        }
     }
-    Some(cur)
 }
 
+pub(super) fn reach<'a>(value: &'a serde_json::Value, path: &str) -> Reached<'a> {
+    let mut nodes = vec![value];
+    let mut crossed = false;
+    for key in path.split('.') {
+        let mut next = Vec::new();
+        for node in nodes {
+            step(node, key, &mut next, &mut crossed);
+        }
+        nodes = next;
+    }
+    if crossed {
+        Reached::Many(nodes)
+    } else {
+        Reached::One(nodes.first().copied())
+    }
+}
+
+fn step<'a>(
+    node: &'a serde_json::Value,
+    key: &str,
+    out: &mut Vec<&'a serde_json::Value>,
+    crossed: &mut bool,
+) {
+    match node {
+        serde_json::Value::Object(map) => out.extend(map.get(key)),
+        serde_json::Value::Array(items) => {
+            *crossed = true;
+            for item in items {
+                step(item, key, out, crossed);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The TSV cell of a value: scalars bare, strings through [`super::cell`],
+/// arrays and objects as compact JSON, null empty.
 pub(super) fn field_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => String::new(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => s.replace('\t', "\\t").replace('\n', "\\n"),
+        serde_json::Value::String(s) => super::cell(s),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            json::to_string(value).unwrap_or_default()
+            super::cell(&json::to_string(value).unwrap_or_default())
         }
+    }
+}
+
+/// The TSV cell at `path`, or `None` when the path reaches no value or only null.
+fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
+    match reach(value, path) {
+        Reached::One(None | Some(serde_json::Value::Null)) => None,
+        Reached::One(Some(found)) => Some(field_cell(found)),
+        Reached::Many(found) if found.is_empty() => None,
+        Reached::Many(found) => Some(super::cell(&json::to_string(&found).unwrap_or_default())),
     }
 }
 
 // --- DeserializeSeed capture ------------------------------------------------
 
-struct CaptureSeed<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
+enum Level {
+    Document,
+    Native,
+    Home(ArenaHome),
+    Codec(String),
 }
 
-impl<'de> DeserializeSeed<'de> for CaptureSeed<'_> {
-    type Value = Capture;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Capture, D::Error> {
-        deserializer.deserialize_map(DocumentVisitor {
-            target: self.target,
-            mode: self.mode,
-        })
-    }
+struct ArenaMap<'a, 'q, 'de> {
+    level: Level,
+    capture: &'a mut Capture<'q, 'de>,
 }
 
-struct DocumentVisitor<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-}
-
-impl<'de> Visitor<'de> for DocumentVisitor<'_> {
-    type Value = Capture;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a CADIR document object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Capture, A::Error> {
-        let mut capture = Capture {
-            target: None,
-            addressable: Vec::new(),
-        };
-        while let Some(key) = map.next_key::<String>()? {
-            match (ArenaHome::parse(&key), key.as_str()) {
-                (Some(home), _) => {
-                    map.next_value_seed(HomeSeed {
-                        home,
-                        target: self.target,
-                        mode: self.mode,
-                        capture: &mut capture,
-                    })?;
-                }
-                (None, "native") => {
-                    map.next_value_seed(NativeRootSeed {
-                        target: self.target,
-                        mode: self.mode,
-                        capture: &mut capture,
-                    })?;
-                }
-                _ => {
-                    // discarded-value: IgnoredAny states nothing; consuming the map value is the whole effect
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-        }
-        Ok(capture)
-    }
-}
-
-struct HomeSeed<'a> {
-    home: ArenaHome,
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for HomeSeed<'_> {
+impl<'de> DeserializeSeed<'de> for ArenaMap<'_, '_, 'de> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(ArenasVisitor::Neutral {
-            home: self.home,
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
+        deserializer.deserialize_map(self)
     }
 }
 
-struct NativeRootSeed<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for NativeRootSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(NativeRootVisitor {
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
-    }
-}
-
-struct NativeRootVisitor<'a> {
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> Visitor<'de> for NativeRootVisitor<'_> {
+impl<'de> Visitor<'de> for ArenaMap<'_, '_, 'de> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a native codec map")
+        f.write_str("a CADIR document, namespace or arena map")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while let Some(codec) = map.next_key::<String>()? {
-            map.next_value_seed(NativeCodecSeed {
-                codec: &codec,
-                target: self.target,
-                mode: self.mode,
+        while let Some(key) = map.next_key::<String>()? {
+            let arena = match &self.level {
+                Level::Document => {
+                    let level = match ArenaHome::parse(&key) {
+                        Some(home) => Level::Home(home),
+                        None if key == "native" => Level::Native,
+                        None => {
+                            map.next_value::<IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    map.next_value_seed(ArenaMap {
+                        level,
+                        capture: self.capture,
+                    })?;
+                    continue;
+                }
+                Level::Native => {
+                    map.next_value_seed(ArenaMap {
+                        level: Level::Codec(key),
+                        capture: self.capture,
+                    })?;
+                    continue;
+                }
+                Level::Home(home) => ArenaTarget::Neutral {
+                    home: *home,
+                    arena: key,
+                },
+                Level::Codec(codec) => ArenaTarget::Native {
+                    codec: codec.clone(),
+                    arena: key,
+                },
+            };
+            map.next_value_seed(ArenaValue {
+                arena,
                 capture: self.capture,
             })?;
         }
@@ -515,124 +798,20 @@ impl<'de> Visitor<'de> for NativeRootVisitor<'_> {
     }
 }
 
-struct NativeCodecSeed<'a> {
-    codec: &'a str,
-    target: &'a ArenaTarget,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
+struct ArenaValue<'a, 'q, 'de> {
+    arena: ArenaTarget,
+    capture: &'a mut Capture<'q, 'de>,
 }
 
-impl<'de> DeserializeSeed<'de> for NativeCodecSeed<'_> {
+impl<'de> DeserializeSeed<'de> for ArenaValue<'_, '_, 'de> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(ArenasVisitor::Native {
-            codec: self.codec,
-            target: self.target,
-            mode: self.mode,
-            capture: self.capture,
-        })
+        deserializer.deserialize_any(self)
     }
 }
 
-enum ArenasVisitor<'a> {
-    Neutral {
-        home: ArenaHome,
-        target: &'a ArenaTarget,
-        mode: &'a RecordSelection,
-        capture: &'a mut Capture,
-    },
-    Native {
-        codec: &'a str,
-        target: &'a ArenaTarget,
-        mode: &'a RecordSelection,
-        capture: &'a mut Capture,
-    },
-}
-
-impl<'de> Visitor<'de> for ArenasVisitor<'_> {
-    type Value = ();
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an arenas object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
-        match self {
-            Self::Neutral {
-                home,
-                target,
-                mode,
-                capture,
-            } => visit_arenas(map, target, mode, capture, |arena| ArenaTarget::Neutral {
-                home,
-                arena,
-            }),
-            Self::Native {
-                codec,
-                target,
-                mode,
-                capture,
-            } => visit_arenas(map, target, mode, capture, |arena| ArenaTarget::Native {
-                codec: codec.to_owned(),
-                arena,
-            }),
-        }
-    }
-}
-
-fn visit_arenas<'de, A, F>(
-    mut map: A,
-    target: &ArenaTarget,
-    mode: &RecordSelection,
-    capture: &mut Capture,
-    make_target: F,
-) -> Result<(), A::Error>
-where
-    A: MapAccess<'de>,
-    F: Fn(String) -> ArenaTarget,
-{
-    while let Some(arena) = map.next_key::<String>()? {
-        let current = make_target(arena);
-        let is_target = current == *target;
-        map.next_value_seed(ArenaValueSeed {
-            dotted: current.dotted(),
-            is_target,
-            mode,
-            capture,
-        })?;
-    }
-    Ok(())
-}
-
-struct ArenaValueSeed<'a> {
-    dotted: String,
-    is_target: bool,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> DeserializeSeed<'de> for ArenaValueSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(ArenaValueVisitor {
-            dotted: self.dotted,
-            is_target: self.is_target,
-            mode: self.mode,
-            capture: self.capture,
-        })
-    }
-}
-
-struct ArenaValueVisitor<'a> {
-    dotted: String,
-    is_target: bool,
-    mode: &'a RecordSelection,
-    capture: &'a mut Capture,
-}
-
-impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
+impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -640,36 +819,53 @@ impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        if !self.is_target {
-            let mut n = 0u64;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                n += 1;
-            }
-            self.capture.addressable.push((self.dotted, n));
+        if self.arena != *self.capture.target {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            self.capture.addressable.push(self.arena.dotted());
             return Ok(());
         }
-        let target = self.capture.target.get_or_insert_with(|| TargetCapture {
-            entry_count: 0,
-            kept: match self.mode {
-                RecordSelection::Head(_) => Kept::Head(Vec::new()),
-                RecordSelection::Ids(_) => Kept::Ids {
-                    matched: Vec::new(),
-                    all_ids: Vec::new(),
-                },
-            },
-        });
-        while let Some(raw) = seq.next_element::<Box<RawValue>>()? {
-            target.entry_count += 1;
-            match &mut target.kept {
-                Kept::Head(records) => {
-                    if matches!(self.mode, RecordSelection::Head(limit) if records.len() < *limit) {
+        self.capture.found = true;
+        let Capture {
+            where_clauses,
+            paths,
+            kept,
+            ..
+        } = &mut *self.capture;
+        let where_clauses = *where_clauses;
+        match kept {
+            Kept::Head { limit, records } => {
+                while records.len() < *limit {
+                    let Some(raw) = seq.next_element::<&RawValue>()? else {
+                        return Ok(());
+                    };
+                    if where_clauses.is_empty() {
+                        records.push(raw);
+                        continue;
+                    }
+                    let value: serde_json::Value =
+                        serde_json::from_str(raw.get()).map_err(A::Error::custom)?;
+                    paths.observe(&value);
+                    if record_matches(&value, where_clauses) {
                         records.push(raw);
                     }
                 }
-                Kept::Ids { matched, all_ids } => {
-                    if let Some(id) = string_id(&raw) {
-                        if matches!(self.mode, RecordSelection::Ids(ids) if ids.as_slice().iter().any(|req| id == *req || id.ends_with(req)))
-                        {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+            }
+            Kept::Ids {
+                requests,
+                matched,
+                all_ids,
+                entry_count,
+            } => {
+                while let Some(raw) = seq.next_element::<&RawValue>()? {
+                    *entry_count += 1;
+                    if !where_clauses.is_empty() {
+                        let value: serde_json::Value =
+                            serde_json::from_str(raw.get()).map_err(A::Error::custom)?;
+                        paths.observe(&value);
+                    }
+                    if let Some(id) = string_id(raw) {
+                        if requests.iter().any(|req| id.ends_with(req)) {
                             matched.push((id.clone(), raw));
                         }
                         all_ids.push(id);
@@ -677,9 +873,6 @@ impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
                 }
             }
         }
-        self.capture
-            .addressable
-            .push((self.dotted, target.entry_count));
         Ok(())
     }
 
@@ -720,6 +913,7 @@ impl<'de> Visitor<'de> for ArenaValueVisitor<'_> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::ArenaHome;
+    use clap::Parser;
 
     use super::{field_cell, ArenaTarget};
 
@@ -753,5 +947,228 @@ mod tests {
     fn field_cell_escapes_tab_and_compacts_arrays() {
         assert_eq!(field_cell(&cadmpeg_core::json!("a\tb")), "a\\tb".to_owned());
         assert_eq!(field_cell(&cadmpeg_core::json!([1, 2])), "[1,2]".to_owned());
+    }
+
+    fn item_args(extra: &[&str]) -> super::ItemArgs {
+        #[derive(clap::Parser, Debug)]
+        struct Cmd {
+            #[command(flatten)]
+            args: super::ItemArgs,
+        }
+        let mut argv = vec!["cadmpeg", "doc.json", "model.rows"];
+        argv.extend(extra);
+        Cmd::try_parse_from(argv).expect("item arguments").args
+    }
+
+    fn parse_error(extra: &[&str]) -> String {
+        #[derive(clap::Parser, Debug)]
+        struct Cmd {
+            #[command(flatten)]
+            args: super::ItemArgs,
+        }
+        let mut argv = vec!["cadmpeg", "doc.json", "model.rows"];
+        argv.extend(extra);
+        Cmd::try_parse_from(argv)
+            .expect_err("predicate")
+            .to_string()
+    }
+
+    fn document(rows: &serde_json::Value) -> Vec<u8> {
+        let mut root = cadmpeg_core::json!({ "model": { "rows": rows } });
+        root["ir_version"] = cadmpeg_core::json!(cadmpeg_ir::IR_VERSION);
+        root.to_string().into_bytes()
+    }
+
+    fn ids_of(values: &[serde_json::Value]) -> Vec<&str> {
+        values
+            .iter()
+            .map(|value| value["id"].as_str().expect("id"))
+            .collect()
+    }
+
+    fn float_number(value: f64) -> serde_json::Value {
+        serde_json::Value::Number(serde_json::Number::from_f64(value).expect("finite"))
+    }
+
+    fn predicate_rows() -> serde_json::Value {
+        let mut num_42f = cadmpeg_core::json!({"id": "num-42f"});
+        num_42f["n"] = float_number(42.0);
+        let mut num_1f = cadmpeg_core::json!({"id": "num-1f"});
+        num_1f["n"] = float_number(1.0);
+        cadmpeg_core::json!([
+            {"id": "s-cyl", "kind": "cylinder"},
+            {"id": "s-true", "kind": "true"},
+            {"id": "b-true", "flag": true},
+            {"id": "b-false", "flag": false},
+            {"id": "s-flag", "flag": "true"},
+            {"id": "n-null", "color": null},
+            {"id": "s-null", "color": "null"},
+            {"id": "absent", "kind": "other"},
+            {"id": "num-42", "n": 42},
+            num_42f,
+            {"id": "s-42", "n": "42"},
+            {"id": "num-1", "n": 1},
+            num_1f,
+            {"id": "num-15", "n": 1.5},
+            {"id": "big", "n": 9_007_199_254_740_993_i64},
+            {"id": "big-prev", "n": 9_007_199_254_740_992_i64},
+            {"id": "nested", "meta": {"tag": "a"}},
+            {"id": "both", "kind": "cylinder", "meta": {"tag": "a"}},
+            {"id": "empty", "name": ""},
+            {"id": "eq", "text": "a=b"},
+            {"id": "sci", "n": 100},
+            {"id": "spaced", "label": "hello world"}
+        ])
+    }
+
+    #[test]
+    fn where_predicate_matches_typed_scalars_and_quoted_strings() {
+        let bytes = document(&predicate_rows());
+        let cases = [
+            (
+                vec!["--head", "20", "--where", "kind=cylinder"],
+                vec!["s-cyl", "both"],
+            ),
+            (
+                vec!["--head", "20", "--where", "kind=\"true\""],
+                vec!["s-true"],
+            ),
+            (vec!["--head", "20", "--where", "flag=true"], vec!["b-true"]),
+            (
+                vec!["--head", "20", "--where", "flag=false"],
+                vec!["b-false"],
+            ),
+            (
+                vec!["--head", "20", "--where", "flag=\"true\""],
+                vec!["s-flag"],
+            ),
+            (
+                vec!["--head", "20", "--where", "color=null"],
+                vec!["n-null"],
+            ),
+            (
+                vec!["--head", "20", "--where", "color=\"null\""],
+                vec!["s-null"],
+            ),
+            (
+                vec!["--head", "20", "--where", "n=42"],
+                vec!["num-42", "num-42f"],
+            ),
+            (vec!["--head", "20", "--where", "n=\"42\""], vec!["s-42"]),
+            (
+                vec!["--head", "20", "--where", "n=1"],
+                vec!["num-1", "num-1f"],
+            ),
+            (
+                vec!["--head", "20", "--where", "n=1.0"],
+                vec!["num-1", "num-1f"],
+            ),
+            (vec!["--head", "20", "--where", "n=1.5"], vec!["num-15"]),
+            (
+                vec!["--head", "20", "--where", "n=9007199254740993"],
+                vec!["big"],
+            ),
+            (
+                vec!["--head", "20", "--where", "meta.tag=a"],
+                vec!["nested", "both"],
+            ),
+            (
+                vec![
+                    "--head",
+                    "20",
+                    "--where",
+                    "kind=cylinder",
+                    "--where",
+                    "meta.tag=a",
+                ],
+                vec!["both"],
+            ),
+            (vec!["--head", "20", "--where", "name=\"\""], vec!["empty"]),
+            (vec!["--head", "20", "--where", "name="], vec!["empty"]),
+            (vec!["--head", "20", "--where", "text=\"a=b\""], vec!["eq"]),
+            (vec!["--head", "20", "--where", "n=1e2"], vec!["sci"]),
+            (
+                vec!["--head", "20", "--where", "label=hello world"],
+                vec!["spaced"],
+            ),
+        ];
+        for (extra, expected) in cases {
+            let args = item_args(&extra);
+            let (values, errors) = super::select(&args, &bytes).expect("select");
+            assert!(errors.is_empty(), "{extra:?} {errors:?}");
+            assert_eq!(ids_of(&values), expected, "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn where_rejects_a_bad_predicate() {
+        let missing_eq = parse_error(&["--where", "kind"]);
+        assert!(missing_eq.contains("PATH=VALUE"), "{missing_eq}");
+        let empty_path = parse_error(&["--where", "=plane"]);
+        assert!(empty_path.contains("empty path"), "{empty_path}");
+        for predicate in ["a..b=1", ".a=1", "a.=1"] {
+            let text = parse_error(&["--where", predicate]);
+            assert!(text.contains("empty segment"), "{predicate}: {text}");
+        }
+        for bad_quote in [
+            "kind=\"unterminated",
+            "kind=\"plane\" ",
+            "kind=\"plane\"\t",
+            "kind=\"plane\"\n",
+        ] {
+            let quote = parse_error(&["--where", bad_quote]);
+            assert!(quote.contains("JSON string"), "{bad_quote}: {quote}");
+        }
+    }
+
+    #[test]
+    fn where_runs_before_head() {
+        let rows = (0..10)
+            .map(|index| {
+                cadmpeg_core::json!({
+                    "id": format!("r{index}"),
+                    "kind": if index < 8 { "other" } else { "cylinder" }
+                })
+            })
+            .collect();
+        let bytes = document(&rows);
+        let args = item_args(&["--where", "kind=cylinder", "--head", "2"]);
+        let (values, errors) = super::select(&args, &bytes).expect("select");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(ids_of(&values), ["r8", "r9"]);
+
+        let every = item_args(&["--where", "kind=cylinder"]);
+        let (values, _) = super::select(&every, &bytes).expect("select");
+        assert_eq!(ids_of(&values), ["r8", "r9"]);
+    }
+
+    #[test]
+    fn where_on_an_existing_id_names_the_record() {
+        let bytes = document(&cadmpeg_core::json!([
+            {"id": "f1", "kind": "cylinder"},
+            {"id": "f2", "kind": "plane"}
+        ]));
+        let args = item_args(&["f1", "f2", "--where", "kind=plane"]);
+        let (values, errors) = super::select(&args, &bytes).expect("select");
+        assert_eq!(ids_of(&values), ["f2"]);
+        assert_eq!(errors, ["record f1 in model.rows does not match --where"]);
+
+        let missing = item_args(&["gone", "--where", "kind=plane"]);
+        let (values, errors) = super::select(&missing, &bytes).expect("select");
+        assert!(values.is_empty());
+        assert!(errors[0].contains("no record in model.rows"), "{errors:?}");
+        assert!(!errors[0].contains("does not match --where"));
+    }
+
+    #[test]
+    fn where_does_not_hide_an_ambiguous_suffix() {
+        let bytes = document(&cadmpeg_core::json!([
+            {"id": "aa:1", "kind": "plane"},
+            {"id": "bb:1", "kind": "cylinder"}
+        ]));
+        let args = item_args(&["1", "--where", "kind=plane"]);
+        let (values, errors) = super::select(&args, &bytes).expect("select");
+        assert!(values.is_empty());
+        assert!(errors[0].contains("ambiguous id suffix"), "{errors:?}");
     }
 }

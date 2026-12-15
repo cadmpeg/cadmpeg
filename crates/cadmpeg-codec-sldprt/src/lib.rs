@@ -90,6 +90,7 @@ mod appearance;
 mod archive;
 mod assembly;
 mod brep;
+mod cam;
 mod carchive;
 mod classification;
 mod codec_digests;
@@ -102,7 +103,6 @@ mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
-mod lane_refusal;
 /// Byte-offset constants generated from `docs/layouts/sldprt.toml`.
 mod layout;
 mod loss;
@@ -110,21 +110,16 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
-mod pole_hull;
 mod records;
 mod resolved_features;
 mod rollback;
-mod scan;
 mod swift;
 mod tessellation;
-// Public only for cadmpeg-codec-ironcad, which reads Parasolid transmit bodies.
-#[doc(hidden)]
-pub mod transmit;
 mod writer;
 mod writer_patch;
 mod writer_transform;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ContainerSummary;
@@ -132,8 +127,8 @@ use std::io::Write;
 
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    ArenaCoverage, ArenaDispositions, Consumption, EncodeInput, EncoderBackend, ExportBody,
-    NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
+    ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
+    ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
@@ -173,8 +168,8 @@ struct SourceRecord<'a> {
 
 impl SldprtCodec {
     /// Replay the retained source image when the document is the one the
-    /// decode returned (`fidelity`'s content digest, §3.1, Rule B), and write
-    /// it semantically otherwise.
+    /// decode returned (not `edited`, §3.1, Rule B), and write it
+    /// semantically otherwise.
     ///
     /// The returned [`WritePath`] is the branch this function took, not a
     /// judgement made about its output afterwards. The semantic writer can
@@ -185,6 +180,7 @@ impl SldprtCodec {
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
+        edited: bool,
         records: &[SourceRecord<'_>],
         input: Option<&writer::SourceInput<'_>>,
         ctx: &DecodeContext<'_>,
@@ -194,7 +190,7 @@ impl SldprtCodec {
             .iter()
             .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
             .and_then(|record| record.data);
-        let skipped = if fidelity.edited(ctx, ir)? {
+        let skipped = if edited {
             ReplaySkipped::DigestMismatch
         } else if let Some(data) = image {
             writer.write_all(data)?;
@@ -545,8 +541,19 @@ impl CodecBackend for SldprtCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        let _inverses = brep::inverse_cache::Scope::new();
-        decode::decode(ctx, root)
+        let _inverses = cadmpeg_parasolid::xt::emitted::inverse_cache::Scope::new();
+        decode::decode_without_digests(ctx, root)
+    }
+
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        if ctx.wants_native("sldprt") {
+            decode::record_digests(ctx, decoded)?;
+        }
+        Ok(())
     }
 }
 
@@ -555,9 +562,9 @@ impl EncoderBackend for SldprtCodec {
     const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));

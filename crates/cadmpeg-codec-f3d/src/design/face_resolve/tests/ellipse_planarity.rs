@@ -22,6 +22,7 @@ fn ellipse(center: Point3, major: Vector3, minor: Vector3) -> SketchCurveIdentit
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 

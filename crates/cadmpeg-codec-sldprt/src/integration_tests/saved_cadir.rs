@@ -153,7 +153,8 @@ fn source_entities(source: &[u8]) -> u64 {
     let policy = DecodePolicy::default();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let root = ctx.open_input(source, "fixture input").unwrap();
-    crate::decode::decode(&ctx, root).unwrap();
+    let mut decoded = crate::decode::decode_without_digests(&ctx, root).unwrap();
+    crate::decode::record_digests(&ctx, &mut decoded).unwrap();
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
         ctx.charge_entities(u64::MAX, "measure fixture entities")
     else {

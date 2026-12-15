@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Validate line-fragment ordinals against the participating curve graph.
+//! Validate line and arc fragment ordinals against the participating curve graph.
 
 use super::super::{
     analytic_segment_intersections, arrangement_circle_angles, arrangement_node,
@@ -13,6 +13,18 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use std::collections::HashSet;
 
+/// How the member pieces were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PieceReading {
+    /// Every piece count equals the pieces of the member-list partition.
+    Stored,
+    /// A circle with a coincident twin took an assumed node at angle pi.
+    CoincidentCircleAssumed,
+}
+
+/// The reading of the member pieces when each lies on one edge of
+/// `boundary`. With `assume_twin_circles`, a circle with a coincident twin
+/// can take [`twin_circle_piece`].
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -20,25 +32,36 @@ pub(super) fn validate(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
+    assume_twin_circles: bool,
+) -> Result<Option<PieceReading>, CodecError> {
     if entities.iter().any(|entity| {
         !matches!(
             &entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Line { .. })
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
+            )
         )
     }) {
-        return Ok(false);
+        return Ok(None);
     }
-    let Some(pieces) = member_pieces(entities, members, boundary.len(), tolerance, work, ctx)?
+    let Some((pieces, reading)) = member_pieces(
+        entities,
+        members,
+        boundary.len(),
+        tolerance,
+        work,
+        ctx,
+        assume_twin_circles,
+    )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(edges) = boundary_edges(entities, boundary, ctx)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(pieces.iter().all(|piece| {
+    let lie_on_edges = pieces.iter().all(|piece| {
         let ProfileBoundarySegment::Line { start: a, end: b } = piece else {
-            return false;
+            return is_arc_edge(piece, &edges, tolerance);
         };
         edges.iter().any(|edge| {
             let ProfileBoundarySegment::Line { start: c, end: d } = edge else {
@@ -47,7 +70,59 @@ pub(super) fn validate(
             (point_distance(*a, *c) <= tolerance && point_distance(*b, *d) <= tolerance)
                 || (point_distance(*a, *d) <= tolerance && point_distance(*b, *c) <= tolerance)
         })
-    }))
+    });
+    Ok(lie_on_edges.then_some(reading))
+}
+
+/// Whether `piece` is an arc with the extent of one arc edge on its circle,
+/// in either traversal direction. A full-turn piece is an edge when the arc
+/// edges on its circle together make one turn.
+fn is_arc_edge(
+    piece: &ProfileBoundarySegment,
+    edges: &[ProfileBoundarySegment],
+    tolerance: f64,
+) -> bool {
+    use std::f64::consts::TAU;
+    let ProfileBoundarySegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = piece
+    else {
+        return false;
+    };
+    let angular = tolerance / radius.get();
+    let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
+    let (start, sweep) = extent(*start_angle, *end_angle);
+    let on_circle = edges
+        .iter()
+        .filter_map(|edge| {
+            let ProfileBoundarySegment::Arc {
+                center: other,
+                radius: other_radius,
+                start_angle: from,
+                end_angle: to,
+            } = edge
+            else {
+                return None;
+            };
+            (point_distance(*center, *other) <= tolerance
+                && (radius.get() - other_radius.get()).abs() <= tolerance)
+                .then(|| extent(*from, *to))
+        })
+        .collect::<Vec<_>>();
+    if sweep >= TAU - angular {
+        let turn = on_circle
+            .iter()
+            .map(|(_, other_sweep)| other_sweep)
+            .sum::<f64>();
+        return (turn - TAU).abs() <= angular;
+    }
+    on_circle.iter().any(|(other_start, other_sweep)| {
+        let offset = (start - other_start).rem_euclid(TAU);
+        (sweep - other_sweep).abs() <= angular && (offset <= angular || TAU - offset <= angular)
+    })
 }
 
 /// Whether the piece that each member names lies on the boundary: the
@@ -60,7 +135,15 @@ pub(super) fn lie_on_boundary(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let Some(pieces) = member_pieces(entities, members, boundary.len(), tolerance, work, ctx)?
+    let Some((pieces, _)) = member_pieces(
+        entities,
+        members,
+        boundary.len(),
+        tolerance,
+        work,
+        ctx,
+        false,
+    )?
     else {
         return Ok(false);
     };
@@ -234,10 +317,62 @@ fn circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Opt
     Some([angles[index - 1], angles[index]])
 }
 
+/// The piece of a circle with a coincident twin when its `count` exceeds the
+/// nodes at `angles` by one: the piece of the partition that also has a
+/// node at angle pi, when that node bounds neither end of the piece.
+fn twin_circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Option<[f64; 2]> {
+    use std::f64::consts::{PI, TAU};
+    let at_pi = |angle: f64| {
+        let offset = (angle - PI).rem_euclid(TAU);
+        offset.min(TAU - offset) <= tolerance
+    };
+    if angles.is_empty()
+        || usize::try_from(count).ok() != angles.len().checked_add(1)
+        || angles.iter().any(|angle| at_pi(*angle))
+    {
+        return None;
+    }
+    let mut nodes = angles.to_vec();
+    nodes.insert(nodes.partition_point(|angle| *angle < PI), PI);
+    let piece = circle_piece(&nodes, ordinal, count, tolerance)?;
+    (!piece.iter().any(|end| at_pi(*end))).then_some(piece)
+}
+
+/// Whether another member names a circle with the center and radius of the
+/// circle `entity` and the words `fields`.
+fn has_coincident_twin(
+    entity: &SketchEntity,
+    fields: [u32; 2],
+    entities: &[SketchEntity],
+    members: &[(SketchEntityUse, [u32; 2])],
+    tolerance: f64,
+) -> bool {
+    let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = &entity.geometry else {
+        return false;
+    };
+    members.iter().any(|(other, other_fields)| {
+        other.entity != *entity.id()
+            && *other_fields == fields
+            && entities.iter().any(|candidate| {
+                candidate.id() == &other.entity
+                    && matches!(
+                        &candidate.geometry,
+                        SketchGeometry::Curve(PlanarCurve::Circle {
+                            center: other_center,
+                            radius: other_radius,
+                        }) if point_distance(center.get(), other_center.get()) <= tolerance
+                            && (radius.get() - other_radius.get()).abs() <= tolerance
+                    )
+            })
+    })
+}
+
 /// The piece each member names: piece `ordinal` (counted from 1 along the
 /// curve's stored direction) of the `count` pieces into which the other
 /// curves of `entities` divide the member's line or arc. A circle that no
-/// other curve touches is one piece. `None` when an entity is another kind of
+/// other curve touches is one piece. A circle whose coincident twin has a
+/// member with the same words and whose count exceeds its nodes by one
+/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when an entity is another kind of
 /// curve, a member repeats a piece, or an ordinal or count disagrees with the
 /// division.
 fn member_pieces(
@@ -247,7 +382,8 @@ fn member_pieces(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<ProfileBoundarySegment>>, CodecError> {
+    assume_twin_circles: bool,
+) -> Result<Option<(Vec<ProfileBoundarySegment>, PieceReading)>, CodecError> {
     if !entities
         .len()
         .checked_mul(entities.len())
@@ -300,6 +436,7 @@ fn member_pieces(
         }
     }
     let mut pieces = Vec::new();
+    let mut reading = PieceReading::Stored;
     let mut used = HashSet::new();
     for (member, [ordinal, count]) in members {
         if !used.insert((&member.entity, ordinal)) {
@@ -310,9 +447,24 @@ fn member_pieces(
         };
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = &entity.geometry {
             let angles = arrangement_circle_angles(&nodes, center.get(), *radius, tolerance);
-            let Some([start_angle, end_angle]) =
-                circle_piece(&angles, *ordinal, *count, tolerance / radius.get())
-            else {
+            let angular = tolerance / radius.get();
+            let piece = match circle_piece(&angles, *ordinal, *count, angular) {
+                Some(piece) => Some(piece),
+                None if assume_twin_circles
+                    && has_coincident_twin(
+                        entity,
+                        [*ordinal, *count],
+                        entities,
+                        members,
+                        tolerance,
+                    ) =>
+                {
+                    reading = PieceReading::CoincidentCircleAssumed;
+                    twin_circle_piece(&angles, *ordinal, *count, angular)
+                }
+                None => None,
+            };
+            let Some([start_angle, end_angle]) = piece else {
                 return Ok(None);
             };
             pieces.push(ProfileBoundarySegment::Arc {
@@ -360,7 +512,7 @@ fn member_pieces(
             pieces.push(ProfileBoundarySegment::Line { start: a, end: b });
         }
     }
-    Ok(Some(pieces))
+    Ok(Some((pieces, reading)))
 }
 
 #[cfg(test)]

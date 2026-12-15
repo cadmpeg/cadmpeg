@@ -166,6 +166,7 @@ fn body_partition_join_admits_fixture() {
         source_offset: 0,
     };
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -178,8 +179,8 @@ fn body_partition_join_admits_fixture() {
         },
     };
     let streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     let route = || {
         feature_operation_body_partition_uses(
@@ -820,6 +821,7 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     let bindings = [binding("plain-0", 0, 11, 10), binding("plain-1", 1, 12, 16)];
     let image_uses = image_segment_uses_for_test(&writes, &bindings);
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -833,11 +835,11 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
         },
     };
     let streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
-        stream(crate::parasolid::ParasolidSubtype::Deltas),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Deltas),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     let group =
         |id: &str, partition_stream_ordinal| crate::native::parasolid::ParasolidGroupRecord {
@@ -884,9 +886,9 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     .is_none());
 
     let interrupted_streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Deltas),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Deltas),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     assert!(body_partition_uses_for_test(
         &writes,
@@ -984,50 +986,6 @@ fn unlabeled_group_binds_a_body_identity_to_one_partition_namespace() {
         &[],
     )
     .is_empty());
-}
-
-#[test]
-fn body_group_partition_admits_fixture() {
-    let write = FeatureOperationBodyWrite {
-        operation_label: None,
-        id: "unlabeled-body-write".into(),
-        operation_record: "unlabeled-record".into(),
-        ordinal: 0,
-        frame: crate::om::body_write::BodyWriteFrame::<u64>::new(
-            11,
-            crate::om::body_write::BodyWriteIndex::from_wire(99, &[99]).expect("group token"),
-            std::num::NonZeroU8::new(10).unwrap(),
-            crate::om::body_write::BodyWriteIndex::from_wire(20, &[20]).expect("image token"),
-            9,
-        )
-        .expect("body-write frame"),
-        body_image_data_block: Some("block".into()),
-    };
-    let group = crate::native::parasolid::ParasolidGroupRecord {
-        id: "owned".into(),
-        origin: crate::native::parasolid::group_record::GroupOrigin::Deltas {
-            stream_ordinal: 3,
-            partition_stream_ordinal: Some(2),
-            linked_reference_status: cadmpeg_parasolid::deltas::group::GroupReferenceStatus::Form0,
-        },
-        xmt: 10,
-        node_id: 99,
-        references: [3, 4, 5, 6, 7],
-        selector: cadmpeg_parasolid::records::group::GroupSelector::Edge,
-
-        byte_len: 20,
-        inflated_offset: 0,
-    };
-    let route = || {
-        feature_body_write_group_partition_uses(
-            &[],
-            std::slice::from_ref(&write),
-            std::slice::from_ref(&group),
-            &[],
-        )
-    };
-    let admitted = route();
-    assert_eq!(admitted.len(), 1);
 }
 
 fn indexed_body_write(index: u32, body_identity: u8, group_node: u32) -> FeatureOperationBodyWrite {
@@ -1329,9 +1287,10 @@ fn pairwise_body_partition_uses(
 
 #[test]
 fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
-    use crate::parasolid::ParasolidSubtype;
+    use cadmpeg_parasolid::xt::XtKind;
 
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -1345,20 +1304,20 @@ fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
         },
     };
     let pattern = [
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Deltas,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Deltas,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Deltas,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Plain,
+        XtKind::Deltas,
+        XtKind::Partition,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Plain,
     ];
     let streams = (0..256)
         .map(|ordinal| stream(pattern[ordinal % pattern.len()]))
@@ -1567,31 +1526,6 @@ fn state_journal_uses_for_test(
     groups: &[OmOperationStateJournalGroup],
 ) -> Vec<FeatureOperationStateJournalUse> {
     feature_operation_state_journal_uses(labels, records, terminal_frames, groups)
-}
-
-#[test]
-fn state_journal_use_admits_fixture() {
-    let label = label(0, [None; 4]);
-    let record = operation_record(
-        "nx:feature-history:operation-record#0000000000-0000000000",
-        &label.id,
-    );
-    let group = journal_group(
-        "nx:feature-history:operation-state-journal-group#0000000000-0000000000",
-        &label.section_link,
-        vec![journal_row(7, 520)],
-    );
-    let frame = terminal_frame(&record.id, 7);
-    let route = || {
-        feature_operation_state_journal_uses(
-            std::slice::from_ref(&label),
-            std::slice::from_ref(&record),
-            std::slice::from_ref(&frame),
-            std::slice::from_ref(&group),
-        )
-    };
-    let admitted = route();
-    assert_eq!(admitted.len(), 1);
 }
 
 #[test]

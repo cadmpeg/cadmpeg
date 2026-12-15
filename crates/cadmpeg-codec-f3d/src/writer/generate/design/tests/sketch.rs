@@ -111,6 +111,7 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .expect("one pick"),
             ),
@@ -241,6 +242,7 @@ impl Source {
             FeatureOperation::Sketch(sketch_id(self.name)),
         ));
         ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
             id: sketch_id(self.name),
             owner: id.clone(),
             name: None,
@@ -549,17 +551,25 @@ fn timeline_less_sketches() -> CadIr {
     cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
 }
 
+/// The record count of the `arena.omitted` loss of `report` that charges
+/// design arena `label`, which omits the whole arena; `None` when no loss
+/// charges it.
+fn omitted_arena(report: &cadmpeg_ir::report::export::ExportReport, label: &str) -> Option<u64> {
+    let arena = format!("arena `{label}`");
+    report
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(&arena))
+        .map(|loss| loss.count.expect("an omitted arena states its count"))
+}
+
 #[test]
 fn sketches_are_written_beside_an_empty_native_namespace() {
     let (mut ir, _) = scoped_sketches();
     make_unordered(&mut ir);
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
     let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        assert!(!report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        }));
-    }
+    assert_eq!(omitted_arena(&report, "design.sketches"), None);
     assert!(decoded.design.sketch_entities.iter().any(|entity| matches!(
         &entity.definition,
         EntityDefinition::Free(PlanarCurve::Circle { radius, .. })
@@ -573,12 +583,11 @@ fn sketches_without_a_body_are_reported_when_unwritten() {
     make_unordered(&mut ir);
     ir.geometry = CadIr::empty().geometry;
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
-    let sketch = ir.design.sketches[0].id.to_string();
+    let sketches = u64::try_from(ir.design.sketches.len()).unwrap();
     let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(&sketch)
-        }),
+    assert_eq!(
+        omitted_arena(&report, "design.sketches"),
+        Some(sketches),
         "{:#?}",
         report.losses
     );
@@ -589,40 +598,54 @@ fn unwritten_timeline_less_sketches_are_reported() {
     let ir = timeline_less_sketches();
     assert!(!ir.design.sketches.is_empty());
     let (report, decoded) = write(&ir);
-    for sketch in &ir.design.sketches {
-        let written = decoded
-            .design
-            .sketches
-            .iter()
-            .any(|item| item.id == sketch.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
-    }
-    for entity in &ir.design.sketch_entities {
-        let written = decoded
-            .design
-            .sketch_entities
-            .iter()
-            .any(|item| item.id == entity.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted" && loss.message.contains(entity.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", entity.id, report.losses);
-    }
-    for constraint in &ir.design.sketch_constraints {
-        let written = decoded
-            .design
-            .sketch_constraints
-            .iter()
-            .any(|item| item.id == constraint.id);
-        let charged = report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted"
-                && loss.message.contains(constraint.id.as_str())
-        });
-        assert_eq!(charged, !written, "{}: {:#?}", constraint.id, report.losses);
-    }
+    let charged = |label: &str, count: usize, written: usize| {
+        let charged = omitted_arena(&report, label);
+        if written == 0 {
+            assert_eq!(
+                charged,
+                Some(u64::try_from(count).unwrap()),
+                "{label}: {:#?}",
+                report.losses
+            );
+        } else {
+            assert_eq!(written, count, "{label}");
+            assert_eq!(charged, None, "{label}: {:#?}", report.losses);
+        }
+    };
+    let written = |ids: &mut dyn Iterator<Item = bool>| ids.filter(|written| *written).count();
+    charged(
+        "design.sketches",
+        ir.design.sketches.len(),
+        written(&mut ir.design.sketches.iter().map(|sketch| {
+            decoded
+                .design
+                .sketches
+                .iter()
+                .any(|item| item.id == sketch.id)
+        })),
+    );
+    charged(
+        "design.sketch_entities",
+        ir.design.sketch_entities.len(),
+        written(&mut ir.design.sketch_entities.iter().map(|entity| {
+            decoded
+                .design
+                .sketch_entities
+                .iter()
+                .any(|item| item.id == entity.id)
+        })),
+    );
+    charged(
+        "design.sketch_constraints",
+        ir.design.sketch_constraints.len(),
+        written(&mut ir.design.sketch_constraints.iter().map(|constraint| {
+            decoded
+                .design
+                .sketch_constraints
+                .iter()
+                .any(|item| item.id == constraint.id)
+        })),
+    );
 }
 
 #[test]
@@ -634,17 +657,17 @@ fn edited_timeline_less_sketch_is_reported_as_omitted() {
     if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
         *radius = PositiveLength::new(25.0).expect("a radius");
     }
-    let entity = circle.id.clone();
     let sketch = circle.sketch.clone();
     let (report, decoded) = write(&ir);
     assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
-    for id in [sketch.as_str(), entity.as_str()] {
-        assert!(
-            report
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)),
-            "{id}: {:#?}",
+    for (label, count) in [
+        ("design.sketches", ir.design.sketches.len()),
+        ("design.sketch_entities", ir.design.sketch_entities.len()),
+    ] {
+        assert_eq!(
+            omitted_arena(&report, label),
+            Some(u64::try_from(count).unwrap()),
+            "{label}: {:#?}",
             report.losses
         );
     }
@@ -1620,4 +1643,220 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
         .filter(|constraint| matches!(constraint.relation, SketchRelation::Tangent { .. }))
         .count();
     assert_eq!(decoded_tangents, 2, "{:#?}", report.losses);
+}
+
+/// A sketch feature's name is written as the sketch display name and reads
+/// back as the name of the sketch feature; a name with a control character
+/// keeps Fusion's default name and is reported.
+#[test]
+fn sketch_names_are_written_as_display_names() {
+    let (mut ir, _) = scoped_sketches();
+    let sketches = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    assert!(sketches.len() >= 2, "{sketches:?}");
+    let names = ["Profile A", "Bad\tName"];
+    for (feature, name) in ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| sketches.contains(&feature.id))
+        .zip(names)
+    {
+        feature.name = Some(name.to_owned());
+    }
+    let (report, decoded) = write(&ir);
+    let read: Vec<&str> = decoded
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
+        .collect();
+    assert!(read.contains(&"Profile A"), "{read:?}");
+    assert!(!read.contains(&"Bad\tName"), "{read:?}");
+    let omitted = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("without its name"))
+        .collect::<Vec<_>>();
+    assert_eq!(omitted.len(), 1, "{:#?}", report.losses);
+    assert!(omitted[0].message.contains("Bad\tName"), "{omitted:#?}");
+}
+
+/// Sets the feature name and the sketch name of the `index`th sketch feature
+/// of `ir`.
+fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Option<&str>) {
+    let owner = ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|candidate| matches!(candidate.definition.operation, FeatureOperation::Sketch(_)))
+        .nth(index)
+        .expect("a sketch feature");
+    owner.name = feature.map(str::to_owned);
+    let FeatureOperation::Sketch(id) = &owner.definition.operation else {
+        unreachable!("filtered to sketch features");
+    };
+    let id = id.clone();
+    ir.design
+        .sketches
+        .iter_mut()
+        .find(|candidate| candidate.id == id)
+        .expect("the feature's sketch")
+        .name = sketch.map(str::to_owned);
+}
+
+/// The slot holds one name of 1 to 256 UTF-16 code units: a longer name
+/// keeps Fusion's default name and is reported; a sketch with no feature
+/// name takes its own name; of a feature name and another sketch name, the
+/// feature name is written and the sketch name reported.
+#[test]
+fn one_sketch_name_is_written_and_the_others_are_reported() {
+    let (mut ir, _) = scoped_sketches();
+    let long = "A".repeat(257);
+    name_sketch(&mut ir, 0, Some(&long), None);
+    name_sketch(&mut ir, 1, None, Some("Profile"));
+    let (report, decoded) = write(&ir);
+    let read: Vec<&str> = decoded
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
+        .collect();
+    assert!(read.contains(&"Profile"), "{read:?}");
+    assert!(!read.contains(&long.as_str()), "{read:?}");
+    let omitted = |name: &str| {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains(&format!("its name {name}")))
+            .count()
+    };
+    assert_eq!(omitted(&long), 1, "{:#?}", report.losses);
+    assert_eq!(omitted("Profile"), 0, "{:#?}", report.losses);
+
+    let (mut ir, _) = scoped_sketches();
+    name_sketch(&mut ir, 0, Some("Sketch A"), Some("Profile"));
+    let (report, decoded) = write(&ir);
+    assert!(decoded
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.name.as_deref() == Some("Sketch A")));
+    assert_eq!(
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("its name Profile"))
+            .count(),
+        1,
+        "{:#?}",
+        report.losses
+    );
+}
+
+/// A feature name with a control character over a sketch name that the slot
+/// holds: the sketch name is written, and the feature name is reported with
+/// the reason that the writer stores the other name.
+#[test]
+fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
+    let (mut ir, _) = scoped_sketches();
+    name_sketch(&mut ir, 0, Some("B\t"), Some("A"));
+    let (report, decoded) = write(&ir);
+    assert!(
+        decoded
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.name.as_deref() == Some("A")),
+        "{:#?}",
+        report.losses
+    );
+    let reported = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("its name B\t"))
+        .collect::<Vec<_>>();
+    assert_eq!(reported.len(), 1, "{:#?}", report.losses);
+    assert!(
+        reported[0]
+            .message
+            .contains("so the writer stores the other name"),
+        "{reported:#?}"
+    );
+}
+
+#[test]
+fn a_derived_entity_is_written_as_its_solved_curve_without_its_derivation() {
+    use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, EntityForm};
+    let mut ir = scoped_cube();
+    let mut sketch = Source::new(
+        "derived",
+        picked(principal(PrincipalEntity::XyPlane)),
+        frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    );
+    sketch
+        .entity("p", PlanarCurve::Point(point2(2.0, 3.0)), &[])
+        .entity(
+            "l",
+            PlanarCurve::Line {
+                start: point2(0.0, 0.0),
+                end: point2(4.0, 0.0),
+            },
+            &[],
+        );
+    let id = sketch.add_to(&mut ir);
+    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
+        panic!("the cube's timeline");
+    };
+    members.insert(0, Member::Feature(id));
+    let free = ir.clone();
+    for entity in &mut ir.design.sketch_entities {
+        let EntityDefinition::Free(curve) = &entity.definition else {
+            continue;
+        };
+        if entity.sketch != sketch_id("derived") {
+            continue;
+        }
+        entity.definition = EntityDefinition::Defined {
+            form: Box::new(EntityForm::Derived(Box::new(Derivation {
+                mode: DerivationMode::Project,
+                source: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native: None,
+                },
+                piece: None,
+                link: None,
+            }))),
+            solved: Some(curve.clone()),
+        };
+    }
+    let (report, decoded) = write(&ir);
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+    );
+    for name in ["p", "l"] {
+        let derivation = format!("{}'s derivation", entity_id("derived", name));
+        assert!(
+            omitted.iter().any(|message| message.contains(&derivation)),
+            "{omitted:#?}"
+        );
+    }
+    let curves = |ir: &CadIr| {
+        ir.design
+            .sketch_entities
+            .iter()
+            .map(|entity| &entity.definition)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(curves(&decoded), curves(&write(&free).1));
 }

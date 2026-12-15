@@ -104,6 +104,22 @@ impl<'a> DesignIndex<'a> {
     pub(super) fn add_dependencies(&mut self, held: &[Held<'a>]) {
         self.state_cache.borrow_mut().clear();
         self.current_cache.borrow_mut().clear();
+        for feature in &self.records.ir.design.features {
+            if let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation {
+                use crate::design::ops::sheet_metal::SheetMetalKind;
+                let target = match &sheet.kind {
+                    SheetMetalKind::AttachedBend { plate, .. } => Some(plate),
+                    SheetMetalKind::UnchangedCorner { bend } => Some(bend),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    self.dependencies
+                        .entry(feature.id.as_str())
+                        .or_default()
+                        .insert(target.as_str());
+                }
+            }
+        }
         for record in held {
             let Some(feature) = record.holder.feature() else {
                 continue;
@@ -185,6 +201,7 @@ impl<'a> DesignIndex<'a> {
             } => Some(feature.as_str()),
             PickTarget::Sketch(_)
             | PickTarget::SketchRegion { .. }
+            | PickTarget::SketchLoopRegion { .. }
             | PickTarget::SketchFrame { .. }
             | PickTarget::SketchEntity(_)
             | PickTarget::SpatialSketchEntity(_)
@@ -202,6 +219,7 @@ impl<'a> DesignIndex<'a> {
         match target {
             PickTarget::Sketch(sketch)
             | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. }
             | PickTarget::SketchFrame { sketch, .. }
             | PickTarget::Native {
                 within: Some(NativeOwner::Sketch(sketch)),
