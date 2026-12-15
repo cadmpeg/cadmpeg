@@ -160,6 +160,7 @@ fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let selection = NativeOption::OrderedSelection(Selection {
         at: Anchor::Pinned(after(2)),
@@ -358,6 +359,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         document.design.features[2] = operation(
             3,

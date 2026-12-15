@@ -49,6 +49,7 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
         slots: vec![2],
         member_slots: vec![Some(2)],
         inferred: false,
+        member_evidence: Vec::new(),
     });
 
     for (outward, expected_side) in [(false, WallSide::Inside), (true, WallSide::Outside)] {

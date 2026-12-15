@@ -137,6 +137,7 @@ impl Selected {
                 member_slots: member_slots(group, sources.faces),
                 slots: slots.to_vec(),
                 inferred,
+                member_evidence: Vec::new(),
             };
             self.groups.insert(native.to_owned(), selection);
         }

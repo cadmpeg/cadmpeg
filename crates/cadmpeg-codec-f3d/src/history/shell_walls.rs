@@ -220,6 +220,7 @@ pub(crate) fn bind_shell_wall_selections(
             slots: selection.faces,
             member_slots,
             inferred: false,
+            member_evidence: Vec::new(),
         });
     }
 }

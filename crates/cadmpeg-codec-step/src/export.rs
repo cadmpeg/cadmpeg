@@ -1163,8 +1163,8 @@ impl<'a> Builder<'a> {
     }
 
     fn build_with_workers(&mut self, workers: usize) {
-        self.fit_sampled_surfaces_ahead();
-        self.fit_curves_ahead();
+        self.fit_sampled_surfaces_ahead(workers);
+        self.fit_curves_ahead(workers);
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4078,7 +4078,7 @@ impl<'a> Builder<'a> {
         face_emit::emit_curve_with(self, key)
     }
 
-    fn fit_sampled_surfaces_ahead(&mut self) {
+    fn fit_sampled_surfaces_ahead(&mut self, workers: usize) {
         let mut seen = FastSet::default();
         let mut helices = Vec::new();
         let surfaces: Vec<&str> = self
@@ -4111,10 +4111,11 @@ impl<'a> Builder<'a> {
             .collect();
         helices.reverse();
         self.helix_surfaces.pending = helices;
-        self.approximations.fit_ahead(&surfaces);
+        self.approximations
+            .fit_ahead_with_workers(&surfaces, workers);
     }
 
-    fn fit_curves_ahead(&mut self) {
+    fn fit_curves_ahead(&mut self, workers: usize) {
         let mut exact = Vec::new();
         let mut sampled = Vec::new();
         let mut seen = FastSet::default();
@@ -4165,7 +4166,8 @@ impl<'a> Builder<'a> {
         }
         helices.reverse();
         self.helix_curves.pending = helices;
-        self.approximations.fit_curves_ahead(&exact, &sampled);
+        self.approximations
+            .fit_curves_ahead_with_workers(&exact, &sampled, workers);
     }
 
     #[cfg(test)]

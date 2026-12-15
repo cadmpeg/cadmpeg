@@ -540,6 +540,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 entity: DesignGroupEntity::Face,
                 state_id: 3,
                 member_slots: vec![Some(historical_face_slot)],
+                member_evidence: Vec::new(),
                 slots: vec![historical_face_slot],
                 inferred: false,
             }),

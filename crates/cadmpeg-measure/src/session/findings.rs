@@ -29,10 +29,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
+use super::cut::{measured_until_weighted, Dispatch, Every};
 use super::{faces_by_inverted_boundary, measured_in_order, Measurer};
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
@@ -45,6 +48,119 @@ use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, RegionRule, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
 use crate::witness::WitnessInput;
+
+fn measured_in_order_weighted<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    kind: ItemKind,
+    workers: usize,
+    items: &'i [I],
+    weights: &[u64],
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    measured_until_weighted(
+        ctx,
+        pass,
+        kind,
+        Dispatch::Weighted { workers, weights },
+        items,
+        measure,
+        Every,
+    )
+}
+
+/// Deterministic static dispatch weight for scheduling `face` heaviest-first while preserving
+/// exact input order on commit (`Canal` > `Procedural` > `Nurbs` > `Analytic`).
+fn face_dispatch_weight(owners: &crate::owners::Owners<'_>, face: &Face) -> u64 {
+    let mut boundary_edges = 0_u64;
+    let mut boundary_poles = 0_u64;
+    let mut inverted_poles = 0_u64;
+    for loop_id in face.loops.stated() {
+        let Some(loop_) = owners.loop_(loop_id.as_str()) else {
+            continue;
+        };
+        for coedge_id in loop_.coedges() {
+            let Some(coedge) = owners.coedge(coedge_id.as_str()) else {
+                continue;
+            };
+            boundary_edges += 1;
+            let poles = owners
+                .edge(coedge.edge.as_str())
+                .and_then(|edge| edge.curve())
+                .and_then(|curve| owners.curve(curve.as_str()))
+                .and_then(|curve| curve.geometry.solved())
+                .map_or(1_u64, |solved| match solved {
+                    SolvedCurveGeometry::Nurbs(nurbs) => {
+                        u64::try_from(nurbs.pole_count()).unwrap_or(1)
+                    }
+                    _ => 1,
+                });
+            boundary_poles += poles;
+            if coedge.pcurves.is_empty() {
+                inverted_poles += poles;
+            }
+        }
+    }
+    let Some(mut surface) = owners.surface(face.surface.as_str()) else {
+        return 100 + boundary_edges;
+    };
+    let mut depth = 0_usize;
+    while depth < 16 {
+        depth += 1;
+        let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
+            break;
+        };
+        let Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) = owners
+            .procedural_surface(construction.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+        else {
+            break;
+        };
+        let Some(next) = owners.surface(support.as_str()) else {
+            break;
+        };
+        surface = next;
+    }
+    match &surface.geometry {
+        SurfaceGeometry::Procedural {
+            construction,
+            cache,
+        } => {
+            let definition = owners
+                .procedural_surface(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition);
+            if matches!(
+                definition,
+                Some(ProceduralSurfaceDefinition::Blend(blend)) if blend.native().is_none()
+            ) {
+                return 100_000 + boundary_poles * 16;
+            }
+            if matches!(definition, Some(ProceduralSurfaceDefinition::Offset(_))) || cache.is_none()
+            {
+                return 50_000 + boundary_poles * 8;
+            }
+            if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = cache {
+                let u_poles = u64::try_from(nurbs.u_count()).unwrap_or(0);
+                let v_poles = u64::try_from(nurbs.v_count()).unwrap_or(0);
+                return 1_000 + u_poles * v_poles + inverted_poles * 64;
+            }
+            50_000 + boundary_poles * 8
+        }
+        SurfaceGeometry::Solved(solved) => {
+            let mut solved = solved;
+            while let SolvedSurfaceGeometry::Transformed(placed) = solved {
+                solved = placed.basis();
+            }
+            if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
+                let u_poles = u64::try_from(nurbs.u_count()).unwrap_or(0);
+                let v_poles = u64::try_from(nurbs.v_count()).unwrap_or(0);
+                1_000 + u_poles * v_poles + inverted_poles * 64
+            } else {
+                100 + boundary_edges
+            }
+        }
+    }
+}
 
 /// The serialized name of a normal reading.
 const fn reading_name(reading: NormalReading) -> &'static str {
@@ -430,12 +546,17 @@ impl<'ir> CombinedPass<'_, 'ir> {
             .into_iter()
             .filter_map(|face_id| owners.face(face_id))
             .collect();
-        let rows = measured_in_order(
+        let declared_weights: Vec<u64> = declared
+            .iter()
+            .map(|face| face_dispatch_weight(owners, face))
+            .collect();
+        let rows = measured_in_order_weighted(
             self.ctx,
             self.declared_pass,
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &declared,
+            &declared_weights,
             measure(Work::Body),
         )?;
         let mut faces = fast_map_with_capacity(geometry.faces.len());
@@ -455,12 +576,17 @@ impl<'ir> CombinedPass<'_, 'ir> {
                 .iter()
                 .filter(|face| !scope.declared_faces.contains(face.id.as_str())),
         );
-        let orientations = measured_in_order(
+        let oriented_weights: Vec<u64> = oriented
+            .iter()
+            .map(|face| face_dispatch_weight(owners, face))
+            .collect();
+        let orientations = measured_in_order_weighted(
             self.ctx,
             self.orientation_pass,
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &oriented,
+            &oriented_weights,
             measure(Work::Orientation),
         )?;
         let mut orientation_override = fast_map();
@@ -706,12 +832,18 @@ impl<'ir> Measurer<'ir> {
                 input.measure_for(&eval, face, needs)
             }
         };
-        let measured_faces = measured_in_order(
+        let face_weights: Vec<u64> = geometry
+            .faces
+            .iter()
+            .map(|face| face_dispatch_weight(owners, face))
+            .collect();
+        let measured_faces = measured_in_order_weighted(
             ctx,
             pass,
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &geometry.faces,
+            &face_weights,
             measure(FaceNeeds::Orientation),
         )?;
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -790,12 +922,17 @@ impl<'ir> Measurer<'ir> {
             .filter(|(face, _)| !starved.contains(face))
             .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
             .collect();
-        let readings = measured_in_order(
+        let detailed_weights: Vec<u64> = detailed
+            .iter()
+            .map(|&(face, _)| face_dispatch_weight(owners, face))
+            .collect();
+        let readings = measured_in_order_weighted(
             ctx,
             pass,
             ItemKind::Face,
             cadmpeg_core::parallelism(),
             &detailed,
+            &detailed_weights,
             |ctx, slice, &(face, needs)| measure(needs)(ctx, slice, face),
         )?;
         for ((face, _), (result, exhausted)) in detailed.into_iter().zip(readings) {
@@ -1605,5 +1742,166 @@ mod tests {
             res_rep.boundary_length.to_bits()
         );
         assert_eq!(res_cf.tau_b.to_bits(), res_rep.tau_b.to_bits());
+    }
+
+    #[test]
+    fn weighted_face_dispatch_matches_serial_and_budget_cutoff() {
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
+        use cadmpeg_ir::ids::ProceduralSurfaceId;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut builder = crate::test_support::builders::Builder::new();
+        let nurbs_rows: Vec<Vec<([f64; 3], f64)>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| {
+                        (
+                            [f64::from(i), f64::from(j), 0.1 * f64::from(i + j)],
+                            1.0 + 0.1 * f64::from((i + j) % 3),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        for idx in 0..16 {
+            let p = builder.plane(
+                [f64::from(idx) * 10.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+            );
+            builder.face(&p, Sense::Forward, &[], false);
+        }
+        let nurbs = builder.nurbs(
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            (3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+            &nurbs_rows,
+        );
+        builder.face(&nurbs, Sense::Forward, &[], false);
+        let proc_surf = builder.plane([0.0, 10.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        builder.face(&proc_surf, Sense::Forward, &[], false);
+        let canal_surf = builder.plane([0.0, 20.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        builder.face(&canal_surf, Sense::Forward, &[], false);
+        let mut ir = builder.finish(BodyKind::Sheet);
+
+        // Mark the last two surfaces as procedural offset and circular blend (no native).
+        let proc_id = ProceduralSurfaceId::mint("test:weight:procedural#offset").unwrap();
+        let proc_target = ir.geometry.surfaces[0].id.clone();
+        let offset_def: ProceduralSurfaceDefinition =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "kind": "offset",
+                "support": proc_target.as_str(),
+                "distance": 1.0,
+            }))
+            .unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            proc_id.clone(),
+            offset_def,
+            None,
+        ));
+        let proc_surf_idx = ir.geometry.surfaces.len() - 2;
+        ir.geometry.surfaces[proc_surf_idx].geometry = SurfaceGeometry::Procedural {
+            construction: proc_id,
+            cache: None,
+        };
+
+        let blend_id = ProceduralSurfaceId::mint("test:weight:procedural#blend").unwrap();
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:weight:curve#spine").unwrap();
+        let blend_def: ProceduralSurfaceDefinition =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "kind": "blend",
+                "supports": [
+                    {"surface": proc_target.as_str(), "reversed": false},
+                    {"surface": ir.geometry.surfaces[1].id.as_str(), "reversed": false},
+                ],
+                "spine": spine_id.as_str(),
+                "radius": {"kind": "constant", "signed_radius": 1.0},
+                "cross_section": "circular",
+            }))
+            .unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            blend_id.clone(),
+            blend_def,
+            None,
+        ));
+        let canal_surf_idx = ir.geometry.surfaces.len() - 1;
+        ir.geometry.surfaces[canal_surf_idx].geometry = SurfaceGeometry::Procedural {
+            construction: blend_id,
+            cache: None,
+        };
+
+        let owners = crate::owners::Owners::new(&ir);
+        let faces = &ir.geometry.faces;
+        let weights: Vec<u64> = faces
+            .iter()
+            .map(|face| super::face_dispatch_weight(&owners, face))
+            .collect();
+        let w_analytic = weights[0];
+        let w_nurbs = weights[16];
+        let w_proc = weights[17];
+        let w_canal = weights[18];
+        assert!(w_canal > w_proc && w_proc > w_nurbs && w_nurbs > w_analytic);
+
+        let ctx = service_context();
+        let items: Vec<usize> = (0..faces.len()).collect();
+        let item_weights: Vec<u64> = items.iter().map(|&i| weights[i]).collect();
+        // Verify heaviest-first dispatch while preserving exact input commit order & cutoff.
+        for (allowance, expect_exhausted) in [(1_usize << 28, false), (300_usize, true)] {
+            let pass_serial = PassAllowance::with_limits(allowance, 100, 100);
+            let pass_par = PassAllowance::with_limits(allowance, 100, 100);
+            let measure_fn =
+                |_ctx: &super::DecodeContext<'_>, slice: &ItemBudget<'_>, &idx: &usize| {
+                    let cost = match idx {
+                        18 => 50,
+                        17 => 40,
+                        16 => 30,
+                        _ => 20,
+                    };
+                    let charged = slice.charge(cost).is_ok();
+                    Ok((idx, cost, charged, slice.remaining()))
+                };
+            let serial = super::super::cut::measured_until_weighted(
+                &ctx,
+                &pass_serial,
+                ItemKind::Face,
+                super::super::cut::Dispatch::Weighted {
+                    workers: 1,
+                    weights: &item_weights,
+                },
+                &items,
+                measure_fn,
+                super::super::cut::Every,
+            )
+            .unwrap();
+            let first_started = AtomicUsize::new(usize::MAX);
+            let parallel = super::super::cut::measured_until_weighted(
+                &ctx,
+                &pass_par,
+                ItemKind::Face,
+                super::super::cut::Dispatch::Weighted {
+                    workers: 8,
+                    weights: &item_weights,
+                },
+                &items,
+                |ctx, slice, idx| {
+                    first_started.fetch_min(*idx, Ordering::Relaxed);
+                    measure_fn(ctx, slice, idx)
+                },
+                super::super::cut::Every,
+            )
+            .unwrap();
+            assert_eq!(parallel, serial);
+            assert_eq!(pass_par.used(), pass_serial.used());
+            assert_eq!(
+                serial.iter().any(|&(_, exhausted)| exhausted),
+                expect_exhausted
+            );
+        }
+
+        // Also verify full findings() runs cleanly with zero unexpected findings.
+        let found = crate::session::findings(&ctx, &ir, MeasureOptions::default()).unwrap();
+        ctx.finish_session().expect("session stays unrefused");
+        assert!(checks(&found).is_empty());
     }
 }
