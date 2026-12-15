@@ -327,32 +327,29 @@ impl Sink for Stepper<'_, '_> {
             return None;
         }
         let head_want = self.targets.first().and_then(Option::as_ref);
+        let mut walk_pos = FastMap::with_capacity_and_hasher(
+            walk_wants.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for (pos, &want) in walk_wants.iter().enumerate() {
+            walk_pos.insert(want, pos);
+        }
         let mut compactable = HashSet::new();
-        let mut w = 0usize;
-        let mut last_matched_t: Option<usize> = None;
         for t in (self.changes.len() + 1)..self.targets.len() {
-            let Some(target) = &self.targets[t] else {
-                last_matched_t = None;
+            let (Some(prev), Some(curr)) = (&self.targets[t - 1], &self.targets[t]) else {
                 continue;
             };
-            if Some(target) == head_want {
-                last_matched_t = None;
+            if Some(prev) == head_want || Some(curr) == head_want {
                 continue;
             }
-            while w < walk_wants.len() && walk_wants[w] != target {
-                w += 1;
+            if self.uses.get(prev) != Some(&1) {
+                continue;
             }
-            if w >= walk_wants.len() {
-                break;
-            }
-            if last_matched_t == Some(t - 1) && w > 0 {
-                let prev_target = self.targets[t - 1].as_ref()?;
-                if walk_wants[w - 1] == prev_target && self.uses.get(prev_target) == Some(&1) {
-                    compactable.insert((prev_target, target));
+            if let (Some(&wp), Some(&wc)) = (walk_pos.get(prev), walk_pos.get(curr)) {
+                if wc == wp + 1 {
+                    compactable.insert((prev, curr));
                 }
             }
-            last_matched_t = Some(t);
-            w += 1;
         }
         Some(StepCompactor {
             head_records: &self.head_records,

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sorted historical row diffs and lazy chain materialization.
 use super::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalEntityDelta, AsmHistoricalEntityTags,
-    AsmHistoricalEnvelopeCache, AsmHistoricalPersistentSubentityTag, AsmHistoricalRow,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalEntityDelta,
+    AsmHistoricalEntityTags, AsmHistoricalEnvelopeCache, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalRow,
     AsmHistoricalRowDelta, AsmHistoricalRowsDelta, AsmHistoricalSlotRepeat, AsmHistoricalTopology,
     AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
     AsmTransitionError,
 };
+use crate::history::binding::FastMap;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -143,21 +145,20 @@ impl StateCache {
     }
 }
 
+type HeldStateCells = Vec<std::cell::OnceCell<Option<Arc<AsmHistoricalTopology>>>>;
+
 /// The topologies one pass reads, held until the pass ends. Caches keyed by
 /// topology address stay valid while the holder lives.
 pub(crate) struct HeldTopologies<'a> {
     histories: &'a [AsmHistory],
-    held: Vec<Vec<std::cell::OnceCell<Option<Arc<AsmHistoricalTopology>>>>>,
+    held: Vec<std::cell::OnceCell<HeldStateCells>>,
 }
 
 impl<'a> HeldTopologies<'a> {
     pub(crate) fn new(histories: &'a [AsmHistory]) -> Self {
         Self {
             histories,
-            held: histories
-                .iter()
-                .map(|history| vec![std::cell::OnceCell::new(); history.states.len()])
-                .collect(),
+            held: vec![std::cell::OnceCell::new(); histories.len()],
         }
     }
 
@@ -175,8 +176,11 @@ impl<'a> HeldTopologies<'a> {
             .states
             .iter()
             .position(|member| std::ptr::eq(member, state))?;
-        self.held
+        let slots = self
+            .held
             .get(position)?
+            .get_or_init(|| vec![std::cell::OnceCell::new(); history.states.len()]);
+        slots
             .get(index)?
             .get_or_init(|| history.topology(state))
             .as_deref()
@@ -1642,6 +1646,7 @@ impl AsmHistory {
     /// Visit, oldest first, what [`Self::topology`] gives for each member
     /// state at an index in `wanted`, holding one materialization at a time
     /// and caching none.
+    #[cfg(test)]
     pub(crate) fn visit_topologies(
         &self,
         wanted: &BTreeSet<usize>,
@@ -1675,6 +1680,48 @@ impl AsmHistory {
                                 || topology.has_retained_rows()
                         }),
                     );
+                }
+            }
+        }
+        for ordinal in pending {
+            visit(ordinal, None);
+        }
+    }
+
+    /// Visit, oldest first, the 4 carrier tables needed to resolve face
+    /// ownership at each state index in `wanted`, caching nothing.
+    pub(crate) fn visit_face_carriers(
+        &self,
+        wanted: &BTreeSet<usize>,
+        mut visit: impl FnMut(usize, Option<&FaceCarrierIndex>),
+    ) {
+        let mut pending = wanted.clone();
+        if !pending.is_empty() {
+            if let Some(order) = self.bound_chain_newest_first() {
+                let (validity, retained) = self.validity_and_retained(order);
+                let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
+                let mut carriers = FaceCarrierIndex::default();
+                for &ordinal in newest
+                    .map_or(&[][..], |newest| &order[newest..])
+                    .iter()
+                    .rev()
+                {
+                    if validity.get(ordinal) != Some(&true) {
+                        break;
+                    }
+                    let Some(transition) = self
+                        .states
+                        .get(ordinal)
+                        .and_then(|state| state.transition.as_ref())
+                    else {
+                        break;
+                    };
+                    carriers.apply(transition);
+                    if pending.remove(&ordinal) {
+                        let in_scope = self.topology_scope != AsmTopologyScope::Retained
+                            || retained.get(ordinal) == Some(&true);
+                        visit(ordinal, in_scope.then_some(&carriers));
+                    }
                 }
             }
         }
@@ -1920,9 +1967,261 @@ impl AsmHistory {
         self.materialized.states = Mutex::default();
     }
 
+    /// Clear cached state topology materializations through a shared handle.
+    pub(crate) fn clear_topologies(&self) {
+        *self
+            .materialized
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = StateCache::default();
+    }
+
     /// Drop all derived caches (used when `states` itself is mutated).
     pub(crate) fn invalidate_all_caches(&mut self) {
         self.materialized = MaterializedTopologies::default();
+    }
+}
+
+#[derive(Clone)]
+enum CarrierOwners {
+    One { owner: i64, count: u32 },
+    Many(Vec<(i64, u32)>),
+}
+
+impl CarrierOwners {
+    fn unique(&self) -> Option<i64> {
+        match self {
+            Self::One { owner, .. } => Some(*owner),
+            Self::Many(_) => None,
+        }
+    }
+}
+
+fn add_carrier_owner(owners: &mut FastMap<i64, CarrierOwners>, key: i64, owner: i64) {
+    use std::collections::hash_map::Entry;
+    match owners.entry(key) {
+        Entry::Vacant(slot) => {
+            slot.insert(CarrierOwners::One { owner, count: 1 });
+        }
+        Entry::Occupied(mut slot) => match slot.get_mut() {
+            CarrierOwners::One { owner: cur, count } => {
+                if *cur == owner {
+                    *count += 1;
+                } else {
+                    *slot.get_mut() = CarrierOwners::Many(vec![(*cur, *count), (owner, 1)]);
+                }
+            }
+            CarrierOwners::Many(list) => {
+                if let Some((_, count)) = list.iter_mut().find(|(o, _)| *o == owner) {
+                    *count += 1;
+                } else {
+                    list.push((owner, 1));
+                }
+            }
+        },
+    }
+}
+
+fn remove_carrier_owner(owners: &mut FastMap<i64, CarrierOwners>, key: i64, owner: i64) {
+    use std::collections::hash_map::Entry;
+    let Entry::Occupied(mut slot) = owners.entry(key) else {
+        return;
+    };
+    let mut remove = false;
+    let mut collapse = None;
+    match slot.get_mut() {
+        CarrierOwners::One { owner: cur, count } => {
+            if *cur == owner {
+                if *count <= 1 {
+                    remove = true;
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+        CarrierOwners::Many(list) => {
+            if let Some(pos) = list.iter().position(|(o, _)| *o == owner) {
+                if list[pos].1 <= 1 {
+                    list.swap_remove(pos);
+                } else {
+                    list[pos].1 -= 1;
+                }
+            }
+            if list.len() == 1 {
+                collapse = Some(list[0]);
+            }
+        }
+    }
+    if remove {
+        slot.remove();
+    } else if let Some((remaining, count)) = collapse {
+        *slot.get_mut() = CarrierOwners::One {
+            owner: remaining,
+            count,
+        };
+    }
+}
+
+/// Incremental 4-table carrier index for resolving face ownership across a chain.
+#[derive(Default)]
+pub(crate) struct FaceCarrierIndex {
+    face_to_surface: FastMap<i64, i64>,
+    surface_faces: FastMap<i64, CarrierOwners>,
+    face_to_loops: FastMap<i64, Vec<i64>>,
+    loop_faces: FastMap<i64, CarrierOwners>,
+    loop_to_coedges: FastMap<i64, Vec<i64>>,
+    coedge_loops: FastMap<i64, CarrierOwners>,
+    coedge_to_pcurve: FastMap<i64, i64>,
+    pcurve_coedges: FastMap<i64, CarrierOwners>,
+}
+
+impl FaceCarrierIndex {
+    fn apply(&mut self, transition: &AsmHistoricalTransition) {
+        let rows = &transition.rows;
+        self.apply_face_surfaces(&rows.face_surfaces);
+        self.apply_face_loops(&rows.face_loops);
+        self.apply_loop_coedges(&rows.loop_coedges);
+        self.apply_coedge_pcurves(&rows.coedge_pcurves);
+    }
+
+    fn apply_face_surfaces(&mut self, delta: &AsmHistoricalRowDelta<AsmHistoricalCarrierBinding>) {
+        if delta.is_empty() {
+            return;
+        }
+        for &face in &delta.removed {
+            if let Some(old_surface) = self.face_to_surface.remove(&face) {
+                remove_carrier_owner(&mut self.surface_faces, old_surface, face);
+            }
+        }
+        for row in &delta.set {
+            if let Some(old_surface) = self.face_to_surface.insert(row.entity, row.carrier) {
+                if old_surface != row.carrier {
+                    remove_carrier_owner(&mut self.surface_faces, old_surface, row.entity);
+                    add_carrier_owner(&mut self.surface_faces, row.carrier, row.entity);
+                }
+            } else {
+                add_carrier_owner(&mut self.surface_faces, row.carrier, row.entity);
+            }
+        }
+    }
+
+    fn apply_relation_delta(
+        forward: &mut FastMap<i64, Vec<i64>>,
+        reverse: &mut FastMap<i64, CarrierOwners>,
+        delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>,
+    ) {
+        if delta.is_empty() {
+            return;
+        }
+        for &owner in &delta.removed {
+            if let Some(old_members) = forward.remove(&owner) {
+                for member in old_members {
+                    remove_carrier_owner(reverse, member, owner);
+                }
+            }
+        }
+        for row in &delta.set {
+            if let Some(old_members) = forward.insert(row.owner_ref, row.member_refs.clone()) {
+                for member in old_members {
+                    remove_carrier_owner(reverse, member, row.owner_ref);
+                }
+            }
+            for &member in &row.member_refs {
+                add_carrier_owner(reverse, member, row.owner_ref);
+            }
+        }
+    }
+
+    fn apply_face_loops(&mut self, delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>) {
+        Self::apply_relation_delta(&mut self.face_to_loops, &mut self.loop_faces, delta);
+    }
+
+    fn apply_loop_coedges(&mut self, delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>) {
+        Self::apply_relation_delta(&mut self.loop_to_coedges, &mut self.coedge_loops, delta);
+    }
+
+    fn apply_coedge_pcurves(
+        &mut self,
+        delta: &AsmHistoricalRowDelta<AsmHistoricalOptionalCarrierBinding>,
+    ) {
+        if delta.is_empty() {
+            return;
+        }
+        for &coedge in &delta.removed {
+            if let Some(old_pcurve) = self.coedge_to_pcurve.remove(&coedge) {
+                remove_carrier_owner(&mut self.pcurve_coedges, old_pcurve, coedge);
+            }
+        }
+        for row in &delta.set {
+            if let Some(old_pcurve) = self.coedge_to_pcurve.remove(&row.entity) {
+                if Some(old_pcurve) == row.carrier {
+                    self.coedge_to_pcurve.insert(row.entity, old_pcurve);
+                    continue;
+                }
+                remove_carrier_owner(&mut self.pcurve_coedges, old_pcurve, row.entity);
+            }
+            if let Some(pcurve) = row.carrier {
+                self.coedge_to_pcurve.insert(row.entity, pcurve);
+                add_carrier_owner(&mut self.pcurve_coedges, pcurve, row.entity);
+            }
+        }
+    }
+
+    fn unique_face_of_loops(&self, loops: &CarrierOwners, found: &mut Option<i64>) -> bool {
+        let mut check_loop = |loop_slot: i64| -> bool {
+            let Some(faces) = self.loop_faces.get(&loop_slot) else {
+                return true;
+            };
+            match faces {
+                CarrierOwners::One { owner, .. } => {
+                    if let Some(prev) = *found {
+                        prev == *owner
+                    } else {
+                        *found = Some(*owner);
+                        true
+                    }
+                }
+                CarrierOwners::Many(_) => false,
+            }
+        };
+        match loops {
+            CarrierOwners::One { owner, .. } => check_loop(*owner),
+            CarrierOwners::Many(list) => list.iter().all(|&(loop_slot, _)| check_loop(loop_slot)),
+        }
+    }
+
+    /// Unique face owning `(kind, entity_ref)` in the current state.
+    pub(crate) fn face_of(&self, kind: AsmHistoricalEntityKind, entity_ref: i64) -> Option<i64> {
+        use AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
+        match kind {
+            Face => Some(entity_ref),
+            Surface => self.surface_faces.get(&entity_ref)?.unique(),
+            Loop => self.loop_faces.get(&entity_ref)?.unique(),
+            Coedge => {
+                let loops = self.coedge_loops.get(&entity_ref)?;
+                let mut found = None;
+                self.unique_face_of_loops(loops, &mut found)
+                    .then_some(found)
+                    .flatten()
+            }
+            Pcurve => {
+                let coedges = self.pcurve_coedges.get(&entity_ref)?;
+                let mut found = None;
+                let ok = match coedges {
+                    CarrierOwners::One { owner, .. } => self
+                        .coedge_loops
+                        .get(owner)
+                        .is_none_or(|loops| self.unique_face_of_loops(loops, &mut found)),
+                    CarrierOwners::Many(list) => list.iter().all(|&(coedge, _)| {
+                        self.coedge_loops
+                            .get(&coedge)
+                            .is_none_or(|loops| self.unique_face_of_loops(loops, &mut found))
+                    }),
+                };
+                ok.then_some(found).flatten()
+            }
+            _ => None,
+        }
     }
 }
 #[cfg(test)]

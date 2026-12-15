@@ -930,7 +930,7 @@ pub(crate) fn projection_was_finalized(histories: &[AsmHistory]) -> bool {
 
 /// Maximum delta-state count for which `AsmHistory` keeps materialized state
 /// topologies cached across sequential oldest-first history passes.
-pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 256;
+pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 16;
 #[cfg(test)]
 pub(crate) fn materialize_record_table(
     versions: &BTreeMap<i64, i64>,

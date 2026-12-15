@@ -330,7 +330,10 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        if max_workers > 1 && wanted.len() >= 16 {
+        let est_worker_bytes = (blob.bytes.len().min(usize::MAX / 20) * 20).max(8 << 20);
+        let mem_budget: usize = 1024 << 20;
+        let wave_width = (mem_budget / est_worker_bytes).min(max_workers);
+        if wave_width > 1 && wanted.len() >= 16 {
             return self.read_parallel(
                 ctx,
                 &ParallelInput {
@@ -341,7 +344,7 @@ impl StateReader {
                 },
                 (&decoder, held, wanted),
                 sink,
-                max_workers,
+                wave_width,
             );
         }
         let mut revisions = BTreeSet::new();
@@ -553,9 +556,7 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let est_worker_bytes = (blob.bytes.len().min(usize::MAX / 3) * 3).max(8 << 20);
-        let mem_budget: usize = 1024 << 20;
-        let wave_width = (mem_budget / est_worker_bytes).clamp(2, workers.max(1));
+        let wave_width = workers.max(2);
         let seg_size = (wanted.len() / (2 * wave_width)).clamp(4, 16);
         let mut in_parallel = false;
         let mut revisions = BTreeSet::new();

@@ -1932,7 +1932,14 @@ impl<'r> Reader<'r, '_> {
                 workers,
                 max_inflight_weight: Some(WINDOW),
             };
-            'waves: for end in [2 * workers, 4 * workers, parallel] {
+            let mut wave_ends = vec![(2 * workers).min(parallel)];
+            let step = (4 * workers).clamp(16, 64);
+            let mut next = 2 * workers;
+            while next < parallel {
+                next = (next + step).min(parallel);
+                wave_ends.push(next);
+            }
+            'waves: for end in wave_ends {
                 let end = end.min(parallel);
                 let start = out.len();
                 if end <= start {

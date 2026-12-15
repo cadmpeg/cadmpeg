@@ -12,6 +12,7 @@ use crate::design::decode::dimension_frames::{
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::history::binding::FastMap;
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
@@ -19,6 +20,151 @@ use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use std::cell::RefCell;
+
+struct CachedRecipeIndex {
+    ptr: usize,
+    len: usize,
+    fingerprint: u64,
+    by_stream: FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>,
+}
+
+std::thread_local! {
+    static RECIPE_INDEX_CACHE: RefCell<Option<CachedRecipeIndex>> = const { RefCell::new(None) };
+}
+
+fn recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
+    let mut hash = u64::try_from(recipes.len()).unwrap_or(u64::MAX);
+    for idx in [
+        0,
+        recipes.len() / 4,
+        recipes.len() / 2,
+        recipes.len() * 3 / 4,
+        recipes.len().saturating_sub(1),
+    ] {
+        if let Some(recipe) = recipes.get(idx) {
+            hash = hash.rotate_left(13) ^ recipe.byte_offset;
+            hash = hash.rotate_left(7) ^ u64::try_from(recipe.id.len()).unwrap_or(0);
+            if let Some(&first) = recipe.id.as_bytes().first() {
+                hash ^= u64::from(first);
+            }
+            if let Some(&last) = recipe.id.as_bytes().last() {
+                hash ^= u64::from(last) << 8;
+            }
+        }
+    }
+    hash
+}
+
+fn find_first_recipe<'a>(
+    recipes: &'a [ConstructionRecipe],
+    stream: &str,
+    recipe_start: u64,
+    next_byte_offset: Option<u64>,
+) -> Option<&'a ConstructionRecipe> {
+    if recipes.len() < 16 {
+        return recipes
+            .iter()
+            .filter(|recipe| {
+                native_stream(&recipe.id) == Some(stream)
+                    && recipe.byte_offset > recipe_start
+                    && next_byte_offset.is_none_or(|end| recipe.byte_offset < end)
+            })
+            .min_by_key(|recipe| recipe.byte_offset);
+    }
+    let ptr = recipes.as_ptr().addr();
+    let len = recipes.len();
+    let fingerprint = recipe_fingerprint(recipes);
+    RECIPE_INDEX_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let rebuild = cache
+            .as_ref()
+            .is_none_or(|c| c.ptr != ptr || c.len != len || c.fingerprint != fingerprint);
+        if rebuild {
+            let mut by_stream: FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>> =
+                FastMap::default();
+            for (index, recipe) in recipes.iter().enumerate() {
+                let Some(s) = native_stream(&recipe.id) else {
+                    continue;
+                };
+                by_stream.entry(s.to_owned()).or_default().push((
+                    index,
+                    recipe.byte_offset,
+                    recipe.kind,
+                ));
+            }
+            for entries in by_stream.values_mut() {
+                entries.sort_by_key(|&(index, offset, _)| (offset, index));
+            }
+            *cache = Some(CachedRecipeIndex {
+                ptr,
+                len,
+                fingerprint,
+                by_stream,
+            });
+        }
+        let entries = cache.as_ref()?.by_stream.get(stream)?;
+        let pos = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
+        let &(index, offset, _) = entries.get(pos)?;
+        if next_byte_offset.is_some_and(|end| offset >= end) {
+            return None;
+        }
+        recipes.get(index)
+    })
+}
+
+fn find_unique_recipe<'a>(
+    recipes: &'a [ConstructionRecipe],
+    stream: &str,
+    recipe_start: u64,
+    next_byte_offset: u64,
+    allow_any_kind: bool,
+) -> Option<&'a ConstructionRecipe> {
+    if recipes.len() < 16 {
+        let mut matches = recipes.iter().filter(|recipe| {
+            recipe.byte_offset > recipe_start
+                && recipe.byte_offset < next_byte_offset
+                && (allow_any_kind
+                    || matches!(
+                        recipe.kind,
+                        ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
+                    ))
+                && native_stream(&recipe.id) == Some(stream)
+        });
+        let recipe = matches.next()?;
+        return matches.next().is_none().then_some(recipe);
+    }
+    let ptr = recipes.as_ptr().addr();
+    let len = recipes.len();
+    let fingerprint = recipe_fingerprint(recipes);
+    RECIPE_INDEX_CACHE.with(|cell| {
+        let cache = cell.borrow();
+        let cached = cache.as_ref()?;
+        if cached.ptr != ptr || cached.len != len || cached.fingerprint != fingerprint {
+            drop(cache);
+            let _ = find_first_recipe(recipes, stream, recipe_start, Some(next_byte_offset));
+            return find_unique_recipe(
+                recipes,
+                stream,
+                recipe_start,
+                next_byte_offset,
+                allow_any_kind,
+            );
+        }
+        let entries = cached.by_stream.get(stream)?;
+        let lo = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
+        let hi = lo + entries[lo..].partition_point(|&(_, offset, _)| offset < next_byte_offset);
+        let mut matches = entries[lo..hi].iter().filter(|&&(_, _, kind)| {
+            allow_any_kind
+                || matches!(
+                    kind,
+                    ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
+                )
+        });
+        let &(index, _, _) = matches.next()?;
+        matches.next().is_none().then(|| &recipes[index])
+    })
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct FaceOperandFrame<'a> {
@@ -69,14 +215,7 @@ pub(crate) fn parse_face_operand(
             return None;
         }
         let recipe_start = u64::try_from(offsets[3]).ok()?;
-        let first_recipe = recipes
-            .iter()
-            .filter(|recipe| {
-                native_stream(&recipe.id) == Some(stream)
-                    && recipe.byte_offset > recipe_start
-                    && next_byte_offset.is_none_or(|end| recipe.byte_offset < end)
-            })
-            .min_by_key(|recipe| recipe.byte_offset)?;
+        let first_recipe = find_first_recipe(recipes, stream, recipe_start, next_byte_offset)?;
         let family_name_len = match first_recipe.kind {
             ConstructionRecipeKind::Face => b"face_recipe_data".len(),
             ConstructionRecipeKind::BoundedFace => b"bounded_face_recipe_data".len(),
@@ -115,20 +254,13 @@ pub(crate) fn parse_face_operand(
         return None;
     }
     let next_byte_offset = u64::try_from(offsets[4]).ok()?;
-    let mut matches = recipes.iter().filter(|recipe| {
-        recipe.byte_offset > recipe_start
-            && recipe.byte_offset < next_byte_offset
-            && (registered_frame.is_some()
-                || matches!(
-                    recipe.kind,
-                    ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
-                ))
-            && native_stream(&recipe.id) == Some(stream)
-    });
-    let recipe = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
+    let recipe = find_unique_recipe(
+        recipes,
+        stream,
+        recipe_start,
+        next_byte_offset,
+        registered_frame.is_some(),
+    )?;
     let family_name_len = match recipe.kind {
         ConstructionRecipeKind::Face => b"face_recipe_data".len(),
         ConstructionRecipeKind::BoundedFace => b"bounded_face_recipe_data".len(),

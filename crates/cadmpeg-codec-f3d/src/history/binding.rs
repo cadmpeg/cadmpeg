@@ -164,7 +164,7 @@ pub(super) fn bind_with_views(
     // Each step can decode at most one record table and one container
     // subset. When even that upper bound fits, a serial walk needs no
     // separate planning pass to predict budget exhaustion.
-    let parallel = workers > 1 && states.len() >= 16 && bytes.len() >= 4 << 20;
+    let parallel = workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
     let upper = states
         .len()
         .checked_mul(work_units(archive.0.len()))
@@ -328,9 +328,14 @@ fn transition_for_changes<V: SlotVersions>(
     newer_versions: &V,
     changed: &Slots,
 ) -> Option<AsmHistoricalTransition> {
-    let mut slots = old_topology.slots();
-    slots.extend(new_topology.slots());
-    slots.extend(changed);
+    let mut slots: Vec<i64> = old_topology
+        .slots()
+        .into_iter()
+        .chain(new_topology.slots())
+        .chain(changed.iter().copied())
+        .collect();
+    slots.sort_unstable();
+    slots.dedup();
     let project = |versions: &V| -> BTreeMap<_, _> {
         slots
             .iter()
@@ -2490,7 +2495,7 @@ fn try_bind_parallel(
         return None;
     };
 
-    if plans.len() < 16 || bytes.len() < 4 * 1024 * 1024 {
+    if plans.len() < 8 || bytes.len() < 512 * 1024 {
         return None;
     }
     if workers < 2 {
