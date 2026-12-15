@@ -423,6 +423,17 @@ fn family_without_a_member_record_keeps_every_occurrence() {
 }
 
 #[test]
+fn unreadable_family_streams_add_a_loss_and_keep_the_decode() {
+    let members = [member("alpha", &[20], &[20, 21])];
+    for (stream, placed) in [("FamilyInfo", 0), ("Family of Assemblies Members", 2)] {
+        let file = family_document(family_info("alpha"), None, &members, &[site()]);
+        let result = decode(break_stream(file, stream));
+        assert_eq!(occurrences(&result).len(), placed, "{stream}");
+        assert_eq!(count(&result, "family.member-unread"), 1, "{stream}");
+    }
+}
+
+#[test]
 fn family_naming_no_member_storage_places_nothing() {
     let members = [member("alpha", &[20], &[20])];
     let result = decode(family_document(

@@ -102,6 +102,19 @@ pub(crate) struct DocStreams<'s, 'a> {
     member: Option<family::Selection>,
 }
 
+/// The bytes of `entry`, or `None` where the stream does not open.
+fn readable<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    entry: &CompoundStreamEntry,
+) -> Result<Option<View<'a>>, CodecError> {
+    match snapshot.open(ctx, entry) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 impl<'s, 'a> DocStreams<'s, 'a> {
     /// Select the member of `snapshot`. A family document with no readable
     /// active member adds `family.member-unread` and states no streams.
@@ -118,7 +131,8 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             });
         }
         let name = match snapshot.stream(FAMILY_INFO) {
-            Some(entry) => family::active_name(snapshot.open(ctx, entry)?.window()),
+            Some(entry) => readable(ctx, snapshot, entry)?
+                .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
         let prefix = name
@@ -138,7 +152,8 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         let mut member = None;
         if let (Some(name), Some(_)) = (&name, &prefix) {
             let table = match snapshot.stream(family::MEMBERS_PATH) {
-                Some(entry) => family::select(snapshot.open(ctx, entry)?.window(), name),
+                Some(entry) => readable(ctx, snapshot, entry)?
+                    .and_then(|stream| family::select(stream.window(), name)),
                 None => None,
             };
             match &table {
