@@ -33,7 +33,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
@@ -873,26 +873,7 @@ fn home(
                     .is_some_and(|kind| crate::design::stores_tool_body(kind))
                 && !ir.design.features.iter().any(|candidate| {
                     &candidate.id == feature
-                        && match &candidate.definition.operation {
-                            FeatureOperation::Stored { .. } => true,
-                            FeatureOperation::Extrude(value) => matches!(
-                                value.output.boolean,
-                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
-                            ),
-                            FeatureOperation::Revolve(value) => matches!(
-                                value.output.boolean,
-                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
-                            ),
-                            FeatureOperation::Primitive(value) => matches!(
-                                value.output.boolean,
-                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
-                            ),
-                            FeatureOperation::Loft(value) => matches!(
-                                value.output.boolean,
-                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
-                            ),
-                            _ => false,
-                        }
+                        && builds_tool_body(&candidate.definition.operation) == Some(false)
                 }) =>
         {
             Home::Tool(feature.clone())

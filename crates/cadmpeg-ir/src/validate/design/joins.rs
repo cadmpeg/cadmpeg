@@ -10,14 +10,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::design::feature::FeatureOperation;
+use crate::design::feature::{boolean_field, BooleanField, FeatureOperation};
 use crate::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use crate::design::selection::Anchor;
 use crate::report::check::Finding;
 use crate::topology::BodyKind;
 
 use super::index::DesignIndex;
-use super::ops::{boolean_field, BooleanField};
 use super::selections::{anchored_states, Site, Stored};
 use super::states::States;
 use super::Holder;

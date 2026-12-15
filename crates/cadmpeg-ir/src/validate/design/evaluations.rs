@@ -11,7 +11,7 @@ use super::selections::check_path;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
-use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::feature::{builds_tool_body, Feature, FeatureOperation};
 use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
@@ -321,7 +321,7 @@ pub(super) fn check_evaluations(
                 && index
                     .definition_in(feature, configuration, None)
                     .is_some_and(|definition| {
-                        super::ops::builds_tool_body(&definition.operation) == Some(false)
+                        builds_tool_body(&definition.operation) == Some(false)
                     })
             {
                 super::error(
