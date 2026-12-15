@@ -106,6 +106,18 @@ fn a_profile_that_is_not_a_sketch_leaves_the_feature_unresolved() {
             ..
         }
     ));
+    let FeatureOperation::Unresolved { native_options, .. } =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected an unresolved operation");
+    };
+    assert!((length(native_options, "inside_bend_radius").unwrap() - 1.0).abs() <= EPS_VALUE);
+    assert!((length(native_options, "extent_distance").unwrap() - 40.0).abs() <= EPS_VALUE);
+    assert_eq!(integer(native_options, "thickness_side"), Some(1));
+    assert_eq!(integer(native_options, "projection_side"), Some(1));
+    assert!(!native_options
+        .keys()
+        .any(|key| key.as_str() == "solidedge:profile"));
     assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
 }
 

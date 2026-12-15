@@ -5,7 +5,8 @@
 //! distance as native options.
 //!
 //! A feature whose profile is not a stated sketch stays unresolved and adds
-//! `sheet-metal.contour-flange-unread`. Stored lengths are metres; the design
+//! `sheet-metal.contour-flange-unread`. Its readable scalar fields remain
+//! native options of the unresolved operation. Stored lengths are metres; the design
 //! states millimetres.
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -60,7 +61,7 @@ pub(crate) fn project(
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
             .and_then(|profile| profile_selection(&profile.id))
         {
-            Ok(profile) => profile,
+            Ok(profile) => Some(profile),
             Err(reason) => {
                 losses.push(
                     SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
@@ -68,11 +69,12 @@ pub(crate) fn project(
                      the feature stays unresolved"
                     )),
                 );
-                continue;
+                None
             }
         };
         let mut native_options = NativeOptions::new();
-        if let Some(key) = option_key("profile") {
+        let has_profile = profile.is_some();
+        if let (Some(key), Some(profile)) = (option_key("profile"), profile) {
             native_options.insert(key, NativeOption::OrderedSelection(profile));
         }
         match double_slot(cluster, types, &object, end, RADIUS_AFTER_NAME, "radius") {
@@ -141,6 +143,21 @@ pub(crate) fn project(
             }
             Ok(kind) => unread(losses, entry, &format!("the extent kind {kind} is not 13")),
             Err(reason) => unread(losses, entry, &reason),
+        }
+        if !has_profile {
+            if let Some(FeatureOperation::Unresolved {
+                native_options: options,
+                ..
+            }) = ir
+                .design
+                .features
+                .iter_mut()
+                .find(|feature| feature.id == id)
+                .map(|feature| &mut feature.definition.operation)
+            {
+                options.extend(native_options);
+            }
+            continue;
         }
         losses.push(
             SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
