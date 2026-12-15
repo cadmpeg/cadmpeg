@@ -75,6 +75,9 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignSheetTemplateFieldsUnread.kind()
     }));
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::FeatureNativeKindRetained.kind()
+    }));
     crate::design_v11::tests::assert_no_design_findings(ir);
 }
 
