@@ -109,7 +109,10 @@ fn drawing_decode_binds_model_document_and_states_root_and_projection() {
         panic!("external model");
     };
     assert_eq!(
-        document.path.as_ref().map(|path| path.as_str()),
+        document
+            .path
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("synthetic")
     );
     let sheet = ir

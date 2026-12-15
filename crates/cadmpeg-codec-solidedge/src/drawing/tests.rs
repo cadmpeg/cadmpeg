@@ -1453,7 +1453,7 @@ fn projection_record(value: u32) -> Vec<u8> {
         .flat_map(u16::to_le_bytes)
         .collect();
     name.extend([0; 12]);
-    let mut body = (name.len() as u32).to_le_bytes().to_vec();
+    let mut body = u32::try_from(name.len()).unwrap().to_le_bytes().to_vec();
     body.extend(name);
     for word in [0u32, 0, 6, value] {
         body.extend(word.to_le_bytes());
