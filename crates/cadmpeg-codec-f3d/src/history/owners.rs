@@ -14,9 +14,12 @@ use cadmpeg_ir::{
     report::loss::LossNote,
 };
 
-use super::feature_project::scope_order::ComponentHistoryNamespace;
-use super::sketches::Sketches;
-use crate::design::feature_project::scope_order::ScopeHistoryGraph;
+use crate::design::decode::{components::decode_local_components, sketch_owners};
+use crate::design::features;
+use crate::design::parameters::Parameter;
+use crate::design::sketches::Sketches;
+use crate::design::stored_results;
+use crate::history::scope_graph::{ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::{
@@ -67,14 +70,11 @@ pub(crate) fn attach(
     scan: &crate::container::ContainerScan<'_>,
     native: &mut F3dNative,
     sketches: &Sketches,
-    parameters: &[super::parameters::Parameter],
+    parameters: &[Parameter],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let components = super::decode::components::decode_local_components(
-        scan,
-        &native.design_component_naming_spaces,
-    )?;
+    let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
     let implicit_roots = components
         .values()
         .filter_map(|stream| {
@@ -89,14 +89,14 @@ pub(crate) fn attach(
                     }
                 })
         })
-        .map(|root| crate::ids::neutral_component_id(&root.context_uuid))
+        .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
         .collect();
-    let listed = super::decode::sketch_owners::read(
+    let listed = sketch_owners::read(
         ctx,
         scan,
         native,
         sketches,
-        &super::decode::sketch_owners::Components {
+        &sketch_owners::Components {
             streams: &components,
             definitions: &ir.model.product_definitions,
             implicit_roots: &implicit_roots,
@@ -169,8 +169,8 @@ fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
 fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
-    let ordinals = super::features::ordinals(scopes, timelines);
-    let mut placed = super::features::read(
+    let ordinals = features::ordinals(scopes, timelines);
+    let mut placed = features::read(
         scopes,
         &ordinals,
         &native.design_sketch_placements,
@@ -190,7 +190,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
         .map(|(position, scope)| (scope.id.as_str(), position))
         .collect::<HashMap<_, _>>();
     let mut features =
-        super::stored_results::read(scopes, timelines, &ordinals, &native.design_body_bindings)
+        stored_results::read(scopes, timelines, &ordinals, &native.design_body_bindings)
             .into_iter()
             .map(|producer| {
                 let placed = placed.remove(producer.scope.id.as_str());
@@ -266,7 +266,7 @@ fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Opt
 fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
-    parameters: &[super::parameters::Parameter],
+    parameters: &[Parameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
     let mut features = features(native, sources.sketches);
@@ -452,7 +452,7 @@ fn resolve(
                 if space.component_record_index == record
                     && native_stream(&space.id) == native_stream(id)
                 {
-                    let id = crate::ids::neutral_component_id(&space.context_uuid);
+                    let id = crate::record_ids::neutral_component_id(&space.context_uuid);
                     if sources
                         .definitions
                         .iter()

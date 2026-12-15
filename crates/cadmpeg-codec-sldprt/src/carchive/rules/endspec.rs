@@ -629,7 +629,7 @@ pub(crate) fn revolve_axis_tail(r: &mut Reader<'_>) -> Res<bool> {
         return Ok(false);
     };
     r.skip(z);
-    super::feature::axistail(r)?;
+    super::feature::axis::axistail(r)?;
     Ok(true)
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thread construction scopes and thread payloads.
 
-use crate::bytes::lp_utf16_bounded;
+use crate::bytes::{lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
@@ -16,6 +16,7 @@ use crate::layout::thread_owner_marked_scope_prefix as thread_owner;
 use crate::layout::thread_standard_construction_tail as thread_tail;
 use crate::layout::thread_standard_legacy_construction_tail as thread_standard_legacy_tail;
 use crate::layout::thread_standard_scope_prefix as thread_standard;
+use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread;
@@ -234,6 +235,7 @@ fn thread_references_hold(
         DesignThreadForm::CompactExtended(_)
             | DesignThreadForm::CompactOwnersLeading
             | DesignThreadForm::CompactOwnersTrailing
+            | DesignThreadForm::StandardOwnersLeading
     ) {
         let references = scope
             .reference_members()
@@ -261,46 +263,58 @@ fn thread_references_hold(
         DesignThreadForm::CompactExtended(_)
             | DesignThreadForm::CompactOwnersLeading
             | DesignThreadForm::CompactOwnersTrailing
+            | DesignThreadForm::StandardOwnersLeading
     ) {
         let (_, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
         let (_, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
         let (_, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
         let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
-        let (length_at, offset_at, length_ordinal, offset_ordinal) = match construction.form {
-            DesignThreadForm::CompactOwnersTrailing => (
-                extended_standard::LENGTH_REFERENCE,
-                extended_standard::OFFSET_REFERENCE,
-                reference_count.checked_sub(1)?,
-                reference_count.checked_sub(2)?,
-            ),
-            DesignThreadForm::CompactOwnersLeading => (
-                extended_standard::LENGTH_REFERENCE,
-                extended_standard::OFFSET_REFERENCE,
-                1,
-                0,
-            ),
-            DesignThreadForm::CompactExtended(_) => (
-                extended_compact::LENGTH_REFERENCE,
-                extended_compact::OFFSET_REFERENCE,
-                1,
-                0,
-            ),
-            _ => return None,
-        };
-        if super::shared_frames::marked_record_reference(bytes, trailer + length_at)
-            != scope
-                .reference_members()
-                .values()
-                .nth(length_ordinal)
-                .copied()
-            || super::shared_frames::marked_record_reference(bytes, trailer + offset_at)
+        if construction.form == DesignThreadForm::StandardOwnersLeading {
+            let (length_owner, offset_owner, groups) =
+                typed_standard_owners_trailer(bytes, trailer)?;
+            if Some(offset_owner) != scope.reference_members().values().next().copied()
+                || Some(length_owner) != scope.reference_members().values().nth(1).copied()
+                || groups != construction.face_group_record_indices
+            {
+                return None;
+            }
+        } else {
+            let (length_at, offset_at, length_ordinal, offset_ordinal) = match construction.form {
+                DesignThreadForm::CompactOwnersTrailing => (
+                    extended_standard::LENGTH_REFERENCE,
+                    extended_standard::OFFSET_REFERENCE,
+                    reference_count.checked_sub(1)?,
+                    reference_count.checked_sub(2)?,
+                ),
+                DesignThreadForm::CompactOwnersLeading => (
+                    extended_standard::LENGTH_REFERENCE,
+                    extended_standard::OFFSET_REFERENCE,
+                    1,
+                    0,
+                ),
+                DesignThreadForm::CompactExtended(_) => (
+                    extended_compact::LENGTH_REFERENCE,
+                    extended_compact::OFFSET_REFERENCE,
+                    1,
+                    0,
+                ),
+                _ => return None,
+            };
+            if super::shared_frames::marked_record_reference(bytes, trailer + length_at)
                 != scope
                     .reference_members()
                     .values()
-                    .nth(offset_ordinal)
+                    .nth(length_ordinal)
                     .copied()
-        {
-            return None;
+                || super::shared_frames::marked_record_reference(bytes, trailer + offset_at)
+                    != scope
+                        .reference_members()
+                        .values()
+                        .nth(offset_ordinal)
+                        .copied()
+            {
+                return None;
+            }
         }
     }
     (construction.form.owners_hold(scope, owners)
@@ -628,6 +642,9 @@ pub(super) fn parse_thread_payload(
                     (ThreadTrailerKind::CompactOwnersTrailing, None)
                 }
                 (ThreadPrefix::Standard(_), [0, 1, 0, 0, 0]) => (ThreadTrailerKind::Standard, None),
+                (ThreadPrefix::Standard(_), [0, 2, 0, 0, 0]) if zero_flag_trailer => {
+                    (ThreadTrailerKind::StandardOwnersLeading, None)
+                }
                 (ThreadPrefix::Standard(_), [1, 1, 0, 0, 0]) => {
                     (ThreadTrailerKind::StandardLegacy, None)
                 }
@@ -667,6 +684,7 @@ pub(super) fn parse_thread_payload(
             ThreadTrailerKind::CompactLegacy => thread_compact_legacy_tail::COUNTED_TRAILER,
             ThreadTrailerKind::StandardCompact
             | ThreadTrailerKind::ExtendedStandard
+            | ThreadTrailerKind::StandardOwnersLeading
             | ThreadTrailerKind::CompactOwnersLeading
             | ThreadTrailerKind::CompactOwnersTrailing => thread_tail::STANDARD_TRAILER,
         };
@@ -687,6 +705,11 @@ pub(super) fn parse_thread_payload(
                     == Some(&extended_standard::ZERO_FLAG_VALUE) =>
             {
                 DesignThreadForm::StandardExtended
+            }
+            ThreadTrailerKind::StandardOwnersLeading
+                if typed_standard_owners_trailer(bytes, trailer_offset).is_some() =>
+            {
+                DesignThreadForm::StandardOwnersLeading
             }
             ThreadTrailerKind::CompactOwnersLeading | ThreadTrailerKind::CompactOwnersTrailing
                 if bytes.get(trailer_offset + extended_standard::ZERO_FLAG)
@@ -852,6 +875,53 @@ const GROUP_LIST_ZERO_BLOCK: usize = 40;
 /// Zero-run lengths before the trailer `01` of the standard-prefix compact-marker form.
 const STANDARD_COMPACT_ZERO_RUNS: std::ops::RangeInclusive<usize> = 2..=3;
 
+/// Type GUID of a Fusion `DesignParameterOwner` record.
+const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+
+/// Type GUID of a Fusion `DesignConstructionOperandGroup` record.
+const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+
+/// Admit the typed-reference standard trailer: zero byte, typed length-owner
+/// reference, typed offset-owner reference, `01`, positive group count, and
+/// that many typed face-selection group references.
+fn typed_standard_owners_trailer(
+    bytes: &[u8],
+    trailer_offset: usize,
+) -> Option<(u32, u32, Vec<u32>)> {
+    let tail = bytes.get(trailer_offset..)?;
+    if tail.get(typed_owners_trailer::ZERO_FLAG) != Some(&typed_owners_trailer::ZERO_FLAG_VALUE)
+        || tail.get(typed_owners_trailer::FLAG) != Some(&typed_owners_trailer::FLAG_VALUE)
+    {
+        return None;
+    }
+    let owner_reference = |at: usize| {
+        let (record_index, guid) = typed_local_reference(tail, at)?;
+        guid.eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID)
+            .then_some(record_index)
+    };
+    let length_owner = owner_reference(typed_owners_trailer::LENGTH_REFERENCE)?;
+    let offset_owner = owner_reference(typed_owners_trailer::OFFSET_REFERENCE)?;
+    let group_count =
+        usize::try_from(View::u32_le_at(tail, typed_owners_trailer::GROUP_COUNT)?).ok()?;
+    if group_count == 0
+        || group_count
+            .checked_mul(TYPED_LOCAL_REFERENCE_LEN)?
+            .checked_add(typed_owners_trailer::LEN)?
+            > tail.len()
+    {
+        return None;
+    }
+    let groups = (0..group_count)
+        .map(|index| {
+            let at = typed_owners_trailer::LEN + index * TYPED_LOCAL_REFERENCE_LEN;
+            let (record_index, guid) = typed_local_reference(tail, at)?;
+            guid.eq_ignore_ascii_case(OPERAND_GROUP_TYPE_GUID)
+                .then_some(record_index)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((length_owner, offset_owner, groups))
+}
+
 /// Zero-run length before the trailer `01` of the legacy-marker forms.
 const LEGACY_ZERO_RUNS: std::ops::RangeInclusive<usize> = 3..=3;
 
@@ -864,6 +934,7 @@ enum ThreadTrailerKind {
     CompactLegacy,
     StandardCompact,
     ExtendedStandard,
+    StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
 }

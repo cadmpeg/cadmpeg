@@ -3,12 +3,12 @@
 
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::history_states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
-};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
+use crate::history_records::states::{
+    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
+};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 

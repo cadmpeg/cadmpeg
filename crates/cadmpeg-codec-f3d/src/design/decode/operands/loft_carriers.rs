@@ -4,7 +4,6 @@
 use super::construction_groups::take_record_reference;
 use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::indexed_record_header_at;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::{
@@ -12,6 +11,7 @@ use crate::layout::{
     legacy_loft_body_carrier_owner_tail as legacy_loft_tail,
     legacy_loft_body_carrier_three_flag as legacy_loft_three,
 };
+use crate::metastream::indexed_record_header_at;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::entity_selection::DesignLoftLegacyBodyCarrier;

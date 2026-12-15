@@ -52,7 +52,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -617,20 +617,12 @@ fn entity_record(
 
 /// The canonical unit of a quantity, or the unit the record declares.
 fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
-    let symbol = match (kind, declared) {
-        (Kind::Length, Some("cm")) => UnitSymbol::Cm,
-        (Kind::Length, Some("m")) => UnitSymbol::M,
-        (Kind::Length, Some("in")) => UnitSymbol::In,
-        (Kind::Length, Some("ft")) => UnitSymbol::Ft,
-        (Kind::Length, _) => UnitSymbol::Mm,
-        (Kind::Angle, Some("deg")) => UnitSymbol::Deg,
-        (Kind::Angle, _) => UnitSymbol::Rad,
-        (Kind::Unitless, _) => return None,
+    let default = match kind {
+        Kind::Length => UnitSymbol::Mm,
+        Kind::Angle => UnitSymbol::Rad,
+        Kind::Unitless => return None,
     };
-    Some(Unit(vec![UnitFactor {
-        symbol,
-        power: std::num::NonZeroI8::new(1)?,
-    }]))
+    expr::single_unit(declared.and_then(expr::symbol).unwrap_or(default))
 }
 
 fn value_kind(kind: Kind) -> ValueKind {
@@ -641,17 +633,8 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// The source expression text, with each name of a parameter in
-/// `references` as a reference. A bare parameter reference whose target has the
-/// same quantity kind becomes a neutral reference node; when the kinds differ
-/// or are unknown, it keeps its source text with the reference in `unplaced`,
-/// because a `Source` expression must carry at least one text token.
-fn expression(
-    text: &str,
-    references: &BTreeSet<String>,
-    kind: Option<Kind>,
-    scope: &Scope,
-) -> Result<Expression, CodecError> {
+/// A native expression must carry text, so a lone reference goes in `unplaced`.
+fn source_expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, CodecError> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut tokens = Vec::new();
     let mut literal = String::new();
@@ -682,10 +665,6 @@ fn expression(
     let mut unplaced = Vec::new();
     if matches!(tokens.as_slice(), [ExpressionToken::Reference(_)]) {
         if let Some(ExpressionToken::Reference(reference)) = tokens.pop() {
-            let target_kind = scope.parameter_value(text).map(|(_, target)| target);
-            if kind.is_some() && target_kind == kind {
-                return Ok(Expression::Neutral(Neutral(Node::Reference(reference))));
-            }
             tokens.push(ExpressionToken::Text(text.to_owned()));
             unplaced.push(reference);
         }
@@ -765,7 +744,10 @@ impl Walk<'_, '_> {
                 .into_iter()
                 .filter(|reference| reference != name && names.contains(reference.as_str()))
                 .collect();
-            let value = self.scope.parameter_value(name);
+            let (value, node) = match self.scope.definition(name) {
+                Some((value, kind, node)) => (Some((value, kind)), node),
+                None => (None, None),
+            };
             let declared = param.get("unit").and_then(Value::as_str);
             let integer = self
                 .integers
@@ -806,12 +788,10 @@ impl Walk<'_, '_> {
                 } else {
                     value.and_then(|(_, kind)| unit_of(kind, declared))
                 },
-                definition: ParameterDefinition::Expression(expression(
-                    text,
-                    &references,
-                    value.map(|(_, kind)| kind),
-                    &self.scope,
-                )?),
+                definition: ParameterDefinition::Expression(match node {
+                    Some(node) => Expression::Neutral(Neutral(node)),
+                    None => source_expression(text, &references)?,
+                }),
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
                 } else {
@@ -852,12 +832,7 @@ impl Walk<'_, '_> {
                         value,
                         unit: unit.clone(),
                     })),
-                    None => expression(
-                        &parameter.value.to_string(),
-                        &BTreeSet::new(),
-                        None,
-                        &self.scope,
-                    )?,
+                    None => source_expression(&parameter.value.to_string(), &BTreeSet::new())?,
                 })
             };
             self.ir.design.parameters.push(DesignParameter {
@@ -1172,7 +1147,7 @@ fn extrude(
     };
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile: operations::profile(record, sketch)?,
-        loops: None,
+        loops: operations::loop_nesting(record),
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(reversed)),
         }),
@@ -1339,7 +1314,7 @@ fn revolve(
     };
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         profile: operations::profile(record, sketch)?,
-        loops: None,
+        loops: operations::loop_nesting(record),
         axis: Some(make::axis(origin, rotation)?),
         span: Some(span),
         fit: None,
@@ -1485,6 +1460,7 @@ fn native(kind: &str, record: &Value) -> Result<FeatureOperation, CodecError> {
         kind: make::codec_name(kind)
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
+        marker: None,
         native_options: make::options(record, &["id", "name", "type", "suppressed"]),
         source_settings: NativeOptions::new(),
     })

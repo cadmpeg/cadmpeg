@@ -641,5 +641,16 @@ pub struct Forked<T> {
     trace: DecodeTrace,
 }
 
+impl<T> Forked<T> {
+    /// Transforms the forked result while preserving its execution trace.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Forked<U> {
+        Forked {
+            item: self.item,
+            value: f(self.value),
+            trace: self.trace,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
