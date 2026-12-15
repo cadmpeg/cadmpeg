@@ -713,24 +713,33 @@ occurrence keeps its entry.
 
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
-relation count `n`. `ceil(n / 8)` bytes follow it, then `n` entries of five
-bytes. An entry is a `u32` identifier of a relation object and one zero byte.
+relation count `n`. The collection form byte selects the entry grammar.
+Form 3 stores `ceil(n / 8)` bitmap bytes after the count, then `n` entries of
+five bytes. An entry is a `u32` relation identifier and one zero byte. Form 1 uses a four-byte control after the count and eight-byte entries.
+Each eight-byte entry stores a relation identifier and an entry control word.
+The control word takes values 0 and 1.
+The old collection header stores a marker, a self reference, a document reference,
+a tag, a type word, and the form byte. See the old collection layout table.
+A `JAsmRefPlane` pick identifies an assembly reference plane. A zero occurrence
+reference with this pick selects the assembly frame. The decoder retains the
+pick identifier and charges `assembly.ref-plane-pick-assumed`.
+
 Every relation object of the document has an entry. The class of a relation
 object selects its layout:
 
 | Class | Relation | Section |
 | --- | --- | --- |
-| `CLSID_JAsmGroundConstraint` | ground | 9.6 |
-| `CLSID_JAsmPlanarConstraint` | planar | 9.7 |
-| `CLSID_JAsmAxialConstraint` | axial | 9.7 |
-| `CLSID_JAsmTangentConstraint` | tangent | 9.7 |
-| `CLSID_JAsmAngularConstraint` | angular | 9.8 |
-| `CLSID_JAsmPointConstraint` | point connect | 9.9 |
-| `CLSID_JAsmGearConstraint` | gear | 9.10 |
+| `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` | ground | 9.6 |
+| `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` | planar | 9.7 |
+| `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` | axial | 9.7 |
+| `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` | tangent | 9.7 |
+| `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` | angular | 9.8 |
+| `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` | point connect | 9.9 |
+| `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` | gear | 9.10 |
 
 ### 9.6 Ground relation
 
-A `CLSID_JAsmGroundConstraint` object stores:
+An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores:
 
 | Offset | Field |
 | ---: | --- |
@@ -754,6 +763,10 @@ A planar, axial or tangent relation object starts with four `u32` values:
 | 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |
 | 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |
 
+A short planar relation has length 40. A short axial relation has length 32 or 52.
+These forms use the four operand and pick slots above. The decoder assumes
+this shared prefix and keeps the remaining control bytes in `unread_controls`.
+
 A pick object selects the entity of the referenced document that the
 relation constrains on its operand.
 
@@ -774,7 +787,7 @@ operand has its own plane pick. A change of the selected face changes that
 operand's point and normal. A change of occurrence placement preserves
 these local fields.
 
-A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
+An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -783,7 +796,7 @@ A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
 | 44 | `u32` flags: bit `0x2` is set when the plane normals oppose and clear when they point the same way |
 | 48 | `u32` identifier of the `CLSID_JDim` object of the offset |
 
-A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
+An object of class `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 64 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -791,7 +804,7 @@ A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
 | 36 | `u32` flags |
 | 52 | `u32` `1` |
 
-A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:
+An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 60 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -811,7 +824,7 @@ The bytes of these objects that no table states are zero.
 
 ### 9.8 Angular relation
 
-A `CLSID_JAsmAngularConstraint` object is 54 bytes long. It starts with two
+An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long. It starts with two
 operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
 identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
 its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
@@ -833,7 +846,7 @@ measurement when clear.
 
 ### 9.9 Point connect relation
 
-A `CLSID_JAsmPointConstraint` object is 62 bytes long. Two operand groups
+An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. Two operand groups
 start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
 a `u32` pick identifier and one key-point selector byte. The selector belongs
 to the operand; a change of target geometry can retain its value. Point,
@@ -841,7 +854,7 @@ plane and axis targets use this class. The `u32` at offset 30 holds flags.
 
 ### 9.10 Gear relation
 
-A `CLSID_JAsmGearConstraint` object is 41 bytes long. Its occurrence and pick
+An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. Its occurrence and pick
 identifiers use the four-word layout of §9.7. The `u32` values at offsets 24
 and 28 identify the first and second ratio value objects. Each value object
 has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at

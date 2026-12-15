@@ -89,11 +89,33 @@ fn decode_with(
     relations: &[RelationSpec],
     picks: &[u32],
 ) -> DecodeResult {
-    let listed: Vec<u32> = relations.iter().map(RelationSpec::id).collect();
+    let listed: Vec<u32> = relations
+        .iter()
+        .filter(|r| !matches!(r, RelationSpec::Raw { form: 13, .. }))
+        .map(RelationSpec::id)
+        .collect();
     let bytes = assembly_document_with_relations(occurrences, &sites(), &listed, relations, picks);
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    let prefixed = decode_document(bytes);
+    let unprefixed = decode_document(
+        crate::test_support::assembly_document_with_relation_classes(
+            occurrences,
+            &sites(),
+            Some(relation_list_body(&listed)),
+            relations,
+            picks,
+            true,
+        ),
+    );
+    assert_eq!(records(&unprefixed), records(&prefixed));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&unprefixed.ir().design.features).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&prefixed.ir().design.features).unwrap(),
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(unprefixed.report()).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(prefixed.report()).unwrap(),
+    );
+    prefixed
 }
 
 fn decode(relations: &[RelationSpec]) -> DecodeResult {
@@ -784,4 +806,143 @@ fn angular_operand_directions_are_independent() {
             assert_eq!(count(&result, "assembly.relation-unread"), 0);
         }
     }
+}
+
+#[test]
+fn short_relations_keep_operand_slots_and_control_bytes() {
+    for (spec, len, kind) in [
+        (planar(0x3002, 0.005), 40, "planar"),
+        (
+            RelationSpec::Axial {
+                id: 31,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x3000,
+            },
+            32,
+            "axial",
+        ),
+        (
+            RelationSpec::Axial {
+                id: 31,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x3000,
+            },
+            52,
+            "axial",
+        ),
+    ] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Short {
+                spec: Box::new(RelationSpec::Patched {
+                    spec: Box::new(spec),
+                    at: 24,
+                    bytes: vec![0x5a; len - 24],
+                }),
+                len,
+            },
+        ]);
+        let rows = records(&result);
+        let row = rows.iter().find(|r| r["kind"] == kind).unwrap();
+        assert_eq!(row["operands"][0]["reference"], SECOND);
+        assert_eq!(row["operands"][1]["reference"], FIRST);
+        assert_eq!(row["operands"][0]["pick"], PICKS[0]);
+        assert_eq!(row["operands"][1]["pick"], PICKS[1]);
+        assert_eq!(
+            row["unread_controls"],
+            cadmpeg_core::json!("5a".repeat(len - 24))
+        );
+        assert!(row.get("offset").is_none());
+        assert!(row.get("flags").is_none());
+        assert_eq!(count(&result, "assembly.old-relation-prefix-assumed"), 1);
+    }
+}
+
+#[test]
+fn old_byte_list_frame() {
+    let mut bytes = [0; 24];
+    bytes[15] = 3;
+    assert_eq!(super::list_frame(&bytes, 19), (Some(23), 5, false));
+    assert_eq!(super::list_frame(&bytes, 4), (Some(21), 5, false));
+}
+
+#[test]
+fn old_word_list_frame() {
+    let mut bytes = [0; 24];
+    bytes[15] = 1;
+    assert_eq!(super::list_frame(&bytes, 16), (Some(24), 8, true));
+    assert_eq!(super::list_frame(&bytes, 4), (Some(24), 8, true));
+}
+
+#[test]
+fn relation_length_mismatches_charge_the_length_for_both_class_spellings() {
+    for form in [4_u16, 5, 6, 7, 8, 10, 11] {
+        let result = decode(&[RelationSpec::Raw {
+            id: 30,
+            form,
+            bytes: Vec::new(),
+        }]);
+        assert!(records(&result).is_empty());
+        let notes = messages(&result, "assembly.relation-unread");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("8 bytes"));
+    }
+}
+
+#[test]
+fn old_collection_keeps_entries_and_bounds_truncated_lists() {
+    for (declared, expected_unread) in [(2_u32, 0), (3, 1)] {
+        let mut body = vec![0; 16];
+        body[7] = 1;
+        body[8..12].copy_from_slice(&declared.to_le_bytes());
+        for (id, control) in [(30_u32, 0_u32), (31, 1)] {
+            body.extend_from_slice(&id.to_le_bytes());
+            body.extend_from_slice(&control.to_le_bytes());
+        }
+        let result = decode_document(assembly_document_with_list(
+            &occurrences(),
+            &sites(),
+            Some(body),
+            &[ground_first(), planar(0x3002, 0.005)],
+            &PICKS,
+        ));
+        assert_eq!(records(&result).len(), 2);
+        assert_eq!(count(&result, "assembly.old-list-assumed"), 3);
+        assert_eq!(count(&result, "assembly.relation-unread"), expected_unread);
+        let notes = messages(&result, "assembly.old-list-assumed");
+        assert!(notes.iter().any(|note| note.contains("Some(0)")));
+        assert!(notes.iter().any(|note| note.contains("Some(1)")));
+    }
+}
+
+#[test]
+fn reference_plane_pick_keeps_the_assembly_frame_reference() {
+    let result = decode_with(
+        &occurrences(),
+        &[
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 13,
+                bytes: Vec::new(),
+            },
+            RelationSpec::Planar {
+                id: 31,
+                operands: [0, FIRST],
+                picks: PICKS,
+                offset: 0.005,
+                flags: 0x3002,
+                dimension: 50,
+            },
+        ],
+        &[PICKS[1]],
+    );
+    let rows = records(&result);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["operands"][0]["reference"], 0);
+    assert_eq!(rows[0]["operands"][0]["pick"], PICKS[0]);
+    assert!(rows[0]["operands"][0].get("occurrence").is_none());
+    assert_eq!(rows[0]["operands"][1]["reference"], FIRST);
+    assert_eq!(count(&result, "assembly.ref-plane-pick-assumed"), 1);
 }

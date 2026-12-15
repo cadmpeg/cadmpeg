@@ -756,13 +756,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 12 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 16 | 1 | `selector_first` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 17 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 21 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 25 | 1 | `selector_second` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 30 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 8 | 4 | `operand_first` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 12 | 4 | `pick_first` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 16 | 1 | `selector_first` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 17 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 21 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 25 | 1 | `selector_second` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 30 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 
 Unstated regions:
 
@@ -809,6 +809,93 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
+
+## `assembly_planar_short`
+
+Spec §9.7 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..40` (16 B): Control bytes kept without interpretation.
+
+## `assembly_axial_short`
+
+Spec §9.7 · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..32` (8 B): Control bytes kept without interpretation.
+
+## `assembly_axial_intermediate`
+
+Spec §9.7 · layout: byte offsets · size: 52 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..52` (28 B): Control bytes kept without interpretation.
+
+## `old_constraints_collection`
+
+Spec §9.5 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | The old collection header stores a marker |
+| 4 | 4 | `self_reference` | `u32` | little | spec | The old collection header stores a marker |
+| 8 | 4 | `document_reference` | `u32` | little | spec | The old collection header stores a marker |
+| 12 | 1 | `tag` | `u8` | little | spec | The old collection header stores a marker |
+| 13 | 2 | `type_word` | `u16` | little | spec | The old collection header stores a marker |
+| 15 | 1 | `form` | `u8` | little | spec | The old collection header stores a marker |
+| 16 | 4 | `count` | `u32` | little | spec | The old collection header stores a marker |
+| 20 | 4 | `control` | `u32` | little | spec | The old collection header stores a marker |
+
+## `old_constraint_entry`
+
+Spec §9.5 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `object` | `u32` | little | spec | Each eight-byte entry stores a relation identifier and an entry control word. |
+| 4 | 4 | `control` | `u32` | little | spec | Each eight-byte entry stores a relation identifier and an entry control word. |
 
 ## Not tabulated
 

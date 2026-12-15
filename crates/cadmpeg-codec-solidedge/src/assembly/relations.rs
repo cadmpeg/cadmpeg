@@ -40,6 +40,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -49,7 +50,7 @@ use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_gear, assembly_ground,
     assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_tangent,
-    constraint_entry, constraints_collection,
+    constraint_entry, constraints_collection, old_constraint_entry, old_constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -65,6 +66,27 @@ const TANGENT_CLASS: &str = "CLSID_JAsmTangentConstraint";
 const POINT_CLASS: &str = "CLSID_JAsmPointConstraint";
 const GEAR_CLASS: &str = "CLSID_JAsmGearConstraint";
 const ANGULAR_CLASS: &str = "CLSID_JAsmAngularConstraint";
+const RELATION_CLASSES: &[&str] = &[
+    GROUND_CLASS,
+    PLANAR_CLASS,
+    AXIAL_CLASS,
+    TANGENT_CLASS,
+    POINT_CLASS,
+    GEAR_CLASS,
+    ANGULAR_CLASS,
+];
+
+fn relation_class(class: &str) -> Option<&'static str> {
+    RELATION_CLASSES
+        .iter()
+        .copied()
+        .find(|canonical| class == *canonical || Some(class) == canonical.strip_prefix("CLSID_"))
+}
+
+fn same_class(class: Option<&str>, canonical: &str) -> bool {
+    class.is_some_and(|class| class == canonical || Some(class) == canonical.strip_prefix("CLSID_"))
+}
+
 /// The `u32` words of a relation object that the specification states as `1`.
 const ONE: u32 = 1;
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
@@ -93,7 +115,8 @@ pub(super) type Placements = BTreeMap<u32, Placed>;
 
 #[derive(Serialize)]
 struct OperandRecord {
-    occurrence: OccurrenceId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurrence: Option<OccurrenceId>,
     reference: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pick: Option<u32>,
@@ -148,6 +171,8 @@ struct RelationRecord {
     /// The plane offset in millimetres.
     #[serde(skip_serializing_if = "Option::is_none")]
     offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread_controls: Option<NativeBytes>,
     /// The angle in radians.
     #[serde(skip_serializing_if = "Option::is_none")]
     angle: Option<f64>,
@@ -269,6 +294,24 @@ fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> R
     Ok(())
 }
 
+fn list_frame(bytes: &[u8], count: usize) -> (Option<usize>, usize, bool) {
+    if bytes.get(old_constraints_collection::FORM) == Some(&1) {
+        (
+            Some(old_constraints_collection::LEN),
+            old_constraint_entry::LEN,
+            true,
+        )
+    } else {
+        (
+            constraints_collection::COUNT
+                .checked_add(4)
+                .and_then(|at| at.checked_add(count.div_ceil(8))),
+            constraint_entry::LEN,
+            false,
+        )
+    }
+}
+
 /// The identifiers the relation list names. An entry that does not read is
 /// skipped and noted; the entries have a fixed size.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
@@ -294,12 +337,15 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         )));
         return Vec::new();
     };
-    let first = constraints_collection::COUNT
-        .checked_add(4)
-        .and_then(|at| at.checked_add(declared.div_ceil(8)));
+    let (first, stride, wide) = list_frame(bytes, declared);
+    if wide {
+        losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(
+            "collection form 1 uses a four-byte prefix after the count and eight-byte entries; the second word is reported as an uninterpreted entry control",
+        ));
+    }
     let room = first
         .and_then(|first| bytes.len().checked_sub(first))
-        .map_or(0, |rest| rest / constraint_entry::LEN);
+        .map_or(0, |rest| rest / stride);
     if declared > room {
         losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
             "the relation list states {declared} relation(s) and holds {room} entries; \
@@ -312,7 +358,7 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     };
     for index in 0..declared.min(room) {
         let Some(at) = index
-            .checked_mul(constraint_entry::LEN)
+            .checked_mul(stride)
             .and_then(|offset| first.checked_add(offset))
         else {
             break;
@@ -323,6 +369,16 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         let mark = at
             .checked_add(constraint_entry::MARK)
             .and_then(|mark| bytes.get(mark).copied());
+        if wide {
+            if let Some(id) = id {
+                ids.push(id);
+                let control = View::u32_le_at(bytes, at + old_constraint_entry::CONTROL);
+                losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
+                    "entry {index} second word is {control:?}; read as an entry control"
+                )));
+            }
+            continue;
+        }
         match (id, mark) {
             (Some(id), Some(ENTRY_MARK)) => ids.push(id),
             (Some(_), Some(mark)) => {
@@ -351,9 +407,15 @@ fn pick(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<u32, String
     let object = cluster
         .object(id)
         .ok_or_else(|| format!("the pick object {id:#x} is not in the cluster"))?;
-    match types.class_name(object.form, object.flags) {
-        Some(PICK_CLASS) => Ok(id),
-        _ => Err(format!("the object {id:#x} is not a {PICK_CLASS}")),
+    if same_class(types.class_name(object.form, object.flags), PICK_CLASS)
+        || same_class(
+            types.class_name(object.form, object.flags),
+            "CLSID_JAsmRefPlane",
+        )
+    {
+        Ok(id)
+    } else {
+        Err(format!("the object {id:#x} is not a {PICK_CLASS}"))
     }
 }
 
@@ -363,7 +425,7 @@ fn operand_record(
     pick: Option<u32>,
 ) -> Result<OperandRecord, String> {
     Ok(OperandRecord {
-        occurrence: operand(placements, reference)?.occurrence.clone(),
+        occurrence: Some(operand(placements, reference)?.occurrence.clone()),
         reference,
         pick,
         plane: None,
@@ -463,9 +525,29 @@ fn pair(
     let second = word(bytes, assembly_planar::OPERAND_SECOND)?;
     let first_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_FIRST)?)?;
     let second_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_SECOND)?)?;
+    let make_operand = |reference, id| {
+        if reference == 0
+            && cluster.object(id).is_some_and(|object| {
+                same_class(
+                    types.class_name(object.form, object.flags),
+                    "CLSID_JAsmRefPlane",
+                )
+            })
+        {
+            Ok(OperandRecord {
+                occurrence: None,
+                reference,
+                pick: Some(id),
+                plane: None,
+                reversed: None,
+            })
+        } else {
+            operand_record(placements, reference, Some(id))
+        }
+    };
     let mut operands = vec![
-        operand_record(placements, first, Some(first_pick))?,
-        operand_record(placements, second, Some(second_pick))?,
+        make_operand(first, first_pick)?,
+        make_operand(second, second_pick)?,
     ];
     for (operand, id) in operands.iter_mut().zip([first_pick, second_pick]) {
         operand.plane = cluster
@@ -496,6 +578,27 @@ fn placement(
         dimension: None,
         ..RelationRecord::default()
     };
+    if matches!(
+        (class, bytes.len()),
+        (PLANAR_CLASS, 40) | (AXIAL_CLASS, 32 | 52)
+    ) {
+        record.kind = if class == PLANAR_CLASS {
+            "planar"
+        } else {
+            "axial"
+        };
+        record.operands = pair(cluster, types, placements, bytes)?;
+        record.unread_controls = Some(NativeBytes::new(
+            bytes[assembly_planar::PICK_SECOND + 4..].to_vec(),
+        ));
+        return Ok(Relation {
+            record,
+            grounded: None,
+            frame: None,
+            mismatch: false,
+            notes: Vec::new(),
+        });
+    }
     match class {
         POINT_CLASS => {
             check_len(bytes, assembly_point::LEN, "point relation")?;
@@ -532,7 +635,10 @@ fn placement(
                 let value = cluster
                     .object(id)
                     .ok_or_else(|| format!("ratio object {id:#x} is absent"))?;
-                if types.class_name(value.form, value.flags) != Some("CLSID_JDoubleValue") {
+                if !same_class(
+                    types.class_name(value.form, value.flags),
+                    "CLSID_JDoubleValue",
+                ) {
                     return Err(format!("ratio object {id:#x} has another class"));
                 }
                 if value.bytes.len() < assembly_ratio_value::LEN {
@@ -681,14 +787,17 @@ fn read_relation(
     let object = cluster
         .object(id)
         .ok_or_else(|| "the object is not in the cluster".to_owned())?;
-    match types.class_name(object.form, object.flags) {
+    let class = types.class_name(object.form, object.flags);
+    match class.and_then(relation_class) {
         Some(GROUND_CLASS) => ground(placements, &object),
         Some(class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS)) => {
             placement(cluster, types, placements, &object, class)
         }
         Some(ANGULAR_CLASS) => angular(cluster, types, placements, &object),
-        Some(other) => Err(format!("the object is of class {other}")),
-        None => Err("the object has no class".into()),
+        _ => Err(match class {
+            Some(other) => format!("the object is of class {other}"),
+            None => "the object has no class".into(),
+        }),
     }
 }
 
@@ -715,6 +824,23 @@ pub(super) fn project(
         }
         match read_relation(cluster, types, placements, id) {
             Ok(relation) => {
+                for operand in &relation.record.operands {
+                    if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
+                        if same_class(
+                            types.class_name(object.form, object.flags),
+                            "CLSID_JAsmRefPlane",
+                        ) {
+                            losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
+                                "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
+                            ));
+                        }
+                    }
+                }
+                if relation.record.unread_controls.is_some() {
+                    losses.push(SolidEdgeLossCode::AssemblyOldRelationPrefixAssumed.note(format!(
+                        "relation object {id:#x}: the four operand and pick slots use the current prefix; control bytes are kept without interpretation"
+                    )));
+                }
                 if relation
                     .record
                     .ratio_values

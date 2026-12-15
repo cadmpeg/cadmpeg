@@ -634,3 +634,23 @@ pub(crate) mod assembly_ratio_value {
     /// Offset of `value` (`f64`, little-endian). Spec §9.10.
     pub(crate) const VALUE: usize = 8;
 }
+
+/// Byte offsets for the `old_constraints_collection` record.
+///
+/// Spec §9.5. Record length 24 B.
+pub(crate) mod old_constraints_collection {
+    /// Record length in bytes. Spec §9.5.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `form` (`u8`). Spec §9.5.
+    pub(crate) const FORM: usize = 15;
+}
+
+/// Byte offsets for the `old_constraint_entry` record.
+///
+/// Spec §9.5. Record length 8 B.
+pub(crate) mod old_constraint_entry {
+    /// Record length in bytes. Spec §9.5.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `control` (`u32`, little-endian). Spec §9.5.
+    pub(crate) const CONTROL: usize = 4;
+}

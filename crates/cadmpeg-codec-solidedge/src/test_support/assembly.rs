@@ -4,7 +4,7 @@
 use super::{cluster_and_map, document, put_reals, put_words, type_table, Object};
 
 /// The class names of an assembly document, by form.
-const ASSEMBLY_CLASSES: [&str; 13] = [
+const ASSEMBLY_CLASSES: [&str; 14] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -18,6 +18,7 @@ const ASSEMBLY_CLASSES: [&str; 13] = [
     "CLSID_JAsmPointConstraint",
     "CLSID_JAsmGearConstraint",
     "CLSID_JDoubleValue",
+    "CLSID_JAsmRefPlane",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;
@@ -171,6 +172,11 @@ pub(crate) fn assembly_document_with_structure(
 /// One relation object of an assembly.
 #[derive(Clone)]
 pub(crate) enum RelationSpec {
+    Raw {
+        id: u32,
+        form: u16,
+        bytes: Vec<u8>,
+    },
     Point {
         id: u32,
         operands: [u32; 2],
@@ -223,6 +229,10 @@ pub(crate) enum RelationSpec {
         flags: u32,
         dimension: u32,
     },
+    Short {
+        spec: Box<RelationSpec>,
+        len: usize,
+    },
     /// `spec` with `bytes` written at the object offset `at`; the object grows
     /// where they end past it.
     Patched {
@@ -236,14 +246,15 @@ impl RelationSpec {
     /// The object identifier.
     pub(crate) fn id(&self) -> u32 {
         match self {
-            Self::Point { id, .. }
+            Self::Raw { id, .. }
+            | Self::Point { id, .. }
             | Self::Gear { id, .. }
             | Self::Ground { id, .. }
             | Self::Planar { id, .. }
             | Self::Axial { id, .. }
             | Self::Tangent { id, .. }
             | Self::Angular { id, .. } => *id,
-            Self::Patched { spec, .. } => spec.id(),
+            Self::Patched { spec, .. } | Self::Short { spec, .. } => spec.id(),
         }
     }
 
@@ -259,6 +270,7 @@ impl RelationSpec {
 
     fn object(&self) -> Object {
         let (form, body) = match self {
+            Self::Raw { form, bytes, .. } => (*form, bytes.clone()),
             Self::Point {
                 operands,
                 picks,
@@ -353,6 +365,11 @@ impl RelationSpec {
                 put_words(&mut body, 42, &[1, *flags, *dimension]);
                 (ANGULAR_FORM, body)
             }
+            Self::Short { spec, len } => {
+                let mut object = spec.object();
+                object.body.truncate(*len - 8);
+                return object;
+            }
             Self::Patched { spec, at, bytes } => {
                 let mut object = spec.object();
                 let start = at.checked_sub(8).unwrap();
@@ -424,6 +441,17 @@ pub(crate) fn assembly_document_with_list(
     relations: &[RelationSpec],
     picks: &[u32],
 ) -> Vec<u8> {
+    assembly_document_with_relation_classes(occurrences, sites, list, relations, picks, false)
+}
+
+pub(crate) fn assembly_document_with_relation_classes(
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    list: Option<Vec<u8>>,
+    relations: &[RelationSpec],
+    picks: &[u32],
+    unprefixed: bool,
+) -> Vec<u8> {
     let mut extra: Vec<Object> = list
         .into_iter()
         .map(|body| Object {
@@ -450,7 +478,13 @@ pub(crate) fn assembly_document_with_list(
     }
     extra.extend(picks.iter().map(|id| pick_object(*id)));
     let ids: Vec<u32> = occurrences.iter().map(|spec| spec.id).collect();
-    assembly_document_full(&ids, occurrences, sites, None, extra)
+    let mut classes = ASSEMBLY_CLASSES;
+    if unprefixed {
+        for class in &mut classes[4..] {
+            *class = class.strip_prefix("CLSID_").unwrap_or(class);
+        }
+    }
+    assembly_document_with_classes(&ids, occurrences, sites, None, extra, &classes)
 }
 
 fn assembly_document_full(
@@ -459,6 +493,24 @@ fn assembly_document_full(
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
     extra: Vec<Object>,
+) -> Vec<u8> {
+    assembly_document_with_classes(
+        listed,
+        occurrences,
+        sites,
+        structure,
+        extra,
+        &ASSEMBLY_CLASSES,
+    )
+}
+
+fn assembly_document_with_classes(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    extra: Vec<Object>,
+    classes: &[&str],
 ) -> Vec<u8> {
     let mut collection = vec![0_u8; 12];
     put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
@@ -501,10 +553,7 @@ fn assembly_document_full(
     let mut files = vec![
         ("PSMcluster0".to_owned(), cluster),
         ("PSMspacemap/0x00000000".to_owned(), map),
-        (
-            "PSMtypetable".to_owned(),
-            type_table(&ASSEMBLY_CLASSES, &[]),
-        ),
+        ("PSMtypetable".to_owned(), type_table(classes, &[])),
     ];
     files.extend(streams);
     if let Some(structure) = structure {

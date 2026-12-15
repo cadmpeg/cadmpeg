@@ -138,3 +138,15 @@
 
 **Note.** The automation interface rejects the cam, path, axial parallel-offset and non-rotary gear operand combinations used for these controls. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
 
+
+### DR-1280. Old collection entry controls
+
+**Question.** What do the old collection control and entry controls select?
+
+**Known.** Collection form 1 stores a four-byte control after the count and
+entries with an identifier and a control word. Entry controls take values 0 and 1.
+Collection form 3 stores a byte bitmap and five-byte entries with a zero mark.
+
+**Need.** Save an assembly with one relation enabled, then suppressed. Compare
+the collection controls and the relation state.
+

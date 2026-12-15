@@ -1213,7 +1213,7 @@ name = "assembly_ground"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.6"
-anchor = "A `CLSID_JAsmGroundConstraint` object stores:"
+anchor = "An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores:"
 size = 116
 note = "The size is the length through the unit word; an object can be longer."
 
@@ -1256,7 +1256,7 @@ name = "assembly_planar"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.7"
-anchor = "A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:"
+anchor = "An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:"
 size = 52
 
 [[record.gap]]
@@ -1330,7 +1330,7 @@ name = "assembly_axial"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.7"
-anchor = "A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:"
+anchor = "An object of class `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 64 bytes long and continues:"
 size = 64
 
 [[record.gap]]
@@ -1408,7 +1408,7 @@ name = "assembly_tangent"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.7"
-anchor = "A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:"
+anchor = "An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 60 bytes long and continues:"
 size = 60
 
 [[record.gap]]
@@ -1529,7 +1529,7 @@ name = "assembly_angular"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.8"
-anchor = "A `CLSID_JAsmAngularConstraint` object is 54 bytes long."
+anchor = "An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long."
 size = 54
 
 [[record.gap]]
@@ -1754,7 +1754,7 @@ name = "assembly_point"
 kind = "byte"
 size = 62
 section = "9.9"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 
 [[record.gap]]
@@ -1767,42 +1767,42 @@ name = "operand_first"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.field]]
 name = "pick_first"
 offset = 12
 type = "u32"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.field]]
 name = "selector_first"
 offset = 16
 type = "u8"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.field]]
 name = "operand_second"
 offset = 17
 type = "u32"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.field]]
 name = "pick_second"
 offset = 21
 type = "u32"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.field]]
 name = "selector_second"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.gap]]
 offset = 26
@@ -1814,7 +1814,7 @@ name = "flags"
 offset = 30
 type = "u32"
 source = "spec"
-anchor = "A `CLSID_JAsmPointConstraint` object is 62 bytes long."
+anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
 [[record.gap]]
 offset = 34
@@ -1826,7 +1826,7 @@ name = "assembly_gear"
 kind = "byte"
 size = 41
 section = "9.10"
-anchor = "A `CLSID_JAsmGearConstraint` object is 41 bytes long."
+anchor = "An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long."
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 
 [[record.gap]]
@@ -1914,3 +1914,227 @@ offset = 8
 type = "f64"
 source = "spec"
 anchor = "has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at"
+
+[[record]]
+name = "assembly_planar_short"
+kind = "byte"
+size = 40
+section = "9.7"
+anchor = "These forms use the four operand and pick slots above."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object header."
+
+[[record.field]]
+name = 'operand_first'
+offset = 8
+type = 'u32'
+source = 'spec'
+anchor = '| 8 | identifier of the first operand `CLSID_JAsmReference` object (§9.2) |'
+
+[[record.field]]
+name = 'operand_second'
+offset = 12
+type = 'u32'
+source = 'spec'
+anchor = '| 12 | identifier of the second operand `CLSID_JAsmReference` object |'
+
+[[record.field]]
+name = 'pick_first'
+offset = 16
+type = 'u32'
+source = 'spec'
+anchor = '| 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |'
+
+[[record.field]]
+name = 'pick_second'
+offset = 20
+type = 'u32'
+source = 'spec'
+anchor = '| 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |'
+
+[[record.gap]]
+offset = 24
+size = 16
+note = "Control bytes kept without interpretation."
+
+[[record]]
+name = "assembly_axial_short"
+kind = "byte"
+size = 32
+section = "9.7"
+anchor = "These forms use the four operand and pick slots above."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object header."
+
+[[record.field]]
+name = 'operand_first'
+offset = 8
+type = 'u32'
+source = 'spec'
+anchor = '| 8 | identifier of the first operand `CLSID_JAsmReference` object (§9.2) |'
+
+[[record.field]]
+name = 'operand_second'
+offset = 12
+type = 'u32'
+source = 'spec'
+anchor = '| 12 | identifier of the second operand `CLSID_JAsmReference` object |'
+
+[[record.field]]
+name = 'pick_first'
+offset = 16
+type = 'u32'
+source = 'spec'
+anchor = '| 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |'
+
+[[record.field]]
+name = 'pick_second'
+offset = 20
+type = 'u32'
+source = 'spec'
+anchor = '| 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |'
+
+[[record.gap]]
+offset = 24
+size = 8
+note = "Control bytes kept without interpretation."
+
+[[record]]
+name = "assembly_axial_intermediate"
+kind = "byte"
+size = 52
+section = "9.7"
+anchor = "These forms use the four operand and pick slots above."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object header."
+
+[[record.field]]
+name = 'operand_first'
+offset = 8
+type = 'u32'
+source = 'spec'
+anchor = '| 8 | identifier of the first operand `CLSID_JAsmReference` object (§9.2) |'
+
+[[record.field]]
+name = 'operand_second'
+offset = 12
+type = 'u32'
+source = 'spec'
+anchor = '| 12 | identifier of the second operand `CLSID_JAsmReference` object |'
+
+[[record.field]]
+name = 'pick_first'
+offset = 16
+type = 'u32'
+source = 'spec'
+anchor = '| 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |'
+
+[[record.field]]
+name = 'pick_second'
+offset = 20
+type = 'u32'
+source = 'spec'
+anchor = '| 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |'
+
+[[record.gap]]
+offset = 24
+size = 28
+note = "Control bytes kept without interpretation."
+
+[[record]]
+name = "old_constraints_collection"
+kind = "byte"
+size = 24
+section = "9.5"
+anchor = "The old collection header stores a marker"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "self_reference"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "document_reference"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "tag"
+offset = 12
+type = "u8"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "type_word"
+offset = 13
+type = "u16"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "form"
+offset = 15
+type = "u8"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "count"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record.field]]
+name = "control"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "The old collection header stores a marker"
+
+[[record]]
+name = "old_constraint_entry"
+kind = "byte"
+size = 8
+section = "9.5"
+anchor = "Each eight-byte entry stores a relation identifier and an entry control word."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.field]]
+name = "object"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Each eight-byte entry stores a relation identifier and an entry control word."
+
+[[record.field]]
+name = "control"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "Each eight-byte entry stores a relation identifier and an entry control word."
