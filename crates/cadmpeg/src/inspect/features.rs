@@ -4,32 +4,37 @@
 //! The command reads the format's feature listing through
 //! [`cadmpeg_registry::scan_design`]. `--input-format` selects the reader
 //! through [`cadmpeg_registry::scan_design_as`]. A reader with no feature
-//! scan, and a file whose format is not recognized, are operational errors.
-//! A scan that stops on a ceiling or a partial record keeps the admitted
-//! census, the operand state, and the stop reason.
+//! scan, a file whose format is not recognized, and a scan that stops before
+//! detection selects a format are operational errors. A scan that stops on a
+//! ceiling or a partial record keeps the admitted census and the stop reason.
 
 use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 
-use anyhow::{anyhow, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
-use cadmpeg_core::scan::{DesignScan, Operands, ScanLimits, StopReason, Suppressed, SystemClock};
+use anyhow::{anyhow, bail, Context, Result};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, View,
+};
+use cadmpeg_core::scan::{DesignScan, ScanLimits, StopReason, SystemClock};
 use cadmpeg_core::CodecError;
+use cadmpeg_registry::{InputCatalog, ResolvedSource};
 use clap::Args;
 use serde::Serialize;
 
 use super::FileArg;
+use crate::query::cell;
 use crate::LimitProfile;
 
 /// Arguments for `cadmpeg inspect features`.
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     #[command(flatten)]
-    file: FileArg,
-    /// Write the scan as JSON.
+    pub(super) file: FileArg,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,
-    /// Resource-limit profile applied while reading the file.
+    /// Resource-limit profile of the read and of the scan.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
     /// Override the profile's maximum number of physical input bytes.
@@ -53,13 +58,24 @@ impl crate::commands::reporting::ReportBody for FeaturesReport<'_> {}
 /// # Errors
 ///
 /// Returns an operational error when the file cannot be read, when the file
-/// exceeds the input cap, when detection selects no reader, or when the
+/// exceeds the input cap, when the scan selects no reader, or when the
 /// selected reader has no feature scan.
 pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
-    let (admission, limits) = budgets(args.limits, args.max_input_bytes);
-    let scan = scan_file(args.file.path(), args.input_format, admission, limits)?;
-    if let Some(message) = unavailable(&scan) {
-        anyhow::bail!("{message}");
+    let path = args.file.path();
+    let admission = args.limits.limits(args.max_input_bytes);
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy { limits: admission };
+    let (_ctx, root) = DecodeContext::read_root(&mut file, &arena, &policy, DecodeDepth::Container)
+        .map_err(|error| input_error(path, error))?;
+    let clock = SystemClock::default();
+    let limits = scan_limits(admission)?;
+    let scan = match args.input_format {
+        Some(descriptor) => cadmpeg_registry::scan_design_as(root, limits, &clock, descriptor),
+        None => cadmpeg_registry::scan_design(root, limits, &clock),
+    };
+    if let Some(message) = unavailable(&scan, path, || detected_format(&policy, root.window())) {
+        bail!("{}: {message}", path.display());
     }
     if args.json {
         let payload = FeaturesReport {
@@ -76,31 +92,44 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     Ok(())
 }
 
-fn budgets(profile: LimitProfile, max_input_bytes: Option<u64>) -> (ResourceLimits, ScanLimits) {
-    let admission = profile.limits(max_input_bytes);
-    let mut scan = ScanLimits::default();
-    if admission.max_input_bytes < scan.source_bytes {
-        scan.source_bytes = admission.max_input_bytes;
-    }
-    (admission, scan)
+/// The scan ceilings of a limit profile: its expansion, retention, entity,
+/// and recursion ceilings, and the default elapsed-time ceiling. A nested
+/// document is read again from expanded bytes, so the read ceiling is the
+/// input ceiling plus the expansion ceiling.
+fn scan_limits(limits: ResourceLimits) -> Result<ScanLimits> {
+    let source_bytes = limits
+        .max_input_bytes
+        .checked_add(limits.max_decompressed_bytes_total)
+        .context("the input ceiling plus the expansion ceiling exceeds 2^64 bytes")?;
+    Ok(ScanLimits {
+        source_bytes,
+        expanded_bytes: limits.max_decompressed_bytes_total,
+        retained_bytes: limits.max_retained_bytes,
+        feature_count: limits.max_entities,
+        nesting_depth: limits.max_recursion_depth,
+        ..ScanLimits::default()
+    })
 }
 
-fn scan_file(
-    path: &Path,
-    forced: Option<&cadmpeg_registry::NativeDescriptor>,
-    admission: ResourceLimits,
-    limits: ScanLimits,
-) -> Result<DesignScan> {
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+/// The format that full detection selects, for a file the scan cannot name.
+fn detected_format(policy: &DecodePolicy, bytes: &[u8]) -> Option<String> {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy { limits: admission };
-    let (_ctx, root) = DecodeContext::read_root(&mut file, &arena, &policy, DecodeDepth::Container)
-        .map_err(|error| input_error(path, error))?;
-    let clock = SystemClock::default();
-    Ok(match forced {
-        Some(descriptor) => cadmpeg_registry::scan_design_as(root, limits, &clock, descriptor),
-        None => cadmpeg_registry::scan_design(root, limits, &clock),
-    })
+    let ctx = DecodeContext::new(&arena, policy, DecodeDepth::Container);
+    let mut source = Cursor::new(bytes);
+    let prefix = cadmpeg_container::compound::read_detection_prefix(
+        &ctx,
+        &mut source,
+        cadmpeg_registry::DETECTION_PREFIX_LEN,
+    )
+    .ok()?;
+    let inputs = InputCatalog::with_builtins();
+    let resolved =
+        inputs.resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut source, None);
+    match resolved {
+        Ok(ResolvedSource::Native { codec, .. }) => Some(codec.id().as_str().to_owned()),
+        Ok(ResolvedSource::Cadir) => Some("cadir".to_owned()),
+        Ok(ResolvedSource::Unrecognized) | Err(_) => None,
+    }
 }
 
 fn input_error(path: &Path, error: CodecError) -> anyhow::Error {
@@ -110,44 +139,46 @@ fn input_error(path: &Path, error: CodecError) -> anyhow::Error {
     }
 }
 
-fn unavailable(scan: &DesignScan) -> Option<String> {
+/// Why the scan lists nothing, or `None` when it lists the admitted rows.
+///
+/// `detect` names the format of a file the scan did not select a reader for.
+fn unavailable(
+    scan: &DesignScan,
+    path: &Path,
+    detect: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let format = || scan.format.clone().or_else(detect);
+    let query = format!("run: cadmpeg query features {}", path.display());
     match &scan.stop_reason {
-        Some(StopReason::Unrecognized) => Some(
-            "the file format was not recognized, so there is no bounded feature scan".to_owned(),
-        ),
-        Some(StopReason::Unsupported(detail)) => {
-            let detail = sanitize(detail);
-            Some(match scan.format.as_deref() {
-                Some(format) => {
-                    format!("{} has no bounded feature scan: {detail}", sanitize(format))
-                }
-                None => format!("the file has no bounded feature scan: {detail}"),
-            })
-        }
-        Some(
-            StopReason::SourceBytes
-            | StopReason::ExpandedBytes
-            | StopReason::RetainedBytes
-            | StopReason::ElapsedTime
-            | StopReason::FeatureCount
-            | StopReason::NestingDepth
-            | StopReason::Cancelled
-            | StopReason::Truncated(_)
-            | StopReason::Malformed(_),
-        )
-        | None => None,
+        Some(StopReason::Unrecognized) => Some(match format() {
+            Some(format) => format!("{} has no bounded feature scan; {query}", cell(&format)),
+            None => "the file format was not recognized".to_owned(),
+        }),
+        Some(StopReason::Unsupported(detail)) => Some(match format() {
+            Some(format) => format!(
+                "{} has no bounded feature scan ({}); {query}",
+                cell(&format),
+                cell(detail)
+            ),
+            None => format!("the file has no bounded feature scan ({})", cell(detail)),
+        }),
+        Some(reason) if scan.format.is_none() => Some(format!(
+            "the scan stopped before it selected a reader: {}",
+            stop_text(reason)
+        )),
+        Some(_) | None => None,
     }
 }
 
 fn render(scan: &DesignScan) -> String {
     let mut out = String::new();
     let format = scan.format.as_deref().unwrap_or("unrecognized");
-    push(&mut out, &format!("format: {}", sanitize(format)));
+    push(&mut out, &format!("format: {}", cell(format)));
     if let Some(version) = &scan.source_version {
-        push(&mut out, &format!("source_version: {}", sanitize(version)));
+        push(&mut out, &format!("source_version: {}", cell(version)));
     }
     if let Some(kind) = &scan.document_kind {
-        push(&mut out, &format!("document_kind: {}", sanitize(kind)));
+        push(&mut out, &format!("document_kind: {}", cell(kind)));
     }
     push(&mut out, &format!("bytes_read: {}", scan.bytes_read));
     let census = scan.census.as_ref();
@@ -169,19 +200,10 @@ fn render(scan: &DesignScan) -> String {
         push(&mut out, &format!("stop: {}", stop_text(reason)));
     }
     push(&mut out, "");
-    push(&mut out, "ordinal\tkind\tsuppressed\toperands");
+    push(&mut out, "ordinal\tkind");
     if let Some(census) = census {
         for row in &census.rows {
-            push(
-                &mut out,
-                &format!(
-                    "{}\t{}\t{}\t{}",
-                    row.ordinal,
-                    sanitize(&row.kind),
-                    suppression(row.suppressed),
-                    operand_state(row.operands),
-                ),
-            );
+            push(&mut out, &format!("{}\t{}", row.ordinal, cell(&row.kind)));
         }
     }
     out
@@ -202,38 +224,9 @@ fn stop_text(reason: &StopReason) -> String {
         StopReason::Unrecognized => ("unrecognized", None),
     };
     match detail {
-        Some(detail) => format!("{kind}: {}", sanitize(detail)),
+        Some(detail) => format!("{kind}: {}", cell(detail)),
         None => kind.to_owned(),
     }
-}
-
-fn suppression(value: Suppressed) -> &'static str {
-    match value {
-        Suppressed::Yes => "yes",
-        Suppressed::No => "no",
-        Suppressed::Unknown => "unknown",
-    }
-}
-
-fn operand_state(value: Operands) -> &'static str {
-    match value {
-        Operands::Resolved => "resolved",
-        Operands::Unresolved => "unresolved",
-        Operands::Unknown => "unknown",
-    }
-}
-
-fn sanitize(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fn push(out: &mut String, text: &str) {
@@ -244,8 +237,9 @@ fn push(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::Path;
 
-    use cadmpeg_core::scan::{FeatureCensus, FeatureRow, Operands, Readability, Suppressed};
+    use cadmpeg_core::scan::{FeatureCensus, FeatureRow, Readability, StopReason};
 
     use super::{render, unavailable, FeaturesReport};
     use crate::commands::reporting::command_report_json;
@@ -254,7 +248,7 @@ mod tests {
         let mut counts = BTreeMap::new();
         counts.insert("a\tb\nc\rd".to_owned(), 1);
         cadmpeg_core::scan::DesignScan {
-            format: Some("sldprt".to_owned()),
+            format: Some("f3d".to_owned()),
             source_version: None,
             document_kind: None,
             readability: Readability::Unknown("FeatureCount".to_owned()),
@@ -264,14 +258,12 @@ mod tests {
                 rows: vec![FeatureRow {
                     ordinal: 0,
                     kind: "a\tb\nc\rd".to_owned(),
-                    suppressed: Suppressed::No,
-                    operands: Operands::Unknown,
                 }],
                 complete: false,
             }),
             declared_sizes: Vec::new(),
             bytes_read: 12,
-            stop_reason: Some(cadmpeg_core::scan::StopReason::FeatureCount),
+            stop_reason: Some(StopReason::FeatureCount),
         }
     }
 
@@ -282,14 +274,12 @@ mod tests {
             .lines()
             .find(|line| line.starts_with("0\t"))
             .expect("feature row");
-        assert_eq!(
-            row.split('\t').collect::<Vec<_>>(),
-            ["0", "a\\tb\\nc\\rd", "no", "unknown"]
-        );
-        assert!(text.contains("format: sldprt\n"));
+        assert_eq!(row.split('\t').collect::<Vec<_>>(), ["0", "a\\tb\\nc\\rd"]);
+        assert!(text.contains("format: f3d\n"));
         assert!(text.contains("scanned: 1\n"));
         assert!(text.contains("complete: no\n"));
         assert!(text.contains("stop: feature_count\n"));
+        assert!(text.contains("\nordinal\tkind\n"));
         assert!(!text.contains("total:"));
     }
 
@@ -310,30 +300,53 @@ mod tests {
         assert_eq!(value["status"], "ok");
         assert!(value["refusal"].is_null());
         assert_eq!(value["subcommand"], "features");
-        assert_eq!(value["scan"]["format"], "sldprt");
+        assert_eq!(value["scan"]["format"], "f3d");
         assert_eq!(value["scan"]["stop_reason"]["kind"], "feature_count");
-        assert_eq!(value["scan"]["census"]["rows"][0]["kind"], "a\tb\nc\rd");
-        assert_eq!(value["scan"]["census"]["rows"][0]["operands"], "unknown");
+        assert_eq!(
+            value["scan"]["census"]["rows"][0],
+            cadmpeg_core::json!({"ordinal": 0, "kind": "a\tb\nc\rd"})
+        );
         assert_eq!(value["scan"]["census"]["complete"], false);
     }
 
     #[test]
-    fn unavailable_names_the_detected_format() {
+    fn unavailable_names_the_format_and_the_query_view() {
+        let path = Path::new("part.step");
         let mut scan = partial();
         scan.format = Some("step".to_owned());
         scan.census = None;
-        scan.stop_reason = Some(cadmpeg_core::scan::StopReason::Unsupported(
+        scan.stop_reason = Some(StopReason::Unsupported(
             "reader has no design scan".to_owned(),
         ));
         assert_eq!(
-            unavailable(&scan).as_deref(),
-            Some("step has no bounded feature scan: reader has no design scan")
+            unavailable(&scan, path, || None).as_deref(),
+            Some(
+                "step has no bounded feature scan (reader has no design scan); \
+                 run: cadmpeg query features part.step"
+            )
         );
         scan.format = None;
-        scan.stop_reason = Some(cadmpeg_core::scan::StopReason::Unrecognized);
+        scan.stop_reason = Some(StopReason::Unsupported(
+            "compound reader has no bounded feature scan".to_owned(),
+        ));
         assert_eq!(
-            unavailable(&scan).as_deref(),
-            Some("the file format was not recognized, so there is no bounded feature scan")
+            unavailable(&scan, path, || Some("ironcad".to_owned())).as_deref(),
+            Some(
+                "ironcad has no bounded feature scan (compound reader has no bounded \
+                 feature scan); run: cadmpeg query features part.step"
+            )
         );
+        scan.stop_reason = Some(StopReason::Unrecognized);
+        assert_eq!(
+            unavailable(&scan, path, || None).as_deref(),
+            Some("the file format was not recognized")
+        );
+        scan.stop_reason = Some(StopReason::Truncated("ZIP end record".to_owned()));
+        assert_eq!(
+            unavailable(&scan, path, || None).as_deref(),
+            Some("the scan stopped before it selected a reader: truncated: ZIP end record")
+        );
+        scan.format = Some("f3d".to_owned());
+        assert_eq!(unavailable(&scan, path, || None), None);
     }
 }

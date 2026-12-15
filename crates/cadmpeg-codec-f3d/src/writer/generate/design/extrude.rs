@@ -11,6 +11,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -121,7 +122,7 @@ pub(super) fn plan<'a>(
         preceding,
         region: ProfileRegion { loops, open_curve },
         linear,
-    } = rows.profiled(&extrude.profile)?;
+    } = rows.profiled(&extrude.profile, extrude.loops)?;
     let reversed = direction(extrude)?;
     let sign = if reversed { -1.0 } else { 1.0 };
     let amount = amount(extrude)?;
@@ -219,7 +220,7 @@ fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
         Some(ExtrudeDirection::Along { .. }) => None,
     };
     let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        && extrude.loops.is_none()
+        && matches!(extrude.loops, None | Some(LoopNesting::EveryLevel))
         && extrude.draft.is_none()
         && extrude.native_options.is_empty()
         && extrude.fit.is_none()

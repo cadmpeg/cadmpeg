@@ -107,6 +107,7 @@ fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
         .collect();
     let features: OrderedSelection = Selection {

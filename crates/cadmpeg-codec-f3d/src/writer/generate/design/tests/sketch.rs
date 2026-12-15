@@ -111,6 +111,7 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .expect("one pick"),
             ),

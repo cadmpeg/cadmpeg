@@ -365,6 +365,7 @@ impl Operand<'_> {
             domain: None,
             witness,
             resolved: None,
+            resolution: None,
         })
     }
 
@@ -551,6 +552,7 @@ fn named_component(record: &MateRecord, index: usize, tree: &Tree) -> JointConne
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }])),
         None => JointConnector::Entity(unread()),
     }
@@ -1126,6 +1128,7 @@ fn face_connector(face: (&OccurrenceId, &str)) -> Option<JointConnector> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Some(JointConnector::Entity(Selection {
         at: Anchor::Current,

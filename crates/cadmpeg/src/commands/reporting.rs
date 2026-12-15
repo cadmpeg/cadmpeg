@@ -203,16 +203,69 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
     }
 }
 
+/// The files a command report names.
+#[derive(Clone, Copy)]
+pub(crate) enum Outputs<'a> {
+    /// The command writes no file.
+    None,
+    /// The paths a dry-run would write, the decode sidecar included. Empty
+    /// when the dry-run names no file.
+    Planned(&'a [String]),
+    /// The files the command wrote. Empty when it wrote to standard output.
+    Written(&'a [WrittenOutput]),
+}
+
+/// One file a command wrote.
+#[derive(Debug, Serialize)]
+pub(crate) struct WrittenOutput {
+    path: String,
+    /// `cad` for an output of the encode, `decode_sidecar` for the decode
+    /// sidecar beside a CADIR output.
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entities: Option<usize>,
+}
+
+impl WrittenOutput {
+    /// The files `artifact` names, in the plan's output order, then the
+    /// decode sidecar.
+    pub(crate) fn of(artifact: &EmittedArtifact) -> Vec<Self> {
+        let EmittedArtifact::File { written, sidecar } = artifact else {
+            return Vec::new();
+        };
+        let mut outputs = written
+            .iter()
+            .map(|file| Self {
+                path: file.path.display().to_string(),
+                kind: "cad",
+                sha256: Some(file.sha256.to_string()),
+                entities: Some(file.entities),
+            })
+            .collect::<Vec<_>>();
+        if let SidecarPersistOutcome::Wrote(path) = sidecar {
+            outputs.push(Self {
+                path: path.display().to_string(),
+                kind: "decode_sidecar",
+                sha256: None,
+                entities: None,
+            });
+        }
+        outputs
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum CommandReportBody<'a> {
     Ok {
         load: crate::application::document::LoadReports<'a>,
         check_report: Option<&'a ValidationReport>,
         export: Option<&'a ExportReport>,
-        /// Set on a dry-run. Absent on every other report.
-        dry_run: Option<bool>,
-        /// Paths the dry-run would write. Empty when the dry-run names no file.
-        planned_outputs: Option<&'a [String]>,
+        /// The command ran with `--dry-run`.
+        dry_run: bool,
+        /// The files the command wrote or plans to write.
+        outputs: Outputs<'a>,
         /// The `edit` command's applied changes and their impact.
         edit: Option<&'a serde_json::Value>,
     },
@@ -221,6 +274,8 @@ pub(crate) enum CommandReportBody<'a> {
         Option<crate::application::document::LoadReports<'a>>,
         bool,
     ),
+    /// An operational failure, with its message, on a dry-run or not.
+    Failed(&'a str, bool),
 }
 
 /// Reports completed by a command.
@@ -230,10 +285,12 @@ pub(super) struct Reports<'a> {
     load: crate::application::document::LoadReports<'a>,
     check_report: Option<&'a ValidationReport>,
     export: Option<&'a ExportReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dry_run: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dry_run: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     planned_outputs: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    written_outputs: Option<&'a [WrittenOutput]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     edit: Option<&'a serde_json::Value>,
 }
@@ -247,14 +304,21 @@ impl CommandReportBody<'_> {
                 check_report,
                 export,
                 dry_run,
-                planned_outputs,
+                outputs,
                 edit,
             } => Payload::Ok(Reports {
                 load: *load,
                 check_report: *check_report,
                 export: *export,
                 dry_run: *dry_run,
-                planned_outputs: *planned_outputs,
+                planned_outputs: match outputs {
+                    Outputs::Planned(paths) => Some(paths),
+                    Outputs::None | Outputs::Written(_) => None,
+                },
+                written_outputs: match outputs {
+                    Outputs::Written(files) => Some(files),
+                    Outputs::None | Outputs::Planned(_) => None,
+                },
                 edit: *edit,
             }),
             Self::Refused(refusal, load, dry_run) => {
@@ -268,13 +332,30 @@ impl CommandReportBody<'_> {
                         }),
                         check_report: reports.check,
                         export: reports.export,
-                        dry_run: dry_run.then_some(true),
+                        dry_run: *dry_run,
                         planned_outputs: None,
+                        written_outputs: None,
                         edit: None,
                     },
                     refusal,
                 )
             }
+            Self::Failed(message, dry_run) => Payload::Failed(
+                Reports {
+                    load: crate::application::document::LoadReports {
+                        decode_report: None,
+                        read_report: None,
+                        sidecar_stale: None,
+                    },
+                    check_report: None,
+                    export: None,
+                    dry_run: *dry_run,
+                    planned_outputs: None,
+                    written_outputs: None,
+                    edit: None,
+                },
+                message,
+            ),
         }
     }
 }
@@ -367,6 +448,13 @@ fn write_export_notes(
             report.format()
         )?;
     }
+    if !listing::verbose() {
+        return listing::write_summary(
+            writer,
+            &format!("{} export losses", report.format()),
+            report.losses.iter().map(|loss| loss.severity),
+        );
+    }
     if !report.losses.is_empty() {
         writeln!(writer, "{} export losses:", report.format())?;
         if write_losses(writer, &report.losses)? {
@@ -376,11 +464,14 @@ fn write_export_notes(
     Ok(())
 }
 
+/// The outcome a command report states, which the exit status follows:
+/// `ok` exits 0, `refused` 1, and `failed` 2.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum CommandStatus {
     Ok,
     Refused,
+    Failed,
 }
 
 /// A body a command report may carry.
@@ -400,6 +491,8 @@ impl<T: ReportBody + ?Sized> ReportBody for &T {}
 pub(crate) enum Payload<'a, P: ReportBody> {
     Ok(P),
     Refused(P, &'a ConversionRefusal),
+    /// An operational failure and its message.
+    Failed(P, &'a str),
 }
 
 impl<P: ReportBody> Serialize for Payload<'_, P> {
@@ -408,6 +501,8 @@ impl<P: ReportBody> Serialize for Payload<'_, P> {
         struct Fields<'a, P> {
             status: CommandStatus,
             refusal: Option<crate::application::refusal::RefusalReport<'a>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
             #[serde(flatten)]
             payload: P,
         }
@@ -415,11 +510,23 @@ impl<P: ReportBody> Serialize for Payload<'_, P> {
             Self::Ok(payload) => Fields {
                 status: CommandStatus::Ok,
                 refusal: None,
+                error: None,
                 payload,
             },
             Self::Refused(payload, refusal) => Fields {
-                status: CommandStatus::Refused,
+                status: if refusal.exit_code() == 1 {
+                    CommandStatus::Refused
+                } else {
+                    CommandStatus::Failed
+                },
                 refusal: Some(refusal.report()),
+                error: None,
+                payload,
+            },
+            Self::Failed(payload, message) => Fields {
+                status: CommandStatus::Failed,
+                refusal: None,
+                error: Some(message),
                 payload,
             },
         };
@@ -486,9 +593,11 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     };
     let mut report = CommandReport::new(command, payload);
     if command == "check"
+        && !crate::standard_input::is_spooled(input)
         && match payload {
             Payload::Ok(_) => true,
             Payload::Refused(_, refusal) => refusal.evidence().reports.check.is_some(),
+            Payload::Failed(..) => false,
         }
     {
         report.input_path = Some(std::fs::canonicalize(input)?);
@@ -512,19 +621,17 @@ fn write_report_text<P: ReportBody>(
     )
     .map_err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::from)?;
     bytes.push(b'\n');
-    let label = match output {
+    match output {
         ReportDestination::Stdout => {
             let mut stdout = io::stdout().lock();
             stdout.write_all(&bytes)?;
             stdout.flush()?;
-            Path::new("-")
         }
         ReportDestination::File(file) => {
             file.write_with(input, |writer| Ok(writer.write_all(&bytes)?))?;
-            file.path.as_path()
+            eprintln!("wrote report {}", file.path.display());
         }
-    };
-    eprintln!("wrote report {}", label.display());
+    }
     Ok(())
 }
 
@@ -567,6 +674,21 @@ pub(crate) fn print_decode_report(
     for line in listing::collapse_repeats(dialects) {
         writeln!(writer, "{line}")?;
     }
+    if !listing::verbose() {
+        listing::write_summary(
+            &mut writer,
+            "losses",
+            report.losses.iter().map(|loss| loss.severity),
+        )?;
+        if !report.notes.is_empty() {
+            writeln!(
+                writer,
+                "notes: {}; --verbose lists them",
+                report.notes.len()
+            )?;
+        }
+        return writer.flush();
+    }
     let mut shortened = false;
     if !report.losses.is_empty() {
         writeln!(writer, "losses:")?;
@@ -587,7 +709,12 @@ fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool
         writer,
         losses.iter().map(|loss| Entry {
             severity: loss.severity,
-            label: format!("[{}/{}] {}", loss.severity, loss.code.category(), loss.code),
+            label: format!(
+                "[{}/{}] {}",
+                loss.severity,
+                loss.code.category(),
+                cadmpeg_ir::report::strictness::code_name(&loss.code)
+            ),
             message: &loss.message,
             entity: None,
         }),
@@ -629,10 +756,20 @@ pub(crate) fn print_check_report(
         report.error_count(),
         report.warning_count()
     )?;
-    for (kind, count) in &report.entity_counts {
-        if *count > 0 {
-            writeln!(writer, "  {kind}: {count}")?;
+    if listing::verbose() {
+        for (kind, count) in &report.entity_counts {
+            if *count > 0 {
+                writeln!(writer, "  {kind}: {count}")?;
+            }
         }
+    } else {
+        let kinds = report
+            .entity_counts
+            .values()
+            .filter(|count| **count > 0)
+            .count();
+        let total: usize = report.entity_counts.values().sum();
+        writeln!(writer, "  entities: {total} in {kinds} kind(s)")?;
     }
     let shortened = listing::write_entries(
         &mut writer,

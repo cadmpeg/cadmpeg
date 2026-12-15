@@ -7,7 +7,6 @@
 
 use super::DesignPipeConstruction;
 use crate::ids::design_segment;
-use crate::native::F3dNative;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -346,21 +345,26 @@ impl<'a> PipeIndex<'a> {
 }
 
 /// Reject a native document whose Pipe construction lacks its complete relation.
-pub(crate) fn admit_native(native: &F3dNative) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    if !native
-        .design_parameter_scopes
+pub(crate) fn admit_scopes(
+    design_parameter_scopes: &[DesignParameterScope],
+    design_types: &[SegmentType],
+    design_record_headers: &[DesignRecordHeader],
+    design_parameter_owners: &[DesignParameterOwner],
+    design_construction_operand_groups: &[DesignConstructionOperandGroup],
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    if !design_parameter_scopes
         .iter()
         .any(|scope| matches!(scope.payload(), DesignScopePayload::Pipe(Some(_))))
     {
         return Ok(());
     }
     let index = PipeIndex::new(
-        &native.design_types,
-        &native.design_record_headers,
-        &native.design_parameter_owners,
-        &native.design_construction_operand_groups,
+        design_types,
+        design_record_headers,
+        design_parameter_owners,
+        design_construction_operand_groups,
     );
-    for scope in &native.design_parameter_scopes {
+    for scope in design_parameter_scopes {
         if let DesignScopePayload::Pipe(Some(pipe)) = scope.payload() {
             if index.check_relation(scope, pipe).is_none() {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidCollection(format!(

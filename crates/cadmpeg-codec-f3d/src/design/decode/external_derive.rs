@@ -78,7 +78,7 @@ pub(crate) fn decode_external_derives(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let Some(frames) = scan.design_primary_frames(&entry.name)? else {
+        let Some(frames) = super::meta::scan_cached_primary_frames(scan, &entry.name)? else {
             continue;
         };
         let Some(view) = scan.entry_view(&entry.name) else {

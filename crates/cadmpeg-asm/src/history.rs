@@ -295,7 +295,10 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    let mut by_node = HashMap::with_capacity(states.len());
+    let mut by_node = crate::brep::FastMap::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for (ordinal, state) in states.iter().enumerate() {
         by_node.insert(state.node_index, ordinal);
     }
@@ -318,7 +321,10 @@ pub fn walk_entity_versions_until(
     for id in 0..active_count {
         versions.insert(id, id);
     }
-    let mut visited = HashSet::with_capacity(states.len());
+    let mut visited = crate::brep::FastSet::with_capacity_and_hasher(
+        states.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     loop {
         let state = &states[ordinal];
         if !visited.insert(state.node_index) {
@@ -644,6 +650,7 @@ pub fn dense_record_archive(
         return Ok(None);
     }
     records.truncate(active);
+    records.reserve(archived_count);
     if archived_count != 0 {
         for span in spans {
             let rows = match span {
@@ -731,7 +738,10 @@ pub fn historical_record_archive(
 ) -> Option<HashMap<i64, Record>> {
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities = HashMap::with_capacity(total);
+    let mut revision_entities = crate::brep::FastMap::with_capacity_and_hasher(
+        total,
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }
@@ -1053,7 +1063,7 @@ fn frame_history_chain_inner(
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };
-    let mut states = Vec::new();
+    let mut states = Vec::with_capacity(offsets.len());
     for (ordinal, &offset) in offsets.iter().enumerate() {
         let header = match read_delta_state_header(bytes, offset, width) {
             DeltaStateHeaderRead::Framed(header) => header,
@@ -1081,14 +1091,21 @@ fn frame_history_chain_inner(
         };
         let mut chain_records = Vec::with_capacity(framed.len());
         for record in framed {
-            chain_records.push(ChainRecord {
-                revision_id: None,
-                offset: record.offset,
-                len: record.len,
-                name: record.name.clone(),
-            });
             if let Some(map) = preframed.as_deref_mut() {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name.clone(),
+                });
                 map.insert(record.offset, record);
+            } else {
+                chain_records.push(ChainRecord {
+                    revision_id: None,
+                    offset: record.offset,
+                    len: record.len,
+                    name: record.name,
+                });
             }
         }
         states.push(ChainState {

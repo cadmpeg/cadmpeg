@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::ExternalDocument;
 
 use super::{PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
 use crate::bytes::utf16::Utf16View;
@@ -240,42 +240,6 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         identity_losses,
         ..XrefTable::default()
     })
-}
-
-pub(crate) fn state_file_identity(
-    model: &mut cadmpeg_ir::document::Model,
-    table: Option<&XrefTable>,
-    lineage_urn: Option<&str>,
-) {
-    let path = table
-        .filter(|table| !table.documents.is_empty())
-        .and_then(|table| table.references.first())
-        .and_then(|reference| NonBlankString::new(reference.from.as_str()));
-    let lineage = lineage_urn.and_then(NonBlankString::new);
-    if path.is_none() && lineage.is_none() {
-        return;
-    }
-    if !model
-        .product_definitions
-        .iter()
-        .any(ProductDefinition::is_root)
-    {
-        crate::tree::file_root(model);
-    }
-    for root in model
-        .product_definitions
-        .iter_mut()
-        .filter(|row| row.is_root())
-    {
-        if let Storage::File { document, .. } = &mut root.storage {
-            if let Some(path) = &path {
-                document.path.get_or_insert_with(|| path.clone());
-            }
-            if let Some(lineage) = &lineage {
-                document.document_id.get_or_insert_with(|| lineage.clone());
-            }
-        }
-    }
 }
 
 #[cfg(test)]

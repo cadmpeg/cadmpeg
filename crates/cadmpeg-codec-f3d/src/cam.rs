@@ -4,15 +4,15 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::Identity as NativeId;
-use cadmpeg_ir::report::loss::LossNote;
-use records::{
+use crate::records::cam::{
     Manufacturing, ManufacturingOperation, ManufacturingParameter, ManufacturingSelection,
     ManufacturingSetup, ManufacturingSource, ManufacturingStock, ManufacturingStrategy,
     ManufacturingTool, ManufacturingWcs,
 };
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::Identity as NativeId;
+use cadmpeg_ir::report::loss::LossNote;
 use roxmltree::Node;
 
 use crate::container::ContainerScan;
@@ -21,7 +21,6 @@ use crate::loss::F3dLossCode;
 type XmlNode<'a> = Node<'a, 'a>;
 
 pub(crate) mod project;
-pub(crate) mod records;
 mod tools;
 
 fn document_member(name: &str) -> bool {

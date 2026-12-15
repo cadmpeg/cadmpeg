@@ -51,7 +51,7 @@ Records `root_instance_empty_path_frame`, `root_instance_empty_path_separated_fr
 Records `assembly_wide_operand_path_identity_locator`, `assembly_wide_operand_path_matrix_locator`: Offsets are relative to the locator indexed header.
 Records `ordinary_rigid_group_tail_76`, `ordinary_rigid_group_tail_88`: Offsets are relative to the end of the LP-UTF16 kind.
 Records `legacy_attributed_external_placement_identity_tail`, `legacy_attributed_external_placement_matrix_tail`: Offsets are relative to the byte after the identity flag.
-Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`: Offsets are relative to the construction marker plus 38.
+Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`, `thread_standard_typed_owners_trailer`: Offsets are relative to the construction marker plus 38.
 Records `marked_reference_box_prefix`, `prefixed_marked_reference_box_prefix`, `extended_prefixed_marked_reference_box_prefix`: Scope-relative prefix through the ordered reference count.
 
 ## Composite types
@@ -769,8 +769,8 @@ Parsed by:
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the marked prefix, offsets 11 through 19 are zero |
 | 20 | 1 | `feature_form` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean · value `1` |
 | 21 | 1 | `flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean |
-| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offsets 22 through 24 are zero, and offset 25 is `1` |
-| 25 | 1 | `slot_marker` | `u8` | little | spec | offsets 22 through 24 are zero, and offset 25 is `1` · value `1` |
+| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
+| 25 | 1 | `slot_marker` | `u8` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
 | 26 | 1 | `marked_slots` | `u8` | little | spec | The slots start at offset 26 |
 
 ## `copy_paste_bodies_scope_prefix`
@@ -3644,7 +3644,7 @@ Offsets are relative to the primary indexed header. The Loft scope body starts a
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | after its indexed header |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | has ten zero bytes after its indexed header |
-| 21 | 4 | `one_run_4` | `bytes[4]` | little | spec | four bytes of value `1` |
+| 21 | 4 | `one_run_4` | `bytes[4]` | little | spec | four flag bytes of value `0` or `1` |
 | 25 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at primary-header offset 25 |
 | 29 | 1 | `zero_flag` | `u8` | little | spec | Byte 29 is zero |
 | 30 | 4 | `all_ones` | `bytes[4]` | little | spec | offsets 30 through 33 are `ff ff ff ff` |
@@ -9346,7 +9346,7 @@ Spec §3.1 · layout: byte offsets · size: 42 B
 
 Spec §3.1 · layout: byte offsets · size: 50 B
 
-Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49.
+Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
@@ -12479,6 +12479,21 @@ Parsed by:
 | 1 | 11 | `length_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
 | 12 | 11 | `offset_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
 | 23 | 1 | `right_handed` | `u8` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
+
+## `thread_standard_typed_owners_trailer`
+
+Spec §3.1 · layout: byte offsets · size: 108 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero_flag` | `u8` | little | spec | stores a zero byte, a 51-byte typed local reference to the length owner · value `0` |
+| 1 | 51 | `length_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the length owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
+| 52 | 51 | `offset_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the offset owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
+| 103 | 1 | `flag` | `u8` | little | spec | byte `1`, a positive u32 face-group count · value `1` |
+| 104 | 4 | `group_count` | `u32` | little | spec | a positive u32 face-group count, and that many 51-byte typed local references to the face-selection groups |
 
 ## `thread_extended_compact_trailer`
 
@@ -17765,6 +17780,21 @@ Unstated regions:
 
 - `0..216` (216 B): The scope prologue and matrix precede the section fields.
 - `220..231` (11 B): The section fields have eleven intervening bytes.
+
+## `assembly_version_four_short_connector_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 17 B
+
+Offsets are relative to a version-four connector with the five-zero prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_v3.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `reference` | `bytes[11]` | little | spec | between its plain local reference and identity byte |
+| 11 | 5 | `zeros` | `bytes[5]` | little | spec | can store five zero bytes instead of six · value `[0, 0, 0, 0, 0]` |
+| 16 | 1 | `identity` | `u8` | little | spec | The identity byte is at offset 16 |
 
 ## `offset_faces_typed_prologue`
 

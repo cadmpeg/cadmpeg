@@ -3,26 +3,82 @@
 
 use crate::ids::IdFormat;
 use cadmpeg_ir::ids::Identity;
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+enum NamespaceText {
+    Static(&'static str),
+    Shared(Arc<str>),
+}
+
+impl NamespaceText {
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Static(s) => s,
+            Self::Shared(s) => s,
+        }
+    }
+
+    fn from_namespace_str(namespace: &str) -> Self {
+        match namespace {
+            "f3d:asm" => Self::Static("f3d:asm"),
+            "sat:asm" => Self::Static("sat:asm"),
+            "inventor:asm" => Self::Static("inventor:asm"),
+            "alibre:asm" => Self::Static("alibre:asm"),
+            "ironcad:asm" => Self::Static("ironcad:asm"),
+            "dwg:asm" => Self::Static("dwg:asm"),
+            "acis:asm" => Self::Static("acis:asm"),
+            other => Self::Shared(Arc::from(other)),
+        }
+    }
+}
+
+impl PartialEq for NamespaceText {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for NamespaceText {}
 
 /// Admitted format and scope of an ASM-native record identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeRecordNamespace {
-    namespace: String,
+    namespace: NamespaceText,
 }
 
 impl NativeRecordNamespace {
     /// The source namespace without a record kind or index.
     #[must_use]
+    #[inline]
     pub fn as_str(&self) -> &str {
-        &self.namespace
+        self.namespace.as_str()
     }
 
     /// Identify the namespace of an unqualified ASM stream.
     #[must_use]
+    #[inline]
     pub fn new(format: IdFormat) -> Self {
-        Self {
-            namespace: format!("{format}:asm"),
-        }
+        const F3D: IdFormat = crate::asm_format!("f3d");
+        const SAT: IdFormat = crate::asm_format!("sat");
+        const INVENTOR: IdFormat = crate::asm_format!("inventor");
+        const ALIBRE: IdFormat = crate::asm_format!("alibre");
+        const IRONCAD: IdFormat = crate::asm_format!("ironcad");
+        const DWG: IdFormat = crate::asm_format!("dwg");
+        const ACIS: IdFormat = crate::asm_format!("acis");
+        let namespace = match format {
+            F3D => NamespaceText::Static("f3d:asm"),
+            SAT => NamespaceText::Static("sat:asm"),
+            INVENTOR => NamespaceText::Static("inventor:asm"),
+            ALIBRE => NamespaceText::Static("alibre:asm"),
+            IRONCAD => NamespaceText::Static("ironcad:asm"),
+            DWG => NamespaceText::Static("dwg:asm"),
+            ACIS => NamespaceText::Static("acis:asm"),
+            other => NamespaceText::Shared(Arc::from(format!("{other}:asm"))),
+        };
+        Self { namespace }
     }
 
     pub(super) fn id(&self, kind: &str, record_index: u32) -> String {
@@ -48,7 +104,7 @@ impl NativeRecordNamespace {
         map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let source = self.serialized_id(kind, record_index).to_string();
-        let mut target = map.identity(&source)?;
+        let target = map.identity(&source)?;
 
         let (namespace, record) = target.rsplit_once(':').ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("ASM identity has no record separator")
@@ -64,9 +120,9 @@ impl NativeRecordNamespace {
                 "ASM identity rewrite must preserve record kind and index",
             ));
         }
-        let namespace_length = namespace.len();
-        target.truncate(namespace_length);
-        Ok(Self { namespace: target })
+        Ok(Self {
+            namespace: NamespaceText::from_namespace_str(namespace),
+        })
     }
 
     pub(super) fn visit(
@@ -85,7 +141,7 @@ impl NativeRecordNamespace {
             format!("native id does not match {kind} record_index {record_index}")
         })?;
         Ok(Self {
-            namespace: namespace.to_owned(),
+            namespace: NamespaceText::from_namespace_str(namespace),
         })
     }
 }
@@ -227,5 +283,51 @@ mod tests {
                 "face": "f3d:brep:entity#1", "native_sense": "forward", "normalized_sense": "forward"
             }),
         );
+    }
+
+    #[test]
+    fn static_namespace_zero_alloc_roundtrip_and_rewrite() {
+        let cases = [
+            (crate::asm_format!("f3d"), "f3d:asm"),
+            (crate::asm_format!("sat"), "sat:asm"),
+            (crate::asm_format!("inventor"), "inventor:asm"),
+            (crate::asm_format!("alibre"), "alibre:asm"),
+            (crate::asm_format!("ironcad"), "ironcad:asm"),
+            (crate::asm_format!("dwg"), "dwg:asm"),
+            (crate::asm_format!("acis"), "acis:asm"),
+            (
+                crate::ids::IdFormat::from_literal("customfmt"),
+                "customfmt:asm",
+            ),
+        ];
+        for (format, expected_ns) in cases {
+            let ns = super::NativeRecordNamespace::new(format);
+            assert_eq!(ns.as_str(), expected_ns);
+            assert!(matches!(
+                (expected_ns, &ns.namespace),
+                (
+                    "f3d:asm"
+                        | "sat:asm"
+                        | "inventor:asm"
+                        | "alibre:asm"
+                        | "ironcad:asm"
+                        | "dwg:asm"
+                        | "acis:asm",
+                    super::NamespaceText::Static(_)
+                ) | ("customfmt:asm", super::NamespaceText::Shared(_))
+            ));
+            let wire = ns.id("edge-continuity", 42);
+            assert_eq!(wire, format!("{expected_ns}:edge-continuity#42"));
+            let parsed = super::NativeRecordNamespace::from_wire(&wire, 42, "edge-continuity")
+                .expect("wire roundtrip");
+            assert_eq!(parsed, ns);
+
+            let mut map =
+                cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|s| Ok(s.to_owned()));
+            let rewritten = parsed
+                .rewrite("edge-continuity", 42, &mut map)
+                .expect("rewrite roundtrip");
+            assert_eq!(rewritten, ns);
+        }
     }
 }

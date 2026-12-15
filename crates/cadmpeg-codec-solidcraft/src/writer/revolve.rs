@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
@@ -42,15 +42,21 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
 fn profile_sign(
     ir: &CadIr,
     sketch: &Sketch,
-    profile: &cadmpeg_ir::design::options::ProfileRef,
+    revolve: &Revolve,
     origin: Point3,
     axis: Vector3,
 ) -> Result<bool, CodecError> {
     let frame = frame(sketch)?;
     let normal = Vector3::from(frame.z_axis);
     let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch.id).map_err(refuse)?;
-    let taken = arrangement.taken(profile).map_err(refuse)?;
     let faces = arrangement.faces().map_err(refuse)?;
+    let taken = if revolve.loops == Some(LoopNesting::EveryLevel) {
+        vec![(0..faces.faces().len()).collect()]
+    } else {
+        arrangement
+            .taken_in(&revolve.profile, sketch)
+            .map_err(refuse)?
+    };
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -150,13 +156,11 @@ pub(super) fn record(
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
-    if revolve.loops.is_some()
-        || revolve.fit.is_some()
-        || !matches!(revolve.output.body, None | Some(BodyForm::Solid))
-    {
+    if revolve.fit.is_some() || !matches!(revolve.output.body, None | Some(BodyForm::Solid)) {
         return Err(refuse("has unsupported options"));
     }
-    let (sketch, sketch_id, profiles) = super::extrude::profile(ir, lineage, &revolve.profile)?;
+    let (sketch, sketch_id, profiles) =
+        super::extrude::profile(ir, lineage, &revolve.profile, revolve.loops)?;
     let construction = revolve.axis.as_ref().ok_or_else(|| refuse("has no axis"))?;
     let mut reversed = false;
     for step in &construction.after {
@@ -277,7 +281,7 @@ pub(super) fn record(
     let sign_reversed = profile_sign(
         ir,
         sketch,
-        &revolve.profile,
+        revolve,
         axis_origin,
         axis_dir.scale(if reversed { -1.0 } else { 1.0 }),
     )?;
