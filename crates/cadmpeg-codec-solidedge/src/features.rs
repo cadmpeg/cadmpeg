@@ -792,16 +792,27 @@ pub(crate) fn project<'a>(
         rollback,
         placement: None,
     };
-    ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
-        roots: vec![id],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: current.into_iter().collect(),
-        unproduced: BTreeSet::new(),
-        unstated,
-    });
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == *definition)
+    {
+        scope.roots.push(id);
+        scope.current.extend(current);
+        scope.unstated = unstated;
+    } else {
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: current.into_iter().collect(),
+            unproduced: BTreeSet::new(),
+            unstated,
+        });
+    }
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
