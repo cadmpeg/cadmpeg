@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
 use super::terminations::declared_single_face_path;
+use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, ObjectId,
 };
@@ -37,9 +38,6 @@ const RATIO_AT: usize = 3 * U32_BYTES;
 /// The bytes from the relief ratio to the bend count: the ratio, the default
 /// radius, the default gap and a u32 `0`.
 const COUNT_AT: usize = 3 * F64_BYTES + U32_BYTES;
-/// The bytes from the end of the `moCompSheetmetalFeat_c` declaration to the
-/// f64 thickness; the fixed face's class follows the thickness.
-const THICKNESS_AT: usize = 111;
 /// The bytes of a bend element's radius and flag.
 const BEND_FIELDS: usize = F64_BYTES + U32_BYTES;
 /// The most bends one conversion holds.
@@ -228,12 +226,12 @@ fn stated(
         return Ok(None);
     };
     let parameters = parameters + PARAMETERS_DECLARATION.len();
-    let thickness_at = parameters + THICKNESS_AT;
+    let thickness_at = parameters + head::THICKNESS;
     let Some(thickness) = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))
     else {
         return Ok(None);
     };
-    let face = thickness_at + F64_BYTES;
+    let face = parameters + head::FIXED_FACE_CLASS;
     let Some(face_body) = class_end(payload, face, FACE_DECLARATION) else {
         return Ok(None);
     };

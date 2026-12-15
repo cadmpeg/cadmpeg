@@ -2,9 +2,10 @@
 //! Tests for the `conversions` module.
 
 use super::super::selections::{selection_vector_tail, COMPACT_EDGE_VECTOR_MARKER};
+use super::head;
 use super::{
     stated, BendRadius, BEND_DECLARATION, FACE_DECLARATION, FRAME, LINE_DECLARATION,
-    PARAMETERS_DECLARATION, THICKNESS_AT,
+    PARAMETERS_DECLARATION,
 };
 
 /// The lead bytes of each line reference record.
@@ -31,7 +32,7 @@ enum Classes {
 fn stream(classes: Classes, bends: &[(f64, u32)], count: u32) -> Vec<u8> {
     let mut payload = vec![0; 16];
     payload.extend_from_slice(PARAMETERS_DECLARATION);
-    payload.resize(payload.len() + THICKNESS_AT, 0);
+    payload.resize(payload.len() + head::THICKNESS, 0);
     payload.extend_from_slice(&0.005f64.to_le_bytes());
     match classes {
         Classes::Declared => payload.extend_from_slice(FACE_DECLARATION),

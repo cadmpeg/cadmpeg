@@ -2648,6 +2648,9 @@ object name that names no feature does not end these bytes. From the end of the
 - u32 `0` and a u32 count of bends;
 - that many bend elements.
 
+The head of the parameters, up to the class of the fixed face, is the record
+[sheet_metal_convert_parameters_head](../layouts/sldprt.md#sheet_metal_convert_parameters_head).
+
 A bend element is the class of `moSingleBendData_c`, an f64 radius, a u32 flag,
 the class of `moLineRef_w` and the line reference. Flag `1` with radius `-1.0`
 takes the default radius, and flag `0` holds the bend's own radius in metres.
