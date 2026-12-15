@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendSpec, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -57,11 +57,46 @@ pub(super) fn project(
     let walls = base_flange::project(features, context, inputs);
     edge_flange::name(features, context, inputs.edge_flanges, inputs.base_flanges);
     let mut out = Typed::default();
+    out.notes.extend(project_templates(features, inputs.rules));
     out.bound.extend(walls.bound);
     out.notes.extend(base_flange::note(&walls.unprojected));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
     out
+}
+
+fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<LossNote> {
+    let mut notes = Vec::new();
+    for feature in features {
+        let FeatureOperation::Native {
+            native_options,
+            source_settings,
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        let Some(rule) = rules
+            .iter()
+            .find(|rule| rule.native_ref.is_some() && rule.native_ref == feature.native_ref)
+        else {
+            continue;
+        };
+        let native_options = std::mem::take(native_options);
+        let source_settings = std::mem::take(source_settings);
+        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::ApplyRule {
+                rule: rule.id.clone(),
+                bodies: None,
+            },
+            native_options,
+            source_settings,
+        }));
+        notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
+            "the sheet-metal template retains body selection, bend radius side, relief and remaining settings in its native record",
+        ));
+    }
+    notes
 }
 
 /// The length in metres that the object stream states for the `Thickness`
