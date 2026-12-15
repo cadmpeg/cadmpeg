@@ -706,23 +706,3 @@ impl<'a> Matchers<'a> {
 
 #[cfg(test)]
 mod tests;
-
-/// Match a name to vertices in the document's current topology.
-pub(in crate::validate) fn named_vertices<'a>(
-    ir: &'a crate::document::CadIr,
-    name: &TopoName,
-) -> Vec<&'a Vertex> {
-    let states = std::sync::Arc::new(States::new(ir));
-    let stored = Stored::Extents(states.extents.clone());
-    let Some(matcher) = Matcher::new(StatesRef::Owned(states), &stored) else {
-        return Vec::new();
-    };
-    let Some(topology) = matcher.topology() else {
-        return Vec::new();
-    };
-    matcher
-        .matched(name)
-        .into_iter()
-        .filter_map(|id| topology.vertices.get(id).copied())
-        .collect()
-}

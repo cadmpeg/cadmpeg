@@ -1051,12 +1051,3 @@ mod pass_tests {
         assert_eq!(findings.len(), 4, "a verdict stops after the deciding pass");
     }
 }
-
-/// Resolve a topological name to vertices in the document's current topology.
-/// Uses the same name and adjacency rules as design validation.
-pub fn named_vertices<'a>(
-    ir: &'a CadIr,
-    name: &crate::design::names::TopoName,
-) -> Vec<&'a crate::topology::Vertex> {
-    design::matching::named_vertices(ir, name)
-}

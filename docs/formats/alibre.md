@@ -341,6 +341,6 @@ The decoder does not resolve the edges that a constraint names, the logicals of 
 
 ### Variable fillet chain origin
 
-For a single edge between two lateral faces of one extrusion, attribute 3 applies at the sketch-plane end. The decoder sets `Stations.chain_start` to the vertex where those two faces meet with the same extrusion's `FF` cap. All three faces must have unique names and must not be split. The selection refers to generated faces, so the target can rebuild the endpoint after a parameter edit. It does not refer to a vertex of the finished fillet.
+For a single edge between two lateral faces of one extrusion, attribute 3 applies at the sketch-plane end. The decoder sets `Stations.chain_start` to the vertex where those two faces meet with the same extrusion's `FF` cap, anchored at the fillet's input state: the fillet consumes that corner, so it is a vertex of the input body, not of the finished body. All three faces must have unique names and must not be split. The selection refers to generated faces, so the target can rebuild the endpoint after a parameter edit. It does not refer to a vertex of the finished fillet.
 
 The proxy integers `0,0,3,0` do not supply an endpoint discriminator. The sketch-plane origin rule covers a single edge between two lateral faces of one extrusion. Revolution edges, multiple-edge chains, and split faces retain `alibre/history.variable-fillet-direction-assumed`.

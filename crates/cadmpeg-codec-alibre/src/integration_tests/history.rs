@@ -1443,8 +1443,10 @@ mod synthetic {
 }
 
 #[test]
-fn variable_fillet_start_resolves_to_one_sketch_plane_vertex() {
-    let mut unresolved = Vec::new();
+fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
+    // The start vertex is a corner of the fillet's input body (the extrusion before the fillet), where the two
+    // side faces beside the edge meet the sketch-plane cap. The fillet consumes that corner, so the name is
+    // anchored at the input state and is not expected among the vertices of the finished body.
     for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
         matches!(
             *file,
@@ -1454,48 +1456,57 @@ fn variable_fillet_start_resolves_to_one_sketch_plane_vertex() {
         let result = decode(bytes);
         let ir = result.ir();
         let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
-            panic!("fillet");
+            panic!("{file}: fillet");
         };
         let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
-            panic!("one edge set");
+            panic!("{file}: one edge set");
         };
         let Some(FilletSize::Variable(stations)) = &section.size else {
-            panic!("variable radius");
+            panic!("{file}: variable radius");
         };
-        let start = stations.chain_start.as_ref().expect("chain start");
-        let Picks::Named(picks) = &start.picks else {
-            panic!("named chain start");
-        };
-        let [pick] = picks.as_slice() else {
-            panic!("one chain start pick");
-        };
-        let PickTarget::Entity(name @ TopoName::Meeting { faces, index: None }) = &pick.target
-        else {
-            panic!("vertex named by meeting faces");
-        };
-        assert_eq!(faces.len(), 3);
-        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
-        assert!(report
-            .findings
+        let start =
+            serde_json::to_value(stations.chain_start.as_ref().expect("chain start")).unwrap();
+        assert_eq!(
+            start["at"]["kind"], "input",
+            "{file}: anchored at the input state"
+        );
+        let picks = start["picks"]["value"].as_array().expect("named picks");
+        assert_eq!(picks.len(), 1, "{file}: one pick");
+        let name = &picks[0]["target"]["value"];
+        assert_eq!(
+            name["kind"], "meeting",
+            "{file}: a vertex name, not an edge name"
+        );
+        assert!(
+            name["value"].get("index").is_none(),
+            "{file}: unique meeting"
+        );
+        let faces = name["value"]["faces"].as_array().expect("faces");
+        assert_eq!(faces.len(), 3, "{file}: three faces");
+        let feature = &faces[0]["value"]["feature"];
+        let mut roles: Vec<&str> = faces
             .iter()
-            .all(|finding| !finding.rule.as_str().contains("chain")));
-        let vertices = cadmpeg_ir::validate::named_vertices(ir, name);
-        eprintln!("{file}: {} vertices: {vertices:?}", vertices.len());
-        if vertices.len() != 1 {
-            unresolved.push(file);
-            continue;
-        }
-        let vertex = vertices[0];
-        let point = ir
-            .geometry
-            .points
-            .iter()
-            .find(|p| p.id == vertex.point)
-            .unwrap();
-        close(point.position().get().z, 0.0);
+            .map(|face| {
+                assert_eq!(face["kind"], "generated", "{file}: generated face");
+                assert_eq!(
+                    &face["value"]["feature"], feature,
+                    "{file}: faces of one feature"
+                );
+                face["value"]["role"]["kind"].as_str().unwrap()
+            })
+            .collect();
+        roles.sort_unstable();
+        assert_eq!(
+            roles,
+            ["side", "side", "start"],
+            "{file}: two sides and the sketch-plane cap"
+        );
+        assert!(
+            !has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{file}: no direction loss"
+        );
     }
-    assert!(
-        unresolved.is_empty(),
-        "unresolved chain starts: {unresolved:?}"
-    );
 }
