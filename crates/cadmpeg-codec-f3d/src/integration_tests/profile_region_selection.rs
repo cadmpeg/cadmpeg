@@ -89,6 +89,25 @@ fn fixture_with_flags(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
+    let members = members
+        .iter()
+        .map(|(primary, reversed)| (*primary, *reversed, [3, 8]))
+        .collect::<Vec<_>>();
+    fixture_with_pieces(geometry, profile_entities, &members)
+}
+
+/// The fixture whose counted members carry a primary curve identity, traversal
+/// direction flag, and `[ordinal, count]` piece words.
+fn fixture_with_pieces(
+    geometry: Vec<SketchGeometry>,
+    profile_entities: &[&[usize]],
+    members: &[(u32, bool, [u32; 2])],
+) -> (
+    Sketch,
+    Vec<SketchEntity>,
+    Vec<SketchCurveIdentity>,
+    DesignParameterScope,
+) {
     let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
@@ -144,11 +163,11 @@ fn fixture_with_flags(
     };
     let members = members
         .iter()
-        .map(|(primary, reversed)| {
+        .map(|(primary, reversed, [ordinal, count])| {
             json!({
                 "kind": 3, "kind_offset": 0, "curve_primary_id": primary,
                 "curve_primary_id_offset": 4,
-                "incidence_words": [0, 0, 0, u32::from(*reversed), 3, 8, 0, 0],
+                "incidence_words": [0, 0, 0, u32::from(*reversed), ordinal, count, 0, 0],
                 "incidence_words_offset": 8,
             })
         })
@@ -358,7 +377,15 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
         line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2, 3, 3, 5, 4]));
+    let full_members = [
+        (1, false, [1, 1]),
+        (2, false, [1, 1]),
+        (3, false, [1, 2]),
+        (3, false, [2, 2]),
+        (5, false, [1, 2]),
+        (4, false, [1, 1]),
+    ];
+    let profile = bound_fixture(fixture_with_pieces(geometry.clone(), loops, &full_members));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
         panic!("square region: {profile:?}");
     };
@@ -372,7 +399,17 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 5);
     assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 2, 3, 5, 4])),
+        bound_fixture(fixture_with_pieces(
+            geometry,
+            loops,
+            &[
+                (1, false, [1, 1]),
+                (2, false, [1, 1]),
+                (3, false, [1, 2]),
+                (5, false, [1, 2]),
+                (4, false, [1, 1]),
+            ]
+        )),
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }
@@ -390,8 +427,18 @@ fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
         line((0.0, 2.0), (0.0, 1.0)),
     ];
     let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
-    let (profile, losses) =
-        bound_fixture_with_losses(fixture_with(geometry, loops, &[1, 2, 3, 3, 5, 4]));
+    let (profile, losses) = bound_fixture_with_losses(fixture_with_pieces(
+        geometry,
+        loops,
+        &[
+            (1, false, [1, 1]),
+            (2, false, [1, 1]),
+            (3, false, [1, 2]),
+            (3, false, [2, 2]),
+            (5, false, [1, 2]),
+            (4, false, [1, 1]),
+        ],
+    ));
     assert!(matches!(
         profile,
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
@@ -530,7 +577,11 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
         line((-2.0, 2.0), (-2.0, -2.0)),
     ];
     let loops: &[&[usize]] = &[&[0], &[1], &[2, 3, 4, 5]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1, 2]));
+    let profile = bound_fixture(fixture_with_pieces(
+        geometry.clone(),
+        loops,
+        &[(1, false, [1, 1]), (2, false, [1, 1])],
+    ));
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
         panic!("disk region: {profile:?}");
     };
@@ -542,7 +593,11 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
     };
     assert!(hole_boundaries.is_empty());
     assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 2, 2])),
+        bound_fixture(fixture_with_pieces(
+            geometry,
+            loops,
+            &[(1, false, [1, 1]), (2, false, [1, 1]), (2, false, [1, 1])],
+        )),
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }

@@ -109,10 +109,15 @@ pub(super) fn ring_holds(
     }
 
     let mut member_pieces = Vec::with_capacity(members.len());
+    let mut seen_pieces = Vec::with_capacity(members.len());
     for (member, [ordinal, count]) in members {
         let Some(curve_index) = curves.iter().position(|curve| curve.id() == &member.entity) else {
             return Ok(false);
         };
+        if seen_pieces.contains(&(curve_index, *ordinal, *count)) {
+            return Ok(false);
+        }
+        seen_pieces.push((curve_index, *ordinal, *count));
         let mut cuts = Vec::new();
         let mut circle_seams = Vec::new();
         for (other_index, other) in entries.iter().enumerate() {
