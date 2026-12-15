@@ -94,14 +94,6 @@
 
 **Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
-### DR-1015. Feature suppression, rollback and folders
-
-**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
-
-**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
-
-**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
-
 ### DR-1027. Tapped hole with counterbore
 
 **Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
