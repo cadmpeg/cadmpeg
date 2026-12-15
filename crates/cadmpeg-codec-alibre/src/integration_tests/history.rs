@@ -1464,8 +1464,10 @@ fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
         let Some(FilletSize::Variable(stations)) = &section.size else {
             panic!("{file}: variable radius");
         };
-        let start =
-            serde_json::to_value(stations.chain_start.as_ref().expect("chain start")).unwrap();
+        let start = cadmpeg_core::serde_erase::json::to_value(
+            stations.chain_start.as_ref().expect("chain start"),
+        )
+        .unwrap();
         assert_eq!(
             start["at"]["kind"], "input",
             "{file}: anchored at the input state"
