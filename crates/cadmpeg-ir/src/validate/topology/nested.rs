@@ -40,12 +40,25 @@ pub(in crate::validate) fn check(
     closed: Option<&BTreeSet<&str>>,
     rules: NestRules,
 ) -> Result<Vec<Finding>, CodecError> {
+    check_with_schedule(ctx, document, topology, closed, rules, None)
+}
+
+/// [`check`] with an optional execution schedule for `NestRules::All`.
+pub(in crate::validate) fn check_with_schedule(
+    ctx: &DecodeContext<'_>,
+    document: NativeView<'_>,
+    topology: Topology,
+    closed: Option<&BTreeSet<&str>>,
+    rules: NestRules,
+    schedule: Option<cadmpeg_core::parallelism::Schedule>,
+) -> Result<Vec<Finding>, CodecError> {
     let _depth = ctx.enter_nested("nested topology validation")?;
     let mut alone = CadIr::empty();
     alone.fragment = document.ir.fragment;
     alone.tolerances = document.ir.tolerances;
     alone.geometry = topology;
     let index = ModelIndex::build(&alone);
+    index.warm_procedural();
     let mut findings = Vec::new();
     if let Some(file_keys) = closed {
         check_identity_and_order(&index, file_keys, &mut findings)?;
@@ -66,6 +79,7 @@ pub(in crate::validate) fn check(
                 document,
                 caches,
                 super::super::Scope::All,
+                schedule,
                 &mut findings,
             )?;
         }
