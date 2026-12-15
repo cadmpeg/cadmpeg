@@ -193,16 +193,17 @@ pub(crate) fn spatial_sketches(
                 configuration,
                 native_ref: Some(native_lane_ref),
             });
-            for (index, (_, native_ref, geometry)) in projected.into_iter().enumerate() {
+            for (index, (offset, native_ref, geometry)) in projected.into_iter().enumerate() {
                 let entity_id = format!("{}:entity:{index}", sketch_id.as_str());
                 let Ok(entity_id) = SpatialSketchEntityId::mint(entity_id) else {
                     continue;
                 };
                 let owner = sketch_id.clone();
-                entities.push(
-                    SpatialSketchEntity::new(entity_id, owner, geometry)
-                        .with_native_ref(native_ref),
-                );
+                entities.push({
+                    let mut entity = SpatialSketchEntity::new(entity_id, owner, geometry);
+                    entity.construction = spatial_marker_construction(&lane.native_payload, offset);
+                    entity.with_native_ref(native_ref)
+                });
             }
             node.role = Role::SpatialSketch(Some(sketch_id));
             continue;
@@ -308,6 +309,18 @@ fn spatial_line_vertices(
             .chunks_exact(2)
             .all(|vertices| vertices[0] != vertices[1]))
     .then_some(SpatialLineVertices(start, offsets, vertices))
+}
+
+fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
+    use crate::layout::sketch_record_head as head;
+    let record = payload.get(offset..)?;
+    if !matches!(record.get(..5), Some(prefix) if prefix == SKETCH_MARKER || prefix == LEGACY_SKETCH_MARKER || prefix == LEGACY_EXTENDED_SKETCH_MARKER)
+        || View::f32_le_at(record, head::MINUS_ONE)? != -1.0
+        || View::u16_le_at(record, head::OBJECT_POINTER)? != 0
+    {
+        return None;
+    }
+    Some(View::u16_le_at(record, head::SELECTOR)? & 8 != 0)
 }
 
 pub(super) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {

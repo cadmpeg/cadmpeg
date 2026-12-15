@@ -171,7 +171,7 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     let stated = brep.procedural_curves[0]
         .cache_fit_tolerance()
@@ -206,7 +206,7 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), record)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     assert_eq!(brep.edges[0].tolerance, record);
 }
@@ -290,7 +290,7 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -343,7 +343,7 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {

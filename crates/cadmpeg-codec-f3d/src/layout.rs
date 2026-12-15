@@ -874,8 +874,6 @@ pub(crate) mod shell_marked_slot_scope_prefix {
     pub(crate) const ZERO_RUN_3: usize = 22;
     /// Offset of `slot_marker` (`u8`). Spec §3.1.
     pub(crate) const SLOT_MARKER: usize = 25;
-    /// Stated value of `slot_marker` (`u8`). Spec §3.1.
-    pub(crate) const SLOT_MARKER_VALUE: u8 = 1;
     /// Offset of `marked_slots` (`u8`). Spec §3.1.
     pub(crate) const MARKED_SLOTS: usize = 26;
 }
@@ -11011,6 +11009,28 @@ pub(crate) mod thread_extended_standard_trailer {
     pub(crate) const OFFSET_REFERENCE: usize = 12;
     /// Offset of `right_handed` (`u8`). Spec §3.1.
     pub(crate) const RIGHT_HANDED: usize = 23;
+}
+
+/// Byte offsets for the `thread_standard_typed_owners_trailer` record.
+///
+/// Spec §3.1. Record length 108 B.
+pub(crate) mod thread_standard_typed_owners_trailer {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 108;
+    /// Offset of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG: usize = 0;
+    /// Stated value of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG_VALUE: u8 = 0;
+    /// Offset of `length_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const LENGTH_REFERENCE: usize = 1;
+    /// Offset of `offset_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const OFFSET_REFERENCE: usize = 52;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 103;
+    /// Stated value of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_VALUE: u8 = 1;
+    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GROUP_COUNT: usize = 104;
 }
 
 /// Byte offsets for the `thread_extended_compact_trailer` record.

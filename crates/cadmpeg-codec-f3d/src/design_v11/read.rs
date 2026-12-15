@@ -100,6 +100,7 @@ pub(super) struct Index<'a> {
     pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
+    group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
     edge_records: BTreeSet<OperandKey<'a>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
@@ -252,21 +253,34 @@ impl<'a> Index<'a> {
         for bodies in meshes.values_mut() {
             bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
-        let grouped = records
-            .design_construction_operand_groups
-            .iter()
-            .filter_map(|group| {
-                let selected = group.selected.as_ref()?;
-                let stream = native_stream(&group.id)?;
-                (selected.entity == DesignGroupEntity::Edge).then_some((stream, group, selected))
-            });
-        let mut edges = unique(grouped.flat_map(|(stream, group, selected)| {
-            let members = group.members().iter().zip(&selected.member_slots);
-            members.filter_map(move |(member, slot)| {
-                let key = (stream, group.scope_record_index, member.value);
-                Some((key, (Some(selected.state_id), (*slot)?)))
-            })
-        }));
+        let grouped = |entity| {
+            records
+                .design_construction_operand_groups
+                .iter()
+                .filter_map(move |group| {
+                    let selected = group.selected.as_ref()?;
+                    let stream = native_stream(&group.id)?;
+                    (selected.entity == entity).then_some((stream, group, selected))
+                })
+        };
+        let group_faces = unique(grouped(DesignGroupEntity::Face).flat_map(
+            |(stream, group, selected)| {
+                let members = group.members().iter().zip(&selected.member_slots);
+                members.filter_map(move |(member, slot)| {
+                    let key = (stream, group.scope_record_index, member.value);
+                    Some((key, (selected.state_id, (*slot)?)))
+                })
+            },
+        ));
+        let mut edges = unique(grouped(DesignGroupEntity::Edge).flat_map(
+            |(stream, group, selected)| {
+                let members = group.members().iter().zip(&selected.member_slots);
+                members.filter_map(move |(member, slot)| {
+                    let key = (stream, group.scope_record_index, member.value);
+                    Some((key, (Some(selected.state_id), (*slot)?)))
+                })
+            },
+        ));
         for (key, edge) in unique(
             records
                 .design_edge_identity_operands
@@ -372,6 +386,7 @@ impl<'a> Index<'a> {
                 },
             )),
             edges,
+            group_faces,
             edge_records: records
                 .design_edge_operands
                 .iter()
@@ -1650,6 +1665,10 @@ impl<'a> Read<'a> {
                 .map(|face| face.witness.clone());
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
+        if let Some(Some((state, slot))) = self.index.group_faces.get(&key) {
+            return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
+                .map(|face| face.witness.clone());
+        }
         let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())

@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
+mod shell;
 mod split_sketch_tool;
 mod stored_form;
 
