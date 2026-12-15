@@ -135,6 +135,7 @@ impl ProceduralChart<'_> {
         }
         let chart = Chart::Procedural(*self);
         let mut starts = Vec::new();
+        let mut span_hint: Option<(usize, usize)> = None;
         for i in 0..=self.seed_counts[0] {
             for j in 0..=self.seed_counts[1] {
                 let uv = [(0, i), (1, j)].map(|(axis, index)| {
@@ -146,7 +147,7 @@ impl ProceduralChart<'_> {
                         low + (high - low) * f64::from(index) / f64::from(count)
                     }
                 });
-                match chart.point(eval, uv[0], uv[1]) {
+                match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
                     Ok(reached) => starts.push((reached.distance(point), uv)),
                     Err(failure) if skipped(&failure) => {}
                     Err(failure) => return Err(failure),
@@ -216,8 +217,12 @@ pub(super) fn refine(
             }
         };
         if small_move && matches!(chart, Chart::Nurbs(_)) {
-            let reached_point = match chart.point_with_hint(eval, next[0], next[1], &mut span_hint)
-            {
+            let reached_point = match chart.point_charging_partials_with_hint(
+                eval,
+                next[0],
+                next[1],
+                &mut span_hint,
+            ) {
                 Ok(p) => p,
                 Err(failure) if skipped(&failure) => break,
                 Err(failure) => return Err(failure),

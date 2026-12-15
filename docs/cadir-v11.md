@@ -2020,8 +2020,14 @@ pub enum FeatureOperation {
         source_settings: NativeOptions,
     },
     Unresolved { family: OperationFamily, native_options: NativeOptions, source_settings: NativeOptions },
-    Native { kind: CodecName, native_options: NativeOptions, source_settings: NativeOptions },
+    Native {
+        kind: CodecName,
+        marker: Option<TimelineMarker>,
+        native_options: NativeOptions,
+        source_settings: NativeOptions,
+    },
 }
+pub enum TimelineMarker { ReferenceImage, ComponentCreation, Grounding, PositionCapture }
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
 pub enum NativeOption {
     Bool(Dimension<bool>),
@@ -2046,7 +2052,8 @@ pub enum NativeOption {
   - *Key naming*: `codec:name`, taking the first available from (1) source property/attribute/parameter name (`fcstd:Transition`), (2) snake_case name defined in this document (`sldprt:auto_select`), or (3) snake_case name from the format's public API (`KeepFeatures` → `sldprt:keep_features`). Format specs under `docs/formats/` list every key, its map, its case, and (for unread carriers) its target typed field.
   - *Bindings and exclusivity*: parameter-driven entries store `Dimension` bindings (D2); `Blank` holds whitespace-only/empty text. Neither map duplicates a typed field (D3), and no key appears in both maps. Unread-carrier keys appear only when the corresponding typed field is `None` or `Native`. Validation verifies key syntax and map disjointness (§10); codecs test key semantics locally.
 - `Point` holds a position, a length per coordinate. `Vector` holds three finite components with no unit (a direction, a factor per axis); a displacement is a `List` of three `Length`s. `Frame` holds a right-handed orthonormal frame, its origin a length per coordinate. `List` holds values in source order, lists and selections included, and keeps each value's type and binding.
-- A Fusion canvas is `Native` in version 11; its image asset, frame, bounds, mirrors, visibility, and opacity are native options.
+- **Timeline markers.** `Native.marker` states the known effect of a timeline item that does not construct or change bodies. `ReferenceImage` displays a modeling reference. `ComponentCreation` records creation of a component without a resolved placement. `Grounding` fixes an occurrence in place. `PositionCapture` records occurrence positions. The marker does not identify an occurrence, establish a transform, or resolve the operation's native options. An absent marker makes no claim about the effect. A foreign writer uses the marker and neutral assembly records, never the spelling of `kind`, and reports any history it omits (§3.4).
+- A Fusion canvas is `Native` with marker `ReferenceImage`; its image asset, frame, bounds, mirrors, visibility, and opacity are native options.
 - An operation whose meaning no stored file known to the project establishes (a sheet-metal stamp, an NX untrim) is `Native` (Rule N case (a)); part 11 names the typed home each takes and what kind of file would settle it. An operation whose operands are established is typed, and where its result is a construction of the source's own that no rule states (a SolidWorks dome's fitted cap), that result is its evaluation (K2), as a smoothed curve's is (§6.6). The value an open arm holds is the source's kind identifier, a class id, record type, or type code (Inventor `InventorClass:<id>`, NX record kinds), never a localized display name or an instance name (a SolidWorks combine feature's German, Portuguese, or English display word, a Korean Fusion feature name, or a dimension's instance name such as `Linear Dimension-2`). A decoder that meets a value whose kind the vocabulary types emits the typed arm (the Inventor face draft `0009faf4`; an Inventor `ellipse`; Creo sketch lines, points, arcs, circles, and conics).
 - A FreeCAD `Part::Compound` gathers its links into one compound with no Boolean: overlapping links stay separate solids, a repeated link is dropped, and link order sets the result's face numbering and the material it takes from its first link (from `FeatureCompound.cpp`). It is a `Combine` with `op: Compound` (§6.5).
 

@@ -93,3 +93,11 @@
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+
+### DR-1281. Side value 6
+
+**Question.** How does the side value `6` differ from the side value `3`?
+
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
+
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
