@@ -234,11 +234,13 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
+        cut: Option<bool>,
         sketch: usize,
         end: End,
         reversed: bool,
     },
     Revolve {
+        cut: Option<bool>,
         sketch: usize,
         axis_origin: Vec3,
         axis_direction: Vec3,
@@ -1365,6 +1367,11 @@ impl<'a> Reader<'a> {
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
                 self.dimension_annotations(operation, &name);
                 Operation::Extrude {
+                    cut: match operation.arg(1) {
+                        Some(Value::Int(0)) => Some(false),
+                        Some(Value::Int(1)) => Some(true),
+                        _ => None,
+                    },
                     sketch,
                     end: End::Blind(self.parameter(depth)?),
                     reversed,
@@ -1392,6 +1399,11 @@ impl<'a> Reader<'a> {
                     self.parameter(reference(condition, 1, "an end condition has no angle")?)?;
                 self.dimension_annotations(operation, &name);
                 Operation::Revolve {
+                    cut: match operation.arg(1) {
+                        Some(Value::Int(0)) => Some(false),
+                        Some(Value::Int(1)) => Some(true),
+                        _ => None,
+                    },
                     sketch,
                     axis_origin,
                     axis_direction,

@@ -426,6 +426,21 @@ impl Projection<'_> {
             body: None,
             boolean: new_body.then_some(Boolean::NewBody),
         };
+        let solid_output = |cut: Option<bool>| SolidOutput {
+            body: None,
+            boolean: match cut {
+                Some(true) => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                Some(false) if new_body => Some(Boolean::NewBody),
+                Some(false) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                _ => None,
+            },
+        };
         Ok(match &feature.operation {
             Operation::Origin(position) => {
                 datum(DatumElement::Points(vec![Construction::<kinds::Point> {
@@ -474,6 +489,7 @@ impl Projection<'_> {
                     .ok_or_else(|| invalid("a sketch state has no sketch identity"))?,
             ),
             Operation::Extrude {
+                cut,
                 sketch,
                 end,
                 reversed,
@@ -492,11 +508,16 @@ impl Projection<'_> {
                 fit: None,
                 outside: None,
                 sheet_cut: None,
-                output: output(),
+                output: if cut.is_some() {
+                    solid_output(*cut)
+                } else {
+                    output()
+                },
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
             Operation::Revolve {
+                cut,
                 sketch,
                 axis_origin,
                 axis_direction,
@@ -527,7 +548,11 @@ impl Projection<'_> {
                         end: Box::new(Limit::Amount(self.dimension(*angle))),
                     }),
                     fit: None,
-                    output: output(),
+                    output: if cut.is_some() {
+                        solid_output(*cut)
+                    } else {
+                        output()
+                    },
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),
                 }))

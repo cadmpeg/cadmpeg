@@ -109,8 +109,8 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 | `DESIGNAXISOPERATION` | 1: `DESIGNPRIMARYAXIS` (name 1, `AXIS1_PLACEMENT` 2). |
 | `DESIGNPLANEOPERATION` | 1: `DESIGNPRIMARYPLANE` (name 1, `PLANE` 2) or `DESIGNASSOCIATEDPLANE` (name 1, `PLANE` 2, `OFFSETPLANEPRODUCER` 3). |
 | `DEFINESKETCHOPERATION` | 1: `DESIGNSKETCH`. |
-| `EXTRUDESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `BLINDENDCONDITION`. |
-| `REVOLVESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `OPERATIONTARGETPROXY` of a `DESIGNPRIMARYAXIS`; 7: `AXIS1_PLACEMENT` of the revolution axis; 8: `BLINDANGLEENDCONDITION`. |
+| `EXTRUDESKETCHOPERATION` | 1: boolean selector (0 adds material, 1 removes material); 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `BLINDENDCONDITION`. |
+| `REVOLVESKETCHOPERATION` | 1: boolean selector (0 adds material, 1 removes material); 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `OPERATIONTARGETPROXY` of a `DESIGNPRIMARYAXIS`; 7: `AXIS1_PLACEMENT` of the revolution axis; 8: `BLINDANGLEENDCONDITION`. |
 | `FILLETOPERATION` | 1: list of `OPERATIONTARGETPROXY`; 2: radius `DOUBLEPARAMETER`, or `$` for a variable fillet; 3: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the start of the edge; 4: for a variable fillet, a list of one `DOUBLEPARAMETER`, the radius at the end of the edge; 5 and 6: two logicals, `.F.` in every specimen. A constant fillet has `$` at attributes 3 and 4. |
 | `CHAMFERDDOPERATION` | 1: list of edge `OPERATIONTARGETPROXY`; 2: first distance `DOUBLEPARAMETER`; 3: second distance `DOUBLEPARAMETER` or null; 4: angle `ANGLEPARAMETER` or null; 5 and 6: logical controls; 7: integer control. |
 | `HOLEOPERATION` | 2: `DESIGNSKETCH` whose point primitives are the hole centres; 3: `SIMPLEHOLE`. |

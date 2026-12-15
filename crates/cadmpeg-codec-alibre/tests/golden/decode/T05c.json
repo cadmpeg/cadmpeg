@@ -398,7 +398,17 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "join"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -6348,7 +6358,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "fc409e2ca1f5e1f9a3bba2fe464502492dd12d81d8399b8c6f5292126c43ee17",
+    "content_digest": "a931c5c195dc5ff12153db0b60937391c6609ef031f5c99d5318c8a553164ee5",
     "decode_digest": "5c186c13933701d9f6067afb89c8d253413dc7ddd03d771bb6e5753f1bef826a",
     "file_digests": {},
     "retained_records": {},
