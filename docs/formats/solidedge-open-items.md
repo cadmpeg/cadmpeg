@@ -78,14 +78,6 @@
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
 
-### DR-1022. Tapped hole thread data
-
-**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
-
-**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
-
-**Need.** Tapped holes of two thread sizes, with and without a counterbore.
-
 ### DR-1025. Round set kinds
 
 **Question.** What do the blend shape and the setback of a round set store?
@@ -101,22 +93,6 @@
 **Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
 
 **Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
-
-### DR-1023. Swept, lofted and thin-wall operands
-
-**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
-
-**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
-
-**Need.** Documents of each of these feature kinds that differ in one parameter.
-
-### DR-1024. Circular pattern sense and mirrors of several seeds
-
-**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
-
-**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
-
-**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
 
 ### DR-1015. Feature suppression, rollback and folders
 
