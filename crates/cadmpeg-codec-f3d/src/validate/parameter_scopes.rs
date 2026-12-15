@@ -1444,6 +1444,7 @@ pub(super) fn validate_parameter_scopes(
                         | records::feature::thread::DesignThreadForm::Standard
                         | records::feature::thread::DesignThreadForm::StandardLegacy
                         | records::feature::thread::DesignThreadForm::StandardExtended
+                        | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                         | records::feature::thread::DesignThreadForm::StandardCompact
                         | records::feature::thread::DesignThreadForm::CompactLegacy
                         | records::feature::thread::DesignThreadForm::CompactOwnersLeading
@@ -1463,6 +1464,7 @@ pub(super) fn validate_parameter_scopes(
                                     | records::feature::thread::DesignThreadForm::CompactLegacy
                                     | records::feature::thread::DesignThreadForm::CompactOwnersLeading
                                     | records::feature::thread::DesignThreadForm::CompactOwnersTrailing
+                                    | records::feature::thread::DesignThreadForm::StandardOwnersLeading
                             ) {
                                 let Some(reference_ordinal) =
                                     group_ordinal.checked_mul(2).and_then(|ordinal| {
