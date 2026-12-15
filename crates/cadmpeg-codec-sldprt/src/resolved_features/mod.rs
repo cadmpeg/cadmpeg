@@ -79,6 +79,8 @@ pub(crate) mod compact_reference_planes;
 
 pub(crate) mod component_paths;
 
+pub(crate) mod conversions;
+
 pub(crate) mod curves;
 
 pub(crate) mod datums;

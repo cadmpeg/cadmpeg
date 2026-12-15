@@ -61,6 +61,42 @@ pub enum Expression<R = ParameterRef> {
     },
 }
 
+/// The expression a design writer may read (§5.13).
+pub enum WriterExpression<'a, R = ParameterRef> {
+    /// A tree independent of the source dialect.
+    Neutral(&'a Node<R>),
+    /// The target codec's own expression. A writer must account for every
+    /// unplaced reference before it can emit a binding.
+    Own {
+        /// Text and placed references in source order.
+        tokens: &'a [ExpressionToken<R>],
+        /// Dependencies whose positions the decoder did not establish.
+        unplaced: &'a [R],
+    },
+    /// Another dialect, or no source text. Only a separate cache can supply a value.
+    Opaque,
+}
+
+impl<R> Expression<R> {
+    /// Expose source tokens only to a writer of their design dialect.
+    #[must_use]
+    pub fn for_design_writer(&self, codec: &str) -> WriterExpression<'_, R> {
+        match self {
+            Self::Neutral(tree) => WriterExpression::Neutral(&tree.0),
+            Self::Source {
+                dialect,
+                tokens,
+                unplaced,
+            } if !tokens.is_empty()
+                && ExpressionDialect::of_codec(codec, false).as_ref() == Some(dialect) =>
+            {
+                WriterExpression::Own { tokens, unplaced }
+            }
+            Self::Source { .. } => WriterExpression::Opaque,
+        }
+    }
+}
+
 /// A neutral expression tree. It serializes as canonical text with its
 /// references and measures in side lists.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -741,3 +777,44 @@ impl<R: JsonSchema> JsonSchema for Neutral<R> {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_cached, FiniteReal, "cached");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn design_writer_sees_only_its_own_source_tokens() {
+        let source = |dialect, tokens| Expression::<u32>::Source {
+            dialect,
+            tokens,
+            unplaced: vec![2],
+        };
+        let formula = source(
+            ExpressionDialect::Fusion,
+            vec![ExpressionToken::Reference(1)],
+        );
+        assert!(matches!(
+            formula.for_design_writer("f3d"),
+            WriterExpression::Own {
+                tokens: [ExpressionToken::Reference(1)],
+                unplaced: [2]
+            }
+        ));
+        assert!(matches!(
+            formula.for_design_writer("other"),
+            WriterExpression::Opaque
+        ));
+        assert!(matches!(
+            source(
+                ExpressionDialect::FusionCam,
+                vec![ExpressionToken::Reference(1)]
+            )
+            .for_design_writer("f3d"),
+            WriterExpression::Opaque
+        ));
+        assert!(matches!(
+            source(ExpressionDialect::Fusion, Vec::new()).for_design_writer("f3d"),
+            WriterExpression::Opaque
+        ));
+    }
+}

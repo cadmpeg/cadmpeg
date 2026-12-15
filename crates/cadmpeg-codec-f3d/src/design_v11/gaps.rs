@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -109,10 +110,31 @@ pub(super) fn report(
             names.entry(stream).or_default().insert(parameter.name());
         }
     }
-    let unbound = design
+    let parameters = design
         .parameters
         .iter()
-        .filter_map(|parameter| {
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let own = design.parameters.iter().filter_map(|parameter| {
+        let ParameterDefinition::Expression(expression) = &parameter.definition else {
+            return None;
+        };
+        Some((parameter, expression))
+    });
+    let cells = design
+        .configurations
+        .iter()
+        .flat_map(|row| &row.overrides.parameters)
+        .filter_map(|(id, cell)| Some((*parameters.get(id)?, cell.expression.as_ref()?)));
+    let unbound = own
+        .chain(cells)
+        .filter_map(|(parameter, expression)| {
+            let Expression::Source {
+                tokens, unplaced, ..
+            } = expression
+            else {
+                return None;
+            };
             let stream = native_stream(
                 parameter
                     .native_ref
@@ -120,11 +142,15 @@ pub(super) fn report(
                     .map(cadmpeg_ir::ids::Identity::as_str)?,
             )?;
             let names = names.get(stream)?;
-            let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
-                &parameter.definition
-            else {
-                return None;
-            };
+            let unplaced = unplaced
+                .iter()
+                .filter_map(|reference| {
+                    let RefTarget::Parameter(id) = &reference.target else {
+                        return None;
+                    };
+                    Some(parameters.get(id)?.name.as_ref()?.as_str())
+                })
+                .collect::<HashSet<_>>();
             Some(
                 tokens
                     .iter()
@@ -133,7 +159,7 @@ pub(super) fn report(
                         ExpressionToken::Reference(_) => None,
                     })
                     .flat_map(expression_identifiers)
-                    .filter(|name| names.contains(name))
+                    .filter(|name| names.contains(name) && !unplaced.contains(name))
                     .collect::<HashSet<_>>()
                     .len(),
             )

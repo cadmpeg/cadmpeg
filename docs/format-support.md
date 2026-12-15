@@ -49,6 +49,8 @@ An evaluation runs a codec on real files and records the outcome in [`docs/evalu
 
 Per-value exactness tags (`byte_exact`, `derived`, `inferred`, `unknown`) record how cadmpeg obtained each IR value.
 
+The ladder does not specify CLI edit support, bounded native feature scans, or feature lowering reports. Check `cadmpeg formats` for edit support and the [CLI guide](../crates/cadmpeg/README.md) for `inspect features` and `query lowering`.
+
 ### Current scores
 
 <!-- generated: ladder-table -->
@@ -168,8 +170,10 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
 - **Native write (Partial extra):**
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). Unserializable edits stay as stored and report `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
-  - **Target selection and synthesis:** Target requests differing from the retained schema report `target.request-displaced`. A document with no FCStd native graph—or whose graph retains no archive entry while the model contains a body—is constructed as `fcstd:schema-4` from neutral topology; a document with no archive entry and no body fails with `UnsupportedTarget`. `FcstdDocumentBuilder` builds schema-4 documents by assembling and decoding an archive so the writer has retained entries to patch.
+  - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
+  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. It refuses unsupported history, including assemblies, configurations, and suppressed features. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
+- **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
 See [`formats/freecad_fcstd.md`](formats/freecad_fcstd.md), [`formats/freecad_fcstd-open-items.md`](formats/freecad_fcstd-open-items.md), and [`formats/freecad_fcstd-coverage.md`](formats/freecad_fcstd-coverage.md).
 
@@ -634,7 +638,7 @@ Connected neutral B-rep from the container model cache, body and face appearance
 
 ### Write and round trip
 
-- **Native write (Verified on `solidcraft:container-1-v57` and `solidcraft:json-v57`; Preserved on other dialects):** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Source-less models and explicit targets generate `solidcraft/57` (container or plain JSON) from parameters and primitive features; unsupported edits and features are refused by name (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
+- **Native write:** An unedited design replays its retained source image byte for byte. Supported parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
 - **Round trip (Verified):** Edited and generated designs re-decode cleanly and are verified against `solidcraft-cli` ([`scripts/verify-solidcraft-cli.py`](../scripts/verify-solidcraft-cli.py), [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md), and [`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md).

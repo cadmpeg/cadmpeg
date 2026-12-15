@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
-use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::CadIr;
@@ -221,6 +222,63 @@ fn an_active_override_keeps_the_true_loss_of_an_uncarried_previous_base() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
+    let mut ir = configured_width();
+    let formula = |width| {
+        Expression::Neutral(Neutral(
+            parse(
+                "max($0 - 1[mm], sqrt(2[mm]^2))",
+                &[ParameterRef {
+                    target: RefTarget::Parameter(width),
+                    through: None,
+                }],
+                &[],
+            )
+            .unwrap(),
+        ))
+    };
+    ir.design.parameters.push(parameter(
+        "depth",
+        "Depth",
+        ParameterDefinition::Expression(formula(parameter_id("width"))),
+        None,
+    ));
+    for row in &mut ir.design.configurations[..2] {
+        row.overrides.parameters.insert(
+            parameter_id("depth"),
+            ParameterOverride {
+                expression: Some(formula(parameter_id("width"))),
+                value: None,
+            },
+        );
+    }
+    let (report, decoded) = write(&ir);
+    let text = "max((Width - 1 mm), sqrt(((2 mm) ^ (2))))";
+    assert_length(&decoded, "Depth", text, 8.0);
+    assert_cell(&decoded, "Depth", "A", text, 0.8);
+    assert_cell(&decoded, "Depth", "B", text, 0.6);
+    let named = |name: &str| {
+        decoded
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
+            .unwrap()
+    };
+    let row = decoded
+        .design
+        .configurations
+        .iter()
+        .find(|row| row.name.as_ref().is_some_and(|name| name == "B"))
+        .unwrap();
+    assert_eq!(
+        row.overrides.parameters[&named("Depth").id].expression,
+        Some(formula(named("Width").id.clone()))
+    );
+    assert_no_parameter_value_loss(&report, &decoded, "depth", "Depth");
 }
 
 #[test]

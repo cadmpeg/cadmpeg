@@ -2660,6 +2660,7 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> boo
             Some(family) => FeatureOperation::unresolved(family),
             None => FeatureOperation::Native {
                 kind: crate::codec_name!("cadir:unread"),
+                marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },

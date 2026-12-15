@@ -1316,9 +1316,28 @@ with all dimension-unit occurrences in each such context agreeing. If no
 context supplies the dimension, every unit record for that dimension must
 resolve to the same scale. This fallback is salvage for an unscoped value,
 not STEP unit ownership. It does not identify or select a unit occurrence,
-and entity-id or source order never selects the scale. Conflicting contexts,
-unresolved units, or a non-unique set leave unscoped values in source numeric
-units and produce a document-unit unresolved error.
+and entity-id or source order never selects the scale. When the exchange states no
+`LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
+unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
+reader reports a `geometry.document-length-unit-assumed` warning. When at least
+one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
+conflicting length scales, unscoped values remain unscaled (`millimeter`
+default, `factor_to_mm: 1.0`) and the reader reports a
+`geometry.document-length-unit-unresolved` error with source provenance when a
+single unit or context record identifies the failure.
+
+When native retention is enabled, the `step` native `length_units` arena
+holds `step:file:length-unit#document`, which states `status` (`declared`,
+`unspecified`, `unresolved`, or `conflicting`), `factor_to_mm`, `assumed_default`
+(`millimeter` when unscaled), `declared` (for SI `unit` and optional `prefix`,
+or for conversion-based `name`, `conversion_factor`, `reference_unit`, and
+effective `factor_to_mm`), per-context `contexts`, and any `unscoped_units`.
+When every shape representation of an explicit `PRODUCT_DEFINITION` resolves to
+one neutral length unit symbol, that `ProductDefinition.units` states the
+length symbol and any agreeing plane-angle symbol. On export, the STEP writer
+always writes `SI_UNIT(.MILLI.,.METRE.)`, so it marks `step/length_units` as
+`Regenerated` when the retained record is a declared SI millimetre unit and
+drops any other length-unit record.
 ISO 10303-43 scopes each uncertainty measure to the representation context that
 assigns it. It defines no document-wide uncertainty aggregate.
 CADIR decision: `Tolerances.linear` is the document projection of the
