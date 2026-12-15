@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Refinement of a degree-one surface-intersection chart onto the exact
-//! intersection of its two supports: analytic surfaces, the pipe surface of a
-//! rolling-ball blend, or a blend side's contact track.
+//! intersection of its two supports: analytic surfaces, exact solved NURBS
+//! surfaces, the pipe surface of a rolling-ball blend, or a blend side's
+//! contact track.
 //!
 //! The chart is a solved cache of the intersection within its chordal error
 //! (`parasolid.md` §6.3). Each chart point moves to the nearest point of the
