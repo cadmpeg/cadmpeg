@@ -105,8 +105,8 @@ pub(super) fn project(
             && classify(record).is_none()
         {
             losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
-                "feature {}: the classless native record has no resolved tree role.",
-                feature.id
+                "feature {}: native history type {:?} has no bound input class, decoded operands or resolved tree role.",
+                feature.id, record.kind
             )));
         }
         if record.input_class.as_deref() == Some("moSplitBody_c") {

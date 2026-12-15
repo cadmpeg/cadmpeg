@@ -176,6 +176,8 @@ fn a_classless_node_names_its_unresolved_role() {
     )
     .unwrap();
     assert!(note.message.contains(feature.id.as_str()));
+    assert!(note.message.contains("native history type \"CustomNode\""));
+    assert!(note.message.contains("no bound input class, decoded operands"));
 }
 
 #[test]
