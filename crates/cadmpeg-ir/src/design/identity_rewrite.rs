@@ -17,9 +17,9 @@ use super::parameter::Deviations;
 use super::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position, StateRef};
 use super::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, Keyed, MemberOrder,
-    Members, NativeOwner, OccurrencePath, Ordered, PathStep, PickContext, PickDomain, PickTarget,
-    Picked, Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion,
-    StepRef, Unordered, Witness,
+    Members, NativeOwner, OccurrencePath, Ordered, PathStep, PickContext, PickDomain,
+    PickResolution, PickTarget, Picked, Picks, PrincipalEntity, Propagation, RuleTerm, Selection,
+    SelectionRule, SketchRegion, StepRef, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use super::units::UnitSystem;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -172,7 +172,10 @@ impl RewriteIdentities for ConfigurationRef {
 rewrite_record!(Selection<O>, [O: MemberOrder]; {at, picks}; literal {native});
 rewrite_enum!(Anchor, []; {Input, Pinned(value), Current, Native(value)});
 rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, excluded, resolved}});
-rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved});
+rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved, resolution});
+rewrite_enum_identity!(PickResolution, []; {Alias, Unresolved(value)});
+rewrite_record_identity!(UnresolvedPick, []; {candidates}; literal {reason});
+rewrite_scalar!(UnresolvedPickReason);
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
     SketchRegion {sketch, region}, SketchLoopRegion {sketch, outer, holes}, SketchFrame {sketch, entity}, Datum {feature, part},
@@ -391,6 +394,15 @@ one_zero_record!(InputRole; {subject, relation});
 
 one_zero_record!(super::units::Quantity; {length, mass, angle, time});
 
+impl crate::one_zero::OneZero for PickResolution {
+    fn one_zero(&mut self) {
+        match self {
+            Self::Alias => {}
+            Self::Unresolved(unresolved) => unresolved.candidates.one_zero(),
+        }
+    }
+}
+
 impl crate::one_zero::OneZero for Picked {
     fn one_zero(&mut self) {
         let mut pending = vec![self];
@@ -402,12 +414,14 @@ impl crate::one_zero::OneZero for Picked {
                 domain,
                 witness,
                 resolved,
+                resolution,
             } = pick;
             target.one_zero();
             context.one_zero();
             native.one_zero();
             witness.one_zero();
             resolved.one_zero();
+            resolution.one_zero();
             if let Some(domain) = domain {
                 match domain {
                     PickDomain::EdgeInterval { start, end } => {

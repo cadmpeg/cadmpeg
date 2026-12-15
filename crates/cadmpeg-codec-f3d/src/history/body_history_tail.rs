@@ -2,6 +2,7 @@
 //! The body changes after the last feature that states a result.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -176,27 +177,97 @@ fn collect_with_work(
         jobs.push((history_index, body, change));
     }
     let workers = cadmpeg_core::parallelism();
-    if workers > 1 && jobs.iter().any(|job| job.0 != jobs[0].0) {
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        for &job in &jobs {
-            groups.entry(job.0).or_default().push(job);
+    if workers > 1 && jobs.len() > 1 {
+        let mut shared_histories = HashMap::<usize, SharedHistoryTouch<'_>>::new();
+        for &(history_index, _, _) in &jobs {
+            shared_histories.entry(history_index).or_insert_with(|| {
+                let history = &histories[history_index];
+                // discarded-value: pre-warm validated oldest-first chain before spawning per-body jobs.
+                let _ = history.states_oldest_first();
+                let states = super::history_states::history_state_index(history);
+                let state_indices = history
+                    .states()
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, state)| (std::ptr::from_ref(state).addr(), idx))
+                    .collect();
+                let touch_slots = (0..history.states().len() * 2)
+                    .map(|_| OnceLock::new())
+                    .collect();
+                SharedHistoryTouch {
+                    states,
+                    state_indices,
+                    touch_slots,
+                }
+            });
         }
-        let groups = groups.into_values().collect::<Vec<_>>();
         let limit = work.remaining();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
-        let results = crate::scoped::ordered(groups.len(), |i| {
+        let results = crate::scoped::ordered(jobs.len(), |i| {
+            let (history_index, body, change) = jobs[i];
             let local = WorkBudget::drawing_from(&pool, limit);
-            let tails = collect_group(changes, histories, &groups[i], &local);
-            (!local.exhausted()).then_some(tails)
+            let history = &histories[history_index];
+            let shared = &shared_histories[&history_index];
+            let mut revisions = None;
+            let mut fallback = HashMap::new();
+            let tail = eval_job(
+                changes,
+                histories,
+                (history_index, history, body, change),
+                &local,
+                &shared.states,
+                &mut TouchStore::Shared {
+                    shared,
+                    fallback: &mut fallback,
+                },
+                &mut revisions,
+            );
+            (!local.exhausted()).then_some(tail)
         });
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
-            let mut tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
-            tails.sort_unstable_by(|a, b| a.body.cmp(&b.body));
+            let tails = results.into_iter().flatten().flatten().collect::<Vec<_>>();
             return BodyHistoryTails { tails, unread };
         }
     }
     let tails = collect_group(changes, histories, &jobs, work);
     BodyHistoryTails { tails, unread }
+}
+
+struct SharedHistoryTouch<'h> {
+    states: HashMap<i64, Option<&'h AsmDeltaState>>,
+    state_indices: HashMap<usize, usize>,
+    touch_slots: Vec<OnceLock<CachedStateTouch>>,
+}
+
+enum TouchStore<'a, 'h> {
+    Local(&'a mut TouchCache),
+    Shared {
+        shared: &'a SharedHistoryTouch<'h>,
+        fallback: &'a mut TouchCache,
+    },
+}
+
+impl TouchStore<'_, '_> {
+    fn get_or_init(
+        &mut self,
+        state: &AsmDeltaState,
+        deleted: bool,
+        init: impl FnOnce() -> CachedStateTouch,
+    ) -> &CachedStateTouch {
+        match self {
+            TouchStore::Local(cache) => cache
+                .entry((std::ptr::from_ref(state), deleted))
+                .or_insert_with(init),
+            TouchStore::Shared { shared, fallback } => {
+                if let Some(&idx) = shared.state_indices.get(&std::ptr::from_ref(state).addr()) {
+                    return shared.touch_slots[idx * 2 + usize::from(deleted)].get_or_init(init);
+                }
+                fallback
+                    .entry((std::ptr::from_ref(state), deleted))
+                    .or_insert_with(init)
+            }
+        }
+    }
 }
 
 fn collect_group(
@@ -211,109 +282,142 @@ fn collect_group(
     let mut touch_cache = HashMap::new();
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
-        let unproved = |start, state, bounded| BodyHistoryTail {
-            body: body.clone(),
-            previous: change.feature.clone(),
-            state,
-            start,
-            bounded,
-        };
-        let Some(head) = history
-            .states_oldest_first()
-            .and_then(|order| order.last().copied())
-        else {
-            tails.push(unproved(TailStart::Unread, None, false));
-            continue;
-        };
-        let head = &history.states()[head];
-        let Some(placement) = change
-            .placement
-            .filter(|placement| placement.history == history_index)
-        else {
-            tails.push(unproved(TailStart::Unread, Some(head.state_id), false));
-            continue;
-        };
-        let current = placement.state_id;
         let states = state_maps
             .entry(history_index)
             .or_insert_with(|| super::history_states::history_state_index(history));
-        let revisions = revision_maps
-            .entry(history_index)
-            .or_insert_with(|| Revisions::new(history));
-        if matches!(states.get(&current), Some(None)) {
-            tails.push(unproved(
-                TailStart::Repeated(current),
-                Some(head.state_id),
-                false,
-            ));
-            continue;
-        }
-        if current == head.state_id {
-            // A final state that a feature places proves nothing about the
-            // states before it: another body's feature can change this body
-            // between two of its own features.
-            if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
-                if let Some((start, end, previous)) = interior_gap(
-                    changes,
-                    (history_index, history),
-                    (body, slot, work),
-                    (histories, &*states, &mut touch_cache, revisions),
-                ) {
-                    tails.push(BodyHistoryTail {
-                        body: body.clone(),
-                        previous,
-                        state: Some(end),
-                        start: TailStart::Known(start),
-                        bounded: work.exhausted(),
-                    });
-                }
-            }
-            continue;
-        }
-        let Some(slot) = super::body_closures::stable_ref(body.as_str()) else {
-            tails.push(unproved(
-                TailStart::Known(current),
-                Some(head.state_id),
-                false,
-            ));
-            continue;
-        };
-        if changed_after_with_cache(
-            history,
+        let mut touch_store = TouchStore::Local(&mut touch_cache);
+        let mut revisions = revision_maps.remove(&history_index);
+        if let Some(tail) = eval_job(
+            changes,
             histories,
-            states,
-            (current, head.state_id),
-            slot,
+            (history_index, history, body, change),
             work,
-            (&mut touch_cache, revisions),
+            states,
+            &mut touch_store,
+            &mut revisions,
         ) {
-            tails.push(unproved(
-                TailStart::Known(current),
-                Some(head.state_id),
-                work.exhausted(),
-            ));
+            tails.push(tail);
+        }
+        if let Some(rev) = revisions {
+            revision_maps.insert(history_index, rev);
         }
     }
     tails
 }
 
+fn eval_job<'h>(
+    changes: &[Change<'_>],
+    histories: &[AsmHistory],
+    (history_index, history, body, change): (usize, &'h AsmHistory, &BodyId, &Change<'_>),
+    work: &WorkBudget,
+    states: &HashMap<i64, Option<&AsmDeltaState>>,
+    touch_store: &mut TouchStore<'_, 'h>,
+    revisions: &mut Option<Revisions<'h>>,
+) -> Option<BodyHistoryTail> {
+    let unproved = |start, state, bounded| BodyHistoryTail {
+        body: body.clone(),
+        previous: change.feature.clone(),
+        state,
+        start,
+        bounded,
+    };
+    let Some(head) = history
+        .states_oldest_first()
+        .and_then(|order| order.last().copied())
+    else {
+        return Some(unproved(TailStart::Unread, None, false));
+    };
+    let head = &history.states()[head];
+    let Some(placement) = change
+        .placement
+        .filter(|placement| placement.history == history_index)
+    else {
+        return Some(unproved(TailStart::Unread, Some(head.state_id), false));
+    };
+    let current = placement.state_id;
+    if matches!(states.get(&current), Some(None)) {
+        return Some(unproved(
+            TailStart::Repeated(current),
+            Some(head.state_id),
+            false,
+        ));
+    }
+    if current == head.state_id {
+        // A final state that a feature places proves nothing about the
+        // states before it: another body's feature can change this body
+        // between two of its own features.
+        if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
+            if let Some((start, end, previous)) = interior_gap(
+                changes,
+                (history_index, history),
+                (body, slot, work),
+                GapContext {
+                    histories,
+                    states,
+                    touch_store,
+                    revisions,
+                },
+            ) {
+                return Some(BodyHistoryTail {
+                    body: body.clone(),
+                    previous,
+                    state: Some(end),
+                    start: TailStart::Known(start),
+                    bounded: work.exhausted(),
+                });
+            }
+        }
+        return None;
+    }
+    let Some(slot) = super::body_closures::stable_ref(body.as_str()) else {
+        return Some(unproved(
+            TailStart::Known(current),
+            Some(head.state_id),
+            false,
+        ));
+    };
+    if changed_after_with_store(
+        history,
+        histories,
+        states,
+        (current, head.state_id),
+        slot,
+        work,
+        (touch_store, revisions),
+    ) {
+        return Some(unproved(
+            TailStart::Known(current),
+            Some(head.state_id),
+            work.exhausted(),
+        ));
+    }
+    None
+}
+
 /// The cached touch result of each delta state and touch mode.
 type TouchCache = HashMap<(*const AsmDeltaState, bool), CachedStateTouch>;
+
+struct GapContext<'a, 'b, 'h> {
+    histories: &'a [AsmHistory],
+    states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
+    touch_store: &'a mut TouchStore<'b, 'h>,
+    revisions: &'a mut Option<Revisions<'h>>,
+}
 
 /// The first state of `body`'s history that changes the body, that no
 /// projected feature outputting the body places, and that a state placed by
 /// such a feature follows. Returns the nearest earlier placed state, the
 /// state, and the feature that places the earlier state.
-fn interior_gap(
+fn interior_gap<'h>(
     changes: &[Change<'_>],
-    (history_index, history): (usize, &AsmHistory),
+    (history_index, history): (usize, &'h AsmHistory),
     (body, slot, work): (&BodyId, i64, &WorkBudget),
-    (histories, states, touch_cache, revisions): (
-        &[AsmHistory],
-        &HashMap<i64, Option<&AsmDeltaState>>,
-        &mut TouchCache,
-        &mut Revisions<'_>,
-    ),
+    GapContext {
+        histories,
+        states,
+        touch_store,
+        revisions,
+    }: GapContext<'_, '_, 'h>,
 ) -> Option<(i64, i64, FeatureId)> {
     let placed = changes
         .iter()
@@ -344,14 +448,14 @@ fn interior_gap(
         else {
             continue;
         };
-        if changed_after_with_cache(
+        if changed_after_with_store(
             history,
             histories,
             states,
             (previous, state.state_id),
             slot,
             work,
-            (&mut *touch_cache, &mut *revisions),
+            (touch_store, revisions),
         ) {
             pending = Some((*start, state.state_id, feature.clone()));
         }
@@ -388,14 +492,41 @@ fn changed_after(
     )
 }
 
-fn changed_after_with_cache(
-    history: &AsmHistory,
+#[cfg(test)]
+fn changed_after_with_cache<'a>(
+    history: &'a AsmHistory,
+    histories: &[AsmHistory],
+    states: &HashMap<i64, Option<&AsmDeltaState>>,
+    pair: (i64, i64),
+    body: i64,
+    work: &WorkBudget,
+    (touch_cache, revisions): (&mut TouchCache, &mut Revisions<'a>),
+) -> bool {
+    let mut touch_store = TouchStore::Local(touch_cache);
+    let mut lazy = None;
+    let changed = changed_after_with_store(
+        history,
+        histories,
+        states,
+        pair,
+        body,
+        work,
+        (&mut touch_store, &mut lazy),
+    );
+    if let Some(used) = lazy {
+        *revisions = used;
+    }
+    changed
+}
+
+fn changed_after_with_store<'h>(
+    history: &'h AsmHistory,
     histories: &[AsmHistory],
     states: &HashMap<i64, Option<&AsmDeltaState>>,
     (previous, current): (i64, i64),
     body: i64,
     work: &WorkBudget,
-    (touch_cache, revisions): (&mut TouchCache, &mut Revisions<'_>),
+    (touch_store, revisions): (&mut TouchStore<'_, 'h>, &mut Option<Revisions<'h>>),
 ) -> bool {
     if !work.charge_by(work_units(history.states().len())) {
         return true;
@@ -422,43 +553,41 @@ fn changed_after_with_cache(
         else {
             return true;
         };
-        if attribute_only(before, state, work, revisions) {
+        let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+        if attribute_only(before, state, work, revs) {
             continue;
         }
         for (target_state, deleted) in [(state, false), (before, true)] {
             if !work.charge_by(1) {
                 return true;
             }
-            let cached = touch_cache
-                .entry((std::ptr::from_ref(state), deleted))
-                .or_insert_with(|| {
-                    let changed = super::body_closures::changed_topology_family_refs(
-                        &transition.topology,
-                        deleted,
-                    );
-                    if changed.is_empty() {
-                        return CachedStateTouch::NoChange;
-                    }
-                    let Some(topology) = history.topology(target_state) else {
-                        return CachedStateTouch::MissingTopology;
-                    };
-                    let Some(slots) = topology_slots(&topology) else {
-                        work.exhaust();
-                        return CachedStateTouch::Bounded;
-                    };
-                    if !work.charge_by(work_units(slots)) {
-                        return CachedStateTouch::Bounded;
-                    }
-                    let bodies = super::body_closures::bodies_touching(&topology, &[&changed])
-                        .and_then(|touched| touched.into_iter().next())
-                        .map(|bodies| {
-                            changed_bodies(history, before, state, bodies, work, revisions)
-                        });
-                    if work.exhausted() {
-                        return CachedStateTouch::Bounded;
-                    }
-                    CachedStateTouch::Touched(bodies)
-                });
+            let cached = touch_store.get_or_init(state, deleted, || {
+                let changed = super::body_closures::changed_topology_family_refs(
+                    &transition.topology,
+                    deleted,
+                );
+                if changed.is_empty() {
+                    return CachedStateTouch::NoChange;
+                }
+                let Some(topology) = history.topology(target_state) else {
+                    return CachedStateTouch::MissingTopology;
+                };
+                let Some(slots) = topology_slots(&topology) else {
+                    work.exhaust();
+                    return CachedStateTouch::Bounded;
+                };
+                if !work.charge_by(work_units(slots)) {
+                    return CachedStateTouch::Bounded;
+                }
+                let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+                let bodies = super::body_closures::bodies_touching(&topology, &[&changed])
+                    .and_then(|touched| touched.into_iter().next())
+                    .map(|bodies| changed_bodies(history, before, state, bodies, work, revs));
+                if work.exhausted() {
+                    return CachedStateTouch::Bounded;
+                }
+                CachedStateTouch::Touched(bodies)
+            });
             match cached {
                 CachedStateTouch::NoChange => {}
                 CachedStateTouch::MissingTopology | CachedStateTouch::Bounded => return true,
@@ -506,11 +635,143 @@ fn changed_bodies(
         right: &right,
         left_closures: BodyClosures::new(&left),
         right_closures: BodyClosures::new(&right),
+        max_row_charges: total_row_charges(&left, &right),
+        field_sorted: [None; 22],
     };
     bodies
         .into_iter()
         .filter(|&body| !same_body(&mut pair, body, work, revisions))
         .collect()
+}
+
+fn total_row_charges(left: &AsmHistoricalTopology, right: &AsmHistoricalTopology) -> Option<usize> {
+    let lens = [
+        left.body_regions
+            .len()
+            .checked_add(right.body_regions.len())?,
+        left.region_shells
+            .len()
+            .checked_add(right.region_shells.len())?,
+        left.shell_faces
+            .len()
+            .checked_add(right.shell_faces.len())?,
+        left.shell_wire_edges
+            .len()
+            .checked_add(right.shell_wire_edges.len())?,
+        left.shell_free_vertices
+            .len()
+            .checked_add(right.shell_free_vertices.len())?,
+        left.face_loops.len().checked_add(right.face_loops.len())?,
+        left.loop_coedges
+            .len()
+            .checked_add(right.loop_coedges.len())?,
+        left.coedge_topology
+            .len()
+            .checked_add(right.coedge_topology.len())?,
+        left.edge_vertices
+            .len()
+            .checked_add(right.edge_vertices.len())?,
+        left.face_surfaces
+            .len()
+            .checked_add(right.face_surfaces.len())?,
+        left.face_senses
+            .len()
+            .checked_add(right.face_senses.len())?,
+        left.edge_curves
+            .len()
+            .checked_add(right.edge_curves.len())?,
+        left.coedge_pcurves
+            .len()
+            .checked_add(right.coedge_pcurves.len())?,
+        left.vertex_points
+            .len()
+            .checked_add(right.vertex_points.len())?,
+        left.point_positions
+            .len()
+            .checked_add(right.point_positions.len())?,
+        left.surface_radii
+            .len()
+            .checked_add(right.surface_radii.len())?,
+        left.surface_cylinders
+            .len()
+            .checked_add(right.surface_cylinders.len())?,
+        left.surface_planes
+            .len()
+            .checked_add(right.surface_planes.len())?,
+        left.surface_axes
+            .len()
+            .checked_add(right.surface_axes.len())?,
+        left.curve_axes.len().checked_add(right.curve_axes.len())?,
+        left.edge_samples
+            .len()
+            .checked_add(right.edge_samples.len())?,
+        left.face_samples
+            .len()
+            .checked_add(right.face_samples.len())?,
+    ];
+    lens.into_iter().try_fold(0usize, usize::checked_add)
+}
+
+fn next_match_pos<T>(
+    rows: &[T],
+    start: usize,
+    remaining_slots: &[i64],
+    key: impl Fn(&T) -> i64,
+) -> Option<usize> {
+    let mut cursor = start;
+    for &slot in remaining_slots {
+        if cursor >= rows.len() {
+            return None;
+        }
+        let pos = cursor + rows[cursor..].partition_point(|row| key(row) < slot);
+        if pos < rows.len() && key(&rows[pos]) == slot {
+            return Some(pos + 1);
+        }
+        cursor = pos;
+    }
+    None
+}
+
+fn sorted_rows_equal<T: PartialEq>(
+    left: &[T],
+    right: &[T],
+    slots: &[i64],
+    key: impl Fn(&T) -> i64,
+    work: &WorkBudget,
+) -> bool {
+    let mut l_cursor = 0usize;
+    let mut r_cursor = 0usize;
+    for (slot_idx, &slot) in slots.iter().enumerate() {
+        let ls = l_cursor + left[l_cursor..].partition_point(|row| key(row) < slot);
+        let le = ls + left[ls..].partition_point(|row| key(row) == slot);
+        let rs = r_cursor + right[r_cursor..].partition_point(|row| key(row) < slot);
+        let re = rs + right[rs..].partition_point(|row| key(row) == slot);
+        if left[ls..le] != right[rs..re] {
+            let l_slice = &left[ls..le];
+            let r_slice = &right[rs..re];
+            let common = l_slice
+                .iter()
+                .zip(r_slice)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| l_slice.len().min(r_slice.len()));
+            let l_used = if common < l_slice.len() {
+                ls + common + 1
+            } else {
+                next_match_pos(left, le, &slots[slot_idx + 1..], &key).unwrap_or(left.len())
+            };
+            let r_used = if common < r_slice.len() {
+                rs + common + 1
+            } else {
+                next_match_pos(right, re, &slots[slot_idx + 1..], &key).unwrap_or(right.len())
+            };
+            // discarded-value: caller checked work.remaining() > max_row_charges, and false ends same_body.
+            let _ = work.charge_by(l_used + r_used);
+            return false;
+        }
+        l_cursor = le;
+        r_cursor = re;
+    }
+    work.charge_by(left.len() + right.len())
 }
 
 /// Two states of a history, with the closure indexes of their topologies.
@@ -524,6 +785,8 @@ struct StatePair<'s> {
     right: &'s AsmHistoricalTopology,
     left_closures: BodyClosures<'s>,
     right_closures: BodyClosures<'s>,
+    max_row_charges: Option<usize>,
+    field_sorted: [Option<bool>; 22],
 }
 
 fn same_body(
@@ -539,6 +802,7 @@ fn same_body(
         cost,
         left,
         right,
+        max_row_charges,
         ..
     } = *pair;
     let Some(cost) = cost else {
@@ -569,42 +833,69 @@ fn same_body(
     if left_slots != right_slots {
         return false;
     }
+    let can_probe = max_row_charges.is_some_and(|total| work.remaining() > total);
     macro_rules! rows {
-        ($field:ident, $key:ident) => {
-            if left
-                .$field
-                .iter()
-                .filter(|row| work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok())
-                .ne(right.$field.iter().filter(|row| {
-                    work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
-                }))
-            {
+        ($idx:expr, $field:ident, $key:ident) => {{
+            let equal = if can_probe {
+                let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
+                    left.$field.is_sorted_by_key(|row| row.$key)
+                        && right.$field.is_sorted_by_key(|row| row.$key)
+                });
+                if sorted {
+                    sorted_rows_equal(
+                        &left.$field,
+                        &right.$field,
+                        &left_slots,
+                        |row| row.$key,
+                        work,
+                    )
+                } else {
+                    !left
+                        .$field
+                        .iter()
+                        .filter(|row| {
+                            work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok()
+                        })
+                        .ne(right.$field.iter().filter(|row| {
+                            work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
+                        }))
+                }
+            } else {
+                !left
+                    .$field
+                    .iter()
+                    .filter(|row| work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok())
+                    .ne(right.$field.iter().filter(|row| {
+                        work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
+                    }))
+            };
+            if !equal {
                 return false;
             }
-        };
+        }};
     }
-    rows!(body_regions, owner_ref);
-    rows!(region_shells, owner_ref);
-    rows!(shell_faces, owner_ref);
-    rows!(shell_wire_edges, owner_ref);
-    rows!(shell_free_vertices, owner_ref);
-    rows!(face_loops, owner_ref);
-    rows!(loop_coedges, owner_ref);
-    rows!(coedge_topology, coedge);
-    rows!(edge_vertices, edge);
-    rows!(face_surfaces, entity);
-    rows!(face_senses, face);
-    rows!(edge_curves, entity);
-    rows!(coedge_pcurves, entity);
-    rows!(vertex_points, entity);
-    rows!(point_positions, point);
-    rows!(surface_radii, surface);
-    rows!(surface_cylinders, surface);
-    rows!(surface_planes, surface);
-    rows!(surface_axes, surface);
-    rows!(curve_axes, curve);
-    rows!(edge_samples, edge);
-    rows!(face_samples, face);
+    rows!(0, body_regions, owner_ref);
+    rows!(1, region_shells, owner_ref);
+    rows!(2, shell_faces, owner_ref);
+    rows!(3, shell_wire_edges, owner_ref);
+    rows!(4, shell_free_vertices, owner_ref);
+    rows!(5, face_loops, owner_ref);
+    rows!(6, loop_coedges, owner_ref);
+    rows!(7, coedge_topology, coedge);
+    rows!(8, edge_vertices, edge);
+    rows!(9, face_surfaces, entity);
+    rows!(10, face_senses, face);
+    rows!(11, edge_curves, entity);
+    rows!(12, coedge_pcurves, entity);
+    rows!(13, vertex_points, entity);
+    rows!(14, point_positions, point);
+    rows!(15, surface_radii, surface);
+    rows!(16, surface_cylinders, surface);
+    rows!(17, surface_planes, surface);
+    rows!(18, surface_axes, surface);
+    rows!(19, curve_axes, curve);
+    rows!(20, edge_samples, edge);
+    rows!(21, face_samples, face);
     let lookup = |versions: Option<&HashMap<i64, i64>>, topology: &AsmHistoricalTopology| {
         left_slots
             .iter()

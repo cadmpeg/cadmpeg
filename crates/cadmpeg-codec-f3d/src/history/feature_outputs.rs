@@ -2,7 +2,7 @@
 //! Feature output binding, history states, and sweep result modes.
 
 use super::binding::{FastMap, FastSet};
-use super::body_closures::{bodies_touching, changed_topology_family_refs};
+use super::body_closures::{bodies_touching, changed_topology_family_refs, EntityBodyCache};
 use super::face_resolution::historical_brep_source;
 use super::historical_index::HistoricalBodyIndex;
 use super::history_states::{
@@ -176,6 +176,7 @@ pub(crate) fn bind_source_outputs(
             .unwrap_or_else(|| (0..history.states().len()).collect());
         let keep_materialized = history.states().len() <= super::KEEP_MATERIALIZED_MAX_STATES;
         let mut walked_deletions: Option<(usize, Option<Vec<i64>>)> = None;
+        let mut body_cache: Option<(usize, EntityBodyCache)> = None;
         for (position, &index) in order.iter().enumerate() {
             let state = &history.states()[index];
             let walked = walked_deletions.take();
@@ -183,16 +184,21 @@ pub(crate) fn bind_source_outputs(
                 Some(Some(&previous)) if output_states.contains(&state.state_id) => {
                     match walked.filter(|(walked, _)| *walked == previous) {
                         Some((_, bodies)) => bodies,
-                        None => state
-                            .transition
-                            .as_ref()
-                            .and_then(|transition| {
-                                bodies_touching(
-                                    &*history.topology(&history.states()[previous])?,
-                                    &[&changed_topology_family_refs(&transition.topology, true)],
-                                )
-                            })
-                            .and_then(|touched| touched.into_iter().next()),
+                        None => state.transition.as_ref().and_then(|transition| {
+                            let deleted_refs =
+                                changed_topology_family_refs(&transition.topology, true);
+                            body_cache
+                                .as_ref()
+                                .filter(|(cached, _)| *cached == previous)
+                                .and_then(|(_, cache)| cache.bodies_touching(&[&deleted_refs]))
+                                .or_else(|| {
+                                    bodies_touching(
+                                        &*history.topology(&history.states()[previous])?,
+                                        &[&deleted_refs],
+                                    )
+                                })
+                                .and_then(|touched| touched.into_iter().next())
+                        }),
                     }
                 }
                 _ => None,
@@ -212,6 +218,15 @@ pub(crate) fn bind_source_outputs(
                     return None;
                 }
                 let topology = history.topology(state)?;
+                match &mut body_cache {
+                    Some((cached, cache)) if Some(*cached) == previous => {
+                        cache.advance(transition, &topology);
+                        *cached = index;
+                    }
+                    _ => {
+                        body_cache = Some((index, EntityBodyCache::from_topology(&topology)));
+                    }
+                }
                 if !output_states.contains(&state.state_id) {
                     return None;
                 }
@@ -224,14 +239,15 @@ pub(crate) fn bind_source_outputs(
                     .and_then(|next| next.transition.as_ref())
                     .map(|next| changed_topology_family_refs(&next.topology, true))
                     .unwrap_or_default();
-                let Some([mut affected, successor_bodies]) = bodies_touching(
-                    &topology,
-                    &[
-                        &changed_topology_family_refs(&transition.topology, false),
-                        &successor_deleted,
-                    ],
-                )
-                .and_then(|touched| <[_; 2]>::try_from(touched).ok()) else {
+                let changed_refs = changed_topology_family_refs(&transition.topology, false);
+                let Some([mut affected, successor_bodies]) = body_cache
+                    .as_ref()
+                    .and_then(|(_, cache)| {
+                        cache.bodies_touching(&[&changed_refs, &successor_deleted])
+                    })
+                    .or_else(|| bodies_touching(&topology, &[&changed_refs, &successor_deleted]))
+                    .and_then(|touched| <[_; 2]>::try_from(touched).ok())
+                else {
                     next_deletions = Some((index, None));
                     return None;
                 };

@@ -438,6 +438,7 @@ fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
     )
 }
@@ -456,6 +457,7 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             },
         );
     }
@@ -468,6 +470,7 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
     )
 }

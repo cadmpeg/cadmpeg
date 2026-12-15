@@ -102,7 +102,8 @@ fn join_rejects_report() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("command report").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("command report")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 

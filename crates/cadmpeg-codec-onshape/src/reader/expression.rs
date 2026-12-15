@@ -120,6 +120,44 @@ pub(super) fn literal(source: &str) -> bool {
     }
 }
 
+/// The `#var` / `#ns.var` variable names that `source` reads.
+pub(super) fn referenced(source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = source;
+    while let Some(at) = rest.find('#') {
+        rest = &rest[at + 1..];
+        rest = rest.trim_start();
+        if let Some((name, after)) = parse_variable_name(rest) {
+            if !names.iter().any(|known| known == name) {
+                names.push(name.to_owned());
+            }
+            rest = after;
+        }
+    }
+    names
+}
+
+fn parse_variable_name(rest: &str) -> Option<(&str, &str)> {
+    let segment = |text: &str| -> Option<usize> {
+        let first = text.chars().next()?;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return None;
+        }
+        text.char_indices()
+            .take_while(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+    };
+    let first_len = segment(rest)?;
+    let mut total = first_len;
+    if let Some(after_dot) = rest[total..].strip_prefix('.') {
+        if let Some(second_len) = segment(after_dot) {
+            total += 1 + second_len;
+        }
+    }
+    Some((&rest[..total], &rest[total..]))
+}
+
 pub(super) fn evaluate(
     source: &str,
     dimension: Dimension,
@@ -236,7 +274,7 @@ impl Parser<'_> {
             return Ok(value);
         }
         if self.take('#') {
-            let name = self.word()?;
+            let name = self.variable_name()?;
             if self.history.unresolved.contains(&name) {
                 return Err(format!("variable #{name} has an unresolved latest binding").into());
             }
@@ -326,6 +364,13 @@ impl Parser<'_> {
         }
         Ok((value, Dimension::Scalar, numeric))
     }
+    fn variable_name(&mut self) -> Reading<String> {
+        let trimmed = self.rest.trim_start();
+        let (name, after) = parse_variable_name(trimmed).ok_or_else(refused)?;
+        self.rest = after;
+        Ok(name.to_owned())
+    }
+
     fn word(&mut self) -> Reading<String> {
         let first = self.rest.chars().next().ok_or_else(refused)?;
         if !(first.is_ascii_alphabetic() || first == '_') {

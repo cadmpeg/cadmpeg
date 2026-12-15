@@ -1682,6 +1682,7 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let lost = Measure {
         kind: MeasureKind::Length,

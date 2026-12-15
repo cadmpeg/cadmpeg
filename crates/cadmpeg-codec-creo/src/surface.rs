@@ -8,9 +8,11 @@
 pub(crate) mod arrays;
 mod bends;
 pub(crate) mod cylinder_frame_readers;
+pub(crate) mod fillet;
 pub(crate) mod owners;
 pub(crate) mod revolution;
 pub(crate) mod row_prefix;
+mod ruled_arc_z;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
@@ -412,12 +414,13 @@ pub(crate) struct SurfaceParameterRecord {
 }
 
 /// Decoded carrier or the declared kind of an unresolved parameter body.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceParameterCarrier {
     Unresolved(SurfaceKind),
     WithheldConeOrigin { suffix_start: usize },
     RotationCylinderRefused,
     Resolved(InlineSurfaceCarrier),
+    ResolvedFillet(Box<fillet::FilletSurfaceCarrier>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1029,6 +1032,27 @@ impl PositionalTorusFrame {
     }
 }
 
+/// One circular `arc_z` rail decoded from a positional `ruled_srf` (`0x2a`) row
+/// and placed in model space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PositionalRuledArcZRail {
+    pub(crate) center: FinitePoint3,
+    pub(crate) axis: UnitVector3,
+    pub(crate) ref_direction: UnitVector3,
+    pub(crate) radius: PositiveLength,
+    pub(crate) t0: f64,
+    pub(crate) t1: f64,
+}
+
+/// Complete model-space carrier decoded from a positional `0x2a` `ruled_srf` row
+/// whose two rails are `arc_z` curves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PositionalRuledArcZFrame {
+    pub(crate) height: f64,
+    pub(crate) first: PositionalRuledArcZRail,
+    pub(crate) second: PositionalRuledArcZRail,
+}
+
 /// Six finite outline coordinates in a positional torus-or-sphere body.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TorusOutlineFrame {
@@ -1353,8 +1377,8 @@ impl SurfaceParameterRecord {
 
     /// Declared surface family, retained even when no carrier is decoded.
     pub(crate) fn kind(&self) -> SurfaceKind {
-        match self.carrier {
-            SurfaceParameterCarrier::Unresolved(kind) => kind,
+        match &self.carrier {
+            SurfaceParameterCarrier::Unresolved(kind) => *kind,
             SurfaceParameterCarrier::WithheldConeOrigin { .. } => SurfaceKind::Cone,
             SurfaceParameterCarrier::RotationCylinderRefused => SurfaceKind::Cylinder,
             SurfaceParameterCarrier::Resolved(carrier) => match carrier {
@@ -1363,8 +1387,12 @@ impl SurfaceParameterRecord {
                 }
                 InlineSurfaceCarrier::Cone(_) => SurfaceKind::Cone,
                 InlineSurfaceCarrier::Torus(_) => SurfaceKind::TorusOrSphere,
-                InlineSurfaceCarrier::Tabulated { variant, .. } => SurfaceKind::Extrusion(variant),
+                InlineSurfaceCarrier::Tabulated { variant, .. } => SurfaceKind::Extrusion(*variant),
+                InlineSurfaceCarrier::RuledArcZ(_) => {
+                    SurfaceKind::Extrusion(ExtrusionVariant::Linear)
+                }
             },
+            SurfaceParameterCarrier::ResolvedFillet(_) => SurfaceKind::Fillet,
         }
     }
 
@@ -1425,6 +1453,23 @@ impl SurfaceParameterRecord {
             SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Tabulated {
                 frame, ..
             }) => Some(frame),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn positional_fillet_carrier(&self) -> Option<&fillet::FilletSurfaceCarrier> {
+        match &self.carrier {
+            SurfaceParameterCarrier::ResolvedFillet(carrier) => Some(carrier),
+            _ => None,
+        }
+    }
+
+    /// Returns the decoded positional `ruled_srf` `arc_z` rail pair when present.
+    pub(crate) fn ruled_arc_z_frame(&self) -> Option<PositionalRuledArcZFrame> {
+        match &self.carrier {
+            SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::RuledArcZ(frame)) => {
+                Some(*frame)
+            }
             _ => None,
         }
     }
@@ -4719,6 +4764,7 @@ pub(crate) enum InlineSurfaceCarrier {
         variant: ExtrusionVariant,
         frame: TabulatedCylinderFrame,
     },
+    RuledArcZ(PositionalRuledArcZFrame),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4747,10 +4793,10 @@ fn withheld_inline_cone_origin(start: usize) -> InlineSurfaceBody {
 fn merge_inline_layout(
     sole: &mut Option<InlineSurfaceBody>,
     ambiguous: &mut bool,
-    layout: InlineSurfaceBody,
+    layout: &InlineSurfaceBody,
 ) {
     match sole {
-        None => *sole = Some(layout),
+        None => *sole = Some(*layout),
         Some(previous) => {
             *ambiguous = true;
             if let Some(start) = layout.withheld_cone_origin_start {
@@ -4765,10 +4811,10 @@ fn merge_inline_layout(
 }
 
 fn finish_inline_layout(
-    sole: Option<InlineSurfaceBody>,
+    sole: Option<&InlineSurfaceBody>,
     ambiguous: bool,
 ) -> Option<InlineSurfaceBody> {
-    let mut layout = sole?;
+    let mut layout = *sole?;
     if ambiguous {
         layout.withheld_cone_origin_start?;
         layout.terminal_close = None;
@@ -4817,6 +4863,19 @@ fn inline_surface_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
+        if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
+            return Ok(Some(InlineSurfaceBody {
+                rotation_frame: false,
+                terminal_close: ruled.terminal_close,
+                matrix_frame: false,
+                carrier: Some(InlineSurfaceCarrier::RuledArcZ(ruled.frame)),
+                rotation_cylinder: false,
+                type26_minor_radius: InlineType26MinorRadius::Absent,
+                withheld_cone_origin_start: None,
+            }));
+        }
+    }
     if kind == SurfaceKind::Cone {
         if let Some(layout) = revolution::inline_cone_body(body, cache) {
             return Ok(Some(layout));
@@ -5026,13 +5085,13 @@ fn legacy_inline_surface_body(
             type26_minor_radius,
             withheld_cone_origin_start,
         };
-        merge_inline_layout(&mut sole_layout, &mut ambiguous_layout, layout);
+        merge_inline_layout(&mut sole_layout, &mut ambiguous_layout, &layout);
         if ambiguous_layout && kind != SurfaceKind::Cone {
             return Ok(None);
         }
     }
     if sole_layout.is_some() {
-        Ok(finish_inline_layout(sole_layout, ambiguous_layout))
+        Ok(finish_inline_layout(sole_layout.as_ref(), ambiguous_layout))
     } else {
         inline_surface_suffix_body(ctx, kind, body, cache)
     }
@@ -5097,7 +5156,7 @@ fn inline_surface_suffix_body(
                             None => {
                                 return Ok(discovery_withheld_origin
                                     .map(withheld_inline_cone_origin)
-                                    .or_else(|| finish_inline_layout(sole_layout, true)))
+                                    .or_else(|| finish_inline_layout(sole_layout.as_ref(), true)))
                             }
                         } = end;
                         close_count += 1;
@@ -5205,7 +5264,7 @@ fn inline_surface_suffix_body(
                 type26_minor_radius,
                 withheld_cone_origin_start,
             };
-            merge_inline_layout(&mut sole_layout, &mut ambiguous_layout, layout);
+            merge_inline_layout(&mut sole_layout, &mut ambiguous_layout, &layout);
             if ambiguous_layout && kind != SurfaceKind::Cone {
                 return Ok(None);
             }
@@ -5216,7 +5275,7 @@ fn inline_surface_suffix_body(
             layout.type26_minor_radius = InlineType26MinorRadius::Withheld;
         }
     }
-    Ok(finish_inline_layout(sole_layout, ambiguous_layout))
+    Ok(finish_inline_layout(sole_layout.as_ref(), ambiguous_layout))
 }
 
 /// Recover a complete legacy analytic envelope immediately before an inline
@@ -5352,7 +5411,8 @@ fn inline_suffix_witness_agrees(
         }),
         InlineSurfaceCarrier::Torus(_)
         | InlineSurfaceCarrier::CylinderBounds(_)
-        | InlineSurfaceCarrier::Tabulated { .. } => false,
+        | InlineSurfaceCarrier::Tabulated { .. }
+        | InlineSurfaceCarrier::RuledArcZ(_) => false,
     }
 }
 
@@ -6021,6 +6081,7 @@ pub(crate) fn parameter_records_for_rows(
     };
     let mut records = Vec::new();
     let mut spline_replays = SplineReplayPrototypes::default();
+    let mut fillet_point_count: Option<usize> = None;
     for (index, (row, body_start)) in headers.iter().enumerate() {
         let next_row = headers
             .get(index + 1)
@@ -6031,14 +6092,41 @@ pub(crate) fn parameter_records_for_rows(
         } else {
             SurfaceBodyBoundary::SectionEnd
         };
-        let positional_spline_close = if let Some(prototype) =
+        let named_boundary = (row.kind == SurfaceKind::Fillet)
+            .then(|| named_record_boundary(row.kind, &payload[*body_start..body_end], &cache))
+            .flatten();
+        let (fillet_carrier, fillet_body_end) = if row.kind == SurfaceKind::Fillet {
+            if let Some(relative) = named_boundary {
+                let carrier =
+                    fillet::decode_named_fillet_prototype_body(&payload[*body_start..body_end]);
+                if let Some(ref carrier) = carrier {
+                    fillet_point_count = Some(carrier.params.len());
+                }
+                body_end = body_start + relative;
+                boundary = SurfaceBodyBoundary::NamedRecord;
+                (carrier, Some(body_end))
+            } else if let Some((carrier, relative_end)) = fillet::decode_positional_fillet_body(
+                &payload[*body_start..body_end],
+                fillet_point_count,
+            ) {
+                fillet_point_count = Some(carrier.params.len());
+                (Some(carrier), Some(body_start + relative_end))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        let positional_spline_close = if fillet_body_end.is_some() {
+            None
+        } else if let Some(prototype) =
             associated_spline_replay_prototype(ctx, payload, rows, row, &mut spline_replays)?
         {
             positional_spline_replay_body_end(payload, prototype, *body_start, body_end, &cache)?
         } else {
             None
         };
-        let inline = if positional_spline_close.is_none() {
+        let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
             inline_surface_body(ctx, row.kind, &payload[*body_start..body_end], &cache)?
         } else {
             None
@@ -6055,13 +6143,25 @@ pub(crate) fn parameter_records_for_rows(
                                 &cache,
                             )))
             });
-        if let Some(close) = positional_spline_close {
+        if let Some(close) = fillet_body_end {
+            body_end = close;
+            if named_boundary.is_none() {
+                boundary = SurfaceBodyBoundary::CompoundClose;
+            }
+        } else if let Some(close) = positional_spline_close {
             body_end = close;
             boundary = SurfaceBodyBoundary::CompoundClose;
         } else if let Some(layout) = inline {
             if let Some(close) = layout.terminal_close {
                 body_end = body_start + close;
                 boundary = SurfaceBodyBoundary::CompoundClose;
+            } else if matches!(layout.carrier, Some(InlineSurfaceCarrier::RuledArcZ(_))) {
+                if let Some(relative) =
+                    named_record_boundary(row.kind, &payload[*body_start..body_end], &cache)
+                {
+                    body_end = body_start + relative;
+                    boundary = SurfaceBodyBoundary::NamedRecord;
+                }
             }
         } else {
             if let Some(relative) = surface_body_compound_close(
@@ -6205,16 +6305,21 @@ pub(crate) fn parameter_records_for_rows(
                 _ => decode_positional_torus_frame(&record.body, &cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
-            SurfaceKind::Extrusion(variant) => {
-                decode_tabulated_cylinder_frame(&record.body, &cache)
-                    .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame })
-            }
+            SurfaceKind::Extrusion(variant) => match inline_carrier {
+                Some(InlineSurfaceCarrier::RuledArcZ(frame)) => {
+                    Some(InlineSurfaceCarrier::RuledArcZ(frame))
+                }
+                _ => decode_tabulated_cylinder_frame(&record.body, &cache)
+                    .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
+            },
             SurfaceKind::Plane | SurfaceKind::Spline | SurfaceKind::Fillet => None,
         };
         if let Some(suffix_start) = inline.and_then(|layout| layout.withheld_cone_origin_start) {
             record.carrier = SurfaceParameterCarrier::WithheldConeOrigin { suffix_start };
         } else if let Some(carrier) = carrier {
             record.carrier = SurfaceParameterCarrier::Resolved(carrier);
+        } else if let Some(fillet_carrier) = fillet_carrier {
+            record.carrier = SurfaceParameterCarrier::ResolvedFillet(Box::new(fillet_carrier));
         }
         records.push(record);
     }

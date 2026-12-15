@@ -192,6 +192,7 @@ impl WireWalk for Picked {
             witness: _,
             target,
             resolved: _,
+            resolution: _,
             native: _,
             domain,
             context: _,
