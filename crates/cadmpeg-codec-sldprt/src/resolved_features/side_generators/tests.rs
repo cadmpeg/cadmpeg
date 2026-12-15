@@ -3,15 +3,13 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
-use super::{
-    join, polygon_faces, profile_sketches, PathFace, Record, SideGenerators, SurfaceClasses,
-};
+use super::{join, polygon_faces, profile_sketches, Record, SideGenerators, SurfaceClasses};
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement};
 use crate::design_read::DesignRead;
 use crate::records::{
-    FeatureInputClass, FeatureInputComponentPathEntry, FeatureInputEdgeSelection,
-    FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, LineSides,
+    FeatureInputClass, FeatureInputComponentPathEntry, FeatureInputGeneratedSurfaceIdentity,
+    FeatureInputLane, LineSides,
 };
 
 fn entity(name: &str) -> SketchEntityId {
@@ -290,24 +288,20 @@ fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
 #[test]
 fn the_declared_classes_take_the_cells_in_ascending_order() {
     let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
-    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
-    assert_eq!(classes.face(Some(0x814e), Some(4)), Some(PathFace::Side(4)));
-    assert_eq!(classes.face(Some(0x814b), Some(1)), Some(PathFace::End));
-    assert_eq!(classes.face(Some(0x814b), Some(2)), None);
-    assert_eq!(classes.face(Some(0x814b), None), None);
-    assert_eq!(classes.face(Some(0x8150), Some(1)), None);
-    assert_eq!(classes.face(None, Some(1)), None);
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
+    assert_eq!(classes.side_cell(0x814e), Some(true));
+    assert_eq!(classes.side_cell(0x814b), Some(false));
+    assert_eq!(classes.side_cell(0x8150), None);
 }
 
 #[test]
 fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
     let lane = surface_lane(0x814e, 0x814b);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
     let sides = lane
         .generated_surface_identities
         .iter()
-        .filter(|identity| classes.is_side(identity))
+        .filter(|identity| classes.is_side(identity) == Some(true))
         .map(|identity| identity.local_identity)
         .collect::<BTreeSet<_>>();
     assert_eq!(sides, ids(&[2, 4, 6]));
@@ -320,8 +314,11 @@ fn a_class_with_no_inline_identity_still_takes_its_cell() {
     // cells in order.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities.remove(0);
-    let classes = SurfaceClasses::of(&lane).expect("classes");
-    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
+    assert_eq!(
+        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
+        (Some(true), Some(false))
+    );
 }
 
 #[test]
@@ -329,69 +326,99 @@ fn a_cell_with_no_declared_class_states_no_classes() {
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
         .push(identity(500, Some(0x8150), 3));
-    assert_eq!(SurfaceClasses::of(&lane), None);
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
+}
+
+#[test]
+fn a_class_declared_after_the_first_use_of_every_cell_takes_none() {
+    // The end-face class holds no inline identity, so the declared classes
+    // pair with the cells; a blend's own surface class declared after them
+    // names no cell and leaves the pairing intact.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities.remove(0);
+    lane.classes.push(class(500, "moFilletSurfIdRep_c"));
+    let classes = SurfaceClasses::of(&lane, None).expect("classes");
+    assert_eq!(
+        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
+        (Some(true), Some(false))
+    );
+    // Declared before the last first use, the class takes a turn and the
+    // classes no longer pair with the cells.
+    lane.classes.pop();
+    lane.classes.push(class(250, "moFilletSurfIdRep_c"));
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
+}
+
+/// The classes of hop tags `classes`, by map index.
+fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
+    classes
+        .iter()
+        .map(|(tag, class)| (*tag, (*class).to_owned()))
+        .collect()
+}
+
+#[test]
+fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
+    // A cell of a class that the lane does not declare defeats the
+    // declaration-order pairing.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities
+        .push(identity(500, Some(0x8150), 3));
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
+    let tags = tag_classes(&[
+        (0x14e, "moFromSktEntSurfIdRep_c"),
+        (0x14b, "moEndFaceSurfIdRep_c"),
+        (0x150, "moFromSktEnt3IntSurfIdRep_c"),
+    ]);
+    let classes = SurfaceClasses::of(&lane, Some(&tags)).expect("tagged classes");
+    assert!(!classes.assumed);
+    assert_eq!(classes.side_cell(0x814e), Some(true));
+    assert_eq!(classes.side_cell(0x8150), Some(true));
+    assert_eq!(classes.side_cell(0x814b), Some(false));
+    let sides = lane
+        .generated_surface_identities
+        .iter()
+        .filter(|identity| classes.is_side(identity) == Some(true))
+        .map(|identity| identity.local_identity)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(sides, ids(&[2, 3, 4, 6]));
+    // A tag the hops do not name leaves its cell without a class.
+    let tags = tag_classes(&[
+        (0x14e, "moFromSktEntSurfIdRep_c"),
+        (0x14b, "moEndFaceSurfIdRep_c"),
+    ]);
+    let classes = SurfaceClasses::of(&lane, Some(&tags)).expect("tagged classes");
+    assert_eq!(classes.side_cell(0x8150), None);
+    let unnamed = lane.generated_surface_identities.last().expect("identity");
+    assert_eq!(classes.is_side(unnamed), None);
+}
+
+#[test]
+fn a_declared_side_class_needs_its_inline_identity_for_tagged_classes() {
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities
+        .retain(|identity| identity.offset != 231);
+    lane.generated_surface_identities
+        .push(identity(500, Some(0x8150), 3));
+    let tags = tag_classes(&[
+        (0x14e, "moFromSktEntSurfIdRep_c"),
+        (0x14b, "moEndFaceSurfIdRep_c"),
+        (0x150, "moFromSktEnt3IntSurfIdRep_c"),
+    ]);
+    assert_eq!(SurfaceClasses::of(&lane, Some(&tags)), None);
+    // No side-face cell, no classes.
+    let tags = tag_classes(&[(0x14b, "moEndFaceSurfIdRep_c")]);
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities
+        .push(identity(500, Some(0x8150), 3));
+    assert_eq!(SurfaceClasses::of(&lane, Some(&tags)), None);
 }
 
 #[test]
 fn a_cell_first_used_before_its_declaration_states_no_classes() {
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities[2].offset = 150;
-    assert_eq!(SurfaceClasses::of(&lane), None);
-}
-
-fn path(entries: [(u16, u32); 4]) -> FeatureInputEdgeSelection {
-    FeatureInputEdgeSelection {
-        id: "edge".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        object_name_ref: "name".into(),
-        feature_ref: "fillet".into(),
-        local_edge_ids: entries.iter().map(|(_, local)| *local).collect(),
-        components: entries
-            .iter()
-            .map(|(instance, local)| FeatureInputComponentPathEntry {
-                instance: Some(*instance),
-                type_signature: [0; 12].into(),
-                local_id: Some(*local),
-            })
-            .collect(),
-        references: Vec::new(),
-        producer_feature_refs: Vec::new(),
-        terminal_feature_ref: Some("extrude".into()),
-        mark_reference: false,
-    }
-}
-
-#[test]
-fn a_path_settles_when_each_side_face_it_names_has_a_generator() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
-    let generators = SideGenerators::default()
-        .with_face(45, 4, entity("four"))
-        .with_face(45, 2, entity("two"));
-    // The edge between sides 4 and 2, ending on the end faces 1 and 0.
-    let vertical = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(generators
-        .unresolved_components(&vertical, &classes, 45)
-        .is_empty());
-    assert!(!generators
-        .unresolved_components(&vertical, &classes, 46)
-        .is_empty());
-    // Side 3 has no generator.
-    let other = path([(0x814e, 4), (0x814e, 3), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators
-        .unresolved_components(&other, &classes, 45)
-        .is_empty());
-}
-
-#[test]
-fn a_path_entry_of_no_known_class_leaves_the_path_unsettled() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
-    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
-    let unknown = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators
-        .unresolved_components(&unknown, &classes, 45)
-        .is_empty());
+    assert_eq!(SurfaceClasses::of(&lane, None), None);
 }
 
 #[test]
@@ -534,56 +561,12 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
 }
 
 #[test]
-fn unresolved_path_reports_only_the_unresolved_component() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
-    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
-    let edge = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component 1: side face 2 has no unique sketch generator"]
-    );
-}
-
-#[test]
-fn unresolved_path_reports_unknown_class_and_incomplete_path() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
-    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
-    let mut edge = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component 1: unresolved face class or local identifier (instance Some(33104), local Some(2))"]
-    );
-    edge.components.remove(1);
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component path does not have four face entries"]
-    );
-}
-
-#[test]
-fn unstated_generator_is_removed_before_path_reporting() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+fn an_unstated_generator_is_removed() {
     let generators = SideGenerators::default()
         .with_face(45, 4, entity("four"))
         .retain_stated(|_| false);
-    let edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component 0: side face 4 has no unique sketch generator"]
-    );
+    assert_eq!(generators.generator(45, 4), None);
     assert!(generators.into_stated(|_| true).is_empty());
-}
-
-#[test]
-fn four_face_entries_with_references_report_references() {
-    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
-    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
-    let mut edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
-    edge.references.push(edge.components.clone());
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component path carries edge references"]
-    );
 }
 
 #[test]
@@ -631,36 +614,42 @@ fn inline_identity_reuse_leaves_one_end_face_cell() {
     ];
     // The two declared classes pair with the two cells in turn, so the end
     // cell is stated, not assumed.
-    let classes = SurfaceClasses::of(&lane).expect("declared classes pair with cells");
-    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    let classes = SurfaceClasses::of(&lane, None).expect("declared classes pair with cells");
+    assert_eq!(
+        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
+        (Some(true), Some(false))
+    );
     assert!(!classes.assumed);
     lane.generated_surface_identities
         .push(identity(420, Some(0x8150), 3));
-    assert!(SurfaceClasses::of(&lane).is_none());
+    assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
 #[test]
 fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
-    // Four declared classes and two cells do not pair, so the end class,
-    // whose first identity the lane does not hold inline, takes the one cell
-    // no other class binds.
+    // Four classes declared before the last first use of a cell and two
+    // cells do not pair, so the end class, whose first identity the lane
+    // does not hold inline, takes the one cell no other class binds.
     let mut lane = surface_lane(0x814e, 0x814b);
-    lane.classes.push(class(500, "moSimpleSurfIdRep_c"));
-    lane.classes.push(class(600, "moFilletSurfIdRep_c"));
+    lane.classes.push(class(250, "moSimpleSurfIdRep_c"));
+    lane.classes.push(class(350, "moFilletSurfIdRep_c"));
     lane.generated_surface_identities = vec![
         identity(231, None, 6),
+        identity(277, None, 9),
         identity(300, Some(0x814e), 6),
         identity(320, Some(0x814e), 2),
+        identity(377, None, 10),
         identity(400, Some(0x814b), 1),
-        identity(527, None, 9),
-        identity(627, None, 10),
     ];
-    let classes = SurfaceClasses::of(&lane).expect("one unbound end cell");
-    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    let classes = SurfaceClasses::of(&lane, None).expect("one unbound end cell");
+    assert_eq!(
+        (classes.side_cell(0x814e), classes.side_cell(0x814b)),
+        (Some(true), Some(false))
+    );
     assert!(classes.assumed);
     lane.generated_surface_identities
         .push(identity(700, Some(0x8150), 3));
-    assert!(SurfaceClasses::of(&lane).is_none());
+    assert!(SurfaceClasses::of(&lane, None).is_none());
 }
 
 #[test]
@@ -691,34 +680,21 @@ fn cached_result_classes_do_not_take_repeated_cells() {
     lane.classes.push(result);
     lane.generated_surface_identities
         .push(identity(first, None, 9));
-    let classes = SurfaceClasses::of(&lane).expect("inline identity joins");
-    assert_eq!((classes.side, classes.end), (0x8120, 0x8110));
+    let classes = SurfaceClasses::of(&lane, None).expect("inline identity joins");
+    assert_eq!(
+        (classes.side_cell(0x8120), classes.side_cell(0x8110)),
+        (Some(true), Some(false))
+    );
     assert!(!classes.assumed);
 }
 
-#[test]
-fn one_reference_per_face_preserves_the_complete_generator_path() {
-    let classes = SurfaceClasses::for_test(0x8120, 0x8110);
-    let generators = SideGenerators::default().with_face(45, 7, entity("side"));
-    let mut edge = path([(0x8120, 7), (0x8110, 0), (0x8110, 1), (0x8110, 0)]);
-    edge.references = edge
-        .components
-        .iter()
-        .cloned()
-        .map(|entry| vec![entry])
-        .collect();
-    assert!(generators
-        .unresolved_components(&edge, &classes, 45)
-        .is_empty());
-    edge.references.swap(0, 1);
-    assert_eq!(
-        generators.unresolved_components(&edge, &classes, 45),
-        ["component path carries edge references"]
-    );
-}
-
-#[test]
-fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
+/// The generators that the extrusion of a square whose last line is a
+/// zero-tail geometry line states, with `extra` identities in its lane and
+/// `tags` the classes its hops give their tags.
+fn zero_tail_generators(
+    extra: Vec<FeatureInputGeneratedSurfaceIdentity>,
+    tags: &super::LaneTagClasses,
+) -> (SideGenerators, Vec<SketchEntityId>) {
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use crate::layout::current_extended_zero_tail_92_profile_curve as tail;
     use crate::records::{SketchInputEntity, SketchInputKind};
@@ -733,6 +709,7 @@ fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
         identity(340, Some(0x8120), 9),
         identity(400, Some(0x8110), 1),
     ];
+    lane.generated_surface_identities.extend(extra);
     let terminal = 3 * tail::LEN;
     let mut bytes = vec![0; 4 * tail::LEN];
     let payload = &mut bytes[terminal..];
@@ -787,8 +764,48 @@ fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
         .collect();
     let refs = entities.iter().collect::<Vec<_>>();
     let mut generators = SideGenerators::default();
-    generators.extrusion(45, &refs, &markers);
-    for (index, entity) in (0u32..).zip(entities.iter()) {
-        assert_eq!(generators.generator(45, 6 + index), Some(entity.id()));
+    generators.extrusion(45, &refs, &markers, tags);
+    let ids = entities.iter().map(|entity| entity.id().clone()).collect();
+    (generators, ids)
+}
+
+#[test]
+fn a_zero_tail_geometry_line_keeps_all_extrusion_generators() {
+    let (generators, entities) = zero_tail_generators(Vec::new(), &super::LaneTagClasses::new());
+    for (index, entity) in (0u32..).zip(&entities) {
+        assert_eq!(generators.generator(45, 6 + index), Some(entity));
     }
+}
+
+#[test]
+fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_class() {
+    // A third cell, of a class that the lane does not declare, defeats the
+    // declaration-order pairing; the hop tags name it an end-face class.
+    let extra = vec![identity(500, Some(0x8130), 1)];
+    let tags = |classes: &[(u16, &str)]| {
+        super::LaneTagClasses::from([(
+            "lane".to_owned(),
+            classes
+                .iter()
+                .map(|(tag, class)| (*tag, (*class).to_owned()))
+                .collect(),
+        )])
+    };
+    let named = tags(&[
+        (0x120, "moFromSktEntSurfIdRep_c"),
+        (0x110, "moEndFaceSurfIdRep_c"),
+        (0x130, "moEndFace3IntSurfIdRep_c"),
+    ]);
+    let (generators, entities) = zero_tail_generators(extra.clone(), &named);
+    for (index, entity) in (0u32..).zip(&entities) {
+        assert_eq!(generators.generator(45, 6 + index), Some(entity));
+    }
+    // With the third cell unnamed, a side face could be missing from the
+    // extrusion's sides, so the join states nothing.
+    let unnamed = tags(&[
+        (0x120, "moFromSktEntSurfIdRep_c"),
+        (0x110, "moEndFaceSurfIdRep_c"),
+    ]);
+    let (generators, _) = zero_tail_generators(extra, &unnamed);
+    assert!(generators.into_stated(|_| true).is_empty());
 }

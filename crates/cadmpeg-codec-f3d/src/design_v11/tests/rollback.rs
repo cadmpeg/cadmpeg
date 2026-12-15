@@ -41,6 +41,7 @@ fn rollback_marker_resets_per_timeline_and_keeps_suppression() {
             &scopes,
             &[timeline(STREAM, 0, &[10, 20]), timeline(STREAM, 1, &[30])],
             &[],
+            &[],
             &mut losses,
         )
     })

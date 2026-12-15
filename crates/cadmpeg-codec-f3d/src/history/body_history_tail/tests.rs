@@ -813,14 +813,17 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     assert_eq!(hit, history.states().len() + 2);
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
-    assert!(!same_body(
-        &history,
-        &history.states()[1],
-        &history.states()[0],
-        1,
-        &comparison,
-        &mut Revisions::new(&history),
-    ));
+    assert_eq!(
+        changed_bodies(
+            &history,
+            &history.states()[1],
+            &history.states()[0],
+            vec![1],
+            &comparison,
+            &mut Revisions::new(&history),
+        ),
+        [1]
+    );
     assert_eq!(
         miss - hit,
         topology_slots(&history.topology(&history.states()[0]).unwrap()).unwrap() + initial
@@ -893,7 +896,7 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
     };
     history.check_transitions().unwrap();
     history.cache_record_archive(crate::history_records::CachedRecordArchive {
-        archive: HashMap::from([
+        archive: crate::history::HistoricalRecordArchive::from([
             (200, record(149, 0, -1, 3, -1, 4)),
             (201, record(5, key, pattern, lump, wire, transform)),
         ]),
@@ -948,7 +951,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
         (2, true, false, 1),
     ] {
         let source = three_state_history(false);
-        let mut archive = HashMap::new();
+        let mut archive = crate::history::HistoricalRecordArchive::new();
         let states = source
             .states()
             .iter()
@@ -1088,7 +1091,7 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let compact = super::records::compact(archive.clone());
+        let compact = super::records::compact(archive.clone().into_iter().collect());
         for (left, a) in &archive {
             for (right, b) in &archive {
                 assert_eq!(

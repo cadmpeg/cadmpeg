@@ -227,6 +227,8 @@ pub(crate) enum CreoLossCode {
     FeatureNeutralSemanticsIncomplete,
     /// Profile sweep history features retain incomplete required operands.
     FeatureSweepIncomplete,
+    /// Datum plane features whose placement the stored bytes do not prove.
+    FeatureDatumPlaneUnplaced,
     /// Extrusion features whose travel direction is unread.
     ExtrudeDirectionUnresolved,
     /// Extrusion features whose start relative to the profile is unread.
@@ -251,6 +253,10 @@ pub(crate) enum CreoLossCode {
     FeatureConstructionUnresolved,
     /// Flat-wall material side or construction operands are unread.
     FeatureWallOperandsUnresolved,
+    /// Flange attachment and dimensional operands have unresolved reference roles.
+    FeatureFlangeOperandsUnresolved,
+    /// An owner-bound type-10 dimension supplies the assumed flange sweep.
+    FeatureFlangeAngleAssumed,
     /// Parameters whose text names a parameter that closes a cycle of their
     /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
@@ -443,6 +449,7 @@ impl CreoLossCode {
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
+            Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
             Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
             Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
@@ -455,6 +462,8 @@ impl CreoLossCode {
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
             Self::FeatureWallOperandsUnresolved => "feature.wall-operands-unresolved",
+            Self::FeatureFlangeOperandsUnresolved => "feature.flange-operands-unresolved",
+            Self::FeatureFlangeAngleAssumed => "feature.flange-angle-assumed",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignParameterKindUnresolved => "design.parameter-kind-unresolved",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -596,6 +605,7 @@ impl CreoLossCode {
             | Self::SectionSegmentGeometryUnresolved
             | Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
@@ -607,6 +617,8 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureWallOperandsUnresolved
+            | Self::FeatureFlangeOperandsUnresolved
+            | Self::FeatureFlangeAngleAssumed
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -750,6 +762,7 @@ impl CreoLossCode {
             | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
+            | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
             | Self::FeatureSurfaceOperationIncomplete
@@ -761,6 +774,8 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureWallOperandsUnresolved
+            | Self::FeatureFlangeOperandsUnresolved
+            | Self::FeatureFlangeAngleAssumed
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -958,6 +973,7 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
+                "feature.datum-plane-unplaced",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
                 "feature.surface-operation-incomplete",
@@ -970,6 +986,8 @@ mod tests {
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",
                 "feature.wall-operands-unresolved",
+                "feature.flange-operands-unresolved",
+                "feature.flange-angle-assumed",
                 "design.parameter-reference-as-text",
                 "design.parameter-kind-unresolved",
                 "section.segment-missing",

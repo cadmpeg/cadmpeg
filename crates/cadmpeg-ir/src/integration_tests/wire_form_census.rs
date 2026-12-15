@@ -32,6 +32,7 @@ const VALUE_REFUSER: &str = "::tag_only::refuse_value";
 #[derive(Clone)]
 struct Decl {
     file: String,
+    scope: Vec<String>,
     line: usize,
     name: String,
     attrs: Vec<Attribute>,
@@ -54,10 +55,13 @@ struct Index {
     /// The names each file imports, with the path each is imported from.
     imports: BTreeMap<String, Vec<(String, Vec<String>)>>,
     hand_serialize: BTreeMap<String, Vec<String>>,
-    option_readers: BTreeSet<String>,
-    /// Functions that forward to another helper, by name, with each helper a
-    /// function of that name forwards to.
-    option_forwards: BTreeMap<String, BTreeSet<String>>,
+    /// `(file, inline module scope, name)` of every `named_optional_field!` shim.
+    option_readers: BTreeSet<(String, Vec<String>, String)>,
+    /// Functions that forward to another helper, keyed by `(file, inline module scope, name)`,
+    /// with each bare callee name a function at that site forwards to.
+    option_forwards: BTreeMap<(String, Vec<String>, String), BTreeSet<String>>,
+    /// Functions at `(file, inline module scope, name)` whose body is not a pure forward.
+    non_forwarding_fns: BTreeSet<(String, Vec<String>, String)>,
     macro_serde_attrs: Vec<(String, Vec<TokenTree>)>,
 }
 
@@ -327,13 +331,36 @@ fn forwarded_reader(function: &syn::ItemFn) -> Option<String> {
     (argument.path.get_ident()? == &parameter.ident).then(|| callee.to_string())
 }
 
-fn macro_option_readers(tokens: &TokenStream, out: &mut BTreeSet<String>) {
+fn macro_shim_ident(args: &TokenStream) -> Option<String> {
+    let mut iter = args.clone().into_iter().peekable();
+    if let Some(TokenTree::Ident(ident)) = iter.peek() {
+        if ident == "pub" {
+            iter.next();
+            if let Some(TokenTree::Group(group)) = iter.peek() {
+                if group.delimiter() == Delimiter::Parenthesis {
+                    iter.next();
+                }
+            }
+        }
+    }
+    match iter.next()? {
+        TokenTree::Ident(reader) => Some(reader.to_string()),
+        _ => None,
+    }
+}
+
+fn macro_option_readers(
+    tokens: &TokenStream,
+    file: &str,
+    scope: &[String],
+    out: &mut BTreeSet<(String, Vec<String>, String)>,
+) {
     let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
     for window in tokens.windows(3) {
         if let [TokenTree::Ident(name), TokenTree::Punct(bang), TokenTree::Group(args)] = window {
             if name == OPTION_READER_MACRO && bang.as_char() == '!' {
-                if let Some(TokenTree::Ident(reader)) = args.stream().into_iter().next() {
-                    out.insert(reader.to_string());
+                if let Some(reader) = macro_shim_ident(&args.stream()) {
+                    out.insert((file.to_owned(), scope.to_vec(), reader));
                 }
             }
         }
@@ -343,6 +370,7 @@ fn macro_option_readers(tokens: &TokenStream, out: &mut BTreeSet<String>) {
 struct Walker<'a> {
     file: &'a str,
     text: &'a str,
+    scope: Vec<String>,
     test_modules: Vec<String>,
 }
 
@@ -356,6 +384,7 @@ impl Walker<'_> {
     ) -> Decl {
         Decl {
             file: self.file.to_owned(),
+            scope: self.scope.clone(),
             line: name.span().start().line,
             name: name.to_string(),
             attrs: attrs.to_vec(),
@@ -393,8 +422,10 @@ impl Walker<'_> {
             .last()
             .is_some_and(|segment| segment.ident == OPTION_READER_MACRO)
         {
-            if let Some(TokenTree::Ident(reader)) = mac.tokens.clone().into_iter().next() {
-                index.option_readers.insert(reader.to_string());
+            if let Some(reader) = macro_shim_ident(&mac.tokens) {
+                index
+                    .option_readers
+                    .insert((self.file.to_owned(), self.scope.clone(), reader));
             }
         }
         self.macro_tokens(&mac.tokens, name, index);
@@ -408,7 +439,7 @@ impl Walker<'_> {
                 .macro_serde_attrs
                 .push((format!("{} macro {name}", self.file), group));
         }
-        macro_option_readers(tokens, &mut index.option_readers);
+        macro_option_readers(tokens, self.file, &self.scope, &mut index.option_readers);
     }
 
     fn items(&mut self, items: &[Item], index: &mut Index) {
@@ -455,18 +486,23 @@ impl Walker<'_> {
                     }
                 }
                 Item::Fn(item) => {
+                    let key = (
+                        self.file.to_owned(),
+                        self.scope.clone(),
+                        item.sig.ident.to_string(),
+                    );
                     if let Some(callee) = forwarded_reader(item) {
-                        index
-                            .option_forwards
-                            .entry(item.sig.ident.to_string())
-                            .or_default()
-                            .insert(callee);
+                        index.option_forwards.entry(key).or_default().insert(callee);
+                    } else {
+                        index.non_forwarding_fns.insert(key);
                     }
                     self.block(&item.block, index);
                 }
                 Item::Mod(item) => {
                     if let Some((_, nested)) = &item.content {
+                        self.scope.push(item.ident.to_string());
                         self.items(nested, index);
+                        self.scope.pop();
                     }
                 }
                 Item::Type(item) => {
@@ -585,17 +621,46 @@ fn field_name(field: &syn::Field) -> String {
 }
 
 impl Index {
-    /// Whether `name` is a `named_optional_field!` reader, or a function
-    /// every definition of which forwards to one. A forward refuses whatever
-    /// its callee refuses, so it reads a set through the set reader and still
-    /// refuses `null` at its key.
-    fn is_option_reader(&self, name: &str) -> bool {
-        self.option_readers.contains(name)
-            || self.option_forwards.get(name).is_some_and(|callees| {
-                callees
-                    .iter()
-                    .all(|callee| self.option_readers.contains(callee))
+    /// Whether `reader` in `(file, scope)` names a `named_optional_field!`
+    /// reader in the same module, or a function every definition of which in
+    /// that module forwards to one. A forward refuses whatever its callee
+    /// refuses, so it reads a set through the set reader and still refuses
+    /// `null` at its key.
+    fn is_option_reader(&self, file: &str, scope: &[String], reader: &str) -> bool {
+        let stripped = reader.split('<').next().unwrap_or(reader).trim();
+        if stripped.is_empty() || stripped.starts_with("::") {
+            return false;
+        }
+        let parts: Vec<&str> = stripped.split("::").collect();
+        let Some((last, prefix)) = parts.split_last() else {
+            return false;
+        };
+        let mut target_scope = scope.to_vec();
+        for segment in prefix {
+            match *segment {
+                "self" => {}
+                "super" => {
+                    if target_scope.pop().is_none() {
+                        return false;
+                    }
+                }
+                "crate" => return false,
+                nested => target_scope.push((*nested).to_owned()),
+            }
+        }
+        let key = (file.to_owned(), target_scope, (*last).to_owned());
+        if self.option_readers.contains(&key) {
+            return true;
+        }
+        if self.non_forwarding_fns.contains(&key) {
+            return false;
+        }
+        self.option_forwards.get(&key).is_some_and(|callees| {
+            callees.iter().all(|callee| {
+                self.option_readers
+                    .contains(&(file.to_owned(), key.1.clone(), callee.clone()))
             })
+        })
     }
 
     fn unique(&self, name: &str) -> Option<&Decl> {
@@ -1010,10 +1075,12 @@ fn check_enum(
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn check_fields(
     index: &Index,
     fields: &Fields,
     holder: Holder,
+    scope: &[String],
     at: &str,
     writes: bool,
     reads: bool,
@@ -1040,7 +1107,7 @@ fn check_fields(
         let named_reader = reader.is_some_and(|reader| {
             let name = reader.rsplit("::").next().unwrap_or(reader);
             let name = name.split('<').next().unwrap_or(name);
-            name == OPTION_READER || index.is_option_reader(name)
+            name == OPTION_READER || index.is_option_reader(from, scope, reader)
         });
         if last_segment(ty).is_some_and(|(ident, _)| ident == "Option") {
             if newtype {
@@ -1156,6 +1223,7 @@ fn index_sources(sources: &[(String, String)], index: &mut Index) {
         let mut walker = Walker {
             file: relative,
             text,
+            scope: Vec::new(),
             test_modules: Vec::new(),
         };
         walker.items(&file.items, &mut Index::default());
@@ -1179,6 +1247,7 @@ fn index_sources(sources: &[(String, String)], index: &mut Index) {
         let mut walker = Walker {
             file: relative,
             text,
+            scope: Vec::new(),
             test_modules: Vec::new(),
         };
         walker.items(&file.items, index);
@@ -1216,6 +1285,7 @@ fn problems(index: &Index) -> Vec<String> {
                             index,
                             &variant.fields,
                             Holder::Variant,
+                            &decl.scope,
                             &at,
                             writes,
                             reads,
@@ -1234,6 +1304,7 @@ fn problems(index: &Index) -> Vec<String> {
                     index,
                     fields,
                     Holder::Struct,
+                    &decl.scope,
                     &at,
                     writes,
                     reads,
@@ -1346,6 +1417,67 @@ fn a_forward_to_an_option_reader_reads_as_one() {
     assert_eq!(
         probe_problems(FORWARDING_PROBE),
         vec![unread(9, "lenient"), unread(7, "loose")]
+    );
+}
+
+#[test]
+fn a_forward_does_not_credit_another_modules_shim() {
+    let mut index = Index::default();
+    index_sources(
+        &[
+            (
+                "crates/cadmpeg-ir/src/one.rs".to_owned(),
+                "cadmpeg_core::named_optional_field!(deserialize_members, Members, \"set\");\n"
+                    .to_owned(),
+            ),
+            (
+                "crates/cadmpeg-ir/src/two.rs".to_owned(),
+                r#"#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Holder {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_set")]
+    set: Option<BTreeSet<u32>>,
+}
+fn deserialize_members<'de, D: Deserializer<'de>>(_d: D) -> Result<Option<Members>, D::Error> {
+    Ok(None)
+}
+fn deserialize_set<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeSet<u32>>, D::Error> {
+    deserialize_members(d).map(|set| set.map(|Members(set)| set))
+}
+"#
+                .to_owned(),
+            ),
+            (
+                "crates/cadmpeg-ir/src/inline.rs".to_owned(),
+                r#"mod first {
+    cadmpeg_core::named_optional_field!(deserialize_members, Members, "set");
+}
+mod second {
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct InlineHolder {
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_set")]
+        set: Option<BTreeSet<u32>>,
+    }
+    fn deserialize_members<'de, D: Deserializer<'de>>(_d: D) -> Result<Option<Members>, D::Error> {
+        Ok(None)
+    }
+    fn deserialize_set<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeSet<u32>>, D::Error> {
+        deserialize_members(d).map(|set| set.map(|Members(set)| set))
+    }
+}
+"#
+                .to_owned(),
+            ),
+        ],
+        &mut index,
+    );
+    assert_eq!(
+        problems(&index),
+        vec![
+            "crates/cadmpeg-ir/src/inline.rs:7 InlineHolder.set@9: Option field is not read by a default named_present reader",
+            "crates/cadmpeg-ir/src/two.rs:3 Holder.set@5: Option field is not read by a default named_present reader",
+        ]
     );
 }
 

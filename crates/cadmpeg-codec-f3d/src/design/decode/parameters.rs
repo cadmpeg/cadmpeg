@@ -1349,6 +1349,25 @@ pub(crate) struct DecodedParameterOwners {
     pub(crate) trailer_flags: Vec<StreamParameterCount>,
 }
 
+/// The owner records that witness occurrence placement at geometry depth.
+/// No sketch entity index or unrelated record headers are needed.
+pub(crate) fn placement_owners(
+    scan: &ContainerScan,
+) -> Result<Vec<DesignParameterOwner>, CodecError> {
+    let parameters = decode_parameters(scan)?.parameters;
+    let indices = parameters
+        .iter()
+        .filter_map(|parameter| {
+            Some((
+                native_stream(&parameter.id)?.to_owned(),
+                parameter.owner_record_index()?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let headers = super::sketch::decode_related_record_headers(scan, &indices)?;
+    Ok(decode_parameter_owners(scan, &parameters, &headers)?.owners)
+}
+
 /// Decode the exact same-index-delimited owner frame for every owned Design
 /// parameter. Retain an unsupported binding without an interpreted owner.
 pub(crate) fn decode_parameter_owners(

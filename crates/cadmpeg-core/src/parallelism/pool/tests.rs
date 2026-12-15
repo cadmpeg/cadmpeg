@@ -186,3 +186,37 @@ fn idle_workers_end_and_calls_start_them_again() {
     assert_eq!(super::lock(&pool.shared.queue).live, 0);
     assert_eq!(runs(&pool), 3);
 }
+
+#[test]
+fn nested_join_starts_workers_for_all_pending_offers() {
+    let pool = pool(3);
+    // Warm two workers and let both return to idle before starting a nested call
+    // whose combined pending offers (1 outer + 2 inner = 3) exceed the two idle workers.
+    let warmup = Barrier::new(3);
+    pool.join(
+        2,
+        &|| {
+            warmup.wait();
+        },
+        || {
+            warmup.wait();
+        },
+    );
+    while super::lock(&pool.shared.queue).idle < 2 {
+        std::thread::yield_now();
+    }
+    let arrived = Mutex::new(0usize);
+    let ready = std::sync::Condvar::new();
+    let rendezvous = || {
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (count, _) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .unwrap();
+        assert_eq!(*count, 4);
+    };
+    pool.join(1, &rendezvous, || {
+        pool.join(2, &rendezvous, rendezvous);
+    });
+}

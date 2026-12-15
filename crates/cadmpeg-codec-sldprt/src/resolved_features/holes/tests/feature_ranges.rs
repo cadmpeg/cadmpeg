@@ -110,9 +110,8 @@ fn own_principal_component_record_names_the_profile_plane() {
                     &payload,
                     &frames,
                     &index,
-                    context,
-                    start,
-                    payload.len()
+                    &[],
+                    [context, start, payload.len()],
                 )
                 .map(|support| support.binding),
                 Some(PlaneBinding::Principal(plane))
@@ -393,9 +392,8 @@ fn support_frame_records_a_principal_top_reference() {
                 &payload,
                 &frames,
                 &index,
-                0,
-                0,
-                payload.len()
+                &[],
+                [0, 0, payload.len()],
             ),
             Some(SupportFrame {
                 frame: top,
@@ -433,9 +431,8 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
             &payload,
             &frames,
             &index,
-            context,
-            start,
-            payload.len(),
+            &[],
+            [context, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding))
     };
@@ -508,9 +505,8 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            0,
-            start,
-            declared_only_end,
+            &[],
+            [0, start, declared_only_end],
         )
         .map(|support| (support.frame, support.binding));
         assert_eq!(support, Some((front, PlaneBinding::Stored)));
@@ -519,9 +515,8 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            0,
-            start,
-            payload.len(),
+            &[],
+            [0, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding));
         assert_eq!(

@@ -34,16 +34,18 @@ pub(super) struct DecodeBudget {
     fuse: Cell<Option<ResourceLimit>>,
     /// What XML parses left unread, one note per operation and cause.
     xml_notes: RefCell<Vec<XmlNote>>,
-    pub(super) trace: RefCell<Option<Vec<super::transaction::Event>>>,
+    pub(super) trace: super::transaction::Trace,
+    /// The decompressed and retained byte allowances at the current input size.
+    decompression_allowance: Cell<u64>,
+    retained_allowance: Cell<u64>,
     /// The pool account of a forked context.
     pub(super) fork: Option<Rc<ForkAccount>>,
 }
 
 impl DecodeBudget {
+    #[inline]
     pub(super) fn record(&self, event: super::transaction::Event) {
-        if let Some(trace) = self.trace.borrow_mut().as_mut() {
-            super::transaction::record(trace, event);
-        }
+        self.trace.record(event);
     }
 
     pub(super) fn state(&self) -> super::transaction::BudgetState {
@@ -60,7 +62,7 @@ impl DecodeBudget {
     }
 
     pub(super) fn restore(&self, state: &super::transaction::BudgetState) {
-        self.input_bytes.set(state.input);
+        self.set_input_bytes(state.input);
         self.decompressed.set(state.decompressed);
         self.retained.set(state.retained);
         self.entities.set(state.entities);
@@ -135,18 +137,37 @@ impl DecodeBudget {
     }
 
     pub(super) fn new(policy: DecodePolicy, input_bytes: u64) -> Self {
-        Self {
+        let budget = Self {
             policy,
-            input_bytes: Cell::new(input_bytes),
+            input_bytes: Cell::new(0),
             decompressed: Cell::new(0),
             retained: Cell::new(0),
             entities: Cell::new(0),
             recursion_depth: Cell::new(0),
             fuse: Cell::new(None),
             xml_notes: RefCell::new(Vec::new()),
-            trace: RefCell::new(None),
+            trace: super::transaction::Trace::default(),
+            decompression_allowance: Cell::new(0),
+            retained_allowance: Cell::new(0),
             fork: None,
-        }
+        };
+        budget.set_input_bytes(input_bytes);
+        budget
+    }
+
+    fn set_input_bytes(&self, input_bytes: u64) {
+        self.input_bytes.set(input_bytes);
+        self.decompression_allowance
+            .set(self.proportional_allowance(
+                self.policy.limits.max_decompressed_bytes_total,
+                DECOMPRESSED_TOTAL_BASE,
+                DECOMPRESSED_TOTAL_PER_INPUT_BYTE,
+            ));
+        self.retained_allowance.set(self.proportional_allowance(
+            self.policy.limits.max_retained_bytes,
+            RETAINED_BASE,
+            RETAINED_PER_INPUT_BYTE,
+        ));
     }
 
     /// The counters of the pooled dimensions.
@@ -232,19 +253,11 @@ impl DecodeBudget {
     }
 
     pub(super) fn decompression_allowance(&self) -> u64 {
-        self.proportional_allowance(
-            self.policy.limits.max_decompressed_bytes_total,
-            DECOMPRESSED_TOTAL_BASE,
-            DECOMPRESSED_TOTAL_PER_INPUT_BYTE,
-        )
+        self.decompression_allowance.get()
     }
 
     fn retained_allowance(&self) -> u64 {
-        self.proportional_allowance(
-            self.policy.limits.max_retained_bytes,
-            RETAINED_BASE,
-            RETAINED_PER_INPUT_BYTE,
-        )
+        self.retained_allowance.get()
     }
 
     pub(super) fn input_bytes(&self) -> u64 {
@@ -256,14 +269,15 @@ impl DecodeBudget {
         amount: u64,
         operation: &'static str,
     ) -> Result<(), CodecError> {
-        self.charge(
+        let charged = self.charge(
             ResourceDimension::InputBytes,
             &self.input_bytes,
             self.policy.limits.max_input_bytes,
             amount,
             operation,
-        )
-        .map_err(Into::into)
+        );
+        self.set_input_bytes(self.input_bytes.get());
+        charged.map_err(Into::into)
     }
 
     pub(super) fn charge_decompressed(

@@ -97,3 +97,22 @@ fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
     };
     assert_eq!(body_producers(&native), expected);
 }
+
+#[test]
+fn base_history_bindings_keep_the_complete_result_order() {
+    let scope = paste_scope(&[], &[20, 30]);
+    let first = component_body(20, "f3d:model:body#1", 3);
+    let mut second = component_body(30, "f3d:model:body#2", 3);
+    second.body = None;
+    second.history_only = true;
+    let bindings = [first, second];
+    let rows = super::history_bindings(&scope, &bindings).unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.entity_suffix).collect::<Vec<_>>(),
+        [20, 30]
+    );
+    assert!(super::history_bindings(&scope, &bindings[..1]).is_none());
+    let mut ambiguous = bindings.to_vec();
+    ambiguous.push(bindings[1].clone());
+    assert!(super::history_bindings(&scope, &ambiguous).is_none());
+}

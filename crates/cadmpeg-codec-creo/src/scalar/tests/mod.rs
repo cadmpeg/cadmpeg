@@ -1810,3 +1810,44 @@ fn round_edge_positive_dict_reads_the_banded_heads() {
         );
     }
 }
+
+#[test]
+fn surface_row_frame_lanes_decode_near_zero_tokens_and_preceding_zeros() {
+    let cache = ScalarCache::default();
+    let cases: &[(&[u8], u64)] = &[
+        (&[0x1a, 0x7f, 0xff], 0x3c7f_ffff_ffff_ffff),
+        (&[0x33, 0x7f, 0xff], 0xbc7f_ffff_ffff_ffff),
+        (&[0x39, 0x08, 0x00], 0xbd08_0000_0000_0000),
+        (&[0x1b, 0xf0, 0x00], 0x3cf0_0000_0000_0000),
+        (&[0x34, 0xe8, 0x00], 0xbce8_0000_0000_0000),
+        (&[0x20, 0x4a, 0x10], 0x3d4a_1000_0000_0000),
+        (&[0x1f, 0x4a, 0x10], 0x3d4a_1010_1010_1010),
+        (&[0x38, 0x4a, 0x10], 0xbd4a_1010_1010_1010),
+        (&[0x00, 0x04, 0xfe], 0x3fef_ffff_ffff_fffe),
+        (
+            &[0x37, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde],
+            0x3c12_3456_789a_bcde,
+        ),
+        (
+            &[0x36, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc],
+            0xbc12_3456_789a_bc00,
+        ),
+    ];
+    for &(token, bits) in cases {
+        let mut frame = vec![0x18];
+        frame.extend_from_slice(token);
+        frame.extend_from_slice(&[0x18; 10]);
+
+        let cylinder = decode_positional_cylinder_local_system_slots(&frame, &cache)
+            .expect("cylinder frame decodes near-zero token after 0x18")
+            .get();
+        assert_eq!(cylinder[0], 0.0);
+        assert_eq!(cylinder[1].to_bits(), bits);
+
+        let (torus, end) = decode_positional_torus_local_system_prefix(&frame, &cache)
+            .expect("torus frame decodes near-zero token after 0x18");
+        assert_eq!(end, frame.len());
+        assert_eq!(torus.get()[0], 0.0);
+        assert_eq!(torus.get()[1].to_bits(), bits);
+    }
+}

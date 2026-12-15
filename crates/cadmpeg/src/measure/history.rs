@@ -1,0 +1,1140 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Stored evaluation and configuration state for `measure`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::anyhow;
+use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::design::edit::EditError;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::NestedOverride;
+use cadmpeg_ir::report::strictness::Strictness;
+use cadmpeg_ir::schema::ArenaRecord;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::CadIr;
+use serde::Serialize;
+
+use super::HistoryArgs;
+use crate::application::document::LoadedDocument;
+use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
+
+/// The state `measure` reports under `measure.state`.
+#[derive(Debug, Serialize)]
+pub(super) struct MeasuredState {
+    kind: StateKind,
+    id: String,
+    scope: String,
+    status: StateStatus,
+}
+
+impl MeasuredState {
+    /// The text line for this state.
+    pub(super) fn line(&self) -> String {
+        format!(
+            "state: {} {} ({})",
+            self.kind.as_str(),
+            self.id,
+            self.status.as_str()
+        )
+    }
+
+    /// The warning for a state that is not current.
+    pub(super) fn warning(&self) -> Option<String> {
+        if self.status == StateStatus::Current {
+            return None;
+        }
+        Some(format!(
+            "warning: measured state {} has status {}; geometry may not reflect the selected state",
+            self.id,
+            self.status.as_str()
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateKind {
+    Evaluation,
+    Configuration,
+}
+
+impl StateKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Evaluation => "evaluation",
+            Self::Configuration => "configuration",
+        }
+    }
+}
+
+impl Serialize for StateKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateStatus {
+    Current,
+    Stale,
+    Failed,
+    None,
+}
+
+impl StateStatus {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Stale => "stale",
+            Self::Failed => "failed",
+            Self::None => "none",
+        }
+    }
+
+    const fn from_evaluation(status: EvaluationStatus) -> Self {
+        match status {
+            EvaluationStatus::Current => Self::Current,
+            EvaluationStatus::Stale => Self::Stale,
+            EvaluationStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+impl Serialize for StateStatus {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+struct Labeled {
+    id: String,
+    name: Option<String>,
+}
+
+/// Select the measured state and install its geometry.
+///
+/// `None` measures the document as loaded. `--reject-stale` with no selector
+/// refuses a current state that is not current.
+pub(super) fn select(
+    loaded: &mut LoadedDocument,
+    history: &HistoryArgs,
+    limits: &ResourceLimits,
+) -> Result<Option<MeasuredState>, ApplicationError> {
+    let state = if let Some(request) = &history.evaluation {
+        Some(evaluation_state(loaded, request, limits)?)
+    } else if let Some(request) = &history.config {
+        Some(configuration_state(
+            loaded,
+            request,
+            history.scope.as_deref(),
+            limits,
+        )?)
+    } else if history.reject_stale {
+        reject_current(loaded)?;
+        None
+    } else {
+        None
+    };
+    if let Some(state) = &state {
+        if history.reject_stale && state.status != StateStatus::Current {
+            return Err(reject_selected(loaded, state));
+        }
+    }
+    Ok(state)
+}
+
+fn evaluation_state(
+    loaded: &mut LoadedDocument,
+    request: &str,
+    limits: &ResourceLimits,
+) -> Result<MeasuredState, ApplicationError> {
+    let (id, scope, configuration, status) = {
+        let chosen = resolve_evaluation(&loaded.ir, request)?;
+        (
+            chosen.id.clone(),
+            chosen.scope.clone(),
+            chosen.configuration.clone(),
+            StateStatus::from_evaluation(chosen.status),
+        )
+    };
+    let resolved = loaded
+        .ir
+        .resolved_evaluation_state(&id, limits)
+        .map_err(resolution_error)?;
+    install_state(&mut loaded.ir, &resolved);
+    if let Some(config) = &configuration {
+        materialize_occurrences(&mut loaded.ir, &scope, config)?;
+        apply_poses(&mut loaded.ir, resolved.poses());
+        loaded.ir.finalize();
+    }
+    Ok(MeasuredState {
+        kind: StateKind::Evaluation,
+        id: id.as_str().to_owned(),
+        scope: scope.as_str().to_owned(),
+        status,
+    })
+}
+
+struct ScopeView {
+    already_active: bool,
+    current_empty: bool,
+    positions: BTreeSet<Position>,
+}
+
+struct InstalledFallback {
+    status: StateStatus,
+    poses: BTreeMap<OccurrencePath, Transform>,
+}
+
+fn configuration_state(
+    loaded: &mut LoadedDocument,
+    request: &str,
+    scope_request: Option<&str>,
+    limits: &ResourceLimits,
+) -> Result<MeasuredState, ApplicationError> {
+    let (scope, config) = resolve_configuration(&loaded.ir, request, scope_request)?;
+    let view = scope_view(&loaded.ir, &scope, &config)?;
+    let mut no_match_at_current = false;
+    if !view.already_active {
+        let exchanged = content_positions(&loaded.ir, &scope, &config, &view.positions);
+        let status_only = take_status_only(&mut loaded.ir, &scope, &config, &view.positions);
+        no_match_at_current = exchanged.is_empty() && status_only.is_empty();
+        loaded
+            .ir
+            .edit(&Strictness::default())
+            .map_err(edit_error)?
+            .set_active_configuration(&scope, &config)
+            .map_err(edit_error)?;
+        write_status_only(&mut loaded.ir, &scope, &status_only, &exchanged)?;
+    }
+    let fallback = if view.current_empty {
+        install_stored_fallback(loaded, &scope, &config, limits)?
+    } else if no_match_at_current {
+        install_terminal_fallback(loaded, &scope, &config, &view.positions, limits)?
+    } else {
+        None
+    };
+    materialize_occurrences(&mut loaded.ir, &scope, &config)?;
+    if let Some(fallback) = &fallback {
+        apply_poses(&mut loaded.ir, &fallback.poses);
+    } else {
+        apply_current_poses(&mut loaded.ir, &scope)?;
+    }
+    loaded.ir.finalize();
+    let status = match &fallback {
+        Some(fallback) => fallback.status,
+        None if view.current_empty => StateStatus::None,
+        None => aggregate(&current_statuses(&loaded.ir, &scope)?),
+    };
+    Ok(measured_configuration(&config, &scope, status))
+}
+
+fn scope_view(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+) -> Result<ScopeView, ApplicationError> {
+    let record = scope_record(ir, scope)?;
+    Ok(ScopeView {
+        already_active: record.active_configuration.as_ref() == Some(config),
+        current_empty: record.current.is_empty(),
+        positions: record
+            .current
+            .iter()
+            .map(|current| current.at.clone())
+            .collect(),
+    })
+}
+
+fn scope_record<'a>(
+    ir: &'a CadIr,
+    scope: &ProductDefinitionId,
+) -> Result<&'a cadmpeg_ir::design::scope::DesignScope, ApplicationError> {
+    ir.design
+        .scopes
+        .iter()
+        .find(|candidate| &candidate.definition == scope)
+        .ok_or_else(|| anyhow!("scope {scope} is absent").into())
+}
+
+fn content_positions(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+    positions: &BTreeSet<Position>,
+) -> BTreeSet<Position> {
+    ir.design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| {
+            let Evaluated::State(at) = &evaluation.of else {
+                return None;
+            };
+            let stored = &evaluation.scope == scope
+                && evaluation.configuration.as_ref() == Some(config)
+                && evaluation.content.is_some()
+                && positions.contains(at);
+            stored.then(|| at.clone())
+        })
+        .collect()
+}
+
+fn take_status_only(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+    positions: &BTreeSet<Position>,
+) -> Vec<(Position, EvaluationStatus)> {
+    let mut found = Vec::new();
+    ir.design.evaluations.retain(|evaluation| {
+        let Evaluated::State(at) = &evaluation.of else {
+            return true;
+        };
+        let status_only = &evaluation.scope == scope
+            && evaluation.configuration.as_ref() == Some(config)
+            && evaluation.content.is_none()
+            && matches!(
+                evaluation.status,
+                EvaluationStatus::Stale | EvaluationStatus::Failed
+            )
+            && positions.contains(at);
+        if status_only {
+            found.push((at.clone(), evaluation.status));
+        }
+        !status_only
+    });
+    found
+}
+
+fn write_status_only(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+    recorded: &[(Position, EvaluationStatus)],
+    exchanged: &BTreeSet<Position>,
+) -> Result<(), ApplicationError> {
+    let record = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|candidate| &candidate.definition == scope)
+        .ok_or_else(|| anyhow!("scope {scope} is absent"))?;
+    for current in &mut record.current {
+        if exchanged.contains(&current.at) {
+            continue;
+        }
+        let Some(status) = recorded
+            .iter()
+            .rev()
+            .find_map(|(at, status)| (at == &current.at).then_some(*status))
+        else {
+            continue;
+        };
+        current.status = status;
+    }
+    Ok(())
+}
+
+fn install_terminal_fallback(
+    loaded: &mut LoadedDocument,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+    current_positions: &BTreeSet<Position>,
+    limits: &ResourceLimits,
+) -> Result<Option<InstalledFallback>, ApplicationError> {
+    let Some(terminal) = configured_terminal_position(&loaded.ir, scope, config)? else {
+        return Ok(None);
+    };
+    if current_positions.contains(&terminal) {
+        return Ok(None);
+    }
+    let matching = loaded
+        .ir
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| {
+            evaluation.scope == *scope
+                && evaluation.configuration.as_ref() == Some(config)
+                && evaluation.of == Evaluated::State(terminal.clone())
+                && evaluation.content.is_some()
+        })
+        .map(|evaluation| {
+            (
+                evaluation.id.clone(),
+                StateStatus::from_evaluation(evaluation.status),
+            )
+        });
+    let Some((id, status)) = matching else {
+        return Ok(None);
+    };
+    let resolved = loaded
+        .ir
+        .resolved_evaluation_state(&id, limits)
+        .map_err(resolution_error)?;
+    retire_scope_current_bodies(&mut loaded.ir, scope, &resolved)?;
+    install_scope(&mut loaded.ir, scope, &resolved);
+    Ok(Some(InstalledFallback {
+        status,
+        poses: resolved.poses().clone(),
+    }))
+}
+
+fn configured_terminal_position(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+) -> Result<Option<Position>, ApplicationError> {
+    let timeline = ir
+        .design_dependencies()
+        .map_err(edit_error)?
+        .scope_timeline(scope);
+    let states = ir
+        .configured_feature_states(scope, config)
+        .map_err(edit_error)?;
+    for entry in timeline.iter().rev() {
+        if entry.rolled_back {
+            continue;
+        }
+        let Some(feature) = ir
+            .design
+            .features
+            .iter()
+            .find(|candidate| candidate.id == entry.feature)
+        else {
+            continue;
+        };
+        let state = states.get(&entry.feature);
+        let suppressed = state.is_some_and(|state| state.suppressed);
+        let operation = state
+            .and_then(|state| state.definition.as_ref())
+            .map_or(&feature.definition.operation, |def| &def.operation);
+        if suppressed || operation.cannot_change_state() {
+            continue;
+        }
+        return Ok(Some(Position::After(Member::Feature(
+            entry.feature.clone(),
+        ))));
+    }
+    Ok(None)
+}
+
+fn retire_scope_current_bodies(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+    incoming: &ResolvedState,
+) -> Result<(), ApplicationError> {
+    let outgoing_positions: Vec<Position> = scope_record(ir, scope)?
+        .current
+        .iter()
+        .map(|current| current.at.clone())
+        .collect();
+    let mut outgoing_ids = BTreeSet::new();
+    let mut outgoing_bodies = BTreeSet::new();
+    for at in &outgoing_positions {
+        let state = ir
+            .resolved_current_state(scope, at)
+            .map_err(resolution_error)?;
+        collect_topology_ids(state.records(), &mut outgoing_ids);
+        for body in &state.records().bodies {
+            outgoing_bodies.insert(body.id.clone());
+        }
+    }
+    if outgoing_ids.is_empty() && outgoing_bodies.is_empty() {
+        return Ok(());
+    }
+    let mut kept_ids = BTreeSet::new();
+    collect_topology_ids(incoming.records(), &mut kept_ids);
+    let kept_bodies: BTreeSet<BodyId> = incoming
+        .records()
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let other_states: Vec<(ProductDefinitionId, Position)> = ir
+        .design
+        .scopes
+        .iter()
+        .filter(|candidate| &candidate.definition != scope)
+        .flat_map(|candidate| {
+            candidate
+                .current
+                .iter()
+                .map(|current| (candidate.definition.clone(), current.at.clone()))
+        })
+        .collect();
+    for (other_scope, at) in other_states {
+        if let Ok(state) = ir.resolved_current_state(&other_scope, &at) {
+            collect_topology_ids(state.records(), &mut kept_ids);
+        }
+    }
+    let retired_ids: BTreeSet<String> = outgoing_ids.difference(&kept_ids).cloned().collect();
+    let retired_bodies: BTreeSet<BodyId> =
+        outgoing_bodies.difference(&kept_bodies).cloned().collect();
+    if !retired_ids.is_empty() {
+        remove_topology_ids(&mut ir.geometry, &retired_ids);
+    }
+    if !retired_bodies.is_empty() {
+        let spanned: BTreeSet<String> = ir
+            .spanned_definitions(scope)
+            .iter()
+            .map(|definition| (*definition).to_owned())
+            .collect();
+        for definition in &mut ir.model.product_definitions {
+            if spanned.contains(definition.id.as_str()) {
+                definition
+                    .bodies
+                    .retain(|body| !retired_bodies.contains(body));
+                for entry in &mut definition.instance_bodies {
+                    entry.bodies.retain(|body| !retired_bodies.contains(body));
+                }
+                definition
+                    .instance_bodies
+                    .retain(|entry| !entry.bodies.is_empty());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_topology_ids(topology: &Topology, into: &mut BTreeSet<String>) {
+    macro_rules! collect {
+        ($($field:ident),*) => {
+            $(for record in &topology.$field {
+                into.insert(record.record_identity().to_owned());
+            })*
+        };
+    }
+    collect!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+}
+
+fn remove_topology_ids(topology: &mut Topology, retired: &BTreeSet<String>) {
+    macro_rules! prune {
+        ($($field:ident),*) => {
+            $(topology.$field.retain(|record| !retired.contains(record.record_identity()));)*
+        };
+    }
+    prune!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+}
+
+fn install_stored_fallback(
+    loaded: &mut LoadedDocument,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+    limits: &ResourceLimits,
+) -> Result<Option<InstalledFallback>, ApplicationError> {
+    let stored = stored_states(&loaded.ir, scope, config);
+    let (id, status) = match stored.as_slice() {
+        [] => return Ok(None),
+        [(id, status)] => (id, StateStatus::from_evaluation(*status)),
+        stored => {
+            let listed = stored
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(anyhow!(
+                "ambiguous evaluation for configuration {config}; candidates: {listed}"
+            )
+            .into());
+        }
+    };
+    let resolved = loaded
+        .ir
+        .resolved_evaluation_state(id, limits)
+        .map_err(resolution_error)?;
+    let poses = resolved.poses().clone();
+    install_scope(&mut loaded.ir, scope, &resolved);
+    Ok(Some(InstalledFallback { status, poses }))
+}
+
+fn measured_configuration(
+    config: &ConfigurationId,
+    scope: &ProductDefinitionId,
+    status: StateStatus,
+) -> MeasuredState {
+    MeasuredState {
+        kind: StateKind::Configuration,
+        id: config.as_str().to_owned(),
+        scope: scope.as_str().to_owned(),
+        status,
+    }
+}
+
+fn current_statuses(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+) -> Result<Vec<EvaluationStatus>, ApplicationError> {
+    Ok(scope_record(ir, scope)?
+        .current
+        .iter()
+        .map(|current| current.status)
+        .collect())
+}
+
+fn stored_states(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+) -> Vec<(EvaluationId, EvaluationStatus)> {
+    ir.design
+        .evaluations
+        .iter()
+        .filter(|evaluation| {
+            &evaluation.scope == scope
+                && evaluation.configuration.as_ref() == Some(config)
+                && evaluation.content.is_some()
+                && matches!(&evaluation.of, Evaluated::State(_))
+        })
+        .map(|evaluation| (evaluation.id.clone(), evaluation.status))
+        .collect()
+}
+
+fn aggregate(statuses: &[EvaluationStatus]) -> StateStatus {
+    if statuses.contains(&EvaluationStatus::Failed) {
+        StateStatus::Failed
+    } else if statuses.contains(&EvaluationStatus::Stale) {
+        StateStatus::Stale
+    } else {
+        StateStatus::Current
+    }
+}
+
+fn reject_current(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
+    for scope in &loaded.ir.design.scopes {
+        for current in &scope.current {
+            if current.status != EvaluationStatus::Current {
+                let status = StateStatus::from_evaluation(current.status);
+                let message = format!(
+                    "current state of {} has status {}",
+                    scope.definition,
+                    status.as_str()
+                );
+                return Err(stale_refusal(loaded, message));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_selected(loaded: &LoadedDocument, state: &MeasuredState) -> ApplicationError {
+    let message = format!(
+        "the measured state {} has status {}",
+        state.id,
+        state.status.as_str()
+    );
+    stale_refusal(loaded, message)
+}
+
+fn stale_refusal(loaded: &LoadedDocument, message: String) -> ApplicationError {
+    ApplicationError::from(ConversionRefusal::StaleStateRejected {
+        message,
+        decode_report: loaded.reported_decode().cloned(),
+    })
+    .with_load(loaded)
+}
+
+fn resolution_error(error: StateResolutionError) -> ApplicationError {
+    if let Some(limit) = error.resource_limit() {
+        return resource(limit);
+    }
+    if let StateResolutionError::Composition(EditError::ResourceLimit(limit)) = error {
+        return resource(limit);
+    }
+    anyhow!(error).into()
+}
+
+fn edit_error(error: EditError) -> ApplicationError {
+    match error {
+        EditError::ResourceLimit(limit) => resource(limit),
+        other => anyhow!(other).into(),
+    }
+}
+
+fn resource(limit: cadmpeg_core::decode::ResourceLimit) -> ApplicationError {
+    ConversionRefusal::ResourceLimit {
+        limit,
+        stage: RefusalStage::Measure,
+    }
+    .into()
+}
+
+fn install_state(ir: &mut CadIr, state: &ResolvedState) {
+    let assignments = instance_assignments(ir, state);
+    let present: BTreeSet<BodyId> = state
+        .records()
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let instances = instance_bodies(state);
+    ir.geometry = state.records().clone();
+    ir.design.names = state.names().clone().into();
+    for definition in &mut ir.model.product_definitions {
+        definition.bodies.retain(|body| {
+            !instances.contains(body)
+                && present.contains(body)
+                && state.owners().get(body) == Some(&definition.id)
+        });
+        definition.instance_bodies.clear();
+    }
+    for (body, owner) in state.owners() {
+        if instances.contains(body) || !present.contains(body) {
+            continue;
+        }
+        let Some(definition) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| &definition.id == owner)
+        else {
+            continue;
+        };
+        if !definition.bodies.contains(body) {
+            definition.bodies.push(body.clone());
+        }
+    }
+    install_instance_bodies(ir, assignments, |_| true);
+    install_members(ir, state.members());
+    apply_poses(ir, state.poses());
+    ir.finalize();
+}
+
+fn install_scope(ir: &mut CadIr, scope: &ProductDefinitionId, state: &ResolvedState) {
+    let assignments = instance_assignments(ir, state);
+    let spanned: BTreeSet<String> = ir
+        .spanned_definitions(scope)
+        .iter()
+        .map(|definition| (*definition).to_owned())
+        .collect();
+    let instances = instance_bodies(state);
+    merge_topology(&mut ir.geometry, state.records());
+    let mut names = ir.design.names.entries().clone();
+    names.extend(state.names().clone());
+    ir.design.names = names.into();
+    for body in &state.records().bodies {
+        if instances.contains(&body.id) {
+            continue;
+        }
+        let Some(owner) = state.owners().get(&body.id) else {
+            continue;
+        };
+        assign_body(ir, &body.id, owner);
+    }
+    for definition in &mut ir.model.product_definitions {
+        if spanned.contains(definition.id.as_str()) {
+            definition.instance_bodies.clear();
+        }
+    }
+    install_instance_bodies(ir, assignments, |owner| spanned.contains(owner.as_str()));
+    install_members(ir, state.members());
+}
+
+fn instance_bodies(state: &ResolvedState) -> BTreeSet<BodyId> {
+    state
+        .instance_bodies()
+        .values()
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+fn merge_topology(geometry: &mut Topology, incoming: &Topology) {
+    macro_rules! merge {
+        ($($field:ident),*) => {
+            $(merge_arena(&mut geometry.$field, &incoming.$field);)*
+        };
+    }
+    merge!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+}
+
+fn merge_arena<T: Clone + ArenaRecord>(arena: &mut Vec<T>, incoming: &[T]) {
+    for record in incoming {
+        let index = arena
+            .iter()
+            .position(|held| held.record_identity() == record.record_identity());
+        match index {
+            Some(index) => arena[index] = record.clone(),
+            None => arena.push(record.clone()),
+        }
+    }
+}
+
+fn assign_body(ir: &mut CadIr, body: &BodyId, owner: &ProductDefinitionId) {
+    let Some(owner_at) = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(|definition| &definition.id == owner)
+    else {
+        return;
+    };
+    for definition in &mut ir.model.product_definitions {
+        if &definition.id == owner {
+            continue;
+        }
+        definition.bodies.retain(|listed| listed != body);
+    }
+    let listed = &mut ir.model.product_definitions[owner_at].bodies;
+    if !listed.contains(body) {
+        listed.push(body.clone());
+    }
+}
+
+fn install_instance_bodies(
+    ir: &mut CadIr,
+    assignments: Vec<InstanceAssignment>,
+    keep: impl Fn(&ProductDefinitionId) -> bool,
+) {
+    for assignment in assignments {
+        if !keep(&assignment.owner) {
+            continue;
+        }
+        let Some(definition) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.id == assignment.owner)
+        else {
+            continue;
+        };
+        definition
+            .instance_bodies
+            .push(cadmpeg_ir::products::InstanceBodies {
+                occurrence: assignment.path,
+                bodies: assignment.bodies,
+            });
+    }
+}
+
+fn install_members(ir: &mut CadIr, members: &BTreeMap<OccurrenceId, ProductDefinitionId>) {
+    for (occurrence, owner) in members {
+        let Some(owner_at) = ir
+            .model
+            .product_definitions
+            .iter()
+            .position(|definition| &definition.id == owner)
+        else {
+            continue;
+        };
+        for definition in &mut ir.model.product_definitions {
+            if &definition.id == owner {
+                continue;
+            }
+            definition.occurrences.retain(|listed| listed != occurrence);
+        }
+        let listed = &mut ir.model.product_definitions[owner_at].occurrences;
+        if !listed.contains(occurrence) {
+            listed.push(occurrence.clone());
+        }
+    }
+}
+
+fn materialize_occurrences(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+    config: &ConfigurationId,
+) -> Result<(), ApplicationError> {
+    let states = ir
+        .configured_occurrence_states(scope, config)
+        .map_err(edit_error)?;
+    for (id, state) in states {
+        let Some(occurrence) = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|occurrence| occurrence.id == id)
+        else {
+            continue;
+        };
+        occurrence.transform = state.transform;
+        occurrence.suppressed = state.suppressed;
+        occurrence.visible = state.visible;
+        occurrence.prototype = state.prototype;
+        occurrence.overrides = state.nested;
+    }
+    Ok(())
+}
+
+fn apply_current_poses(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+) -> Result<(), ApplicationError> {
+    let poses = {
+        let record = scope_record(ir, scope)?;
+        let mut poses = BTreeMap::new();
+        for current in &record.current {
+            for (path, transform) in &current.poses {
+                poses.insert(path.clone(), *transform);
+            }
+        }
+        poses
+    };
+    apply_poses(ir, &poses);
+    Ok(())
+}
+
+struct InstanceAssignment {
+    owner: ProductDefinitionId,
+    path: OccurrencePath,
+    bodies: Vec<BodyId>,
+}
+
+fn instance_assignments(ir: &CadIr, state: &ResolvedState) -> Vec<InstanceAssignment> {
+    let mut assignments = Vec::new();
+    for (path, bodies) in state.instance_bodies() {
+        let Some(owner) = instance_owner(ir, state, path) else {
+            continue;
+        };
+        assignments.push(InstanceAssignment {
+            owner,
+            path: path.clone(),
+            bodies: bodies.clone(),
+        });
+    }
+    assignments
+}
+
+fn instance_owner(
+    ir: &CadIr,
+    state: &ResolvedState,
+    path: &OccurrencePath,
+) -> Option<ProductDefinitionId> {
+    let step = path.0.first()?;
+    match &step.occurrence {
+        StepRef::Occurrence(id) => state.members().get(id).cloned().or_else(|| {
+            cadmpeg_ir::products::owner(&ir.model.product_definitions, id)
+                .map(|definition| definition.id.clone())
+        }),
+        StepRef::Native(_) => None,
+    }
+}
+
+fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
+    for (path, transform) in poses {
+        let Some((first, rest)) = path.0.split_first() else {
+            continue;
+        };
+        let StepRef::Occurrence(id) = &first.occurrence else {
+            continue;
+        };
+        let Some(occurrence) = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|occurrence| &occurrence.id == id)
+        else {
+            continue;
+        };
+        if rest.is_empty() {
+            occurrence.transform = Some(*transform);
+            continue;
+        }
+        let nested = OccurrencePath(rest.to_vec());
+        if let Some(entry) = occurrence
+            .overrides
+            .iter_mut()
+            .find(|entry| entry.path == nested)
+        {
+            entry.transform = Some(*transform);
+        } else {
+            occurrence.overrides.push(NestedOverride {
+                path: nested,
+                transform: Some(*transform),
+                suppressed: None,
+                visible: None,
+                representation: None,
+            });
+        }
+    }
+}
+
+fn resolve_evaluation<'a>(
+    ir: &'a CadIr,
+    request: &str,
+) -> Result<&'a cadmpeg_ir::design::evaluation::Evaluation, ApplicationError> {
+    let items: Vec<Labeled> = ir
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| Labeled {
+            id: evaluation.id.as_str().to_owned(),
+            name: None,
+        })
+        .collect();
+    let index = resolve_index("evaluation", request, &items)?;
+    Ok(&ir.design.evaluations[index])
+}
+
+fn resolve_configuration(
+    ir: &CadIr,
+    request: &str,
+    scope: Option<&str>,
+) -> Result<(ProductDefinitionId, ConfigurationId), ApplicationError> {
+    let scope = scope
+        .map(|request| resolve_scope(ir, request))
+        .transpose()?;
+    let records: Vec<_> = ir
+        .design
+        .configurations
+        .iter()
+        .filter(|record| scope.as_ref().is_none_or(|scope| &record.scope == scope))
+        .collect();
+    let items: Vec<Labeled> = records
+        .iter()
+        .map(|record| Labeled {
+            id: record.id.as_str().to_owned(),
+            name: record.name.as_ref().map(|name| name.as_str().to_owned()),
+        })
+        .collect();
+    let index = resolve_index("configuration", request, &items)?;
+    Ok((records[index].scope.clone(), records[index].id.clone()))
+}
+
+fn resolve_scope(ir: &CadIr, request: &str) -> Result<ProductDefinitionId, ApplicationError> {
+    let items: Vec<Labeled> = ir
+        .design
+        .scopes
+        .iter()
+        .map(|scope| Labeled {
+            id: scope.definition.as_str().to_owned(),
+            name: definition_label(ir, &scope.definition),
+        })
+        .collect();
+    let index = resolve_index("scope", request, &items)?;
+    Ok(ir.design.scopes[index].definition.clone())
+}
+
+fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
+    let definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| &definition.id == id)?;
+    definition
+        .label
+        .clone()
+        .or_else(|| definition.source_name.clone())
+        .filter(|name| !name.is_empty())
+}
+
+fn resolve_index(kind: &str, request: &str, items: &[Labeled]) -> Result<usize, ApplicationError> {
+    if request.is_empty() {
+        return Err(miss(kind, request, items));
+    }
+    if let Some(index) = items.iter().position(|item| item.id == request) {
+        return Ok(index);
+    }
+    let names = indexes(items, |item| item.name.as_deref() == Some(request));
+    if names.len() == 1 {
+        return Ok(names[0]);
+    }
+    if names.len() > 1 {
+        return Err(ambiguous(kind, request, items, &names));
+    }
+    let suffixes = indexes(items, |item| item.id.ends_with(request));
+    if suffixes.len() == 1 {
+        return Ok(suffixes[0]);
+    }
+    if suffixes.len() > 1 {
+        return Err(ambiguous(kind, request, items, &suffixes));
+    }
+    Err(miss(kind, request, items))
+}
+
+fn indexes(items: &[Labeled], keep: impl Fn(&Labeled) -> bool) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| keep(item))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn miss(kind: &str, request: &str, items: &[Labeled]) -> ApplicationError {
+    anyhow!(
+        "no {kind} matches \"{request}\"; candidates: {}",
+        describe(items, None)
+    )
+    .into()
+}
+
+fn ambiguous(kind: &str, request: &str, items: &[Labeled], indexes: &[usize]) -> ApplicationError {
+    anyhow!(
+        "ambiguous {kind} \"{request}\"; candidates: {}",
+        describe(items, Some(indexes))
+    )
+    .into()
+}
+
+fn describe(items: &[Labeled], indexes: Option<&[usize]>) -> String {
+    let text = |item: &Labeled| match &item.name {
+        Some(name) if !name.is_empty() => format!("{} ({name})", item.id),
+        _ => item.id.clone(),
+    };
+    let parts: Vec<String> = match indexes {
+        Some(indexes) => indexes
+            .iter()
+            .filter_map(|index| items.get(*index))
+            .map(text)
+            .collect(),
+        None => items.iter().map(text).collect(),
+    };
+    if parts.is_empty() {
+        "(none)".to_owned()
+    } else {
+        parts.join(", ")
+    }
+}

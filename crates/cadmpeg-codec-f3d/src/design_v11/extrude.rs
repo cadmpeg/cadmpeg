@@ -748,6 +748,7 @@ fn extent(
                 span: Some(Span::Symmetric {
                     amount,
                     measure: Some(symmetric_measure(prologue, source)),
+                    limit: None,
                 }),
                 sides: Sides::Symmetric,
             };

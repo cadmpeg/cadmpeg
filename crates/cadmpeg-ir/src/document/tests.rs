@@ -1102,3 +1102,63 @@ fn model_wire_writes_every_model_arena() {
         .collect();
     assert_eq!(written, expected);
 }
+
+#[test]
+fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
+    use crate::native::NativeRecord;
+    use cadmpeg_core::decode::Spool;
+
+    #[derive(Debug, Default)]
+    struct Buffer(std::cell::RefCell<Vec<u8>>);
+    impl Spool for Buffer {
+        fn restart(&self) {
+            self.0.borrow_mut().clear();
+        }
+        fn append(&self, bytes: &[u8]) {
+            self.0.borrow_mut().extend_from_slice(bytes);
+        }
+    }
+
+    let mut ir = unit_cube().unwrap();
+    let mut records = Vec::new();
+    for at in (0..2049).rev() {
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: CurveId::mint(format!("test:model:curve#{at:04}")).unwrap(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            source_object: None,
+        });
+        records.push(
+            NativeRecord::from_typed(&cadmpeg_core::json!({
+                "id": format!("test:model:item#{:04}", at / 2),
+                "nested": [[at, -0.0]],
+            }))
+            .unwrap(),
+        );
+    }
+    ir.native
+        .namespace_mut(crate::codec_id!("test"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::text::NonBlankString::new("items").unwrap(),
+            records,
+        );
+    let mut serial = ir.clone();
+    serial.finalize_on(1);
+    ir.finalize_on(4);
+    assert_eq!(ir, serial);
+    let sorted = &ir.native.namespace("test").unwrap().arenas()["items"];
+    assert_eq!(
+        sorted[0].field("nested"),
+        Some(cadmpeg_core::json!([[1, 0.0]]))
+    );
+    let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
+    let spool = Buffer::default();
+    let (rendered, bounds) = crate::hash::spooled_canonical_json(&ir, &spool).unwrap();
+    assert!(bounds.records.is_empty() && bounds.outside.is_empty());
+    assert_eq!(
+        rendered.content_digest().to_string(),
+        crate::hash::sha256_hex(expected.as_bytes())
+    );
+    assert_eq!(spool.0.into_inner(), expected.as_bytes());
+}
