@@ -585,12 +585,32 @@ pub(in crate::design_v11) fn selected(
 ) -> Option<Vec<i64>> {
     let input = history.topology(previous)?;
     let output = history.topology(state)?;
+    selected_in_topologies(
+        members,
+        motion,
+        histories,
+        history,
+        (state, previous),
+        (&input, &output),
+        operands,
+    )
+}
+
+pub(in crate::design_v11) fn selected_in_topologies(
+    members: &[u32],
+    motion: &FaceMotion,
+    histories: &[AsmHistory],
+    history: &AsmHistory,
+    (state, previous): (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+    operands: &[&DesignFaceOperand],
+) -> Option<Vec<i64>> {
     let changes = face_changes(histories, history, state, previous.state_id)?;
-    let direct = selection_among(members, motion, &changes, &input, &output);
-    let recipes = recipe_face_selection(members, operands, &input);
+    let direct = selection_among(members, motion, &changes, input, output);
+    let recipes = recipe_face_selection(members, operands, input);
     group_selection(direct, recipes, || {
-        let moved = moved_faces(motion, &changes.updated, &input, &output)?;
-        shared_surface_selection(members, &moved, operands, &input)
+        let moved = moved_faces(motion, &changes.updated, input, output)?;
+        shared_surface_selection(members, &moved, operands, input)
     })
 }
 #[cfg(test)]

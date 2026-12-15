@@ -293,3 +293,45 @@ fn typed_reference_walk_charges_one_depth_level_per_record() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!(limit.limit, 2);
 }
+
+#[test]
+fn merge_detects_cross_worker_collisions() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let rename = |source: &str| {
+        Ok(match source {
+            "test:model:point#a" => "test:model:point#c".to_owned(),
+            other => other.to_owned(),
+        })
+    };
+    let point = |name: &str| PointId::mint(format!("test:model:point#{name}")).unwrap();
+    let worker = |points: Vec<PointId>| {
+        let mut map = IdentityMap::new(rename);
+        points.rewrite_identities(&ctx, &mut map).unwrap();
+        map.into_replacements().unwrap()
+    };
+
+    let mut merged = IdentityMap::new(rename);
+    vec![point("a"), point("b")]
+        .rewrite_identities(&ctx, &mut merged)
+        .unwrap();
+    assert!(merged.merge(worker(vec![point("b"), point("d")])));
+    assert!(!merged.merge(worker(vec![point("c"), point("e")])));
+    assert_eq!(
+        merged.identity("test:model:point#e").unwrap(),
+        "test:model:point#e"
+    );
+    let Err(CodecError::Malformed(message)) = merged.identity("test:model:point#c") else {
+        panic!("a second source of one target must refuse");
+    };
+    assert_eq!(
+        message,
+        "identity test:model:point#c collides at rewritten identity test:model:point#c"
+    );
+
+    let mut refused = IdentityMap::new(rename);
+    assert!(vec![point("a"), point("c")]
+        .rewrite_identities(&ctx, &mut refused)
+        .is_err());
+    assert!(refused.into_replacements().is_none());
+}

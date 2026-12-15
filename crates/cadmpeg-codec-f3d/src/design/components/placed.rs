@@ -82,10 +82,7 @@ fn inserted(
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
     let construction = scope.component_insert_construction();
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-    let reference = construction.and_then(|construction| {
-        crate::xref::component_insert_reference(sources.references, stream, construction)
-    });
+    let reference = crate::xref::component_insert_scope_reference(sources.references, scope);
     if let Some(reference) = reference {
         if let Some(occurrence) = crate::xref::unique_occurrence(reference, sources.occurrences) {
             return Some(DesignPlacedOccurrences::joined(occurrence.id.clone()));

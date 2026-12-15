@@ -637,3 +637,177 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
     }
     Ok(transferred)
 }
+
+fn admit_ruled_arc_z_rail(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+    record: &crate::surface::SurfaceParameterRecord,
+    rail_index: usize,
+    rail: crate::surface::PositionalRuledArcZRail,
+) -> Result<CurveId, cadmpeg_core::CodecError> {
+    let surface_id = record.surface_id;
+    let body_offset = record.body_offset;
+    let curve_id = crate::identity::compose_checked::<CurveId>(
+        &crate::identity::VISIBGEOM_RULED_RAIL,
+        format_args!("{surface_id}:{rail_index}"),
+    )?;
+    let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(rail.axis, rail.ref_direction)
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed(
+                "CircleCurve.axis/ref_direction must form an orthonormal frame",
+            )
+        })?;
+    let parameter_range =
+        cadmpeg_ir::topology::IncreasingParameterInterval::new([rail.t0, rail.t1]).ok_or_else(
+            || {
+                cadmpeg_core::CodecError::malformed(
+                    "positional ruled rail requires strictly increasing parameter range",
+                )
+            },
+        )?;
+    annotate(
+        annotations,
+        &curve_id,
+        "VisibGeom",
+        cadmpeg_core::decode::u64_from_index(body_offset),
+        "positional_ruled_arc_z_rail",
+        Exactness::Derived,
+    )?;
+    ctx.charge_entities(1, "admit Creo model curves")?;
+    source_carriers.admit_curve(
+        ctx,
+        ir,
+        Curve {
+            parameter_range: Some(parameter_range),
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::new(rail.center, frame, rail.radius),
+            )),
+            source_object: Some(SourceObjectAssociation {
+                geometry_role: None,
+                format: cadmpeg_ir::codec_id!("creo"),
+                object_id: crate::identity::source_object_id_checked(format_args!(
+                    "VisibGeom:ruled_rail#{surface_id}:{rail_index}"
+                ))?,
+                instance_path: Vec::new(),
+            }),
+        },
+    )?;
+    Ok(curve_id)
+}
+
+/// Transfer positional `0x2a` `ruled_srf` rows with two `arc_z` rails as
+/// `ProceduralSurfaceDefinition::Ruled` surfaces.
+pub(in super::super) fn transfer_positional_ruled_arc_z_surfaces(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
+    let rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let mut transferred = 0;
+    for record in &scan.surfaces.parameters {
+        if parameters
+            .get(record.surface_id)
+            .is_none_or(|unique| unique.offset != record.offset)
+        {
+            continue;
+        }
+        if rows.get(record.surface_id).is_none() {
+            continue;
+        }
+        let Some(frame) = record.ruled_arc_z_frame() else {
+            continue;
+        };
+        let surface_id = crate::identity::compose_checked::<SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            record.surface_id,
+        )?;
+        if ir
+            .geometry
+            .surfaces
+            .iter()
+            .any(|surface| surface.id == surface_id)
+        {
+            continue;
+        }
+        let first_id = admit_ruled_arc_z_rail(
+            ctx,
+            ir,
+            annotations,
+            source_carriers,
+            record,
+            1,
+            frame.first,
+        )?;
+        let second_id = admit_ruled_arc_z_rail(
+            ctx,
+            ir,
+            annotations,
+            source_carriers,
+            record,
+            2,
+            frame.second,
+        )?;
+        let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+            &crate::identity::VISIBGEOM_RULED_SURFACE,
+            record.surface_id,
+        )?;
+        annotate(
+            annotations,
+            &surface_id,
+            "VisibGeom",
+            cadmpeg_core::decode::u64_from_index(record.body_offset),
+            "positional_ruled_arc_z_surface",
+            Exactness::Derived,
+        )?;
+        annotate(
+            annotations,
+            &procedural_id,
+            "VisibGeom",
+            cadmpeg_core::decode::u64_from_index(record.body_offset),
+            "positional_ruled_arc_z_construction",
+            Exactness::Derived,
+        )?;
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
+        source_carriers.admit_surface(
+            ctx,
+            ir,
+            Surface {
+                id: surface_id.clone(),
+                geometry: SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+                source_object: Some(SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: crate::identity::source_object_id_checked(format_args!(
+                        "VisibGeom:{}",
+                        record.surface_id
+                    ))?,
+                    instance_path: Vec::new(),
+                }),
+            },
+        )?;
+        source_carriers.admit_procedural_surface(
+            ir,
+            &surface_id,
+            ProceduralSurface::new(
+                procedural_id,
+                ProceduralSurfaceDefinition::Ruled {
+                    first: first_id,
+                    second: second_id,
+                    cache: None,
+                },
+                None,
+            ),
+        )?;
+        transferred += 1;
+    }
+    Ok(transferred)
+}

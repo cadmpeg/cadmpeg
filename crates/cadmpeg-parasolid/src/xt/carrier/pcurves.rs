@@ -444,42 +444,45 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut loop_faces = BTreeMap::new();
+    type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    if serialized.is_empty() {
+        return Ok(());
+    }
+    let mut loop_faces = FastMap::default();
     for loop_ in &ir.geometry.loops {
         loop_faces.insert(&loop_.id, &loop_.face);
     }
-    let mut face_surfaces = BTreeMap::new();
+    let mut face_surfaces = FastMap::default();
     for face in &ir.geometry.faces {
         face_surfaces.insert(&face.id, &face.surface);
     }
-    let mut edge_curves = BTreeMap::new();
+    let mut edge_curves = FastMap::default();
     for edge in &ir.geometry.edges {
         let Some(curve) = edge.curve() else {
             continue;
         };
         edge_curves.insert(&edge.id, curve);
     }
-    let mut incident = BTreeMap::<(CurveId, SurfaceId), Vec<(PcurveId, Option<[f64; 2]>)>>::new();
+    let mut incident =
+        FastMap::<(&CurveId, &SurfaceId), Vec<(&PcurveId, Option<[f64; 2]>)>>::default();
     for coedge in ir.geometry.coedges.iter().skip(coedge_start) {
-        let Some(curve) = edge_curves.get(&coedge.edge) else {
+        let Some(&curve) = edge_curves.get(&coedge.edge) else {
             continue;
         };
-        let Some(surface) = loop_faces
+        let Some(&surface) = loop_faces
             .get(&coedge.owner_loop)
             .and_then(|face| face_surfaces.get(face))
         else {
             continue;
         };
         for use_ in &coedge.pcurves {
-            let key = ((*curve).clone(), (*surface).clone(), use_.pcurve.clone());
+            let key = (curve.clone(), surface.clone(), use_.pcurve.clone());
             if !serialized.contains(&key) {
                 continue;
             }
-            let incident_key = ((*curve).clone(), (*surface).clone());
-
-            let candidates = incident.entry(incident_key).or_default();
+            let candidates = incident.entry((curve, surface)).or_default();
             let candidate = (
-                use_.pcurve.clone(),
+                &use_.pcurve,
                 use_.parameter_range.map(
                     cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
                 ),
@@ -492,16 +495,25 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
 
     let vertex_points = vertex_point_positions(ir);
     let replacements = {
+        struct TolerantTask<'a> {
+            procedural_id: &'a ProceduralCurveId,
+            edge_id: &'a EdgeId,
+            edge_reversed: bool,
+            owner: &'a CurveId,
+            supports: [&'a SurfaceId; 2],
+            carriers: [&'a PcurveGeometry; 2],
+            range: [f64; 2],
+            endpoints: [Point3; 2],
+            endpoint_tolerance: f64,
+        }
         let edges_by_curve = edge_indices_by_curve(ir);
-        let mut pcurves_by_id = BTreeMap::<PcurveId, usize>::new();
+        let mut pcurves_by_id = FastMap::<&PcurveId, usize>::default();
         for (index, pcurve) in ir.geometry.pcurves.iter().enumerate() {
-            let pcurve_key = pcurve.id.clone();
-
-            pcurves_by_id.entry(pcurve_key).or_insert(index);
+            pcurves_by_id.entry(&pcurve.id).or_insert(index);
         }
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
-        let mut replacements = Vec::new();
+        let mut tasks = Vec::new();
         for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
@@ -551,11 +563,10 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 }
                 _ => continue,
             };
-            let lookup = |support: &SurfaceId| {
-                let key = (owner.clone(), support.clone());
-                incident.get(&key).map(Vec::as_slice)
-            };
-            let candidates = [lookup(&supports[0]), lookup(&supports[1])];
+            let candidates = [
+                incident.get(&(owner, &supports[0])).map(Vec::as_slice),
+                incident.get(&(owner, &supports[1])).map(Vec::as_slice),
+            ];
             let [Some([(first_id, first_use_range)]), Some([(second_id, second_use_range)])] =
                 candidates
             else {
@@ -611,34 +622,104 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             else {
                 continue;
             };
-            let carriers = [first, second];
-            let mut pcurves: [Option<PcurveGeometry>; 2] = [None, None];
-            for (side, slot) in pcurves.iter_mut().enumerate() {
-                *slot = orient_tolerant_intersection_pcurve_with_index_and_budget(
-                    ctx,
-                    &model_index,
-                    &TolerantPcurveFit {
-                        curve: owner,
-                        support: &supports[side],
-                        pcurve: &carriers[side].geometry,
-                        range: first_range,
-                        endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
-                        tolerance: endpoint_tolerance,
-                    },
-                    geometry_budget,
-                )?;
+            tasks.push(TolerantTask {
+                procedural_id: &procedural.id,
+                edge_id: &edge.id,
+                edge_reversed,
+                owner,
+                supports: [&supports[0], &supports[1]],
+                carriers: [&first.geometry, &second.geometry],
+                range: first_range,
+                endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                endpoint_tolerance,
+            });
+        }
+        let evaluate_task =
+            |eval_ctx: &DecodeContext<'_>,
+             task: &TolerantTask<'_>,
+             budget: &GeometryWorkBudget<'_>|
+             -> Result<[Option<PcurveGeometry>; 2], cadmpeg_core::CodecError> {
+                let mut pcurves: [Option<PcurveGeometry>; 2] = [None, None];
+                for (side, slot) in pcurves.iter_mut().enumerate() {
+                    *slot = orient_tolerant_intersection_pcurve_with_index_and_budget(
+                        eval_ctx,
+                        &model_index,
+                        &TolerantPcurveFit {
+                            curve: task.owner,
+                            support: task.supports[side],
+                            pcurve: task.carriers[side],
+                            range: task.range,
+                            endpoints: task.endpoints,
+                            tolerance: task.endpoint_tolerance,
+                        },
+                        budget,
+                    )?;
+                }
+                Ok(pcurves)
+            };
+        let mut evaluated = Vec::new();
+        if tasks.len() >= 8 && cadmpeg_core::parallelism() > 1 {
+            attempt_in_order(
+                (geometry_budget.ctx, cadmpeg_core::parallelism()),
+                &tasks,
+                &mut BlendGrids::new(),
+                || {
+                    (!geometry_budget.exhausted())
+                        .then(|| geometry_budget.frozen_blend_frame_cache())
+                        .flatten()
+                        .map(|frozen| (frozen, geometry_budget.remaining()))
+                },
+                |fork_ctx, (frozen, allowance), _, task| {
+                    let work = GeometryWorkBudget::forked(fork_ctx, *allowance, frozen);
+                    let pcurves = evaluate_task(fork_ctx, task, &work).ok()?;
+                    Some((
+                        pcurves,
+                        work.consumed(),
+                        work.exhausted(),
+                        work.into_blend_frame_fork()?,
+                    ))
+                },
+                |_, task, fork| {
+                    let admitted = fork.filter(|fork| {
+                        let (_, work, exhausted, blend_frames) = &fork.value;
+                        !*exhausted
+                            && !geometry_budget.exhausted()
+                            && geometry_budget.remaining() >= *work
+                            && geometry_budget.admits_blend_frame_fork(blend_frames)
+                            && geometry_budget.ctx.commit_fork(fork)
+                    });
+                    let pcurves = match admitted {
+                        Some(fork) => {
+                            let (pcurves, work, _, blend_frames) = fork.value;
+                            geometry_budget.absorb_blend_frame_fork(blend_frames);
+                            let consumed = geometry_budget.consume_work(work);
+                            debug_assert!(consumed.is_ok());
+                            pcurves
+                        }
+                        None => evaluate_task(ctx, task, geometry_budget)?,
+                    };
+                    evaluated.push(pcurves);
+                    Ok(std::ops::ControlFlow::Continue(()))
+                },
+            )?;
+        } else {
+            for task in &tasks {
+                evaluated.push(evaluate_task(ctx, task, geometry_budget)?);
             }
+        }
+        let mut replacements = Vec::new();
+        for (task, pcurves) in tasks.into_iter().zip(evaluated) {
             if let [Some(first), Some(second)] = pcurves {
                 let Ok(parameterization) =
-                    TolerantIntersectionParameterization::try_new([first, second], first_range)
+                    TolerantIntersectionParameterization::try_new([first, second], task.range)
                 else {
                     continue;
                 };
 
                 replacements.push((
-                    procedural.id.clone(),
-                    edge.id.clone(),
-                    edge_reversed,
+                    task.procedural_id.clone(),
+                    task.edge_id.clone(),
+                    task.edge_reversed,
                     parameterization,
                 ));
             }

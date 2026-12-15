@@ -1062,6 +1062,7 @@ mod tail_bodies {
     }
 }
 
+mod loft_sections;
 mod unstored;
 
 fn reverse_normal_body_pick(
@@ -1176,4 +1177,177 @@ fn reverse_normal_preserves_existing_body_binding() {
     let (pick, marks) = reverse_normal_body_pick(Some(1), Some(body.clone()));
     assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
     assert!(marks.is_empty());
+}
+
+mod extrude_extents {
+    use super::*;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
+    use cadmpeg_ir::design::selection::Picked;
+    use cadmpeg_ir::report::loss::LossNote;
+
+    fn native(record: u32) -> serde_json::Value {
+        cadmpeg_core::json!({
+            "target": {"kind": "native", "value": {}},
+            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
+        })
+    }
+
+    fn faces(records: &[u32]) -> serde_json::Value {
+        let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
+        cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
+    }
+
+    /// Resolve an Extrude whose start face is operand 101, whose span starts
+    /// at the body of operand 104 and ends at operands 102 and 103. The state
+    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1.
+    fn extrude(stored: bool) -> (Vec<Picked>, Vec<LossNote>) {
+        let base = feature(
+            "f3d:model:feature#extrude-1",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        );
+        let scope = scope_at(DesignFeatureKind::Extrude, SCOPE);
+        let operation = json::from_value(cadmpeg_core::json!({
+            "kind": "extrude",
+            "value": {
+                "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "direction": {"kind": "profile_normal"},
+                "origin": {"kind": "faces", "value": {"faces": faces(&[101])}},
+                "span": {
+                    "kind": "between",
+                    "start": {"kind": "to_geometry", "value": {"target": faces(&[104])}},
+                    "end": {"kind": "to_geometry", "value": {"target": faces(&[102, 103])}}
+                },
+                "output": {"body": {"kind": "solid"}},
+                "native_options": {},
+                "source_settings": {}
+            }
+        }))
+        .unwrap();
+        let extrude = feature("f3d:model:feature#extrude-2", Some(&scope.id), operation);
+        let mut topology = Topology::default();
+        for slot in [7, 8, 9] {
+            topology
+                .faces
+                .push(bare_face(&format!("f3d:brep:entity#{slot}")));
+        }
+        let mut body = cadmpeg_ir::examples::unit_cube()
+            .unwrap()
+            .geometry
+            .bodies
+            .remove(0);
+        body.id = BodyId::mint("f3d:brep:entity#1").unwrap();
+        topology.bodies.push(body);
+        let base_id = base.id.clone();
+        let (mut ir, definition) = base_ir(vec![base, extrude], Some((&base_id, topology)));
+        if !stored {
+            let Evaluated::State(Position::After(Member::Feature(after))) =
+                &mut ir.design.evaluations[0].of
+            else {
+                panic!("expected a state after a feature")
+            };
+            *after = ir.design.features[1].id.clone();
+        }
+        let mut records = Records::default();
+        records.design_parameter_scopes.push(scope);
+        let mut multiple = face_operand(102, 1, Vec::new());
+        multiple.recipe_face_bindings = Some(vec![8, 9]);
+        records.design_face_operands.extend([
+            face_operand(101, 0, vec![7]),
+            multiple,
+            face_operand(103, 2, vec![99]),
+        ]);
+        records
+            .design_body_recipe_operands
+            .push(body_recipe(104, 3, Some(1)));
+        let mut losses = Vec::new();
+        resolve(
+            &mut ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &HashMap::new(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut Vec::new(),
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Extrude(extrude) = &ir.design.features[1].definition.operation else {
+            panic!("expected an extrude")
+        };
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin else {
+            panic!("expected start faces")
+        };
+        let Some(Span::Between { start, end }) = &extrude.span else {
+            panic!("expected a span")
+        };
+        let mut picks = Vec::new();
+        for selection in [Some(faces), target(start), target(end)]
+            .into_iter()
+            .flatten()
+        {
+            let Picks::Named(members) = &selection.picks else {
+                panic!("expected named picks")
+            };
+            picks.extend(members.as_slice().iter().cloned());
+        }
+        (picks, losses)
+    }
+
+    fn target<Q>(limit: &Limit<Q>) -> Option<&cadmpeg_ir::design::selection::SetSelection> {
+        match limit {
+            Limit::ToGeometry { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    fn unresolved(losses: &[LossNote]) -> Vec<&str> {
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind())
+            .map(|loss| loss.message.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn start_and_end_picks_bind_the_one_matching_entity_of_the_input_state() {
+        let (picks, losses) = extrude(true);
+        let resolved: Vec<_> = picks.iter().map(|pick| pick.resolved.clone()).collect();
+        assert_eq!(
+            resolved,
+            [
+                Some(vec![EntityRef::Face(
+                    FaceId::mint("f3d:brep:entity#7").unwrap()
+                )]),
+                Some(vec![EntityRef::Body(
+                    BodyId::mint("f3d:brep:entity#1").unwrap()
+                )]),
+                None,
+                None,
+            ]
+        );
+        assert!(picks.iter().all(|pick| pick.native.is_some()));
+        assert_eq!(
+            unresolved(&losses),
+            [
+                "feature f3d:model:feature#extrude-2: its span end pick 102 keeps its native identity: its bounded-face recipe binds 2 faces of the state before the feature, slots [8, 9].",
+                "feature f3d:model:feature#extrude-2: its span end pick 103 keeps its native identity: face slot 99 matches 0 faces of the input state.",
+            ]
+        );
+    }
+
+    #[test]
+    fn picks_without_a_stored_input_state_keep_their_native_identity() {
+        let (picks, losses) = extrude(false);
+        assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+        let messages = unresolved(&losses);
+        assert_eq!(messages.len(), 4);
+        assert!(messages
+            .iter()
+            .all(|message| message
+                .ends_with("the decoded design holds no input state for the feature.")));
+    }
 }

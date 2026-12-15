@@ -274,13 +274,19 @@ pub(super) fn read(
             .as_ref()
             .and_then(|swept| swept.profile.as_ref());
         let named = match selected {
-            Some(DesignSelectedProfile::Sketch(sketch)) => vec![sketch],
+            Some(
+                DesignSelectedProfile::Sketch(sketch) | DesignSelectedProfile::WithinSketch(sketch),
+            ) => vec![sketch],
             Some(DesignSelectedProfile::Regions(regions)) => vec![&regions.sketch],
             Some(DesignSelectedProfile::Entities(selected)) => selected
                 .iter()
                 .filter_map(|entity| entities.get(entity).copied())
                 .collect(),
-            None => Vec::new(),
+            Some(
+                DesignSelectedProfile::SpatialEntities(_)
+                | DesignSelectedProfile::WithinSpatialSketch(_),
+            )
+            | None => Vec::new(),
         };
         consumed.extend(
             named
