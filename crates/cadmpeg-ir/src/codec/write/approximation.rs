@@ -1161,6 +1161,26 @@ impl Approximator<'_> {
             .map(SolvedCurveGeometry::Nurbs)
     }
 
+    /// Fit a carrier with the edge's residual limit in model length units.
+    pub fn curve_with_residual_limit(
+        &mut self,
+        curve: &str,
+        tolerance: crate::scalar::PositiveLength,
+    ) -> Option<SolvedCurveGeometry> {
+        let ir = self.ir;
+        let index = &*self
+            .index
+            .get_or_insert_with(|| ModelIndex::new_model_only(ir));
+        sample_curve_with_limit(
+            index,
+            &self.edges,
+            &self.evaluation,
+            &mut self.budget,
+            curve,
+            tolerance.get(),
+        )
+    }
+
     /// A sampled B-spline carrier for a procedural curve, sampled once.
     pub fn curve(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
         if let Some(sampled) = self.curves.get(curve) {
@@ -1341,7 +1361,24 @@ fn sample_curve(
     budget: &mut FitBudget,
     curve: &str,
 ) -> Option<SolvedCurveGeometry> {
-    let tolerance = ir.tolerances.linear.get() * TOLERANCE_FRACTION;
+    sample_curve_with_limit(
+        index,
+        edges,
+        evaluation,
+        budget,
+        curve,
+        ir.tolerances.linear.get() * TOLERANCE_FRACTION,
+    )
+}
+
+fn sample_curve_with_limit(
+    index: &ModelIndex<'_>,
+    edges: &CurveEdges<'_>,
+    evaluation: &FitEvaluation<'_>,
+    budget: &mut FitBudget,
+    curve: &str,
+    tolerance: f64,
+) -> Option<SolvedCurveGeometry> {
     let procedural = index
         .procedural_curves_for_curve(curve, StandardIndex)?
         .first()?;

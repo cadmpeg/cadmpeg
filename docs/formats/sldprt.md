@@ -2597,7 +2597,13 @@ The sheet-metal allowance form is five bytes after the bend-table Unicode
 `01 00 00 00 01` selects the dimensionless `D2` K-factor. Other forms retain
 the native allowance with `design.sheet-allowance-unread`. A typed rule refers
 to its template's `Thickness`, `D1` and `D2` parameters. Repeated template
-readings must agree on the complete allowance form.
+readings must agree on the complete allowance form. The template establishes
+sheet-metal defaults at its history position. Its design operation is
+`ApplyRule`, with a reference to the template rule and the record's parameters
+and properties as native options. Body selection, bend radius side, relief and
+remaining settings stay in the native record with
+`design.sheet-template-fields-unread`. A template with no readable thickness
+or bend radius stays native.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
