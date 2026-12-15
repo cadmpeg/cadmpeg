@@ -474,7 +474,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             if let Some(definition) = &state.definition {
                 feature.definition = definition.clone();
             }
-            state.suppressed
+            state.suppressed.unwrap_or(false)
         } else {
             match &feature.suppressed {
                 None => false,
@@ -510,6 +510,24 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         parameters: lowered_parameters,
         features,
     })
+}
+
+/// The stored state at `position`, whatever its status, for the identity of
+/// its bodies: a parameter edit marks the state stale and leaves the body
+/// that each record names, and the picks resolved against it, unchanged.
+pub(super) fn identity_state(
+    ir: &CadIr,
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    position: &Position,
+) -> Option<ResolvedState> {
+    let evaluation = ir.design.evaluations.iter().find(|e| {
+        &e.scope == scope
+            && e.configuration.as_ref() == configuration
+            && e.of == Evaluated::State(position.clone())
+    })?;
+    ir.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
+        .ok()
 }
 
 pub(super) fn admit_state(

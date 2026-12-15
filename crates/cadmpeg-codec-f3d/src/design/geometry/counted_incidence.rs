@@ -103,6 +103,8 @@ pub(super) fn ring_holds(
                 (left - right).abs() <= parameter_tolerance
             }
         };
+        let full_periodic_turn =
+            periodic && (piece[1] - piece[0] - TAU).abs() <= parameter_tolerance;
         let Some(fragment) = ring
             .fragments
             .iter()
@@ -110,9 +112,13 @@ pub(super) fn ring_holds(
             .position(|(index, fragment)| {
                 !claimed[index]
                     && fragment.curve == *member
-                    && fragment
-                        .range
-                        .is_some_and(|[low, high]| same(low, piece[0]) && same(high, piece[1]))
+                    && fragment.range.is_some_and(|[low, high]| {
+                        if full_periodic_turn {
+                            (high - low - TAU).abs() <= parameter_tolerance
+                        } else {
+                            same(low, piece[0]) && same(high, piece[1])
+                        }
+                    })
             })
         else {
             return Ok(false);

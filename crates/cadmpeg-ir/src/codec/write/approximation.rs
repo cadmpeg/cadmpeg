@@ -26,7 +26,7 @@ use crate::math::{Point2, Point3};
 use crate::topology::{Edge, Face};
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, ForkOptions, Forked, ResourceLimit, WorkBudget};
 
 /// Largest patch count along one parameter axis.
 // resource-cap: MAX_PATCHES = N
@@ -90,7 +90,9 @@ struct Drawn<'p> {
     item: usize,
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [Cell<usize>; 3],
-    interrupted: Cell<bool>,
+    strict_interrupted: Cell<bool>,
+    hard_interrupted: Cell<bool>,
+    used_strict: Cell<bool>,
 }
 
 impl<'c> FitEvaluation<'c> {
@@ -103,6 +105,13 @@ impl<'c> FitEvaluation<'c> {
         [&self.work, &self.exact_curve_work, &self.strict_curve_work]
     }
 
+    fn strict_curve_work(&self) -> &WorkBudget {
+        if let Some(drawn) = &self.ahead {
+            drawn.used_strict.set(true);
+        }
+        &self.strict_curve_work
+    }
+
     /// For a fit run ahead, adds the work spent since the last call to its item and draws
     /// `samples` point evaluations. A counter the fit draws on runs out where the items up to
     /// this one have spent more of it than the export had, or where the evaluations are spent.
@@ -112,12 +121,13 @@ impl<'c> FitEvaluation<'c> {
         };
         let pools = drawn.pools;
         let starved = !draw(&pools.samples, samples);
-        for (((counter, drawn_work), sums), start) in self
+        for (at, (((counter, drawn_work), sums), start)) in self
             .counters()
             .into_iter()
             .zip(&drawn.work)
             .zip(&pools.work)
             .zip(pools.start_work)
+            .enumerate()
         {
             let spent = counter.consumed();
             // A counter's consumption only grows.
@@ -125,8 +135,17 @@ impl<'c> FitEvaluation<'c> {
                 sums.add(drawn.item, added);
             }
             let over = sums.through(drawn.item).is_none_or(|work| work > start);
-            if spent > 0 && (over || starved) {
-                drawn.interrupted.set(true);
+            if starved {
+                drawn.hard_interrupted.set(true);
+                if spent > 0 {
+                    counter.exhaust();
+                }
+            } else if spent > 0 && over {
+                if at == 2 {
+                    drawn.strict_interrupted.set(true);
+                } else {
+                    drawn.hard_interrupted.set(true);
+                }
                 counter.exhaust();
             }
         }
@@ -172,6 +191,8 @@ struct AheadFit<T> {
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [usize; 3],
     strict_exhausted: bool,
+    assumed_strict_exhausted: bool,
+    used_strict: bool,
     samples: usize,
     poles: usize,
     largest_grid: usize,
@@ -203,6 +224,7 @@ struct AheadPools {
     poles: AtomicUsize,
     /// The export's work and budgets when the fits started, which each fit is allowed.
     start_work: [usize; 3],
+    strict_initially_exhausted: bool,
     start: FitBudget,
 }
 
@@ -215,6 +237,17 @@ impl PrefixSums {
         let mut node = item + 1;
         while let Some(counter) = self.0.get(node - 1) {
             counter.fetch_add(work, Ordering::Relaxed);
+            node += lowest_bit(node);
+        }
+    }
+
+    fn sub(&self, item: usize, work: usize) {
+        if work == 0 {
+            return;
+        }
+        let mut node = item + 1;
+        while let Some(counter) = self.0.get(node - 1) {
+            counter.fetch_sub(work, Ordering::Relaxed);
             node += lowest_bit(node);
         }
     }
@@ -249,14 +282,29 @@ fn draw(pool: &AtomicUsize, amount: usize) -> bool {
 }
 
 impl AheadPools {
-    fn new(items: usize, work: [usize; 3], budget: FitBudget) -> Self {
+    fn new(
+        items: usize,
+        work: [usize; 3],
+        strict_initially_exhausted: bool,
+        budget: FitBudget,
+    ) -> Self {
         Self {
             work: [(); 3].map(|()| PrefixSums((0..items).map(|_| AtomicUsize::new(0)).collect())),
             samples: AtomicUsize::new(budget.samples),
             poles: AtomicUsize::new(budget.poles),
             start_work: work,
+            strict_initially_exhausted,
             start: FitBudget::new(budget.samples, budget.poles),
         }
+    }
+
+    fn strict_pre_exhausted(&self, item: usize) -> bool {
+        self.strict_initially_exhausted
+            || (self.start_work[2] > 0
+                && item > 0
+                && self.work[2]
+                    .through(item - 1)
+                    .is_none_or(|spent| spent >= self.start_work[2]))
     }
 
     /// Runs `fit`, item `item`, on `context`. `None` where a pool, a budget or a refusal cut
@@ -265,8 +313,8 @@ impl AheadPools {
         &self,
         context: &DecodeContext<'_>,
         item: usize,
-        relaxed: impl FnOnce(&T) -> bool,
-        fit: impl FnOnce(&FitEvaluation<'_>, &mut FitBudget) -> T,
+        mut relaxed: impl FnMut(&T) -> bool,
+        mut fit: impl FnMut(&FitEvaluation<'_>, &mut FitBudget) -> T,
     ) -> Option<AheadFit<T>> {
         let (work, start) = (self.start_work, self.start);
         let spent = (0..3).filter(|&counter| work[counter] > 0).all(|counter| {
@@ -277,42 +325,83 @@ impl AheadPools {
         if spent {
             return None;
         }
-        let evaluation = FitEvaluation {
-            context,
-            work: WorkBudget::new(work[0]),
-            exact_curve_work: WorkBudget::new(work[1]),
-            strict_curve_work: WorkBudget::new(work[2]),
-            refusal: Cell::new(None),
-            ahead: Some(Drawn {
-                pools: self,
-                item,
-                work: Default::default(),
-                interrupted: Cell::new(false),
-            }),
-        };
-        let mut budget = start;
-        let fit = fit(&evaluation, &mut budget);
-        evaluation.settle(0);
-        let poles = start.poles - budget.poles;
-        let whole = !budget.samples_ran_out
-            && budget.largest_grid <= start.poles
-            && evaluation.refusal.get().is_none()
-            && !evaluation.work.exhausted()
-            && !evaluation.exact_curve_work.exhausted()
-            && !evaluation
-                .ahead
-                .as_ref()
-                .is_some_and(|draw| draw.interrupted.get())
-            && (!evaluation.strict_curve_work.exhausted() || relaxed(&fit))
-            && draw(&self.poles, poles);
-        whole.then(|| AheadFit {
-            fit,
-            work: evaluation.counters().map(WorkBudget::consumed),
-            strict_exhausted: evaluation.strict_curve_work.exhausted(),
-            samples: start.samples - budget.samples,
-            poles,
-            largest_grid: budget.largest_grid,
-        })
+        let mut assumed_strict_exhausted = self.strict_pre_exhausted(item);
+        loop {
+            let strict_curve_work = if assumed_strict_exhausted {
+                let budget = WorkBudget::new(0);
+                budget.exhaust();
+                budget
+            } else {
+                WorkBudget::new(work[2])
+            };
+            let evaluation = FitEvaluation {
+                context,
+                work: WorkBudget::new(work[0]),
+                exact_curve_work: WorkBudget::new(work[1]),
+                strict_curve_work,
+                refusal: Cell::new(None),
+                ahead: Some(Drawn {
+                    pools: self,
+                    item,
+                    work: Default::default(),
+                    strict_interrupted: Cell::new(false),
+                    hard_interrupted: Cell::new(false),
+                    used_strict: Cell::new(false),
+                }),
+            };
+            let mut budget = start;
+            let fitted = fit(&evaluation, &mut budget);
+            evaluation.settle(0);
+            let drawn = evaluation.ahead.as_ref()?;
+            let drawn_samples = start.samples - budget.samples;
+            if !assumed_strict_exhausted
+                && drawn.strict_interrupted.get()
+                && !drawn.hard_interrupted.get()
+                && !budget.samples_ran_out
+                && evaluation.refusal.get().is_none()
+                && !evaluation.work.exhausted()
+                && !evaluation.exact_curve_work.exhausted()
+            {
+                if drawn_samples > 0 {
+                    self.samples.fetch_add(drawn_samples, Ordering::Relaxed);
+                }
+                if self.strict_pre_exhausted(item) {
+                    for (sums, drawn_work) in self.work.iter().zip(&drawn.work) {
+                        sums.sub(item, drawn_work.replace(0));
+                    }
+                    assumed_strict_exhausted = true;
+                    continue;
+                }
+                return None;
+            }
+            let poles = start.poles - budget.poles;
+            let whole = !budget.samples_ran_out
+                && budget.largest_grid <= start.poles
+                && evaluation.refusal.get().is_none()
+                && !evaluation.work.exhausted()
+                && !evaluation.exact_curve_work.exhausted()
+                && !drawn.hard_interrupted.get()
+                && (assumed_strict_exhausted
+                    || (!drawn.strict_interrupted.get()
+                        && (!evaluation.strict_curve_work.exhausted() || relaxed(&fitted))))
+                && draw(&self.poles, poles);
+            if !whole {
+                if drawn_samples > 0 {
+                    self.samples.fetch_add(drawn_samples, Ordering::Relaxed);
+                }
+                return None;
+            }
+            return Some(AheadFit {
+                fit: fitted,
+                work: evaluation.counters().map(WorkBudget::consumed),
+                strict_exhausted: evaluation.strict_curve_work.exhausted(),
+                assumed_strict_exhausted,
+                used_strict: drawn.used_strict.get(),
+                samples: drawn_samples,
+                poles,
+                largest_grid: budget.largest_grid,
+            });
+        }
     }
 }
 
@@ -497,6 +586,12 @@ impl<'a> Approximator<'a> {
     /// only through whether they run out, so what is written does not depend on which fits ran
     /// ahead, nor on the number of workers.
     pub fn fit_ahead(&mut self, surfaces: &[&str]) {
+        self.fit_ahead_with_workers(surfaces, cadmpeg_core::parallelism::parallelism());
+    }
+
+    /// Fits `surfaces`, in the order they are expected to be asked for, on up to `workers`
+    /// worker threads.
+    pub fn fit_ahead_with_workers(&mut self, surfaces: &[&str], workers: usize) {
         let ir = self.ir;
         let index = &*self
             .index
@@ -515,26 +610,35 @@ impl<'a> Approximator<'a> {
             surfaces.len(),
             // A surface fit draws on neither curve counter; a charge to one cuts the fit short.
             [self.evaluation.work.remaining(), 0, 0],
+            false,
             self.budget,
         );
         let items: Vec<(usize, &str)> = surfaces.iter().copied().enumerate().collect();
-        let workers = cadmpeg_core::parallelism::parallelism();
+        let weights: Vec<u64> = surfaces
+            .iter()
+            .map(|&surface| surface_ahead_weight(index, &self.faces, surface))
+            .collect();
         let (faces, edges) = (&self.faces, &self.edges);
-        let forks =
-            self.evaluation
-                .context
-                .fork_each(workers, &items, |context, &(item, surface)| {
-                    Some(pools.run(
-                        context,
-                        item,
-                        |_| false,
-                        |evaluation, budget| {
-                            crate::eval::with_section_memo(|| {
-                                fit_surface(ir, index, faces, edges, evaluation, budget, surface)
-                            })
-                        },
-                    ))
-                });
+        let forks = self.evaluation.context.fork_each_with(
+            ForkOptions {
+                workers,
+                max_inflight_weight: None,
+            },
+            &items,
+            |&(item, _)| weights[item],
+            |context, &(item, surface)| {
+                Some(pools.run(
+                    context,
+                    item,
+                    |_| false,
+                    |evaluation, budget| {
+                        crate::eval::with_section_memo(|| {
+                            fit_surface(ir, index, faces, edges, evaluation, budget, surface)
+                        })
+                    },
+                ))
+            },
+        );
         for (surface, forked) in surfaces.into_iter().zip(forks) {
             self.ahead.insert(surface.to_owned(), forked);
         }
@@ -552,7 +656,14 @@ impl<'a> Approximator<'a> {
         );
     }
 
-    fn fit_curves_ahead_with_workers(&mut self, exact: &[&str], sampled: &[&str], workers: usize) {
+    /// Fits the exact intersections `exact` and the sampled carriers `sampled`, each in the
+    /// order it is expected to be asked for, on up to `workers` worker threads.
+    pub fn fit_curves_ahead_with_workers(
+        &mut self,
+        exact: &[&str],
+        sampled: &[&str],
+        workers: usize,
+    ) {
         let ir = self.ir;
         let index = &*self
             .index
@@ -588,6 +699,7 @@ impl<'a> Approximator<'a> {
         let pools = AheadPools::new(
             requests.len(),
             self.evaluation.counters().map(WorkBudget::remaining),
+            self.evaluation.strict_curve_work.exhausted(),
             self.budget,
         );
         let items: Vec<(usize, CurveRequest<'_>)> = requests.iter().copied().enumerate().collect();
@@ -636,17 +748,24 @@ impl<'a> Approximator<'a> {
     fn take<T>(&mut self, forked: Forked<Option<AheadFit<T>>>) -> Option<AheadFit<T>> {
         let ahead = forked.value.as_ref()?;
         let counters = self.evaluation.counters();
+        let strict_matches = if ahead.assumed_strict_exhausted {
+            counters[2].exhausted()
+        } else if ahead.used_strict || ahead.strict_exhausted || ahead.work[2] > 0 {
+            !counters[2].exhausted()
+        } else {
+            true
+        };
         // A fit that drew nothing on a curve counter runs the same on a spent one.
-        let affordable =
-            counters
+        let affordable = strict_matches
+            && counters
                 .iter()
                 .zip(ahead.work)
                 .enumerate()
                 .all(|(at, (counter, work))| {
                     (at > 0 && work == 0) || (!counter.exhausted() && work <= counter.remaining())
                 })
-                && ahead.samples <= self.budget.samples
-                && ahead.largest_grid <= self.budget.poles;
+            && ahead.samples <= self.budget.samples
+            && ahead.largest_grid <= self.budget.poles;
         if !affordable || !self.evaluation.context.commit_fork(&forked) {
             return None;
         }
@@ -925,7 +1044,7 @@ fn fit_exact_intersection(
     // free-form limit, which the export states.
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
-            (strict_limit, &evaluation.strict_curve_work),
+            (strict_limit, evaluation.strict_curve_work()),
             (
                 FREE_FORM_BLEND_RESIDUAL.max(strict_limit),
                 &evaluation.exact_curve_work,
@@ -980,6 +1099,11 @@ fn fit_exact_intersection(
                 );
                 if let Some(grid) = fitted {
                     fit = Some((grid, free_form && attempt > 0));
+                    break;
+                }
+                if evaluation.ahead.as_ref().is_some_and(|drawn| {
+                    drawn.strict_interrupted.get() || drawn.hard_interrupted.get()
+                }) {
                     break;
                 }
             }
@@ -1678,6 +1802,44 @@ fn chart_ending_on_edge_vertices(
             .min_by(|a, b| a.distance(point).total_cmp(&b.distance(point)))
             .unwrap_or(point)
     })
+}
+
+/// Deterministic static weight for scheduling `surface` in [`Approximator::fit_ahead_with_workers`].
+fn surface_ahead_weight(index: &ModelIndex<'_>, faces: &SurfaceFaces<'_>, surface: &str) -> u64 {
+    let Some(procedural) = index.procedural_surface_for_surface(surface, StandardIndex) else {
+        return 100;
+    };
+    let face_count = index
+        .surfaces(surface, StandardIndex)
+        .and_then(|owner| u64::try_from(faces.get(&owner.id).len()).ok())
+        .unwrap_or(0);
+    let base: u64 = match procedural.definition() {
+        ProceduralSurfaceDefinition::Blend(_)
+            if blend_has_free_form_support(index, procedural.definition()) =>
+        {
+            100_000
+        }
+        ProceduralSurfaceDefinition::Blend(_) if is_spine_blend(procedural.definition()) => 50_000,
+        ProceduralSurfaceDefinition::Blend(_)
+        | ProceduralSurfaceDefinition::G2Blend(_)
+        | ProceduralSurfaceDefinition::RevisionG2Blend { .. }
+        | ProceduralSurfaceDefinition::VariableBlend(_) => 20_000,
+        ProceduralSurfaceDefinition::Offset(_)
+        | ProceduralSurfaceDefinition::Loft(_)
+        | ProceduralSurfaceDefinition::CompoundLoft(_)
+        | ProceduralSurfaceDefinition::RevisionCompoundLoft { .. }
+        | ProceduralSurfaceDefinition::ScaledCompoundLoft(_)
+        | ProceduralSurfaceDefinition::Skin(_)
+        | ProceduralSurfaceDefinition::Net(_) => 10_000,
+        ProceduralSurfaceDefinition::LinearSweep(_)
+        | ProceduralSurfaceDefinition::Ruled { .. }
+        | ProceduralSurfaceDefinition::Sum(_) => 1_000,
+        _ => 500,
+    };
+    face_count
+        .checked_mul(64)
+        .and_then(|extra| base.checked_add(extra))
+        .unwrap_or(base)
 }
 
 /// Whether a surface is a blend without a stored section cache.

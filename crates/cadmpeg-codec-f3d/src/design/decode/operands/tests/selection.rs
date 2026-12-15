@@ -1599,3 +1599,22 @@ fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
         .is_none()
     );
 }
+
+#[test]
+fn sketch_profile_region_member_accepts_kind_two_and_rejects_other_kinds() {
+    let (bytes, selection_at, _, _) = region_selection_frame();
+    let kind_at = selection_at + crate::layout::sketch_profile_region_selection_prefix::LEN + 4;
+    let mut kind_two = bytes.clone();
+    kind_two[kind_at..kind_at + 4].copy_from_slice(&2u32.to_le_bytes());
+    let parsed =
+        parse_sketch_profile_region_selection(&kind_two, 100, 0).expect("kind-2 region member");
+    assert_eq!(parsed.regions[0].members[0].kind, 2);
+    for invalid_kind in [0u32, 1, 4] {
+        let mut invalid = bytes.clone();
+        invalid[kind_at..kind_at + 4].copy_from_slice(&invalid_kind.to_le_bytes());
+        assert_eq!(
+            parse_sketch_profile_region_selection(&invalid, 100, 0),
+            None
+        );
+    }
+}

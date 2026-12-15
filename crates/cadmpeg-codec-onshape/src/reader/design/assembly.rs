@@ -144,8 +144,10 @@ pub(in crate::reader) fn project(
         });
         vec![container_id]
     };
+    let assembly_features_start = ir.design.features.len();
     ir.design.features.extend(features);
     let spanned = ir.spanned_definitions(root);
+    let spans_several = spanned.len() > 1;
     let unproduced = ir
         .model
         .product_definitions
@@ -153,6 +155,13 @@ pub(in crate::reader) fn project(
         .filter(|definition| spanned.contains(definition.id.as_str()))
         .flat_map(|definition| definition.bodies.iter().cloned())
         .collect();
+    if spans_several {
+        for feature in &mut ir.design.features[assembly_features_start..] {
+            if feature.component.is_none() {
+                feature.component = Some(root.clone());
+            }
+        }
+    }
     let occurrences = grounded
         .iter()
         .map(|occurrence| {
@@ -209,6 +218,7 @@ fn frame_connector(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(JointConnector::Frame(Construction::<kinds::Frame> {
         inputs: vec![ConstructionInput {

@@ -15,11 +15,9 @@ use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::CadIr;
 
-/// One direct read. The node `from` depends on `to`.
+/// One direct read of the node [`DesignDependencies::direct_edges`] names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DependencyEdge {
-    /// The reader.
-    pub from: DependencyNode,
     /// The feature or parameter it reads.
     pub to: DependencyNode,
     /// How the reader depends on the target.
@@ -44,12 +42,8 @@ pub struct DependencyImpact {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HistoryEntry {
-    /// The product definition that holds the history.
-    pub scope: ProductDefinitionId,
     /// The immediate container.
     pub container: ContainerId,
-    /// The order the immediate container states.
-    pub order: ContainerOrder,
     /// Zero-based member index in this container, counting nested containers.
     pub ordinal: usize,
     /// The feature at this index.
@@ -75,7 +69,7 @@ pub struct DesignDependencies {
     currents: Currents,
     rollback_cutoffs: BTreeMap<ContainerId, usize>,
     evaluations: BTreeMap<EvaluationId, Evaluation>,
-    timeline: Vec<HistoryEntry>,
+    timelines: BTreeMap<ProductDefinitionId, Vec<HistoryEntry>>,
 }
 
 impl CadIr {
@@ -110,7 +104,7 @@ impl CadIr {
                 Some((id.clone(), index))
             })
             .collect();
-        let timeline = history.timeline(design, &rollback_cutoffs);
+        let timelines = history.timelines(design, &rollback_cutoffs);
         let evaluations = design
             .evaluations
             .iter()
@@ -134,19 +128,20 @@ impl CadIr {
             currents: currents(design),
             rollback_cutoffs,
             evaluations,
-            timeline,
+            timelines,
         })
     }
 }
 
 impl History {
-    fn timeline(
+    fn timelines(
         &self,
         design: &Design,
         cutoffs: &BTreeMap<ContainerId, usize>,
-    ) -> Vec<HistoryEntry> {
-        let mut timeline = Vec::new();
+    ) -> BTreeMap<ProductDefinitionId, Vec<HistoryEntry>> {
+        let mut timelines = BTreeMap::<_, Vec<_>>::new();
         for scope in &design.scopes {
+            let timeline = timelines.entry(scope.definition.clone()).or_default();
             for root in &scope.roots {
                 for member in self.members_under(&Member::Container(root.clone())) {
                     let Member::Feature(feature) = &member else {
@@ -157,9 +152,7 @@ impl History {
                     };
                     let Some(step) = path.last() else { continue };
                     timeline.push(HistoryEntry {
-                        scope: scope.definition.clone(),
                         container: step.container.clone(),
-                        order: step.order,
                         ordinal: step.index,
                         feature: feature.clone(),
                         rolled_back: path.iter().any(|step| {
@@ -171,7 +164,7 @@ impl History {
                 }
             }
         }
-        timeline
+        timelines
     }
 }
 
@@ -317,11 +310,7 @@ impl DesignDependencies {
     pub fn direct_edges(&self, node: &DependencyNode) -> Vec<DependencyEdge> {
         let mut edges = BTreeSet::new();
         self.visit_reads(node, &mut BTreeSet::new(), |to, kind| {
-            edges.insert(DependencyEdge {
-                from: node.clone(),
-                to,
-                kind,
-            });
+            edges.insert(DependencyEdge { to, kind });
         });
         edges.into_iter().collect()
     }
@@ -367,29 +356,24 @@ impl DesignDependencies {
         }
     }
 
-    /// Returns all features in scope and root order, visiting nested
+    /// Returns the features of `scope` in root order, visiting nested
     /// containers depth first. Sets use their stored member order.
     #[must_use]
-    pub fn timeline(&self) -> Vec<HistoryEntry> {
-        self.timeline.clone()
-    }
-
-    /// Returns the part of [`Self::timeline`] in `scope`.
-    #[must_use]
     pub fn scope_timeline(&self, scope: &ProductDefinitionId) -> Vec<HistoryEntry> {
-        self.timeline
-            .iter()
-            .filter(|entry| &entry.scope == scope)
-            .cloned()
-            .collect()
+        self.timelines.get(scope).cloned().unwrap_or_default()
     }
 
-    /// Returns the scope of a feature or container, including a root.
+    /// Returns the scope of a feature.
     #[must_use]
-    pub fn scope_of(&self, member: &Member) -> Option<&ProductDefinitionId> {
-        self.history.scope_of(member).or_else(|| match member {
-            Member::Container(id) => self.history.roots.get(id.as_str()),
-            Member::Feature(_) => None,
-        })
+    pub fn scope_of(&self, feature: &FeatureId) -> Option<&ProductDefinitionId> {
+        self.history.scope_of(&Member::Feature(feature.clone()))
+    }
+
+    /// Whether an edit of any of `features` makes an evaluation of `of`
+    /// stale. The editor applies this rule. An evaluation whose delta base
+    /// changes keeps its stored state and stays current.
+    #[must_use]
+    pub fn invalidates(&self, features: &BTreeSet<FeatureId>, of: &Evaluated) -> bool {
+        self.history.evaluation_depends(of, features)
     }
 }
