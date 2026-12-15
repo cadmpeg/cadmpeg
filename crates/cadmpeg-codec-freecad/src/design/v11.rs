@@ -949,6 +949,7 @@ fn native(kind: &str) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
+        marker: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     }

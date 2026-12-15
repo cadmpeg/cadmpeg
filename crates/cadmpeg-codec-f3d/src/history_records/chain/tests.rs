@@ -1568,7 +1568,7 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     }
     assert_eq!(short.materialized_state_count(), 8);
 
-    let len = crate::history::KEEP_MATERIALIZED_MAX_STATES + 8;
+    let len = crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES + 8;
     let checkpoints = len.div_ceil(CHECKPOINT_SPACING);
     let long = linear_history(len);
     let first = long.topology(&long.states()[0]).unwrap();

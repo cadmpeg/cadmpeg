@@ -258,7 +258,12 @@ fn type_scalars_from_archive(
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
     let (map, confirmed) = match crate::carchive::configuration_map(ctx, config, resolved, version)?
     {
-        Some(Ok(map)) => map,
+        Some(Ok((map, confirmed))) => {
+            for assumption in map.assumptions {
+                losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+            }
+            (map.classes, confirmed)
+        }
         Some(Err(reached)) => {
             losses.push(
                 SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(

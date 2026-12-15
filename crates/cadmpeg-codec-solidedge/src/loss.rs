@@ -35,6 +35,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingViewOwnerUnread,
     DrawingViewScaleUnread,
     DrawingViewPositionUnread,
+    DrawingViewRotationUnread,
 
 
     BodiesPending,
@@ -188,6 +189,10 @@ impl SolidEdgeLossCode {
             Self::DrawingCurveOwnerUnread => {
                 ("drawing.curve-owner-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::DrawingViewRotationUnread => (
+                "drawing.view-rotation-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingContentUnread => {
                 ("drawing.content-unread", LossTaxonomy::DecodeDiagnostic)
             }

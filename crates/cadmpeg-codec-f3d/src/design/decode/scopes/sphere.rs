@@ -1,13 +1,13 @@
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, rigid_transform_at,
 };
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::{
     marked_sphere_local_frame as marked_frame, sphere_compact_prefix as compact,
     sphere_shifted_prefix as shifted, sphere_typed_prefix as typed,
     unmarked_sphere_local_frame as unmarked_frame,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::primitives::{
     DesignSphereLocalFrameAssumption, DesignSpherePrimitive,
 };

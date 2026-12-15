@@ -53,6 +53,19 @@
           },
           "message": "the written STEP file holds no record of the document: it states no geometry, tessellation, product structure, presentation, PMI, or layer this writer encodes",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "native.records-omitted",
+              "kind": "passthrough_record_omitted",
+              "namespace": "export"
+            }
+          },
+          "count": 1,
+          "message": "the STEP write omits 1 native record(s) of `step` arena `length_units` because the STEP writer normalizes coordinates to millimetres: step:file:length-unit#document",
+          "severity": "warning"
         }
       ],
       "notes": [],
@@ -118,6 +131,19 @@
           },
           "message": "the written STEP file holds no record of the document: it states no geometry, tessellation, product structure, presentation, PMI, or layer this writer encodes",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "native.records-omitted",
+              "kind": "passthrough_record_omitted",
+              "namespace": "export"
+            }
+          },
+          "count": 1,
+          "message": "the STEP write omits 1 native record(s) of `step` arena `length_units` because the STEP writer normalizes coordinates to millimetres: step:file:length-unit#document",
+          "severity": "warning"
         }
       ],
       "notes": [],
@@ -170,6 +196,19 @@
             }
           },
           "message": "the written STEP file holds no record of the document: it states no geometry, tessellation, product structure, presentation, PMI, or layer this writer encodes",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "native.records-omitted",
+              "kind": "passthrough_record_omitted",
+              "namespace": "export"
+            }
+          },
+          "count": 1,
+          "message": "the STEP write omits 1 native record(s) of `step` arena `length_units` because the STEP writer normalizes coordinates to millimetres: step:file:length-unit#document",
           "severity": "warning"
         }
       ],
