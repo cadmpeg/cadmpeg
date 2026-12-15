@@ -124,7 +124,11 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     );
     assert!(matches!(
         &ground.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Ground"
+        FeatureOperation::Native {
+            kind,
+            marker: Some(cadmpeg_ir::design::feature::TimelineMarker::Grounding),
+            ..
+        } if kind.as_str() == "f3d:Ground"
     ));
     assert_eq!(ground.suppressed, None);
     assert_eq!(

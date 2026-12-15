@@ -2,10 +2,11 @@
 //! The records of a document that annotation keys name (§3.2), and the
 //! removal of the annotations of records that leave a document.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{AnnotationKey, AnnotationTarget, Annotations};
 use crate::document::{ArenaHome, CadIr, Topology};
+use crate::index::FastBuildHasher;
 use crate::native::NativeRecord;
 
 /// The id and the delta records of each evaluation and process state of `ir`
@@ -37,9 +38,25 @@ pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
+/// The `(qualifier -> record ids)` map of each delta of [`deltas`].
+pub(crate) fn delta_records_map(
+    ir: &CadIr,
+) -> HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> {
+    let mut map: HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> =
+        HashMap::default();
+    for (qualifier, records) in deltas(ir) {
+        let ids = records.identities();
+        let set = map.entry(qualifier).or_insert_with(|| {
+            HashSet::with_capacity_and_hasher(ids.len(), FastBuildHasher::default())
+        });
+        set.extend(ids);
+    }
+    map
+}
+
 /// The ids of the records of the design and process arenas of `ir`, which
 /// the model index leaves out.
-pub(crate) fn design_and_process_records(ir: &CadIr) -> BTreeSet<&str> {
+pub(crate) fn design_and_process_records_set(ir: &CadIr) -> HashSet<&str, FastBuildHasher> {
     ir.arenas()
         .record_ids()
         .into_iter()
