@@ -86,11 +86,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What are the auxiliary configuration fields, hole-operation payload fields, nonempty property and thread records, and the remaining `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` fields?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** `DESIGN_PARAMETER_DATA` holds parameter names, scalar types, configuration data, and values. Its extent changes with the parameter list. `HOLE_OPERATIONS_DATA` has a 20-byte empty form and a 362-byte populated form; the populated form changes with hole dimensions. `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, and `STANDARD_DESIGN_PROP_DATA` have 12-byte empty forms. `GLOBAL_PARAMETER_DATA_CACHE` has a 20-byte zero-filled form. `LIGHT_CONFIGURATION_DATA` has a 48-byte single-configuration form and an 86-byte two-configuration form. Its configuration names repeat those of `STEP_DATA`; other fields vary between parts and assemblies. `AUTOGRAPH_DATA` holds face, fillet-face, piece, and signature records (§4.7); the second and fourth fields of a face record and the two fields after an edge record's class have the value zero and remain uninterpreted.
 
-**Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+**Need.** Save a part with two configurations and distinct parameter values, then change only the active configuration. Compare the parameter and light-configuration streams against the configuration records in `STEP_DATA`. Add a second hole, then change its diameter, depth, and placement separately and compare the hole stream. Add one external thread and one custom property separately and compare their nonempty records. Change one standard design property and compare its stream.
 
 ## 3. Documents other than parts
 

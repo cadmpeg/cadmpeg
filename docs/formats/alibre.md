@@ -27,6 +27,16 @@ The file is a CFB version 3 file with the signature `D0 CF 11 E0 A1 B1 1A E1`. T
 
 A part holds the streams `SAB_DATA` and `STEP_DATA`. An assembly file holds `STEP_DATA` and a `CONSTITUENTS` stream and holds no `SAB_DATA` stream. The decoder detects a part from the two stream names and reads `SAB_DATA` for the body and `STEP_DATA` for the feature history.
 
+### 1.1 Auxiliary stream content
+
+`DESIGN_PARAMETER_DATA` stores a parameter-name and type table followed by configuration data and parameter values. The parameter names identify the parameters in `STEP_DATA`. The scalar types include length, angle, integer, and unitless real values. The parameter list can be empty.
+
+`HOLE_OPERATIONS_DATA` has an empty form and a populated form associated with `HOLEOPERATION` in `STEP_DATA`. The populated form contains more than a presence flag: changing a hole dimension changes its payload.
+
+`LIGHT_CONFIGURATION_DATA` contains configuration names. Its payload changes when a configuration is added. Configuration names and the configuration list are also stored in `STEP_DATA`.
+
+`GLOBAL_PARAMETER_DATA_CACHE` has a zero-filled empty form. `CUSTOM_ITEM_PROP_DATA` and `STANDARD_DESIGN_PROP_DATA` share an empty form. `EXTERNAL_THREAD_OPERATIONS_DATA` has a separate empty form. These forms do not supply additional feature or parameter content to the IR. The fields that remain uninterpreted are listed in ALB-03.
+
 ## 2. The `SAB_DATA` stream
 
 The stream is an ACIS binary stream as [`asm.md`](asm.md) §1 defines for the `ACIS BinaryFile` magic. The four header words are the save-format version (`3300` for ACIS 33.0), the record count, the entity count, and the flags. The three header strings are the product family, the product version string, and the save date. The three header doubles are `scale`, `resabs`, and `resnor`.
@@ -227,7 +237,7 @@ An Alibre assembly is a compound file of the same kind as a part. It holds no `S
 | `PROP_DATA` | Document properties. |
 | `VERSION` | An XML element with the repository identity, followed by a path and identifiers. |
 | `GLOBAL_PARAMETER_DATA_CACHE` | 20 bytes of zero. |
-| `LIGHT_CONFIGURATION_DATA` | 48 bytes. |
+| `LIGHT_CONFIGURATION_DATA` | Configuration names and auxiliary fields (§1.1). |
 
 The decoder detects an assembly from the streams `CONSTITUENTS` and `STEP_DATA` and the absence of `SAB_DATA`, and reports the dialect `alibre:cfb-assembly`, admitted, with no kernel layer.
 
