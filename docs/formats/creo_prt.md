@@ -5814,6 +5814,29 @@ side: negative selects inside and positive selects outside. All magnitudes
 agree with the wall dimension. A missing, conflicting, or nonplanar link
 leaves direction unread.
 
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness; its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness, and the material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees and
+reports `creo/feature.flange-angle-assumed`. Repeated values must agree; an
+unread or conflicting value leaves the angle unread. The attachment, height,
+radius, relief, height datum, and direction remain unread and report
+`creo/feature.flange-operands-unresolved` (DE-49).
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
@@ -7394,26 +7417,3 @@ stated count that the input breaks and that the decoder reads past:
 
 `assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
 field in a `NeuAsmSld` section. It carries no strict floor.
-
-### Flat sheet wall form
-
-A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
-flat sheet wall. All current rows for the feature must agree on this class
-and form. The owner-bound section supplies the wall profile through the same
-unique definition and section-transform join used by section sweeps.
-The unique owner-bound `dim_array` dimension of type `9` stores the signed
-wall thickness. Its absolute value is the thickness in model length units.
-Repeated thickness dimensions must agree in signed value. An unread, zero,
-or conflicting value leaves thickness unread. Other owners and dimension
-types do not supply wall thickness. The signed value is retained separately
-from the positive IR thickness. The material side remains unread (DE-46).
-
-### Flange wall form
-
-A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
-flange wall. All rows for the feature must agree on the class and form.
-The owner-bound type-`10` dimension is read as the bend sweep in degrees.
-This interpretation charges `creo/feature.flange-angle-assumed`. Repeated
-values must agree. An unread or conflicting value leaves the angle unread.
-The attachment, height, radius, relief, height datum, and direction remain
-unread and charge `creo/feature.flange-operands-unresolved` (DE-49).

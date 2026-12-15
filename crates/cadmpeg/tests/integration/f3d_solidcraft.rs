@@ -721,6 +721,8 @@ fn convert_dry_run_reports_every_feature_editable() {
             "source.f3d",
             "--to",
             "solidcraft",
+            "-o",
+            "planned.solidcraft",
             "--dry-run",
             "--report",
             "-",
@@ -813,23 +815,14 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
+    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
     assert_cached(&driven["old_value"], 45.0);
-    assert!(
-        driven["new_value"].is_null(),
-        "a Fusion source expression clears its cache: {}",
-        driven["new_value"]
-    );
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
     for id in &feature_ids {
         assert!(
-            affected.iter().any(|item| item.as_str() == Some(id)),
+            affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
         );
     }
@@ -908,6 +901,8 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
             "freeze.cadir.json",
             "--to",
             "solidcraft",
+            "-o",
+            "planned.solidcraft",
             "--dry-run",
             "--report",
             "-",
@@ -1101,23 +1096,14 @@ fn edit_set_rewrites_a_solidcraft_file() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
+    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
     assert_cached(&driven["old_value"], 45.0);
-    assert!(
-        driven["new_value"].is_null(),
-        "the driven source expression clears its cache: {}",
-        driven["new_value"]
-    );
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
     for id in &feature_ids {
         assert!(
-            affected.iter().any(|item| item.as_str() == Some(id)),
+            affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
         );
     }
@@ -1166,4 +1152,214 @@ fn emit_edit_reopen_fixtures() {
         rectangle_container(),
     )
     .unwrap();
+}
+
+const JOIN_ABSORBS_NEW_BODY: &[u8] =
+    include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d");
+
+/// The JSON document of a `solidcraft:json-v87` file.
+fn json_design(path: &Path) -> serde_json::Value {
+    cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn design_feature<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    design["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|feature| feature["name"] == name)
+        .unwrap_or_else(|| panic!("feature {name} in {design}"))
+}
+
+fn design_parameter<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    design["params"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|parameter| parameter["name"] == name)
+        .unwrap_or_else(|| panic!("parameter {name} in {design}"))
+}
+
+/// Converts `source` in `dir` to `solidcraft:json-v87` as `plain.sc`, and
+/// edits it with `set` to the same target as `edited.sc`.
+fn convert_and_edit(dir: &Path, source: &str, set: &str) {
+    cadmpeg()
+        .current_dir(dir)
+        .args([
+            "convert",
+            source,
+            "--to",
+            "solidcraft:json-v87",
+            "-o",
+            "plain.sc",
+        ])
+        .assert()
+        .success();
+    cadmpeg()
+        .current_dir(dir)
+        .args([
+            "edit",
+            source,
+            "--set",
+            set,
+            "--to",
+            "solidcraft:json-v87",
+            "-o",
+            "edited.sc",
+        ])
+        .assert()
+        .success();
+}
+
+/// Extrude3 joins its profile into the bodies of Extrude2 and Extrude1, and
+/// `d9` drives its distance. An edit of `d9` changes the distance and keeps
+/// both target bodies.
+#[test]
+fn edit_of_a_join_distance_keeps_both_target_bodies() {
+    let (dir, _) = write_bytes("join.f3d", JOIN_ABSORBS_NEW_BODY);
+    convert_and_edit(dir.path(), "join.f3d", "d9=4mm");
+    let plain = json_design(&dir.path().join("plain.sc"));
+    let edited = json_design(&dir.path().join("edited.sc"));
+    for design in [&plain, &edited] {
+        let extrude = design_feature(design, "Extrude3");
+        assert_eq!(extrude["operation"], "join");
+        assert_eq!(extrude["targets"], json!(["Body2", "Body1"]));
+        assert_eq!(extrude["extent"]["distance"], "d9");
+    }
+    assert_eq!(design_parameter(&plain, "d9")["expr"], "3 mm");
+    assert_eq!(design_parameter(&edited, "d9")["expr"], "4 mm");
+}
+
+/// The rebuilt edit output has the volume of the plain conversion rebuilt
+/// with `d9` set to the same value.
+#[test]
+#[ignore = "runs solidcraft-cli"]
+fn edit_of_a_join_distance_rebuilds_as_a_hand_edit() {
+    let (dir, _) = write_bytes("join.f3d", JOIN_ABSORBS_NEW_BODY);
+    convert_and_edit(dir.path(), "join.f3d", "d9=4mm");
+    let volume = |file: &str, args: &[&str]| {
+        let report = dir.path().join(format!("{file}.json"));
+        let status = std::process::Command::new("solidcraft-cli")
+            .current_dir(dir.path())
+            .args(["eval", file, "--quiet", "--json-out"])
+            .arg(&report)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "solidcraft-cli eval {file}");
+        number(&json_design(&report)["total"]["volume_mm3"])
+    };
+    let by_hand = volume("plain.sc", &["--param", "d9=4 mm"]);
+    let edited = volume("edited.sc", &[]);
+    assert!(
+        (by_hand - edited).abs() <= 1e-6 * by_hand,
+        "{edited} != {by_hand}"
+    );
+}
+
+const BOUND_BOX: &[u8] = include_bytes!(
+    "../../../../crates/cadmpeg-codec-solidcraft/tests/golden/fixtures/design-container-v57.sc"
+);
+
+/// The box length of the fixture is the expression `w`. The decode binds it
+/// to `w`, and the generated file keeps the expression after an edit of `w`.
+#[test]
+fn edit_of_a_bound_box_length_writes_the_expression() {
+    let (dir, _) = write_bytes("block.sc", BOUND_BOX);
+    let dependents = query(
+        dir.path(),
+        &["query", "dependents", "block.sc", "--parameter", "w"],
+    );
+    let (header, rows) = table(&dependents);
+    assert!(
+        rows.iter()
+            .any(|row| column(&header, row, "kind") == "feature"
+                && column(&header, row, "name") == "Box1"),
+        "{dependents}"
+    );
+    convert_and_edit(dir.path(), "block.sc", "w=30mm");
+    for (file, expression) in [("plain.sc", "20 mm"), ("edited.sc", "30 mm")] {
+        let design = json_design(&dir.path().join(file));
+        assert_eq!(design_feature(&design, "Box1")["length"], "w", "{file}");
+        assert_eq!(design_parameter(&design, "w")["expr"], expression, "{file}");
+    }
+}
+
+/// A same-format write keeps each feature as the source stores it, and its
+/// report lowers each feature to itself.
+#[test]
+fn a_same_format_write_reports_each_feature_editable() {
+    let (dir, _) = write_bytes("block.sc", BOUND_BOX);
+    for (args, report) in [
+        (
+            vec![
+                "convert",
+                "block.sc",
+                "-o",
+                "replayed.sc",
+                "--report",
+                "replayed.json",
+            ],
+            "replayed.json",
+        ),
+        (
+            vec![
+                "edit",
+                "block.sc",
+                "--set",
+                "w=30mm",
+                "-o",
+                "patched.sc",
+                "--report",
+                "patched.json",
+            ],
+            "patched.json",
+        ),
+    ] {
+        cadmpeg()
+            .current_dir(dir.path())
+            .args(&args)
+            .assert()
+            .success();
+        let lowering = query(dir.path(), &["query", "lowering", report]);
+        let (header, rows) = table(&lowering);
+        let row = rows
+            .iter()
+            .find(|row| column(&header, row, "source_name") == "Box1")
+            .unwrap_or_else(|| panic!("Box1 in {lowering}"));
+        assert_eq!(column(&header, row, "outcome"), "editable", "{report}");
+    }
+}
+
+/// The active configuration overrides `w` with its own expression, so a set
+/// of `w` does not change the value the design evaluates. The edit refuses
+/// and writes no file.
+#[test]
+fn edit_of_an_overridden_parameter_is_refused() {
+    let mut ir = multi_config_ir();
+    ir.design.scopes[0].active_configuration = Some(configuration_id("wide"));
+    let (dir, _) = write_ir("wide.cadir.json", &ir);
+    let asserted = cadmpeg()
+        .current_dir(dir.path())
+        .args([
+            "edit",
+            "wide.cadir.json",
+            "--set",
+            "w=30mm",
+            "--to",
+            "solidcraft",
+            "-o",
+            "edited.sc",
+            "--report",
+            "-",
+        ])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    assert!(
+        stderr.contains("w is overridden by the active configuration Wide"),
+        "{stderr}"
+    );
+    assert_eq!(json_stdout(&asserted)["refusal"]["code"], "edit_rejected");
+    assert!(!dir.path().join("edited.sc").exists());
 }

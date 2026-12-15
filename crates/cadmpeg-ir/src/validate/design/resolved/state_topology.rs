@@ -119,15 +119,15 @@ impl<'a> Checks<'_, '_, '_, 'a> {
         &mut self,
         at: usize,
         state: &State<'a>,
-        applied: &Applied<'a>,
+        applied: &Applied,
         holder: &'a str,
         caches: bool,
     ) -> Result<(), CodecError> {
-        if applied.base.is_empty() {
+        if applied.is_empty() {
             return Ok(());
         }
         let rules = self.rules;
-        let region = state.region_records(rules.ctx, applied)?;
+        let region = state.region_records(applied);
         let Some(queue) = &self.queue else {
             let mut compared =
                 Compared::of(rules.ctx, rules.document, region.topologies(), caches)?;

@@ -49,6 +49,11 @@ impl Hasher for SlotHasher {
     }
 
     #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
     fn write_u64(&mut self, value: u64) {
         self.mix(value);
     }
@@ -58,8 +63,10 @@ pub(crate) type FastBuildHasher = BuildHasherDefault<SlotHasher>;
 pub(crate) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
+mod dense;
 mod indexed;
 pub(crate) mod transition_geometry;
+use dense::{CompactSet, DenseId, MarkSet, PartId, SlotId, SlotInterner, SmallList};
 use indexed::IndexedTopology;
 use transition_geometry::SlotVersions;
 
@@ -202,28 +209,24 @@ pub(super) fn bind_with_views(
         archived_ids,
         |ordinal, versions| {
             stats.full_records += versions.len();
-            let changed: Slots = if let Some(newer_index) = newer_index {
-                views[newer_index]
+            if let Some(index) = newer_index {
+                let changed: Slots = views[index]
                     .changes
                     .iter()
                     .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
                     .filter(|slot| {
                         match (
-                            binder.live.table.get(slot),
+                            binder.live_record_at(*slot),
                             versions
                                 .get(slot)
                                 .and_then(|revision| archive.get(*revision)),
                         ) {
-                            (Some(current), Some(next)) => !std::ptr::eq(*current, next),
+                            (Some(current), Some(next)) => !std::ptr::eq(current, next),
                             (None, None) => false,
                             _ => true,
                         }
                     })
-                    .collect()
-            } else {
-                versions.keys().copied().collect()
-            };
-            if let Some(index) = newer_index {
+                    .collect();
                 stats.steps += 1;
                 let (older_rows, newer_rows) = match binder.incremental(
                     ctx,
@@ -256,8 +259,18 @@ pub(super) fn bind_with_views(
                 transition.geometry_unchanged =
                     transition_geometry::unchanged(&transition, versions, &newer_versions, archive);
                 transitions.push((index, transition));
+                for slot in &changed {
+                    if let Some(revision) = versions.get(slot) {
+                        newer_versions.insert(*slot, *revision);
+                    } else {
+                        newer_versions.remove(slot);
+                    }
+                }
             } else {
-                if binder.update(&changed, versions).is_none() {
+                let Some(init_ids) = binder.intern_slots(versions.keys().copied()) else {
+                    return ControlFlow::Break(());
+                };
+                if binder.update_ids(&init_ids, versions).is_none() {
                     return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
@@ -271,13 +284,7 @@ pub(super) fn bind_with_views(
                         return ControlFlow::Break(());
                     }
                 }
-            }
-            for slot in &changed {
-                if let Some(revision) = versions.get(slot) {
-                    newer_versions.insert(*slot, *revision);
-                } else {
-                    newer_versions.remove(slot);
-                }
+                newer_versions.clone_from(versions);
             }
             newer_index = Some(ordinal);
             ControlFlow::Continue(())
@@ -399,499 +406,1319 @@ fn same_tokens(left: &[Token], right: &[Token]) -> bool {
 }
 
 type Slots = BTreeSet<i64>;
-type FastSlots = FastSet<i64>;
-type Table<'a> = FastMap<i64, &'a Record>;
 
-fn sorted_slots(slots: &FastSlots) -> Vec<i64> {
-    let mut out: Vec<i64> = slots.iter().copied().collect();
+fn sorted_mark_i64(slots: &MarkSet<SlotId>, interner: &SlotInterner) -> Vec<i64> {
+    let mut out: Vec<i64> = slots.items().iter().map(|&id| interner.slot(id)).collect();
     out.sort_unstable();
     out
 }
 
-/// A face and the anchor of one of its parts: the face itself for the head
-/// or an unsplit unit, a loop for a loop part.
-type Part = (i64, i64);
-type Parts = FastSet<Part>;
-
-/// The dependencies of one face, split per loop when its chain is clean.
-///
-/// A loop part reads the face, its surface and the loop chain only to decide
-/// whether the walk reaches its loop. Those slots are `context`: they enter
-/// the input of a decode that keys the part, but do not make the part a
-/// neighbour of the head or of its sibling loops. An unchanged `chain` keeps
-/// every loop reachable, so a step can rebuild the parts it touches alone.
-#[derive(PartialEq)]
-struct FaceUnit {
-    parts: BTreeMap<i64, FastSlots>,
-    context: Slots,
-    chain: Vec<i64>,
-    reached_edges: FastSlots,
+fn sorted_mark_records<'a>(
+    slots: &MarkSet<SlotId>,
+    live: &Live<'a>,
+    interner: &SlotInterner,
+) -> Vec<&'a Record> {
+    if interner.has_overflow() {
+        let mut pairs: Vec<(i64, &'a Record)> = slots
+            .items()
+            .iter()
+            .filter_map(|&id| live.table_get(id).map(|rec| (interner.slot(id), rec)))
+            .collect();
+        pairs.sort_unstable_by_key(|&(slot, _)| slot);
+        pairs.into_iter().map(|(_, rec)| rec).collect()
+    } else {
+        let mut ids: Vec<SlotId> = slots
+            .items()
+            .iter()
+            .copied()
+            .filter(|&id| live.contains(id))
+            .collect();
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| live.table_get(id))
+            .collect()
+    }
 }
 
-impl FaceUnit {
-    fn whole(face: i64, slots: FastSlots, reached_edges: FastSlots) -> Self {
+/// Returns `true` if `sorted` contains any element of `probe`.
+#[inline]
+fn sorted_meets_mark(sorted: &[SlotId], probe: &MarkSet<SlotId>) -> bool {
+    if sorted.len() <= probe.len() {
+        sorted.iter().any(|&id| probe.contains(id))
+    } else {
+        probe
+            .items()
+            .iter()
+            .any(|id| sorted.binary_search(id).is_ok())
+    }
+}
+
+/// Returns `true` if every element of `sub` is in `sup` (both sorted).
+#[inline]
+fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
+    if sub.len() > sup.len() {
+        return false;
+    }
+    let mut j = 0_usize;
+    for &id in sub {
+        while j < sup.len() && sup[j] < id {
+            j += 1;
+        }
+        if j >= sup.len() || sup[j] != id {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Returns `true` if every element of `sub` is in `sup`.
+#[inline]
+fn slice_is_subset_mark(sub: &[SlotId], sup: &MarkSet<SlotId>) -> bool {
+    sub.iter().all(|&id| sup.contains(id))
+}
+
+#[cfg(test)]
+type Part = (i64, i64);
+#[cfg(test)]
+type Parts = FastSet<Part>;
+
+struct BuiltPart {
+    anchor: SlotId,
+    slots: Vec<SlotId>,
+    attribs: SmallList<SlotId>,
+}
+
+/// Built dependencies of one face before installation into [`Units`].
+struct BuiltFaceUnit {
+    parts: Vec<BuiltPart>,
+    context: Vec<SlotId>,
+    context_attribs: SmallList<SlotId>,
+    chain: Vec<SlotId>,
+    reached_edges: Vec<SlotId>,
+}
+
+impl BuiltFaceUnit {
+    fn whole(
+        face: SlotId,
+        slots: Vec<SlotId>,
+        attribs: SmallList<SlotId>,
+        reached_edges: Vec<SlotId>,
+    ) -> Self {
         Self {
-            parts: BTreeMap::from([(face, slots)]),
-            context: Slots::new(),
+            parts: vec![BuiltPart {
+                anchor: face,
+                slots,
+                attribs,
+            }],
+            context: Vec::new(),
+            context_attribs: SmallList::Empty,
             chain: Vec::new(),
             reached_edges,
         }
     }
-
-    /// Every slot of every part of `units`.
-    fn slots<'a>(units: impl Iterator<Item = &'a Self>) -> FastSlots {
-        units
-            .flat_map(|unit| unit.parts.values().flatten().copied())
-            .collect()
-    }
-
-    fn is_subset(&self, slots: &FastSlots) -> bool {
-        self.parts.values().all(|own| own.is_subset(slots))
-    }
-
-    /// Both sides must be split over the same chain for untouched parts to
-    /// keep their rows.
-    fn same_split(&self, other: &Self) -> bool {
-        !self.chain.is_empty() && self.chain == other.chain
-    }
 }
 
-fn meets(left: &FastSlots, right: &FastSlots) -> bool {
-    let (small, large) = if left.len() <= right.len() {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    small.iter().any(|slot| large.contains(slot))
+struct PartEntry {
+    face: SlotId,
+    anchor: SlotId,
+    slots: Vec<SlotId>,
+    attribs: SmallList<SlotId>,
 }
 
-#[derive(Default)]
-struct Units {
-    faces: FastMap<i64, FaceUnit>,
-    reverse: FastMap<i64, Parts>,
-    edge_users: FastMap<i64, FastSet<i64>>,
+/// Installed dependencies of one face inside [`Units`].
+struct StoredFaceUnit {
+    parts: Vec<PartId>,
+    context: Vec<SlotId>,
+    context_attribs: SmallList<SlotId>,
+    chain: Vec<SlotId>,
+    reached_edges: Vec<SlotId>,
 }
 
-impl Units {
-    fn remove(&mut self, face: i64) {
-        let Some(unit) = self.faces.remove(&face) else {
-            return;
-        };
-        for edge in &unit.reached_edges {
-            if let Some(faces) = self.edge_users.get_mut(edge) {
-                faces.remove(&face);
-                if faces.is_empty() {
-                    self.edge_users.remove(edge);
-                }
-            }
-        }
-        for (&anchor, own) in &unit.parts {
-            for slot in own {
-                if let Some(parts) = self.reverse.get_mut(slot) {
-                    parts.remove(&(face, anchor));
-                    if parts.is_empty() {
-                        self.reverse.remove(slot);
-                    }
-                }
-            }
-        }
+impl StoredFaceUnit {
+    fn matches_built(&self, built: &BuiltFaceUnit, slab: &[Option<PartEntry>]) -> bool {
+        self.chain == built.chain
+            && self.context == built.context
+            && self.context_attribs == built.context_attribs
+            && self.reached_edges == built.reached_edges
+            && self.parts.len() == built.parts.len()
+            && self.parts.iter().zip(&built.parts).all(|(&pid, new_part)| {
+                slab.get(pid.idx())
+                    .and_then(Option::as_ref)
+                    .is_some_and(|old_part| {
+                        old_part.anchor == new_part.anchor
+                            && old_part.slots == new_part.slots
+                            && old_part.attribs == new_part.attribs
+                    })
+            })
     }
 
-    fn insert(&mut self, face: i64, unit: FaceUnit) {
-        self.remove(face);
-        for &edge in &unit.reached_edges {
-            self.edge_users.entry(edge).or_default().insert(face);
-        }
-        for (&anchor, own) in &unit.parts {
-            for &slot in own {
-                self.reverse.entry(slot).or_default().insert((face, anchor));
-            }
-        }
-        self.faces.insert(face, unit);
+    fn same_split_with_built(&self, built: &BuiltFaceUnit) -> bool {
+        !self.chain.is_empty() && self.chain == built.chain
     }
 
-    /// Gives each of the `rebuilt` faces its unit of `next`, or none where
-    /// `next` has none. A face whose unit is unchanged keeps its index
-    /// entries.
-    fn replace(&mut self, rebuilt: &FastSlots, mut next: FastMap<i64, FaceUnit>) {
-        for face in rebuilt {
-            match next.remove(face) {
-                Some(unit) if self.faces.get(face) == Some(&unit) => {}
-                Some(unit) => self.insert(*face, unit),
-                None => self.remove(*face),
-            }
-        }
+    fn is_subset_sorted(&self, slots: &[SlotId], slab: &[Option<PartEntry>]) -> bool {
+        self.parts.iter().all(|pid| {
+            slab.get(pid.idx())
+                .and_then(Option::as_ref)
+                .is_some_and(|part| sorted_is_subset(&part.slots, slots))
+        })
     }
 
-    fn own(&self, (face, anchor): &Part) -> Option<&FastSlots> {
-        self.faces.get(face)?.parts.get(anchor)
-    }
-
-    fn touching(&self, slots: &FastSlots) -> Parts {
-        slots
-            .iter()
-            .filter_map(|slot| self.reverse.get(slot))
-            .flatten()
-            .copied()
-            .collect()
-    }
-
-    fn slots(&self, parts: &Parts) -> FastSlots {
-        parts
-            .iter()
-            .filter_map(|part| self.own(part))
-            .flatten()
-            .copied()
-            .collect()
-    }
-
-    fn context(&self, parts: &Parts) -> FastSlots {
-        let faces: FastSlots = parts.iter().map(|&(face, _)| face).collect();
-        faces
-            .iter()
-            .filter_map(|face| self.faces.get(face))
-            .flat_map(|unit| unit.context.iter().copied())
-            .collect()
-    }
-
-    fn neighbours(&self, parts: &Parts) -> Parts {
-        parts
-            .iter()
-            .filter_map(|part| self.own(part))
-            .flatten()
-            .filter_map(|slot| self.reverse.get(slot))
-            .flatten()
-            .copied()
-            .collect()
-    }
-
-    /// Another face's walk that reaches a split face's loop competes for it,
-    /// and reaching such a loop records its owner face.
-    fn tangled(&self, parts: &Parts) -> bool {
-        let faces: FastSlots = parts.iter().map(|&(face, _)| face).collect();
-        faces.iter().any(|face| {
-            self.faces
-                .get(face)
-                .is_some_and(|unit| !unit.chain.is_empty())
-                && self
-                    .reverse
-                    .get(face)
-                    .is_some_and(|users| users.iter().any(|&(user, _)| user != *face))
+    fn is_subset_mark(&self, slots: &MarkSet<SlotId>, slab: &[Option<PartEntry>]) -> bool {
+        self.parts.iter().all(|pid| {
+            slab.get(pid.idx())
+                .and_then(Option::as_ref)
+                .is_some_and(|part| slice_is_subset_mark(&part.slots, slots))
         })
     }
 }
 
-/// Live indexes contain borrowed archive records. Only changed slots update them.
-struct Live<'a> {
-    table: Table<'a>,
-    kinds: FastMap<&'a str, FastSet<i64>>,
-    attributes: FastMap<i64, FastSet<i64>>,
-    incoming: FastMap<i64, FastSet<i64>>,
-    /// The owners in `incoming` that a partial decode of the target can
-    /// depend on, per target. See [`Binder::global_dependency`].
-    readers: FastMap<i64, Readers>,
-    subtype_references: FastMap<i64, Vec<Option<usize>>>,
-}
-
-/// The owners of one slot that read it in a way that a partial decode of
-/// the slot can miss.
+/// Transitioned slots emitted by [`Units::replace_with_transitions`] so
+/// incremental free-edge / free-vertex tables stay synchronized.
 #[derive(Default)]
-struct Readers {
-    /// Edges whose field 3, 5 or 8 refers to the slot.
-    edges: Vec<i64>,
-    /// Vertices with a reference to the slot.
-    vertices: Vec<i64>,
-    /// Records whose field 0 refers to the slot.
-    first_field: Vec<i64>,
+struct UnitTransitions {
+    edges: Vec<SlotId>,
+    slots: Vec<SlotId>,
 }
 
-/// Which list of [`Readers`] holds an owner.
-#[derive(Clone, Copy)]
-enum Reader {
-    Edge,
-    Vertex,
-    FirstField,
+impl UnitTransitions {
+    fn clear(&mut self) {
+        self.edges.clear();
+        self.slots.clear();
+    }
 }
 
-impl Readers {
-    fn list(&mut self, reader: Reader) -> &mut Vec<i64> {
-        match reader {
-            Reader::Edge => &mut self.edges,
-            Reader::Vertex => &mut self.vertices,
-            Reader::FirstField => &mut self.first_field,
+#[derive(Default)]
+struct Units {
+    faces: FastMap<SlotId, StoredFaceUnit>,
+    slab: Vec<Option<PartEntry>>,
+    free_parts: Vec<PartId>,
+    pending_free_parts: Vec<PartId>,
+    reverse: Vec<SmallList<PartId>>,
+    edge_users: Vec<SmallList<SlotId>>,
+}
+
+impl Units {
+    fn with_capacity(slot_cap: usize) -> Self {
+        let mut reverse = Vec::new();
+        reverse.resize_with(slot_cap, SmallList::default);
+        let mut edge_users = Vec::new();
+        edge_users.resize_with(slot_cap, SmallList::default);
+        Self {
+            faces: FastMap::default(),
+            slab: Vec::new(),
+            free_parts: Vec::new(),
+            pending_free_parts: Vec::new(),
+            reverse,
+            edge_users,
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.edges.is_empty() && self.vertices.is_empty() && self.first_field.is_empty()
+    #[inline]
+    fn ensure_cap(&mut self, slot_cap: usize) {
+        if self.reverse.len() < slot_cap {
+            self.reverse.resize_with(slot_cap, SmallList::default);
+            self.edge_users.resize_with(slot_cap, SmallList::default);
+        }
+    }
+
+    #[inline]
+    fn edge_users_empty(&self, edge: SlotId) -> bool {
+        self.edge_users
+            .get(edge.idx())
+            .is_none_or(SmallList::is_empty)
+    }
+
+    #[inline]
+    fn reverse_empty(&self, slot: SlotId) -> bool {
+        self.reverse.get(slot.idx()).is_none_or(SmallList::is_empty)
+    }
+
+    fn alloc_part(&mut self, entry: PartEntry) -> Option<PartId> {
+        if let Some(pid) = self.free_parts.pop() {
+            self.slab[pid.idx()] = Some(entry);
+            Some(pid)
+        } else {
+            let pid = PartId::from_idx(self.slab.len())?;
+            self.slab.push(Some(entry));
+            Some(pid)
+        }
+    }
+
+    fn free_part_later(&mut self, pid: PartId) {
+        self.slab[pid.idx()] = None;
+        self.pending_free_parts.push(pid);
+    }
+
+    fn flush_free_parts(&mut self) {
+        self.free_parts.append(&mut self.pending_free_parts);
+    }
+
+    fn remove_with_transitions(&mut self, face: SlotId, transitions: &mut UnitTransitions) {
+        let Some(unit) = self.faces.remove(&face) else {
+            return;
+        };
+        for edge in unit.reached_edges {
+            if let Some(users) = self.edge_users.get_mut(edge.idx()) {
+                let was_nonempty = !users.is_empty();
+                users.swap_remove(&face);
+                if was_nonempty && users.is_empty() {
+                    transitions.edges.push(edge);
+                }
+            }
+        }
+        for pid in unit.parts {
+            if let Some(part) = self.slab[pid.idx()].as_ref() {
+                for &slot in &part.slots {
+                    if let Some(parts) = self.reverse.get_mut(slot.idx()) {
+                        let was_nonempty = !parts.is_empty();
+                        parts.swap_remove(&pid);
+                        if was_nonempty && parts.is_empty() {
+                            transitions.slots.push(slot);
+                        }
+                    }
+                }
+            }
+            self.free_part_later(pid);
+        }
+    }
+
+    fn insert_fresh(&mut self, face: SlotId, unit: BuiltFaceUnit) {
+        let mut ignored = UnitTransitions::default();
+        self.remove_with_transitions(face, &mut ignored);
+        self.flush_free_parts();
+        for &edge in &unit.reached_edges {
+            if let Some(users) = self.edge_users.get_mut(edge.idx()) {
+                users.insert_unique(face);
+            }
+        }
+        let mut parts = Vec::with_capacity(unit.parts.len());
+        for built_part in unit.parts {
+            let entry = PartEntry {
+                face,
+                anchor: built_part.anchor,
+                slots: built_part.slots,
+                attribs: built_part.attribs,
+            };
+            let Some(pid) = self.alloc_part(entry) else {
+                continue;
+            };
+            if let Some(part) = self.slab[pid.idx()].as_ref() {
+                for &slot in &part.slots {
+                    self.reverse[slot.idx()].push_unchecked(pid);
+                }
+            }
+            parts.push(pid);
+        }
+        self.faces.insert(
+            face,
+            StoredFaceUnit {
+                parts,
+                context: unit.context,
+                context_attribs: unit.context_attribs,
+                chain: unit.chain,
+                reached_edges: unit.reached_edges,
+            },
+        );
+    }
+
+    fn update_reverse_diff(
+        reverse: &mut [SmallList<PartId>],
+        pid: PartId,
+        old_slots: &[SlotId],
+        new_slots: &[SlotId],
+        transitions: &mut UnitTransitions,
+    ) {
+        let mut i = 0_usize;
+        let mut j = 0_usize;
+        while i < old_slots.len() && j < new_slots.len() {
+            let a = old_slots[i];
+            let b = new_slots[j];
+            match a.cmp(&b) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    let list = &mut reverse[a.idx()];
+                    list.swap_remove(&pid);
+                    if list.is_empty() {
+                        transitions.slots.push(a);
+                    }
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    let list = &mut reverse[b.idx()];
+                    if list.is_empty() {
+                        transitions.slots.push(b);
+                    }
+                    list.push_unchecked(pid);
+                    j += 1;
+                }
+            }
+        }
+        for &a in &old_slots[i..] {
+            let list = &mut reverse[a.idx()];
+            list.swap_remove(&pid);
+            if list.is_empty() {
+                transitions.slots.push(a);
+            }
+        }
+        for &b in &new_slots[j..] {
+            let list = &mut reverse[b.idx()];
+            if list.is_empty() {
+                transitions.slots.push(b);
+            }
+            list.push_unchecked(pid);
+        }
+    }
+
+    fn update_edge_diff(
+        edge_users: &mut [SmallList<SlotId>],
+        face: SlotId,
+        old_edges: &[SlotId],
+        new_edges: &[SlotId],
+        transitions: &mut UnitTransitions,
+    ) {
+        let mut i = 0_usize;
+        let mut j = 0_usize;
+        while i < old_edges.len() && j < new_edges.len() {
+            let a = old_edges[i];
+            let b = new_edges[j];
+            match a.cmp(&b) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    let users = &mut edge_users[a.idx()];
+                    users.swap_remove(&face);
+                    if users.is_empty() {
+                        transitions.edges.push(a);
+                    }
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    let users = &mut edge_users[b.idx()];
+                    if users.is_empty() {
+                        transitions.edges.push(b);
+                    }
+                    users.insert_unique(face);
+                    j += 1;
+                }
+            }
+        }
+        for &a in &old_edges[i..] {
+            let users = &mut edge_users[a.idx()];
+            users.swap_remove(&face);
+            if users.is_empty() {
+                transitions.edges.push(a);
+            }
+        }
+        for &b in &new_edges[j..] {
+            let users = &mut edge_users[b.idx()];
+            if users.is_empty() {
+                transitions.edges.push(b);
+            }
+            users.insert_unique(face);
+        }
+    }
+
+    /// Replaces each of `rebuilt` with its unit in `next`, keeping unchanged
+    /// units intact and updating surviving `(face, anchor)` parts in place so
+    /// existing [`PartId`]s remain valid across the replacement.
+    fn replace_with_transitions(
+        &mut self,
+        rebuilt: &MarkSet<SlotId>,
+        mut next: FastMap<SlotId, BuiltFaceUnit>,
+        transitions: &mut UnitTransitions,
+        dirty_new_anchors: &[(SlotId, SlotId)],
+        post_dirty_pids: &mut Vec<PartId>,
+    ) {
+        post_dirty_pids.clear();
+        for &face in rebuilt.items() {
+            match next.remove(&face) {
+                Some(unit)
+                    if self
+                        .faces
+                        .get(&face)
+                        .is_some_and(|old| old.matches_built(&unit, &self.slab)) => {}
+                Some(unit) => {
+                    if let Some(mut old) = self.faces.remove(&face) {
+                        Self::update_edge_diff(
+                            &mut self.edge_users,
+                            face,
+                            &old.reached_edges,
+                            &unit.reached_edges,
+                            transitions,
+                        );
+                        let mut new_parts = Vec::with_capacity(unit.parts.len());
+                        let mut i = 0_usize;
+                        let mut j = 0_usize;
+                        while i < old.parts.len() && j < unit.parts.len() {
+                            let old_pid = old.parts[i];
+                            let old_anchor = self.slab[old_pid.idx()]
+                                .as_ref()
+                                .map_or(SlotId(u32::MAX), |p| p.anchor);
+                            let new_anchor = unit.parts[j].anchor;
+                            match old_anchor.cmp(&new_anchor) {
+                                std::cmp::Ordering::Equal => {
+                                    let new_part = &unit.parts[j];
+                                    if let Some(entry) = self.slab[old_pid.idx()].as_mut() {
+                                        Self::update_reverse_diff(
+                                            &mut self.reverse,
+                                            old_pid,
+                                            &entry.slots,
+                                            &new_part.slots,
+                                            transitions,
+                                        );
+                                        entry.slots.clone_from(&new_part.slots);
+                                        entry.attribs = new_part.attribs.clone();
+                                    }
+                                    new_parts.push(old_pid);
+                                    i += 1;
+                                    j += 1;
+                                }
+                                std::cmp::Ordering::Less => {
+                                    if let Some(entry) = self.slab[old_pid.idx()].as_ref() {
+                                        for &s in &entry.slots {
+                                            let list = &mut self.reverse[s.idx()];
+                                            list.swap_remove(&old_pid);
+                                            if list.is_empty() {
+                                                transitions.slots.push(s);
+                                            }
+                                        }
+                                    }
+                                    self.free_part_later(old_pid);
+                                    i += 1;
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    let new_part = &unit.parts[j];
+                                    let want_dirty =
+                                        dirty_new_anchors.contains(&(face, new_anchor));
+                                    let entry = PartEntry {
+                                        face,
+                                        anchor: new_anchor,
+                                        slots: new_part.slots.clone(),
+                                        attribs: new_part.attribs.clone(),
+                                    };
+                                    if let Some(pid) = self.alloc_part(entry) {
+                                        for &s in self.slab[pid.idx()]
+                                            .as_ref()
+                                            .map_or(&[][..], |p| &p.slots)
+                                        {
+                                            let list = &mut self.reverse[s.idx()];
+                                            if list.is_empty() {
+                                                transitions.slots.push(s);
+                                            }
+                                            list.push_unchecked(pid);
+                                        }
+                                        new_parts.push(pid);
+                                        if want_dirty {
+                                            post_dirty_pids.push(pid);
+                                        }
+                                    }
+                                    j += 1;
+                                }
+                            }
+                        }
+                        for &old_pid in &old.parts[i..] {
+                            if let Some(entry) = self.slab[old_pid.idx()].as_ref() {
+                                for &s in &entry.slots {
+                                    let list = &mut self.reverse[s.idx()];
+                                    list.swap_remove(&old_pid);
+                                    if list.is_empty() {
+                                        transitions.slots.push(s);
+                                    }
+                                }
+                            }
+                            self.free_part_later(old_pid);
+                        }
+                        for new_part in &unit.parts[j..] {
+                            let want_dirty = dirty_new_anchors.contains(&(face, new_part.anchor));
+                            let entry = PartEntry {
+                                face,
+                                anchor: new_part.anchor,
+                                slots: new_part.slots.clone(),
+                                attribs: new_part.attribs.clone(),
+                            };
+                            if let Some(pid) = self.alloc_part(entry) {
+                                for &s in
+                                    self.slab[pid.idx()].as_ref().map_or(&[][..], |p| &p.slots)
+                                {
+                                    let list = &mut self.reverse[s.idx()];
+                                    if list.is_empty() {
+                                        transitions.slots.push(s);
+                                    }
+                                    list.push_unchecked(pid);
+                                }
+                                new_parts.push(pid);
+                                if want_dirty {
+                                    post_dirty_pids.push(pid);
+                                }
+                            }
+                        }
+                        old.parts = new_parts;
+                        old.context = unit.context;
+                        old.context_attribs = unit.context_attribs;
+                        old.chain = unit.chain;
+                        old.reached_edges = unit.reached_edges;
+                        self.faces.insert(face, old);
+                    } else {
+                        for &edge in &unit.reached_edges {
+                            let users = &mut self.edge_users[edge.idx()];
+                            if users.is_empty() {
+                                transitions.edges.push(edge);
+                            }
+                            users.insert_unique(face);
+                        }
+                        let mut parts = Vec::with_capacity(unit.parts.len());
+                        for built_part in unit.parts {
+                            let want_dirty = dirty_new_anchors.contains(&(face, built_part.anchor));
+                            let entry = PartEntry {
+                                face,
+                                anchor: built_part.anchor,
+                                slots: built_part.slots,
+                                attribs: built_part.attribs,
+                            };
+                            let Some(pid) = self.alloc_part(entry) else {
+                                continue;
+                            };
+                            if let Some(part) = self.slab[pid.idx()].as_ref() {
+                                for &s in &part.slots {
+                                    let list = &mut self.reverse[s.idx()];
+                                    if list.is_empty() {
+                                        transitions.slots.push(s);
+                                    }
+                                    list.push_unchecked(pid);
+                                }
+                            }
+                            parts.push(pid);
+                            if want_dirty {
+                                post_dirty_pids.push(pid);
+                            }
+                        }
+                        self.faces.insert(
+                            face,
+                            StoredFaceUnit {
+                                parts,
+                                context: unit.context,
+                                context_attribs: unit.context_attribs,
+                                chain: unit.chain,
+                                reached_edges: unit.reached_edges,
+                            },
+                        );
+                    }
+                }
+                None => self.remove_with_transitions(face, transitions),
+            }
+        }
+    }
+
+    #[inline]
+    fn part(&self, pid: PartId) -> Option<&PartEntry> {
+        self.slab.get(pid.idx()).and_then(Option::as_ref)
+    }
+
+    fn touching_into(&self, slots: &MarkSet<SlotId>, out: &mut MarkSet<PartId>) {
+        for &slot in slots.items() {
+            if let Some(parts) = self.reverse.get(slot.idx()) {
+                out.extend(parts.iter());
+            }
+        }
+    }
+
+    fn slots_into(&self, parts: &MarkSet<PartId>, out: &mut MarkSet<SlotId>) {
+        out.clear();
+        for &pid in parts.items() {
+            if let Some(part) = self.part(pid) {
+                out.extend(part.slots.iter().copied());
+            }
+        }
+    }
+
+    fn context_into(
+        &self,
+        parts: &MarkSet<PartId>,
+        seen_faces: &mut MarkSet<SlotId>,
+        out: &mut MarkSet<SlotId>,
+    ) {
+        seen_faces.clear();
+        for &pid in parts.items() {
+            let Some(part) = self.part(pid) else {
+                continue;
+            };
+            if seen_faces.insert(part.face) {
+                if let Some(unit) = self.faces.get(&part.face) {
+                    out.extend(unit.context.iter().copied());
+                }
+            }
+        }
+    }
+
+    fn neighbours_into(&self, parts: &MarkSet<PartId>, out: &mut MarkSet<PartId>) {
+        for &pid in parts.items() {
+            let Some(part) = self.part(pid) else {
+                continue;
+            };
+            for &slot in &part.slots {
+                if let Some(users) = self.reverse.get(slot.idx()) {
+                    out.extend(users.iter());
+                }
+            }
+        }
+    }
+
+    /// Another face's walk that reaches a split face's loop competes for it,
+    /// and reaching such a loop records its owner face.
+    fn tangled(&self, parts: &MarkSet<PartId>, seen_faces: &mut MarkSet<SlotId>) -> bool {
+        seen_faces.clear();
+        for &pid in parts.items() {
+            let Some(part) = self.part(pid) else {
+                continue;
+            };
+            if !seen_faces.insert(part.face) {
+                continue;
+            }
+            if self
+                .faces
+                .get(&part.face)
+                .is_some_and(|unit| !unit.chain.is_empty())
+                && self.reverse.get(part.face.idx()).is_some_and(|users| {
+                    users
+                        .iter()
+                        .any(|user_pid| self.part(user_pid).is_some_and(|p| p.face != part.face))
+                })
+            {
+                return true;
+            }
+        }
+        false
     }
 }
 
-/// The slots that `record` reads as an owner of [`Readers`].
-fn reader_links(record: &Record) -> impl Iterator<Item = (Reader, i64)> + '_ {
-    let edge = matches!(record.head(), "edge" | "tedge");
-    let vertex = matches!(record.head(), "vertex" | "tvertex");
-    let edges = [3, 5, 8]
-        .into_iter()
-        .filter(move |_| edge)
-        .filter_map(|field| record.ref_at(field))
-        .map(|target| (Reader::Edge, target));
-    let vertices = record
-        .tokens
-        .iter()
-        .filter(move |_| vertex)
-        .filter_map(|token| match token {
-            Token::Ref(target) if *target >= 0 => Some((Reader::Vertex, *target)),
-            _ => None,
-        });
-    let first_field = record.ref_at(0).map(|target| (Reader::FirstField, target));
-    edges.chain(vertices).chain(first_field)
+fn is_container_or_wire(record: &Record) -> bool {
+    matches!(
+        record.head(),
+        "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+    )
+}
+
+/// Live indexes contain borrowed archive records. Only changed slots update them.
+struct Live<'a> {
+    records: Vec<Option<&'a Record>>,
+    count: usize,
+    kinds: FastMap<&'a str, CompactSet>,
+    attributes: FastMap<SlotId, SmallList<SlotId>>,
+    has_attribute: Vec<u64>,
+    incoming: Vec<SmallList<SlotId>>,
+    containers_and_wires: CompactSet,
+    ref0_owners: FastMap<SlotId, SmallList<SlotId>>,
+    non_attrib_ref0_targets: CompactSet,
+    subtype_references: FastMap<SlotId, Vec<Option<usize>>>,
+    def_users: FastMap<usize, FastSet<SlotId>>,
+    none_ref_slots: FastSet<SlotId>,
+    max_def_user_idx: usize,
+    seen_refs: Vec<SlotId>,
 }
 
 impl<'a> Live<'a> {
-    fn new() -> Self {
+    fn new(slot_cap: usize) -> Self {
+        let mut records = Vec::new();
+        records.resize(slot_cap, None);
+        let mut incoming = Vec::new();
+        incoming.resize_with(slot_cap, SmallList::default);
+        let has_attribute = std::iter::repeat_n(0_u64, slot_cap.div_ceil(64)).collect();
         Self {
-            table: FastMap::default(),
+            records,
+            count: 0,
             kinds: FastMap::default(),
             attributes: FastMap::default(),
-            incoming: FastMap::default(),
-            readers: FastMap::default(),
+            has_attribute,
+            incoming,
+            containers_and_wires: CompactSet::default(),
+            ref0_owners: FastMap::default(),
+            non_attrib_ref0_targets: CompactSet::default(),
             subtype_references: FastMap::default(),
+            def_users: FastMap::default(),
+            none_ref_slots: FastSet::default(),
+            max_def_user_idx: 0,
+            seen_refs: Vec::with_capacity(16),
         }
     }
 
-    fn remove(&mut self, slot: i64) {
-        if let Some(record) = self.table.remove(&slot) {
-            if let Some(slots) = self.kinds.get_mut(record.head()) {
-                slots.remove(&slot);
+    #[inline]
+    fn ensure_cap(&mut self, slot_cap: usize) {
+        if self.records.len() < slot_cap {
+            self.records.resize(slot_cap, None);
+            self.incoming.resize_with(slot_cap, SmallList::default);
+            let words = slot_cap.div_ceil(64);
+            if self.has_attribute.len() < words {
+                self.has_attribute.resize(words, 0_u64);
             }
-            if let Some(owner) =
-                attribute_owner(record).filter(|_| record.name.ends_with("-attrib"))
-            {
-                if let Some(slots) = self.attributes.get_mut(&owner) {
-                    slots.remove(&slot);
-                }
-            }
-            for token in record.tokens.iter() {
-                if let Token::Ref(reference) = token {
-                    if let Some(slots) = self.incoming.get_mut(reference) {
-                        slots.remove(&slot);
-                    }
-                }
-            }
-            for (reader, target) in reader_links(record) {
-                if let Some(readers) = self.readers.get_mut(&target) {
-                    readers.list(reader).retain(|&owner| owner != slot);
-                    if readers.is_empty() {
-                        self.readers.remove(&target);
-                    }
-                }
-            }
-            self.subtype_references.remove(&slot);
         }
     }
 
-    fn insert(&mut self, slot: i64, record: &'a Record, references: Vec<Option<usize>>) {
-        self.table.insert(slot, record);
-        self.kinds.entry(record.head()).or_default().insert(slot);
+    #[inline]
+    fn len(&self) -> usize {
+        self.count
+    }
+
+    #[inline]
+    fn table_get(&self, id: SlotId) -> Option<&'a Record> {
+        self.records.get(id.idx()).copied().flatten()
+    }
+
+    #[inline]
+    fn contains(&self, id: SlotId) -> bool {
+        self.records.get(id.idx()).is_some_and(Option::is_some)
+    }
+
+    #[inline]
+    fn restamp(&mut self, id: SlotId, record: &'a Record) -> Option<()> {
+        let slot = self.records.get_mut(id.idx())?.as_mut()?;
+        *slot = record;
+        Some(())
+    }
+
+    #[inline]
+    fn set_has_attribute(&mut self, id: SlotId, present: bool) {
+        let idx = id.idx();
+        let word = idx >> 6;
+        let mask = 1_u64 << (idx & 63);
+        if word >= self.has_attribute.len() {
+            self.has_attribute.resize(word + 1, 0_u64);
+        }
+        if present {
+            self.has_attribute[word] |= mask;
+        } else {
+            self.has_attribute[word] &= !mask;
+        }
+    }
+
+    #[inline]
+    fn attr_iter(&self, id: SlotId) -> SmallListIterRef<'_, SlotId> {
+        let idx = id.idx();
+        let word = idx >> 6;
+        let has = self
+            .has_attribute
+            .get(word)
+            .is_some_and(|bits| (bits & (1_u64 << (idx & 63))) != 0);
+        if has {
+            SmallListIterRef(self.attributes.get(&id).map(SmallList::iter))
+        } else {
+            SmallListIterRef(None)
+        }
+    }
+
+    fn remove(&mut self, id: SlotId, interner: &SlotInterner) {
+        let Some(record) = self.records.get_mut(id.idx()).and_then(Option::take) else {
+            return;
+        };
+        self.count -= 1;
+        if let Some(slots) = self.kinds.get_mut(record.head()) {
+            slots.remove(id);
+        }
+        if is_container_or_wire(record) {
+            self.containers_and_wires.remove(id);
+        }
+        self.non_attrib_ref0_targets.remove(id);
         if record.name.ends_with("-attrib") {
-            if let Some(owner) = attribute_owner(record) {
-                self.attributes.entry(owner).or_default().insert(slot);
+            if let Some(owner) = attribute_owner(record).and_then(|slot| interner.get(slot)) {
+                if let Some(slots) = self.attributes.get_mut(&owner) {
+                    slots.swap_remove(&id);
+                    if slots.is_empty() {
+                        self.attributes.remove(&owner);
+                        self.set_has_attribute(owner, false);
+                    }
+                }
             }
         }
         for token in record.tokens.iter() {
             if let Token::Ref(reference) = token {
                 if *reference >= 0 {
-                    self.incoming.entry(*reference).or_default().insert(slot);
+                    if let Some(target) = interner.get(*reference) {
+                        self.incoming[target.idx()].swap_remove(&id);
+                    }
                 }
             }
         }
-        for (reader, target) in reader_links(record) {
-            self.readers
+        if let Some(target) = record.ref_at(0).and_then(|slot| interner.get(slot)) {
+            if let Some(owners) = self.ref0_owners.get_mut(&target) {
+                owners.swap_remove(&id);
+                if owners.is_empty() {
+                    self.ref0_owners.remove(&target);
+                    self.non_attrib_ref0_targets.remove(target);
+                }
+            }
+        }
+        if let Some(references) = self.subtype_references.remove(&id) {
+            for r in references {
+                match r {
+                    Some(idx) => {
+                        if let Some(users) = self.def_users.get_mut(&idx) {
+                            users.remove(&id);
+                            if users.is_empty() {
+                                self.def_users.remove(&idx);
+                            }
+                        }
+                    }
+                    None => {
+                        self.none_ref_slots.remove(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert(
+        &mut self,
+        id: SlotId,
+        record: &'a Record,
+        references: Vec<Option<usize>>,
+        interner: &mut SlotInterner,
+    ) -> Option<()> {
+        self.seen_refs.clear();
+        for token in record.tokens.iter() {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 {
+                    let target = interner.intern(*reference)?;
+                    if !self.seen_refs.contains(&target) {
+                        self.seen_refs.push(target);
+                    }
+                }
+            }
+        }
+        let attr_owner = if record.name.ends_with("-attrib") {
+            match attribute_owner(record) {
+                Some(slot) => Some(interner.intern(slot)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let ref0_target = match record.ref_at(0) {
+            Some(slot) => Some(interner.intern(slot)?),
+            None => None,
+        };
+        self.ensure_cap(interner.len());
+        self.records[id.idx()] = Some(record);
+        self.count += 1;
+        self.kinds.entry(record.head()).or_default().insert(id);
+        if is_container_or_wire(record) {
+            self.containers_and_wires.insert(id);
+        }
+        if let Some(owner) = attr_owner {
+            if self.attributes.entry(owner).or_default().insert_unique(id) {
+                self.set_has_attribute(owner, true);
+            }
+        }
+        for &target in &self.seen_refs {
+            self.incoming[target.idx()].push_unchecked(id);
+        }
+        if !record.name.ends_with("-attrib") && self.ref0_owners.contains_key(&id) {
+            self.non_attrib_ref0_targets.insert(id);
+        }
+        if let Some(target) = ref0_target {
+            self.ref0_owners
                 .entry(target)
                 .or_default()
-                .list(reader)
-                .push(slot);
+                .push_unchecked(id);
+            if self
+                .table_get(target)
+                .is_some_and(|r| !r.name.ends_with("-attrib"))
+            {
+                self.non_attrib_ref0_targets.insert(target);
+            }
         }
         if !references.is_empty() {
-            self.subtype_references.insert(slot, references);
+            for r in &references {
+                match r {
+                    Some(idx) => {
+                        self.def_users.entry(*idx).or_default().insert(id);
+                        self.max_def_user_idx = self.max_def_user_idx.max(*idx);
+                    }
+                    None => {
+                        self.none_ref_slots.insert(id);
+                    }
+                }
+            }
+            self.subtype_references.insert(id, references);
         }
+        Some(())
     }
 
-    fn kind(&self, kind: &str) -> impl Iterator<Item = i64> + '_ {
-        self.kinds.get(kind).into_iter().flatten().copied()
+    fn kind(&self, kind: &str) -> &[SlotId] {
+        self.kinds.get(kind).map_or(&[], CompactSet::items)
     }
 
-    fn valid_changes(&self, changed: &Slots) -> bool {
-        changed.iter().all(|slot| match self.table.get(slot) {
-            Some(record) => record.tokens.iter().all(|token| !matches!(token, Token::Ref(reference) if *reference >= 0 && !self.table.contains_key(reference))),
-            None => self.incoming.get(slot).is_none_or(HashSet::is_empty),
+    fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
+        changed.iter().all(|&id| match self.table_get(id) {
+            Some(record) => record.tokens.iter().all(|token| {
+                !matches!(token, Token::Ref(reference) if *reference >= 0 && interner.get(*reference).is_none_or(|target| !self.contains(target)))
+            }),
+            None => self.incoming.get(id.idx()).is_none_or(SmallList::is_empty),
         })
     }
 }
 
+struct SmallListIterRef<'a, T>(Option<dense::SmallListIter<'a, T>>);
+
+impl<T: Copy> Iterator for SmallListIterRef<'_, T> {
+    type Item = T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.as_mut()?.next()
+    }
+}
+
+#[derive(Default)]
+struct FaceUnitScratch {
+    unit: MarkSet<SlotId>,
+    loop_guard: MarkSet<SlotId>,
+    inner_guard: MarkSet<SlotId>,
+    reached_edges: MarkSet<SlotId>,
+    carriers: Vec<SlotId>,
+    pending: Vec<SlotId>,
+    chain: Vec<SlotId>,
+}
+
+impl FaceUnitScratch {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            unit: MarkSet::with_capacity(cap),
+            loop_guard: MarkSet::with_capacity(cap),
+            inner_guard: MarkSet::with_capacity(cap),
+            reached_edges: MarkSet::with_capacity(cap),
+            carriers: Vec::with_capacity(32),
+            pending: Vec::with_capacity(32),
+            chain: Vec::with_capacity(8),
+        }
+    }
+}
+
+fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> BuiltPart {
+    let mut slots: Vec<SlotId> = unit.items().to_vec();
+    slots.sort_unstable();
+    let mut attribs = SmallList::Empty;
+    for &id in &slots {
+        if live
+            .table_get(id)
+            .is_some_and(|record| record.name.ends_with("-attrib"))
+        {
+            attribs.push_unchecked(id);
+        }
+    }
+    BuiltPart {
+        anchor,
+        slots,
+        attribs,
+    }
+}
+
 /// Mirror the History walk and emit rules. Dependencies include dangling slots.
-fn face_unit(live: &Live<'_>, face: i64) -> FaceUnit {
-    let table = &live.table;
-    let mut unit = FastSlots::default();
-    unit.insert(face);
-    let mut reached_edges = FastSlots::default();
-    let Some(record) = table.get(&face) else {
-        return FaceUnit::whole(face, unit, reached_edges);
+fn face_unit(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    face: SlotId,
+    scratch: &mut FaceUnitScratch,
+) -> BuiltFaceUnit {
+    scratch.unit.clear();
+    scratch.reached_edges.clear();
+    scratch.carriers.clear();
+    scratch.unit.insert(face);
+    let Some(record) = live.table_get(face) else {
+        let part = finalize_part(face, &scratch.unit, live);
+        return BuiltFaceUnit::whole(face, part.slots, part.attribs, Vec::new());
     };
     let mut walking = record.ref_at(5).is_some()
         && record
             .ref_at(7)
-            .is_some_and(|surface| table.contains_key(&surface));
-    if walking {
-        if let Some(chain) = owned_chain(table, face, record).filter(|chain| chain.len() > 1) {
-            return split_face_unit(live, face, record, chain);
-        }
+            .and_then(|surface| interner.get(surface))
+            .is_some_and(|surface| live.contains(surface));
+    if walking
+        && owned_chain(
+            live,
+            interner,
+            face,
+            record,
+            &mut scratch.inner_guard,
+            &mut scratch.chain,
+        )
+        && scratch.chain.len() > 1
+    {
+        return split_face_unit(live, interner, face, record, scratch);
     }
     // keep_faces_and_carriers reads the surface and tests the shell reference.
     // Keeping a superset also tracks children of currently omitted faces.
-    let mut carriers = record.ref_at(7).into_iter().collect::<Vec<_>>();
-    let mut loops = record.ref_at(4);
-    let mut loop_guard = FastSlots::default();
+    if let Some(surface) = record.ref_at(7).and_then(|s| interner.get(s)) {
+        scratch.carriers.push(surface);
+    }
+    let mut loops = record.ref_at(4).and_then(|s| interner.get(s));
+    scratch.loop_guard.clear();
     while let Some(slot) = loops {
-        unit.insert(slot);
-        if !loop_guard.insert(slot) {
+        scratch.unit.insert(slot);
+        if !scratch.loop_guard.insert(slot) {
             break;
         }
-        let Some(lp) = table.get(&slot) else { break };
+        let Some(lp) = live.table_get(slot) else {
+            break;
+        };
         // loop_chain follows next even after a wrong-kind loop. Track that tail.
-        loops = lp.ref_at(3);
+        loops = lp.ref_at(3).and_then(|s| interner.get(s));
         if lp.head() != "loop" {
             walking = false;
             continue;
         }
         // emit_loops reads its owner face's kept status.
-        unit.extend(lp.ref_at(5));
-        ring_unit(
-            table,
-            lp,
-            walking,
-            &mut unit,
-            &mut carriers,
-            &mut reached_edges,
-        );
+        if let Some(owner) = lp.ref_at(5).and_then(|s| interner.get(s)) {
+            scratch.unit.insert(owner);
+        }
+        ring_unit(live, interner, lp, walking, scratch);
     }
-    close_carriers(table, &mut unit, carriers);
-    close_attributes(live, &mut unit);
-    FaceUnit::whole(face, unit, reached_edges)
+    close_carriers(
+        live,
+        interner,
+        &mut scratch.unit,
+        &mut scratch.inner_guard,
+        &mut scratch.carriers,
+    );
+    close_attributes(
+        live,
+        interner,
+        &mut scratch.unit,
+        &mut scratch.inner_guard,
+        &mut scratch.pending,
+    );
+    let part = finalize_part(face, &scratch.unit, live);
+    let mut reached_edges = scratch.reached_edges.items().to_vec();
+    reached_edges.sort_unstable();
+    BuiltFaceUnit::whole(face, part.slots, part.attribs, reached_edges)
 }
 
 /// The units of the `faces` that are live face records, built on worker
 /// threads when there are many.
-fn face_units(live: &Live<'_>, faces: &FastSlots) -> FastMap<i64, FaceUnit> {
-    let faces: Vec<i64> = faces
+fn face_units(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    faces: &MarkSet<SlotId>,
+    serial_scratch: &mut FaceUnitScratch,
+) -> FastMap<SlotId, BuiltFaceUnit> {
+    let faces: Vec<SlotId> = faces
+        .items()
         .iter()
         .copied()
-        .filter(|face| {
-            live.table
-                .get(face)
+        .filter(|&face| {
+            live.table_get(face)
                 .is_some_and(|record| record.head() == "face")
         })
         .collect();
-    let build = |at: usize| (faces[at], face_unit(live, faces[at]));
+    face_units_slice(live, interner, &faces, serial_scratch)
+}
+
+fn face_units_slice(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    faces: &[SlotId],
+    serial_scratch: &mut FaceUnitScratch,
+) -> FastMap<SlotId, BuiltFaceUnit> {
+    let slot_cap = interner.len();
+    let pool = std::sync::Mutex::new(Vec::<FaceUnitScratch>::new());
     let built = cadmpeg_core::parallelism::Schedule::default().ordered(
         faces.len(),
-        build,
-        || Some(()),
-        |(), at| build(at),
+        |at| {
+            (
+                faces[at],
+                face_unit(live, interner, faces[at], serial_scratch),
+            )
+        },
+        || Some(&pool),
+        |pool, at| {
+            let mut scratch = pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop()
+                .unwrap_or_else(|| FaceUnitScratch::with_capacity(slot_cap));
+            let res = (
+                faces[at],
+                face_unit(live, interner, faces[at], &mut scratch),
+            );
+            pool.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(scratch);
+            res
+        },
     );
     built.serial.into_iter().chain(built.parallel).collect()
 }
 
 /// The loop chain of a face when every link is a distinct loop owned by the
 /// face and the chain ends with a null reference.
-fn owned_chain(table: &Table<'_>, face: i64, record: &Record) -> Option<Vec<i64>> {
-    let mut chain = Vec::new();
-    let mut seen = FastSlots::default();
+fn owned_chain(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    face: SlotId,
+    record: &Record,
+    seen: &mut MarkSet<SlotId>,
+    chain: &mut Vec<SlotId>,
+) -> bool {
+    chain.clear();
+    seen.clear();
+    let face_slot = interner.slot(face);
     let mut next = record.ref_at(4);
     while let Some(slot) = next {
-        let lp = table
-            .get(&slot)
-            .filter(|lp| lp.head() == "loop" && lp.ref_at(5) == Some(face))?;
-        if !seen.insert(slot) {
-            return None;
+        let Some(id) = interner.get(slot) else {
+            return false;
+        };
+        let Some(lp) = live
+            .table_get(id)
+            .filter(|lp| lp.head() == "loop" && lp.ref_at(5) == Some(face_slot))
+        else {
+            return false;
+        };
+        if !seen.insert(id) {
+            return false;
         }
-        chain.push(slot);
+        chain.push(id);
         next = lp.ref_at(3);
     }
-    Some(chain)
+    true
 }
 
-fn split_face_unit(live: &Live<'_>, face: i64, record: &Record, chain: Vec<i64>) -> FaceUnit {
-    let table = &live.table;
-    let mut head = FastSlots::default();
-    head.insert(face);
-    close_carriers(table, &mut head, record.ref_at(7).into_iter().collect());
-    let mut context: Slots = head.iter().copied().collect();
-    context.extend(&chain);
-    close_attributes(live, &mut head);
-    let mut parts = BTreeMap::from([(face, head)]);
-    let mut reached_edges = FastSlots::default();
-    for &slot in &chain {
-        let mut own = FastSlots::default();
-        own.insert(slot);
-        let mut carriers = Vec::new();
-        if let Some(lp) = table.get(&slot) {
-            ring_unit(table, lp, true, &mut own, &mut carriers, &mut reached_edges);
-        }
-        close_carriers(table, &mut own, carriers);
-        close_attributes(live, &mut own);
-        parts.insert(slot, own);
+fn split_face_unit(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    face: SlotId,
+    record: &Record,
+    scratch: &mut FaceUnitScratch,
+) -> BuiltFaceUnit {
+    let chain = std::mem::take(&mut scratch.chain);
+    scratch.unit.clear();
+    scratch.unit.insert(face);
+    scratch.carriers.clear();
+    if let Some(surface) = record.ref_at(7).and_then(|s| interner.get(s)) {
+        scratch.carriers.push(surface);
     }
-    FaceUnit {
+    close_carriers(
+        live,
+        interner,
+        &mut scratch.unit,
+        &mut scratch.inner_guard,
+        &mut scratch.carriers,
+    );
+    let mut context: Vec<SlotId> = Vec::with_capacity(scratch.unit.len() + chain.len());
+    context.extend_from_slice(scratch.unit.items());
+    context.extend_from_slice(&chain);
+    context.sort_unstable();
+    context.dedup();
+    let mut context_attribs = SmallList::Empty;
+    for &id in &context {
+        if live
+            .table_get(id)
+            .is_some_and(|r| r.name.ends_with("-attrib"))
+        {
+            context_attribs.push_unchecked(id);
+        }
+    }
+    close_attributes(
+        live,
+        interner,
+        &mut scratch.unit,
+        &mut scratch.inner_guard,
+        &mut scratch.pending,
+    );
+    let mut parts = Vec::with_capacity(1 + chain.len());
+    parts.push(finalize_part(face, &scratch.unit, live));
+    scratch.reached_edges.clear();
+    for &slot in &chain {
+        scratch.unit.clear();
+        scratch.unit.insert(slot);
+        scratch.carriers.clear();
+        if let Some(lp) = live.table_get(slot) {
+            ring_unit(live, interner, lp, true, scratch);
+        }
+        close_carriers(
+            live,
+            interner,
+            &mut scratch.unit,
+            &mut scratch.inner_guard,
+            &mut scratch.carriers,
+        );
+        close_attributes(
+            live,
+            interner,
+            &mut scratch.unit,
+            &mut scratch.inner_guard,
+            &mut scratch.pending,
+        );
+        parts.push(finalize_part(slot, &scratch.unit, live));
+    }
+    parts.sort_unstable_by_key(|p| p.anchor);
+    let mut reached_edges = scratch.reached_edges.items().to_vec();
+    reached_edges.sort_unstable();
+    BuiltFaceUnit {
         parts,
         context,
+        context_attribs,
         chain,
         reached_edges,
     }
 }
 
 fn ring_unit(
-    table: &Table<'_>,
+    live: &Live<'_>,
+    interner: &SlotInterner,
     lp: &Record,
     walking: bool,
-    unit: &mut FastSlots,
-    carriers: &mut Vec<i64>,
-    reached_edges: &mut FastSlots,
+    scratch: &mut FaceUnitScratch,
 ) {
-    let mut coedges = lp.ref_at(4);
-    let mut guard = FastSlots::default();
+    let unit = &mut scratch.unit;
+    let guard = &mut scratch.inner_guard;
+    let carriers = &mut scratch.carriers;
+    let reached_edges = &mut scratch.reached_edges;
+    let mut coedges = lp.ref_at(4).and_then(|s| interner.get(s));
+    guard.clear();
     while let Some(ci) = coedges {
         unit.insert(ci);
         if !guard.insert(ci) {
             break;
         }
-        let Some(ce) = table.get(&ci) else { break };
+        let Some(ce) = live.table_get(ci) else { break };
         if !matches!(ce.head(), "coedge" | "tcoedge") {
             break;
         }
         // emit_coedges tests next, previous, partner, edge and owner loop.
         for field in [3, 4, 5, 6, 8] {
-            unit.extend(ce.ref_at(field));
+            if let Some(id) = ce.ref_at(field).and_then(|s| interner.get(s)) {
+                unit.insert(id);
+            }
         }
-        coedges = ce.ref_at(3);
+        coedges = ce.ref_at(3).and_then(|s| interner.get(s));
         // History pcurves are placeholders, but retain their carrier refs too.
         let pcurve_field = if matches!(ce.chunk(9), Some(Token::Long(_))) {
             10
         } else {
             9
         };
-        carriers.extend(ce.ref_at(pcurve_field));
-        if let Some(edge) = ce.ref_at(6).and_then(|ei| table.get(&ei)) {
+        if let Some(id) = ce.ref_at(pcurve_field).and_then(|s| interner.get(s)) {
+            carriers.push(id);
+        }
+        if let Some((ei, edge)) = ce
+            .ref_at(6)
+            .and_then(|s| interner.get(s))
+            .and_then(|id| live.table_get(id).map(|rec| (id, rec)))
+        {
             if matches!(edge.head(), "edge" | "tedge") {
                 if walking {
-                    reached_edges.extend(ce.ref_at(6));
+                    reached_edges.insert(ei);
                 }
                 // emit_edges and emit_vertices read both endpoints and points.
                 for field in [3, 5] {
-                    if let Some(vi) = edge.ref_at(field) {
+                    if let Some(vi) = edge.ref_at(field).and_then(|s| interner.get(s)) {
                         unit.insert(vi);
-                        if let Some(vertex) = table.get(&vi) {
+                        if let Some(vertex) = live.table_get(vi) {
                             if matches!(vertex.head(), "vertex" | "tvertex") {
                                 let point_field = if matches!(vertex.chunk(4), Some(Token::Long(_)))
                                 {
@@ -899,12 +1726,18 @@ fn ring_unit(
                                 } else {
                                     4
                                 };
-                                unit.extend(vertex.ref_at(point_field));
+                                if let Some(pi) =
+                                    vertex.ref_at(point_field).and_then(|s| interner.get(s))
+                                {
+                                    unit.insert(pi);
+                                }
                             }
                         }
                     }
                 }
-                carriers.extend(edge.ref_at(8));
+                if let Some(curve) = edge.ref_at(8).and_then(|s| interner.get(s)) {
+                    carriers.push(curve);
+                }
             }
         }
     }
@@ -912,19 +1745,30 @@ fn ring_unit(
 
 /// Carrier decoders may read referenced records. Never follow topology owners
 /// from here. A carrier that names topology makes that step unsupported.
-fn close_carriers(table: &Table<'_>, unit: &mut FastSlots, mut carriers: Vec<i64>) {
-    let mut visited = FastSlots::default();
+fn close_carriers(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    unit: &mut MarkSet<SlotId>,
+    visited: &mut MarkSet<SlotId>,
+    carriers: &mut Vec<SlotId>,
+) {
+    visited.clear();
     while let Some(slot) = carriers.pop() {
         unit.insert(slot);
         if !visited.insert(slot) {
             continue;
         }
-        if let Some(record) = table.get(&slot) {
+        if let Some(record) = live.table_get(slot) {
             if !is_topology(record) {
-                carriers.extend(record.tokens.iter().filter_map(|token| match token {
-                    Token::Ref(slot) if *slot >= 0 => Some(*slot),
-                    _ => None,
-                }));
+                for token in record.tokens.iter() {
+                    if let Token::Ref(r) = token {
+                        if *r >= 0 {
+                            if let Some(id) = interner.get(*r) {
+                                carriers.push(id);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -933,24 +1777,38 @@ fn close_carriers(table: &Table<'_>, unit: &mut FastSlots, mut carriers: Vec<i64
 /// `emit_attributes` follows `ref_at(0)` and `attribute_next`, then scans
 /// attributes whose owner chain reaches an emitted entity. The owner index
 /// reverses it.
-fn close_attributes(live: &Live<'_>, unit: &mut FastSlots) {
+fn close_attributes(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    unit: &mut MarkSet<SlotId>,
+    attributes: &mut MarkSet<SlotId>,
+    pending: &mut Vec<SlotId>,
+) {
     // Every seed is already in the unit and is visited once. Only the
     // subsequent attribute walk needs a cycle guard.
-    let mut pending = Vec::new();
-    for slot in unit.iter() {
-        pending.extend(live.table.get(slot).and_then(|record| record.ref_at(0)));
-        pending.extend(live.attributes.get(slot).into_iter().flatten().copied());
+    pending.clear();
+    for &id in unit.items() {
+        if let Some(attr) = live
+            .table_get(id)
+            .and_then(|record| record.ref_at(0))
+            .and_then(|s| interner.get(s))
+        {
+            pending.push(attr);
+        }
+        pending.extend(live.attr_iter(id));
     }
-    let mut attributes = FastSlots::default();
+    attributes.clear();
     while let Some(slot) = pending.pop() {
         if attributes.insert(slot) {
             unit.insert(slot);
-            pending.extend(
-                live.table
-                    .get(&slot)
-                    .and_then(|record| attribute_next(record)),
-            );
-            pending.extend(live.attributes.get(&slot).into_iter().flatten().copied());
+            if let Some(next) = live
+                .table_get(slot)
+                .and_then(attribute_next)
+                .and_then(|s| interner.get(s))
+            {
+                pending.push(next);
+            }
+            pending.extend(live.attr_iter(slot));
         }
     }
 }
@@ -990,84 +1848,137 @@ fn face_container_links(face: &Record) -> [Option<i64>; 3] {
     [3, 5, 7].map(|field| face.ref_at(field))
 }
 
+#[derive(PartialEq, Eq)]
+struct ContainerUnit {
+    slots: Vec<SlotId>,
+    shells: SmallList<SlotId>,
+    saved_edges: SmallList<SlotId>,
+    fast_eligible: bool,
+    row_slots: Vec<SlotId>,
+    kept_faces: Vec<i64>,
+}
+
 /// Container closure follows complete chains, but does not enter face loops.
-fn container_unit(live: &Live<'_>, body: i64) -> FastSlots {
-    let mut unit = FastSlots::default();
-    let mut pending = vec![body];
-    while let Some(slot) = pending.pop() {
-        if !unit.insert(slot) {
+fn container_unit(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    body: SlotId,
+    saved_limit: Option<i64>,
+    unit: &mut MarkSet<SlotId>,
+    pending: &mut Vec<SlotId>,
+) -> ContainerUnit {
+    unit.clear();
+    pending.clear();
+    pending.push(body);
+    while let Some(id) = pending.pop() {
+        if !unit.insert(id) {
             continue;
         }
-        let Some(record) = live.table.get(&slot) else {
+        let Some(record) = live.table_get(id) else {
             continue;
         };
-        if let Some(incoming) = live.incoming.get(&slot) {
-            pending.extend(incoming.iter().copied().filter(|child| {
-                live.table
-                    .get(child)
-                    .is_some_and(|child| match (record.head(), child.head()) {
-                        ("body", "lump" | "region") => child.ref_at(5) == Some(slot),
-                        ("lump" | "region", "shell") => child.ref_at(7) == Some(slot),
-                        ("shell" | "subshell", "subshell") => child.ref_at(3) == Some(slot),
-                        _ => false,
-                    })
-            }));
+        let slot_i64 = interner.slot(id);
+        for child_id in live.incoming[id.idx()].iter() {
+            let Some(child) = live.table_get(child_id) else {
+                continue;
+            };
+            let matches_owner = match (record.head(), child.head()) {
+                ("body", "lump" | "region") => child.ref_at(5) == Some(slot_i64),
+                ("lump" | "region", "shell") => child.ref_at(7) == Some(slot_i64),
+                ("shell" | "subshell", "subshell") => child.ref_at(3) == Some(slot_i64),
+                _ => false,
+            };
+            if matches_owner {
+                pending.push(child_id);
+            }
         }
         if record.head() == "face" {
-            pending.extend(face_container_links(record).into_iter().flatten());
+            for field in face_container_links(record).into_iter().flatten() {
+                if let Some(child_id) = interner.get(field) {
+                    pending.push(child_id);
+                }
+            }
         } else {
             // Includes region/shell chains, subshell ancestors, wires, their
             // coedge rings, endpoints, carriers, transforms and attribute chains.
-            pending.extend(record.tokens.iter().filter_map(|token| match token {
-                Token::Ref(slot) if *slot >= 0 => Some(*slot),
-                _ => None,
-            }));
+            for token in record.tokens.iter() {
+                if let Token::Ref(r) = token {
+                    if *r >= 0 {
+                        if let Some(child_id) = interner.get(*r) {
+                            pending.push(child_id);
+                        }
+                    }
+                }
+            }
         }
     }
-    unit
-}
-
-fn append_containers(target: &mut AsmHistoricalTopology, source: AsmHistoricalTopology) {
-    target.bodies = source.bodies;
-    target.regions = source.regions;
-    target.shells = source.shells;
-    target.body_regions = source.body_regions;
-    target.region_shells = source.region_shells;
-    target.shell_faces = source.shell_faces;
-    target.shell_wire_edges = source.shell_wire_edges;
-    target.shell_free_vertices = source.shell_free_vertices;
-    target.body_design_links = source.body_design_links;
-}
-
-fn container_rows(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    live: &Live<'_>,
-    slots: &[i64],
-    bytes: &[u8],
-) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    let records: Vec<_> = slots
-        .iter()
-        .filter_map(|slot| live.table.get(slot))
-        .filter(|record| {
-            matches!(
-                record.head(),
-                "body" | "lump" | "region" | "shell" | "subshell" | "face"
-            ) || record.name.ends_with("-attrib")
-        })
-        .copied()
-        .collect();
-    let kept_faces = records
-        .iter()
-        .filter(|record| {
-            record.head() == "face"
+    let mut slots: Vec<SlotId> = unit.items().to_vec();
+    slots.sort_unstable();
+    let mut shells = SmallList::Empty;
+    let mut saved_edges = SmallList::Empty;
+    let mut fast_eligible = true;
+    let mut row_slots = Vec::new();
+    let mut kept_faces = Vec::new();
+    for &id in &slots {
+        let Some(record) = live.table_get(id) else {
+            continue;
+        };
+        let head = record.head();
+        if head == "shell" {
+            shells.push_unchecked(id);
+        }
+        if matches!(head, "edge" | "tedge")
+            && saved_limit.is_some_and(|limit| (1..limit).contains(&interner.slot(id)))
+        {
+            saved_edges.push_unchecked(id);
+        }
+        if fast_eligible {
+            let bad_head = matches!(
+                head,
+                "wire" | "loop" | "coedge" | "tcoedge" | "edge" | "tedge" | "vertex" | "tvertex"
+            );
+            let bad_next_face = head == "face"
+                && record
+                    .ref_at(3)
+                    .and_then(|next| interner.get(next))
+                    .and_then(|next| live.table_get(next))
+                    .is_some_and(|next| next.head() != "face");
+            let bad_attr = record
+                .ref_at(0)
+                .and_then(|attr| interner.get(attr))
+                .and_then(|attr| live.table_get(attr))
+                .is_some_and(|attr| !attr.name.ends_with("-attrib"));
+            if bad_head || bad_next_face || bad_attr {
+                fast_eligible = false;
+            }
+        }
+        if matches!(
+            head,
+            "body" | "lump" | "region" | "shell" | "subshell" | "face"
+        ) || record.name.ends_with("-attrib")
+        {
+            row_slots.push(id);
+            if head == "face"
                 && record.ref_at(5).is_some()
                 && record
                     .ref_at(7)
-                    .is_some_and(|surface| live.table.contains_key(&surface))
-        })
-        .filter_map(|record| i64::try_from(record.index).ok())
-        .collect::<Vec<_>>();
-    container_rows_precollected(ctx, &records, &kept_faces, bytes)
+                    .and_then(|surface| interner.get(surface))
+                    .is_some_and(|surface| live.contains(surface))
+            {
+                if let Ok(face_idx) = i64::try_from(record.index) {
+                    kept_faces.push(face_idx);
+                }
+            }
+        }
+    }
+    ContainerUnit {
+        slots,
+        shells,
+        saved_edges,
+        fast_eligible,
+        row_slots,
+        kept_faces,
+    }
 }
 
 fn container_rows_precollected(
@@ -1153,7 +2064,7 @@ enum ParallelStepPlan<'a> {
         ordinal: usize,
         newer_ordinal: usize,
         changed: Slots,
-        restamped: Slots,
+        restamped: Vec<i64>,
         input_records: Vec<&'a Record>,
         container: ParallelContainerPlan<'a>,
         ordered_keys: Vec<i64>,
@@ -1304,30 +2215,26 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
         archived_ids,
         |ordinal, versions| {
             stats.full_records += versions.len();
-            let changed: Slots = if let Some(newer_index) = newer_index {
-                states[newer_index]
+            // What the plans so far leave of the work.
+            let left = work_left - total_work;
+            let cost = if let Some(index) = newer_index {
+                let changed: Slots = states[index]
                     .changes
                     .iter()
                     .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
                     .filter(|slot| {
                         match (
-                            binder.live.table.get(slot),
+                            binder.live_record_at(*slot),
                             versions
                                 .get(slot)
                                 .and_then(|revision| archive.get(*revision)),
                         ) {
-                            (Some(current), Some(next)) => !std::ptr::eq(*current, next),
+                            (Some(current), Some(next)) => !std::ptr::eq(current, next),
                             (None, None) => false,
                             _ => true,
                         }
                     })
-                    .collect()
-            } else {
-                versions.keys().copied().collect()
-            };
-            // What the plans so far leave of the work.
-            let left = work_left - total_work;
-            let cost = if let Some(index) = newer_index {
+                    .collect();
                 stats.steps += 1;
                 let diff: Vec<(i64, Option<i64>)> = changed
                     .iter()
@@ -1343,11 +2250,14 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
                     None => return ControlFlow::Break(()),
                 }
             } else {
-                if binder.update(&changed, versions).is_none() {
+                let Some(init_ids) = binder.intern_slots(versions.keys().copied()) else {
+                    return ControlFlow::Break(());
+                };
+                if binder.update_ids(&init_ids, versions).is_none() {
                     return ControlFlow::Break(());
                 }
                 binder.rebuild_units();
-                let cost = work_units(binder.live.table.len());
+                let cost = work_units(binder.live.len());
                 (cost <= left).then(|| {
                     initial_versions.clone_from(versions);
                     plans.push(ParallelStepPlan::Initial {
@@ -1472,35 +2382,29 @@ impl Fold<'_> {
                             .entry("container-complex-decode")
                             .or_default() += 1;
                     }
-                    let ordered_shown = if restamped.is_empty() {
-                        None
-                    } else {
-                        let mut shown: FastSlots = ordered_keys.iter().copied().collect();
-                        shown.extend(&restamped);
-                        Some(sorted_slots(&shown))
-                    };
-                    let ordered_shown_containers = if restamped.is_empty() {
-                        None
-                    } else {
-                        let mut shown_containers: FastSlots =
-                            ordered_container_keys.iter().copied().collect();
-                        shown_containers.extend(&restamped);
-                        Some(sorted_slots(&shown_containers))
-                    };
-                    let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
-                    let shown_containers_slice = ordered_shown_containers
-                        .as_deref()
-                        .unwrap_or(&ordered_container_keys);
                     let current = &mut self.current;
-                    let mut prior = current.project(shown_slice, false);
-                    let containers = current.project(shown_containers_slice, true);
-                    append_containers(&mut prior, containers);
-                    current.replace(*part, &ordered_keys, false);
+                    let mut prior = AsmHistoricalTopology::default();
+                    let mut older = AsmHistoricalTopology::default();
+                    current.replace_diff(
+                        *part,
+                        &ordered_keys,
+                        &restamped,
+                        &changed,
+                        false,
+                        (&mut prior, &mut older),
+                    );
                     if let Some(cpart) = container_part {
-                        current.replace(*cpart, &ordered_container_keys, true);
+                        current.replace_diff(
+                            *cpart,
+                            &ordered_container_keys,
+                            &restamped,
+                            &changed,
+                            true,
+                            (&mut prior, &mut older),
+                        );
+                    } else if !restamped.is_empty() {
+                        current.project_both(&restamped, true, &mut prior, &mut older);
                     }
-                    let mut older = current.project(shown_slice, false);
-                    append_containers(&mut older, current.project(shown_containers_slice, true));
                     self.jobs.push(TransitionJob {
                         newer_ordinal,
                         older_state_id: states[ordinal].state_id,
@@ -1712,22 +2616,24 @@ fn try_bind_parallel(
 fn decode_slots(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     live: &Live<'_>,
+    interner: &SlotInterner,
     slots: &Slots,
     bytes: &[u8],
     stats: &mut Statistics,
     work: &WorkBudget,
-    subtypes: Option<&cadmpeg_asm::nurbs::toks::SubtypeTable>,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    let ordered: Vec<i64> = slots.iter().copied().collect();
-    decode_ordered_slots(
+    let records: Vec<&Record> = slots
+        .iter()
+        .filter_map(|&slot| interner.get(slot).and_then(|id| live.table_get(id)))
+        .collect();
+    decode_record_list(
         ctx,
-        live,
-        &ordered,
+        &records,
         bytes,
         &DecodeSlotsEnv {
             header: None,
             work,
-            subtypes,
+            subtypes: None,
         },
         stats,
     )
@@ -1739,18 +2645,13 @@ struct DecodeSlotsEnv<'a> {
     subtypes: Option<&'a cadmpeg_asm::nurbs::toks::SubtypeTable>,
 }
 
-fn decode_ordered_slots(
+fn decode_record_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    live: &Live<'_>,
-    slots: &[i64],
+    records: &[&Record],
     bytes: &[u8],
     env: &DecodeSlotsEnv<'_>,
     stats: &mut Statistics,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    let records = slots
-        .iter()
-        .filter_map(|slot| live.table.get(slot).copied())
-        .collect::<Vec<_>>();
     if !env.work.charge_by(work_units(records.len())) {
         return Ok(None);
     }
@@ -1761,7 +2662,7 @@ fn decode_ordered_slots(
         Some(table) => (env.header, table),
         None => {
             parsed = cadmpeg_asm::asm_header::parse(bytes).map(|header| header.metadata);
-            local = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&records)
+            local = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(records)
                 .with_save_format_version(
                     parsed
                         .as_ref()
@@ -1770,7 +2671,7 @@ fn decode_ordered_slots(
             (parsed.as_ref(), &local)
         }
     };
-    let result = crate::brep::decode_history_with_subtypes(ctx, &records, bytes, header, subtypes);
+    let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
     let decoded = match result {
         Ok(decoded) => decoded,
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
@@ -1779,21 +2680,161 @@ fn decode_ordered_slots(
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
 
+#[inline]
+fn sorted_meets_compact_set(sorted: &[SlotId], set: &CompactSet) -> bool {
+    if sorted.len() <= set.len() {
+        sorted.iter().any(|&id| set.contains(id))
+    } else {
+        set.items()
+            .iter()
+            .any(|id| sorted.binary_search(id).is_ok())
+    }
+}
+
+#[inline]
+fn sorted_meets_map(sorted: &[SlotId], map: &FastMap<SlotId, u32>) -> bool {
+    if sorted.len() <= map.len() {
+        sorted.iter().any(|id| map.contains_key(id))
+    } else {
+        map.keys().any(|id| sorted.binary_search(id).is_ok())
+    }
+}
+
+#[inline]
+fn compact_set_meets_mark(set: &CompactSet, probe: &MarkSet<SlotId>) -> bool {
+    if set.len() <= probe.len() {
+        set.items().iter().any(|&id| probe.contains(id))
+    } else {
+        probe.items().iter().any(|&id| set.contains(id))
+    }
+}
+
+#[inline]
+fn compact_set_meets_mark_filtered(
+    set: &CompactSet,
+    probe: &MarkSet<SlotId>,
+    pred: impl Fn(SlotId) -> bool,
+) -> bool {
+    if set.len() <= probe.len() {
+        set.items().iter().any(|&id| probe.contains(id) && pred(id))
+    } else {
+        probe.items().iter().any(|&id| set.contains(id) && pred(id))
+    }
+}
+
+#[inline]
+fn meets_map_mark(map: &FastMap<SlotId, u32>, probe: &MarkSet<SlotId>) -> bool {
+    if map.len() <= probe.len() {
+        map.keys().any(|&id| probe.contains(id))
+    } else {
+        probe.items().iter().any(|id| map.contains_key(id))
+    }
+}
+
+#[inline]
+fn meets_map_mark_filtered(
+    map: &FastMap<SlotId, u32>,
+    probe: &MarkSet<SlotId>,
+    pred: impl Fn(SlotId) -> bool,
+) -> bool {
+    if map.len() <= probe.len() {
+        map.keys().any(|&id| probe.contains(id) && pred(id))
+    } else {
+        probe
+            .items()
+            .iter()
+            .any(|&id| map.contains_key(&id) && pred(id))
+    }
+}
+
+#[inline]
+fn refcount_inc(map: &mut FastMap<SlotId, u32>, key: SlotId) {
+    *map.entry(key).or_insert(0) += 1;
+}
+
+#[inline]
+fn refcount_dec(map: &mut FastMap<SlotId, u32>, key: SlotId) {
+    if let std::collections::hash_map::Entry::Occupied(mut entry) = map.entry(key) {
+        if *entry.get() <= 1 {
+            entry.remove();
+        } else {
+            *entry.get_mut() -= 1;
+        }
+    }
+}
+
+fn sorted_slice_i64(slots: &[SlotId], interner: &SlotInterner) -> Vec<i64> {
+    let mut out: Vec<i64> = slots.iter().map(|&id| interner.slot(id)).collect();
+    if interner.has_overflow() {
+        out.sort_unstable();
+    }
+    out
+}
+
+fn sorted_slice_records<'a>(
+    slots: &[SlotId],
+    live: &Live<'a>,
+    interner: &SlotInterner,
+) -> Vec<&'a Record> {
+    if interner.has_overflow() {
+        let mut pairs: Vec<(i64, &'a Record)> = slots
+            .iter()
+            .filter_map(|&id| live.table_get(id).map(|rec| (interner.slot(id), rec)))
+            .collect();
+        pairs.sort_unstable_by_key(|&(slot, _)| slot);
+        pairs.into_iter().map(|(_, rec)| rec).collect()
+    } else {
+        slots.iter().filter_map(|&id| live.table_get(id)).collect()
+    }
+}
+
+fn built_units_slot_set<'a>(
+    units: impl Iterator<Item = &'a BuiltFaceUnit>,
+    cap: usize,
+) -> MarkSet<SlotId> {
+    let mut set = MarkSet::with_capacity(cap);
+    for unit in units {
+        for part in &unit.parts {
+            set.extend(part.slots.iter().copied());
+        }
+    }
+    set
+}
+
 struct Definition {
     owner: (i64, usize),
     tokens: std::sync::Arc<[Token]>,
     position: usize,
 }
 
+enum ContainerOutcome {
+    None,
+    Borrowed(SlotId),
+    Multi,
+}
+
+struct PreparedIncremental {
+    reason: Option<&'static str>,
+    container: ContainerOutcome,
+    fast_containers: bool,
+}
+
 struct Binder<'a> {
+    interner: SlotInterner,
     live: Live<'a>,
     archive: &'a HistoricalRecordArchive,
     units: Units,
-    containers: FastMap<i64, FastSlots>,
-    container_reverse: FastMap<i64, FastSet<i64>>,
-    orphan_containers: FastSet<i64>,
-    saved_edges: FastSlots,
-    wires: FastSlots,
+    containers: FastMap<SlotId, ContainerUnit>,
+    container_reverse: Vec<SmallList<SlotId>>,
+    orphan_containers: CompactSet,
+    saved_edges: CompactSet,
+    free_saved_edges: CompactSet,
+    free_saved_edge_deps: FastMap<SlotId, u32>,
+    free_edges: CompactSet,
+    free_edge_targets: FastMap<SlotId, u32>,
+    free_vertices: CompactSet,
+    free_vertex_targets: FastMap<SlotId, u32>,
+    wires: CompactSet,
     revision_subtypes: FastMap<i64, Subtypes>,
     saved_limit: Option<i64>,
     header: Option<&'a cadmpeg_asm::kernel_header::KernelHeader>,
@@ -1801,6 +2842,33 @@ struct Binder<'a> {
     source_subtypes: Option<&'a cadmpeg_asm::nurbs::toks::SubtypeTable>,
     definitions: Vec<Definition>,
     work: &'a WorkBudget,
+    face_scratch: FaceUnitScratch,
+    container_unit_scratch: MarkSet<SlotId>,
+    container_pending_scratch: Vec<SlotId>,
+    revisions_scratch: Vec<SlotId>,
+    restamped_scratch: MarkSet<SlotId>,
+    expanded_scratch: MarkSet<SlotId>,
+    all_targets_scratch: MarkSet<SlotId>,
+    targets_scratch: MarkSet<SlotId>,
+    touched_scratch: MarkSet<PartId>,
+    rebuilt_scratch: MarkSet<SlotId>,
+    dirty_scratch: MarkSet<PartId>,
+    first_scratch: MarkSet<PartId>,
+    second_scratch: MarkSet<PartId>,
+    old_first_scratch: MarkSet<SlotId>,
+    new_first_scratch: MarkSet<SlotId>,
+    keys_scratch: MarkSet<SlotId>,
+    input_scratch: MarkSet<SlotId>,
+    seen_faces_scratch: MarkSet<SlotId>,
+    affected_bodies_scratch: MarkSet<SlotId>,
+    old_inert_scratch: MarkSet<SlotId>,
+    old_container_covered_scratch: MarkSet<SlotId>,
+    container_keys_scratch: MarkSet<SlotId>,
+    old_changed_edges_scratch: MarkSet<SlotId>,
+    unit_transitions: UnitTransitions,
+    post_dirty_pids: Vec<PartId>,
+    dirty_new_anchors: Vec<(SlotId, SlotId)>,
+    wires_pending: Vec<SlotId>,
 }
 
 impl<'a> Binder<'a> {
@@ -1809,39 +2877,244 @@ impl<'a> Binder<'a> {
         saved_limit: Option<i64>,
         work: &'a WorkBudget,
     ) -> Self {
+        let mut record_count = 0_usize;
+        let mut max_slot = 0_usize;
+        let mut revision_subtypes = FastMap::default();
+        for (revision, record) in archive.iter() {
+            record_count += 1;
+            max_slot = max_slot.max(record.index);
+            let meta = Subtypes::of(record);
+            if !meta.definitions.is_empty() || !meta.references.is_empty() {
+                revision_subtypes.insert(revision, meta);
+            }
+        }
+        let direct_cap = if record_count > 0
+            && record_count
+                .max(1024)
+                .checked_mul(2)
+                .is_none_or(|limit| max_slot < limit)
+        {
+            max_slot + 1
+        } else {
+            0
+        };
+        let interner = SlotInterner::new(direct_cap);
+        let cap = interner.len();
+        let mut container_reverse = Vec::new();
+        container_reverse.resize_with(cap, SmallList::default);
         Self {
+            interner,
+            live: Live::new(cap),
+            archive,
+            units: Units::with_capacity(cap),
+            containers: FastMap::default(),
+            container_reverse,
+            orphan_containers: CompactSet::default(),
+            saved_edges: CompactSet::default(),
+            free_saved_edges: CompactSet::default(),
+            free_saved_edge_deps: FastMap::default(),
+            free_edges: CompactSet::default(),
+            free_edge_targets: FastMap::default(),
+            free_vertices: CompactSet::default(),
+            free_vertex_targets: FastMap::default(),
+            wires: CompactSet::default(),
+            revision_subtypes,
             saved_limit,
             header: None,
-            work,
             subtype_table: None,
             source_subtypes: None,
             definitions: Vec::new(),
-            archive,
-            live: Live::new(),
-            units: Units::default(),
-            containers: FastMap::default(),
-            container_reverse: FastMap::default(),
-            orphan_containers: FastSet::default(),
-            saved_edges: FastSlots::default(),
-            wires: FastSlots::default(),
-            revision_subtypes: archive
-                .iter()
-                .filter_map(|(revision, record)| {
-                    let meta = Subtypes::of(record);
-                    (!meta.definitions.is_empty() || !meta.references.is_empty())
-                        .then_some((revision, meta))
-                })
-                .collect(),
+            work,
+            face_scratch: FaceUnitScratch::with_capacity(cap),
+            container_unit_scratch: MarkSet::with_capacity(cap),
+            container_pending_scratch: Vec::with_capacity(64),
+            revisions_scratch: Vec::new(),
+            restamped_scratch: MarkSet::with_capacity(cap),
+            expanded_scratch: MarkSet::with_capacity(cap),
+            all_targets_scratch: MarkSet::with_capacity(cap),
+            targets_scratch: MarkSet::with_capacity(cap),
+            touched_scratch: MarkSet::default(),
+            rebuilt_scratch: MarkSet::with_capacity(cap),
+            dirty_scratch: MarkSet::default(),
+            first_scratch: MarkSet::default(),
+            second_scratch: MarkSet::default(),
+            old_first_scratch: MarkSet::with_capacity(cap),
+            new_first_scratch: MarkSet::with_capacity(cap),
+            keys_scratch: MarkSet::with_capacity(cap),
+            input_scratch: MarkSet::with_capacity(cap),
+            seen_faces_scratch: MarkSet::with_capacity(cap),
+            affected_bodies_scratch: MarkSet::with_capacity(cap),
+            old_inert_scratch: MarkSet::with_capacity(cap),
+            old_container_covered_scratch: MarkSet::with_capacity(cap),
+            container_keys_scratch: MarkSet::with_capacity(cap),
+            old_changed_edges_scratch: MarkSet::with_capacity(cap),
+            unit_transitions: UnitTransitions::default(),
+            post_dirty_pids: Vec::new(),
+            dirty_new_anchors: Vec::new(),
+            wires_pending: Vec::new(),
         }
     }
 
-    fn definitions_changed(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> bool {
-        changed.iter().any(|slot| {
+    #[inline]
+    fn ensure_slot_cap(&mut self) {
+        let cap = self.interner.len();
+        self.live.ensure_cap(cap);
+        self.units.ensure_cap(cap);
+        if self.container_reverse.len() < cap {
+            self.container_reverse.resize_with(cap, SmallList::default);
+        }
+    }
+
+    #[inline]
+    fn live_record_at(&self, slot: i64) -> Option<&'a Record> {
+        let id = self.interner.get(slot)?;
+        self.live.table_get(id)
+    }
+
+    fn intern_slots(&mut self, slots: impl IntoIterator<Item = i64>) -> Option<Vec<SlotId>> {
+        let mut out = Vec::new();
+        for slot in slots {
+            out.push(self.interner.intern(slot)?);
+        }
+        self.ensure_slot_cap();
+        Some(out)
+    }
+
+    fn add_free_edge(&mut self, id: SlotId) {
+        let Some(record) = self.live.table_get(id) else {
+            return;
+        };
+        if !matches!(record.head(), "edge" | "tedge") || !self.units.edge_users_empty(id) {
+            return;
+        }
+        if !self.free_edges.insert(id) {
+            return;
+        }
+        for field in [3, 5, 8] {
+            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
+                refcount_inc(&mut self.free_edge_targets, target);
+            }
+        }
+    }
+
+    fn remove_free_edge(&mut self, id: SlotId) {
+        if !self.free_edges.remove(id) {
+            return;
+        }
+        let Some(record) = self.live.table_get(id) else {
+            return;
+        };
+        for field in [3, 5, 8] {
+            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
+                refcount_dec(&mut self.free_edge_targets, target);
+            }
+        }
+    }
+
+    fn add_free_vertex(&mut self, id: SlotId) {
+        let Some(record) = self.live.table_get(id) else {
+            return;
+        };
+        if !matches!(record.head(), "vertex" | "tvertex") || !self.units.reverse_empty(id) {
+            return;
+        }
+        if !self.free_vertices.insert(id) {
+            return;
+        }
+        for token in record.tokens.iter() {
+            if let Token::Ref(r) = token {
+                if *r >= 0 {
+                    if let Some(target) = self.interner.get(*r) {
+                        refcount_inc(&mut self.free_vertex_targets, target);
+                    }
+                }
+            }
+        }
+    }
+
+    fn remove_free_vertex(&mut self, id: SlotId) {
+        if !self.free_vertices.remove(id) {
+            return;
+        }
+        let Some(record) = self.live.table_get(id) else {
+            return;
+        };
+        for token in record.tokens.iter() {
+            if let Token::Ref(r) = token {
+                if *r >= 0 {
+                    if let Some(target) = self.interner.get(*r) {
+                        refcount_dec(&mut self.free_vertex_targets, target);
+                    }
+                }
+            }
+        }
+    }
+
+    fn add_free_saved_edge(&mut self, id: SlotId) -> bool {
+        let Some(record) = self.live.table_get(id) else {
+            return false;
+        };
+        if !self.saved_edges.contains(id)
+            || !matches!(record.head(), "edge" | "tedge")
+            || !self.units.edge_users_empty(id)
+        {
+            return false;
+        }
+        if !self.free_saved_edges.insert(id) {
+            return false;
+        }
+        for field in [3, 5, 8] {
+            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
+                refcount_inc(&mut self.free_saved_edge_deps, target);
+            }
+        }
+        true
+    }
+
+    fn remove_free_saved_edge(&mut self, id: SlotId) {
+        if !self.free_saved_edges.remove(id) {
+            return;
+        }
+        let Some(record) = self.live.table_get(id) else {
+            return;
+        };
+        for field in [3, 5, 8] {
+            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
+                refcount_dec(&mut self.free_saved_edge_deps, target);
+            }
+        }
+    }
+
+    fn sync_unit_transitions(&mut self) {
+        let edges = std::mem::take(&mut self.unit_transitions.edges);
+        for edge in edges {
+            if self.units.edge_users_empty(edge) {
+                self.add_free_edge(edge);
+                self.add_free_saved_edge(edge);
+            } else {
+                self.remove_free_edge(edge);
+                self.remove_free_saved_edge(edge);
+            }
+        }
+        let slots = std::mem::take(&mut self.unit_transitions.slots);
+        for slot in slots {
+            if self.units.reverse_empty(slot) {
+                self.add_free_vertex(slot);
+            } else {
+                self.remove_free_vertex(slot);
+            }
+        }
+        self.unit_transitions.clear();
+    }
+
+    fn definitions_changed_ids(&self, changed: &[SlotId], versions: &FastMap<i64, i64>) -> bool {
+        changed.iter().any(|&id| {
+            let slot = self.interner.slot(id);
             self.definitions
-                .binary_search_by_key(slot, |definition| definition.owner.0)
+                .binary_search_by_key(&slot, |definition| definition.owner.0)
                 .is_ok()
                 || versions
-                    .get(slot)
+                    .get(&slot)
                     .and_then(|r| self.revision_subtypes.get(r))
                     .is_some_and(|s| !s.definitions.is_empty())
         })
@@ -1849,48 +3122,81 @@ impl<'a> Binder<'a> {
 
     // A byte-equivalent restamp only changes the revision. Its incoming
     // links, subtype positions and attribute ownership are unchanged.
-    fn restamp(&mut self, restamped: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
-        for slot in restamped {
-            let next = self.archive.get(*versions.get(slot)?)?;
-            if i64::try_from(next.index).ok() != Some(*slot) {
+    fn restamp_ids(&mut self, restamped: &[SlotId], versions: &FastMap<i64, i64>) -> Option<()> {
+        for &id in restamped {
+            let slot = self.interner.slot(id);
+            let next = self.archive.get(*versions.get(&slot)?)?;
+            if i64::try_from(next.index).ok() != Some(slot) {
                 return None;
             }
-            *self.live.table.get_mut(slot)? = next;
+            self.live.restamp(id, next)?;
         }
         Some(())
     }
 
+    #[cfg(test)]
     fn update(&mut self, changed: &Slots, versions: &FastMap<i64, i64>) -> Option<()> {
-        let defs_changed = self.definitions_changed(changed, versions);
+        let ids = self.intern_slots(changed.iter().copied())?;
+        self.update_ids(&ids, versions).map(|_| ())
+    }
+
+    fn update_ids(&mut self, changed: &[SlotId], versions: &FastMap<i64, i64>) -> Option<bool> {
+        let defs_changed = self.definitions_changed_ids(changed, versions);
         if defs_changed {
             self.subtype_table = None;
-        }
-        for &slot in changed {
-            if defs_changed {
-                let start = self.definitions.partition_point(|d| d.owner.0 < slot);
-                let end = self.definitions.partition_point(|d| d.owner.0 <= slot);
-                let definitions = versions
-                    .get(&slot)
-                    .and_then(|revision| {
+            if self.definitions.is_empty() {
+                for &id in changed {
+                    let slot = self.interner.slot(id);
+                    if let Some((record, meta)) = versions.get(&slot).and_then(|revision| {
                         Some((
                             self.archive.get(*revision)?,
                             self.revision_subtypes.get(revision)?,
                         ))
-                    })
-                    .into_iter()
-                    .flat_map(|(record, meta)| {
-                        meta.definitions
-                            .iter()
-                            .enumerate()
-                            .map(move |(ordinal, &position)| Definition {
+                    }) {
+                        for (ordinal, &position) in meta.definitions.iter().enumerate() {
+                            self.definitions.push(Definition {
                                 owner: (slot, ordinal),
                                 tokens: record.tokens.clone(),
                                 position,
-                            })
-                    });
-                self.definitions.splice(start..end, definitions);
+                            });
+                        }
+                    }
+                }
+                self.definitions.sort_unstable_by_key(|d| d.owner);
+            } else {
+                for &id in changed {
+                    let slot = self.interner.slot(id);
+                    let start = self.definitions.partition_point(|d| d.owner.0 < slot);
+                    let end = self.definitions.partition_point(|d| d.owner.0 <= slot);
+                    let definitions = versions
+                        .get(&slot)
+                        .and_then(|revision| {
+                            Some((
+                                self.archive.get(*revision)?,
+                                self.revision_subtypes.get(revision)?,
+                            ))
+                        })
+                        .into_iter()
+                        .flat_map(|(record, meta)| {
+                            meta.definitions
+                                .iter()
+                                .enumerate()
+                                .map(move |(ordinal, &position)| Definition {
+                                    owner: (slot, ordinal),
+                                    tokens: record.tokens.clone(),
+                                    position,
+                                })
+                        });
+                    self.definitions.splice(start..end, definitions);
+                }
             }
-            self.live.remove(slot);
+        }
+        for &id in changed {
+            self.remove_free_edge(id);
+            self.remove_free_vertex(id);
+            self.remove_free_saved_edge(id);
+            self.live.remove(id, &self.interner);
+            let slot = self.interner.slot(id);
             if let Some(revision) = versions.get(&slot) {
                 let record = self.archive.get(*revision)?;
                 if i64::try_from(record.index).ok() != Some(slot) {
@@ -1901,48 +3207,138 @@ impl<'a> Binder<'a> {
                     .get(revision)
                     .map(|meta| meta.references.clone())
                     .unwrap_or_default();
-                self.live.insert(slot, record, references);
+                self.live
+                    .insert(id, record, references, &mut self.interner)?;
+                self.ensure_slot_cap();
+                self.add_free_edge(id);
+                self.add_free_vertex(id);
             }
         }
-        for &slot in changed {
-            self.refresh_orphan(slot);
+        let mut saved_edge_added = false;
+        for &id in changed {
+            self.refresh_orphan(id);
+            let slot = self.interner.slot(id);
             if self
                 .saved_limit
                 .is_some_and(|limit| (1..limit).contains(&slot))
             {
                 if self
                     .live
-                    .table
-                    .get(&slot)
+                    .table_get(id)
                     .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
                 {
-                    self.saved_edges.insert(slot);
+                    self.saved_edges.insert(id);
+                    saved_edge_added |= self.add_free_saved_edge(id);
                 } else {
-                    self.saved_edges.remove(&slot);
+                    self.saved_edges.remove(id);
                 }
             }
         }
-        self.live.valid_changes(changed).then_some(())
+        self.live
+            .valid_changes(changed, &self.interner)
+            .then_some(saved_edge_added)
     }
 
-    fn resolution_changes(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> Slots {
-        if !self.definitions_changed(changed, versions) {
-            return changed.clone();
+    #[cfg(test)]
+    fn resolution_changes(&mut self, changed: &Slots, versions: &FastMap<i64, i64>) -> Slots {
+        let ids = self.intern_slots(changed.iter().copied()).unwrap();
+        self.resolution_changes_into(&ids, versions);
+        self.expanded_scratch
+            .items()
+            .iter()
+            .map(|&id| self.interner.slot(id))
+            .collect()
+    }
+
+    fn resolution_changes_into(&mut self, changed: &[SlotId], versions: &FastMap<i64, i64>) {
+        self.expanded_scratch.clear();
+        if !self.definitions_changed_ids(changed, versions) {
+            self.expanded_scratch.extend(changed.iter().copied());
+            return;
         }
-        let mut next: BTreeMap<_, _> = self
+        let no_shift = changed.iter().all(|&id| {
+            let slot = self.interner.slot(id);
+            let start = self.definitions.partition_point(|d| d.owner.0 < slot);
+            let end = self.definitions.partition_point(|d| d.owner.0 <= slot);
+            let old_count = end - start;
+            let new_count = versions
+                .get(&slot)
+                .and_then(|r| self.revision_subtypes.get(r))
+                .map_or(0, |m| m.definitions.len());
+            old_count == new_count
+        });
+        if no_shift {
+            self.expanded_scratch.extend(changed.iter().copied());
+            for &id in &self.live.none_ref_slots {
+                self.expanded_scratch.insert(id);
+            }
+            let defs_len = self.definitions.len();
+            if self.live.max_def_user_idx >= defs_len {
+                for (&idx, users) in &self.live.def_users {
+                    if idx >= defs_len {
+                        self.expanded_scratch.extend(users.iter().copied());
+                    }
+                }
+            }
+            let mut pending: Vec<SlotId> = self.expanded_scratch.items().to_vec();
+            while let Some(owner_id) = pending.pop() {
+                let owner_slot = self.interner.slot(owner_id);
+                let start = self.definitions.partition_point(|d| d.owner.0 < owner_slot);
+                let end = self
+                    .definitions
+                    .partition_point(|d| d.owner.0 <= owner_slot);
+                for idx in start..end {
+                    if let Some(users) = self.live.def_users.get(&idx) {
+                        for &user in users {
+                            if self.expanded_scratch.insert(user) {
+                                pending.push(user);
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(test)]
+            {
+                let reference = self.resolution_changes_full_set(changed, versions);
+                let actual: Slots = self
+                    .expanded_scratch
+                    .items()
+                    .iter()
+                    .map(|&id| self.interner.slot(id))
+                    .collect();
+                assert_eq!(actual, reference);
+            }
+            return;
+        }
+        let out = self.resolution_changes_full_set(changed, versions);
+        for slot in out {
+            if let Some(id) = self.interner.intern(slot) {
+                self.expanded_scratch.insert(id);
+            }
+        }
+        self.ensure_slot_cap();
+    }
+
+    fn resolution_changes_full_set(
+        &self,
+        changed: &[SlotId],
+        versions: &FastMap<i64, i64>,
+    ) -> Slots {
+        let mut next: BTreeMap<i64, &[Option<usize>]> = self
             .live
             .subtype_references
             .iter()
-            .map(|(&slot, references)| (slot, references.as_slice()))
+            .map(|(&id, references)| (self.interner.slot(id), references.as_slice()))
             .collect();
-        for slot in changed {
-            next.remove(slot);
+        for &id in changed {
+            let slot = self.interner.slot(id);
+            next.remove(&slot);
             if let Some(meta) = versions
-                .get(slot)
+                .get(&slot)
                 .and_then(|r| self.revision_subtypes.get(r))
             {
                 if !meta.references.is_empty() {
-                    next.insert(*slot, meta.references.as_slice());
+                    next.insert(slot, meta.references.as_slice());
                 }
             }
         }
@@ -1952,7 +3348,8 @@ impl<'a> Binder<'a> {
             .map(|definition| definition.owner)
             .collect();
         let mut new = old.clone();
-        for &slot in changed {
+        for &id in changed {
+            let slot = self.interner.slot(id);
             let start = new.partition_point(|&(owner, _)| owner < slot);
             let end = new.partition_point(|&(owner, _)| owner <= slot);
             let count = versions
@@ -1961,7 +3358,7 @@ impl<'a> Binder<'a> {
                 .map_or(0, |meta| meta.definitions.len());
             new.splice(start..end, (0..count).map(|ordinal| (slot, ordinal)));
         }
-        let mut out = changed.clone();
+        let mut out: Slots = changed.iter().map(|&id| self.interner.slot(id)).collect();
         let mut users: BTreeMap<i64, Slots> = BTreeMap::new();
         let resolution = |references: &[Option<usize>], defs: &[(i64, usize)]| -> Vec<_> {
             references
@@ -1971,9 +3368,9 @@ impl<'a> Binder<'a> {
         };
         for (&slot, meta) in &next {
             let before = self
-                .live
-                .subtype_references
-                .get(&slot)
+                .interner
+                .get(slot)
+                .and_then(|id| self.live.subtype_references.get(&id))
                 .map(|meta| resolution(meta, &old))
                 .unwrap_or_default();
             let after = resolution(meta, &new);
@@ -1998,72 +3395,214 @@ impl<'a> Binder<'a> {
     }
 
     fn rebuild_units(&mut self) {
-        self.units = Units::default();
-        for face in self.live.kind("face") {
-            self.units.insert(face, face_unit(&self.live, face));
+        self.ensure_slot_cap();
+        let cap = self.interner.len();
+        self.units = Units::with_capacity(cap);
+        let faces = self.live.kind("face").to_vec();
+        let built_faces =
+            face_units_slice(&self.live, &self.interner, &faces, &mut self.face_scratch);
+        for (face, unit) in built_faces {
+            self.units.insert_fresh(face, unit);
         }
-        self.wires = wire_slots(&self.live);
+        wire_slots_into(
+            &self.live,
+            &self.interner,
+            &mut self.wires,
+            &mut self.wires_pending,
+        );
         self.containers.clear();
-        self.container_reverse.clear();
-        self.orphan_containers = self
+        for list in &mut self.container_reverse {
+            *list = SmallList::Empty;
+        }
+        self.orphan_containers.clear();
+        for &id in self
             .live
             .kind("shell")
+            .iter()
             .chain(self.live.kind("lump"))
             .chain(self.live.kind("region"))
-            .collect();
-        let bodies: Vec<_> = self.live.kind("body").collect();
+        {
+            self.orphan_containers.insert(id);
+        }
+        let bodies = self.live.kind("body").to_vec();
         for body in bodies {
-            self.replace_container(body, container_unit(&self.live, body));
+            let unit = self.build_container_unit(body);
+            self.replace_container_diff(body, unit);
         }
-    }
-
-    fn replace_container(&mut self, body: i64, unit: FastSlots) {
-        let is_body = self
+        self.free_edges.clear();
+        self.free_edge_targets.clear();
+        for id in self
             .live
-            .table
-            .get(&body)
-            .is_some_and(|record| record.head() == "body");
-        if is_body && self.containers.get(&body) == Some(&unit) {
-            return;
+            .kind("edge")
+            .iter()
+            .chain(self.live.kind("tedge"))
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.add_free_edge(id);
         }
-        if let Some(old) = self.containers.remove(&body) {
-            for slot in old {
-                if let Some(bodies) = self.container_reverse.get_mut(&slot) {
-                    bodies.remove(&body);
-                    if bodies.is_empty() {
-                        self.container_reverse.remove(&slot);
-                    }
-                }
-                self.refresh_orphan(slot);
-            }
+        self.free_vertices.clear();
+        self.free_vertex_targets.clear();
+        for id in self
+            .live
+            .kind("vertex")
+            .iter()
+            .chain(self.live.kind("tvertex"))
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.add_free_vertex(id);
         }
-        if is_body {
-            for &slot in &unit {
-                self.container_reverse.entry(slot).or_default().insert(body);
-                self.refresh_orphan(slot);
-            }
-            self.containers.insert(body, unit);
+        self.free_saved_edges.clear();
+        self.free_saved_edge_deps.clear();
+        for id in self.saved_edges.items().to_vec() {
+            self.add_free_saved_edge(id);
         }
     }
 
-    fn refresh_orphan(&mut self, slot: i64) {
+    fn build_container_unit(&mut self, body: SlotId) -> Option<ContainerUnit> {
         if self
             .live
-            .table
-            .get(&slot)
-            .is_some_and(|record| matches!(record.head(), "shell" | "lump" | "region"))
-            && !self.container_reverse.contains_key(&slot)
+            .table_get(body)
+            .is_none_or(|record| record.head() != "body")
         {
-            self.orphan_containers.insert(slot);
-        } else {
-            self.orphan_containers.remove(&slot);
+            return None;
+        }
+        Some(container_unit(
+            &self.live,
+            &self.interner,
+            body,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        ))
+    }
+
+    fn replace_container_diff(&mut self, body: SlotId, new_unit: Option<ContainerUnit>) {
+        if let Some(ref unit) = new_unit {
+            if self
+                .containers
+                .get(&body)
+                .is_some_and(|old| old.slots == unit.slots)
+            {
+                if let Some(unit) = new_unit {
+                    self.containers.insert(body, unit);
+                }
+                return;
+            }
+        }
+        match (self.containers.remove(&body), new_unit) {
+            (None, None) => {}
+            (Some(old), None) => {
+                for &id in &old.slots {
+                    if let Some(bodies) = self.container_reverse.get_mut(id.idx()) {
+                        bodies.swap_remove(&body);
+                    }
+                    self.refresh_orphan(id);
+                }
+            }
+            (None, Some(unit)) => {
+                for &id in &unit.slots {
+                    if let Some(bodies) = self.container_reverse.get_mut(id.idx()) {
+                        bodies.insert_unique(body);
+                    }
+                    self.refresh_orphan(id);
+                }
+                self.containers.insert(body, unit);
+            }
+            (Some(old), Some(unit)) => {
+                let mut i = 0_usize;
+                let mut j = 0_usize;
+                while i < old.slots.len() && j < unit.slots.len() {
+                    let a = old.slots[i];
+                    let b = unit.slots[j];
+                    match a.cmp(&b) {
+                        std::cmp::Ordering::Equal => {
+                            i += 1;
+                            j += 1;
+                        }
+                        std::cmp::Ordering::Less => {
+                            if let Some(bodies) = self.container_reverse.get_mut(a.idx()) {
+                                bodies.swap_remove(&body);
+                            }
+                            self.refresh_orphan(a);
+                            i += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            if let Some(bodies) = self.container_reverse.get_mut(b.idx()) {
+                                bodies.insert_unique(body);
+                            }
+                            self.refresh_orphan(b);
+                            j += 1;
+                        }
+                    }
+                }
+                for &a in &old.slots[i..] {
+                    if let Some(bodies) = self.container_reverse.get_mut(a.idx()) {
+                        bodies.swap_remove(&body);
+                    }
+                    self.refresh_orphan(a);
+                }
+                for &b in &unit.slots[j..] {
+                    if let Some(bodies) = self.container_reverse.get_mut(b.idx()) {
+                        bodies.insert_unique(body);
+                    }
+                    self.refresh_orphan(b);
+                }
+                self.containers.insert(body, unit);
+            }
         }
     }
 
+    fn refresh_orphan(&mut self, id: SlotId) {
+        if self
+            .live
+            .table_get(id)
+            .is_some_and(|record| matches!(record.head(), "shell" | "lump" | "region"))
+            && self
+                .container_reverse
+                .get(id.idx())
+                .is_none_or(SmallList::is_empty)
+        {
+            self.orphan_containers.insert(id);
+        } else {
+            self.orphan_containers.remove(id);
+        }
+    }
+
+    #[cfg(test)]
     fn keeps_container_links(&self, revisions: &Slots, versions: &FastMap<i64, i64>) -> bool {
-        revisions.iter().all(|slot| {
-            let next = versions.get(slot).and_then(|id| self.archive.get(*id));
-            if !self.container_reverse.contains_key(slot) {
+        let ids: Vec<SlotId> = revisions
+            .iter()
+            .filter_map(|&s| self.interner.get(s))
+            .collect();
+        if ids.len() != revisions.len() {
+            return revisions.iter().all(|slot| {
+                let next = versions.get(slot).and_then(|id| self.archive.get(*id));
+                next.is_none_or(|record| {
+                    !matches!(
+                        record.head(),
+                        "body" | "lump" | "region" | "shell" | "subshell"
+                    )
+                })
+            });
+        }
+        self.keeps_container_links_ids(&ids, versions)
+    }
+
+    fn keeps_container_links_ids(
+        &self,
+        revisions: &[SlotId],
+        versions: &FastMap<i64, i64>,
+    ) -> bool {
+        revisions.iter().all(|&id| {
+            let slot = self.interner.slot(id);
+            let next = versions.get(&slot).and_then(|rev| self.archive.get(*rev));
+            if self
+                .container_reverse
+                .get(id.idx())
+                .is_none_or(SmallList::is_empty)
+            {
                 // Only a new root or an incoming owner link can add an outside
                 // record without a change to a link inside the closure.
                 return next.is_none_or(|record| {
@@ -2073,103 +3612,144 @@ impl<'a> Binder<'a> {
                     )
                 });
             }
-            self.live
-                .table
-                .get(slot)
-                .zip(next)
-                .is_some_and(|(old, new)| {
-                    old.head() == "face"
-                        && new.head() == "face"
-                        && face_container_links(old) == face_container_links(new)
-                })
+            self.live.table_get(id).zip(next).is_some_and(|(old, new)| {
+                old.head() == "face"
+                    && new.head() == "face"
+                    && face_container_links(old) == face_container_links(new)
+            })
         })
     }
 
-    fn update_containers(
-        &mut self,
-        affected_bodies: FastSlots,
-        reuse: bool,
-    ) -> (FastSlots, FastSlots) {
-        let mut container_keys = FastSlots::default();
-        let mut container_input = FastSlots::default();
-        for body in affected_bodies {
-            if let Some(unit) = self.containers.get(&body) {
-                container_keys.extend(unit);
+    fn update_containers_into(&mut self, reuse: bool) -> ContainerOutcome {
+        let count = self.affected_bodies_scratch.len();
+        if count == 0 {
+            return ContainerOutcome::None;
+        }
+        if count == 1 {
+            let body = self.affected_bodies_scratch.items()[0];
+            if reuse && self.containers.contains_key(&body) {
+                return ContainerOutcome::Borrowed(body);
+            }
+            let new_unit = self.build_container_unit(body);
+            let same_slots = match (self.containers.get(&body), new_unit.as_ref()) {
+                (Some(old), Some(new)) => old.slots == new.slots,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if same_slots {
+                self.replace_container_diff(body, new_unit);
+                return if self.containers.contains_key(&body) {
+                    ContainerOutcome::Borrowed(body)
+                } else {
+                    ContainerOutcome::None
+                };
+            }
+            self.container_keys_scratch.clear();
+            if let Some(old) = self.containers.get(&body) {
+                self.container_keys_scratch
+                    .extend(old.slots.iter().copied());
+            }
+            if let Some(ref unit) = new_unit {
+                self.container_keys_scratch
+                    .extend(unit.slots.iter().copied());
+            }
+            self.replace_container_diff(body, new_unit);
+            return ContainerOutcome::Multi;
+        }
+        self.container_keys_scratch.clear();
+        for i in 0..count {
+            let body = self.affected_bodies_scratch.items()[i];
+            if let Some(old) = self.containers.get(&body) {
+                self.container_keys_scratch
+                    .extend(old.slots.iter().copied());
                 if reuse {
-                    container_input.extend(unit);
                     continue;
                 }
             }
-            let unit = if self
-                .live
-                .table
-                .get(&body)
-                .is_some_and(|record| record.head() == "body")
-            {
-                container_unit(&self.live, body)
-            } else {
-                FastSlots::default()
-            };
-            container_keys.extend(&unit);
-            container_input.extend(&unit);
-            self.replace_container(body, unit);
+            let new_unit = self.build_container_unit(body);
+            if let Some(ref unit) = new_unit {
+                self.container_keys_scratch
+                    .extend(unit.slots.iter().copied());
+            }
+            self.replace_container_diff(body, new_unit);
         }
-        (container_keys, container_input)
+        ContainerOutcome::Multi
     }
 
-    fn container_targets(&self, changed: &Slots) -> FastSlots {
-        let mut bodies = FastSlots::default();
-        let mut pending: Vec<_> = changed.iter().copied().collect();
-        let mut visited = FastSlots::default();
-        while let Some(slot) = pending.pop() {
-            if !visited.insert(slot) {
+    fn extend_container_targets_from_expanded(&mut self) {
+        self.container_unit_scratch.clear();
+        self.container_pending_scratch.clear();
+        self.container_pending_scratch
+            .extend_from_slice(self.expanded_scratch.items());
+        while let Some(id) = self.container_pending_scratch.pop() {
+            if !self.container_unit_scratch.insert(id) {
                 continue;
             }
-            bodies.extend(self.container_reverse.get(&slot).into_iter().flatten());
-            if let Some(record) = self.live.table.get(&slot) {
+            if let Some(rev) = self.container_reverse.get(id.idx()) {
+                self.affected_bodies_scratch.extend(rev.iter());
+            }
+            if let Some(record) = self.live.table_get(id) {
                 match record.head() {
                     "body" => {
-                        bodies.insert(slot);
+                        self.affected_bodies_scratch.insert(id);
                     }
-                    "lump" | "region" => pending.extend(record.ref_at(5)),
-                    "shell" => pending.extend(record.ref_at(7)),
-                    "subshell" => pending.extend(record.ref_at(3)),
+                    "lump" | "region" => {
+                        if let Some(next) = record.ref_at(5).and_then(|s| self.interner.get(s)) {
+                            self.container_pending_scratch.push(next);
+                        }
+                    }
+                    "shell" => {
+                        if let Some(next) = record.ref_at(7).and_then(|s| self.interner.get(s)) {
+                            self.container_pending_scratch.push(next);
+                        }
+                    }
+                    "subshell" => {
+                        if let Some(next) = record.ref_at(3).and_then(|s| self.interner.get(s)) {
+                            self.container_pending_scratch.push(next);
+                        }
+                    }
                     _ => {}
                 }
             }
         }
-        bodies
     }
 
-    fn attribute_targets(&self, changed: &Slots) -> FastSlots {
-        let mut out: FastSlots = changed.iter().copied().collect();
-        for &slot in changed {
+    fn attribute_targets_from_expanded(&mut self, to_all: bool) {
+        let out = if to_all {
+            &mut self.all_targets_scratch
+        } else {
+            &mut self.targets_scratch
+        };
+        let changed = &self.expanded_scratch;
+        let visited = &mut self.seen_faces_scratch;
+        out.clear();
+        for &id in changed.items() {
+            out.insert(id);
             let Some(mut next_owner) = self
                 .live
-                .table
-                .get(&slot)
+                .table_get(id)
                 .filter(|record| record.name.ends_with("-attrib"))
-                .and_then(|record| attribute_owner(record))
+                .and_then(attribute_owner)
+                .and_then(|s| self.interner.get(s))
             else {
                 continue;
             };
-            let mut visited = FastSlots::default();
-            visited.insert(slot);
+            visited.clear();
+            visited.insert(id);
             while visited.insert(next_owner) {
                 out.insert(next_owner);
                 let Some(owner) = self
                     .live
-                    .table
-                    .get(&next_owner)
+                    .table_get(next_owner)
                     .filter(|record| record.name.ends_with("-attrib"))
-                    .and_then(|record| attribute_owner(record))
+                    .and_then(attribute_owner)
+                    .and_then(|s| self.interner.get(s))
                 else {
                     break;
                 };
                 next_owner = owner;
             }
         }
-        out
     }
 
     /// Whether a change to a shell or subshell can add or remove a wire walk
@@ -2177,19 +3757,24 @@ impl<'a> Binder<'a> {
     /// and wire (6) links alone. A subshell resolves its ancestor shell
     /// through owner chains, so while any subshell is live, every shell or
     /// subshell change counts.
-    fn wire_roots_changed(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> bool {
+    fn wire_roots_changed_mark(
+        &self,
+        changed: &MarkSet<SlotId>,
+        versions: &FastMap<i64, i64>,
+    ) -> bool {
         if self.wires.is_empty() {
             return false;
         }
-        let subshells = self.live.kind("subshell").next().is_some();
+        let subshells = !self.live.kind("subshell").is_empty();
         let roots = |record: Option<&Record>| match record {
             Some(record) if record.head() == "shell" => (record.ref_at(4), record.ref_at(6)),
             _ => (None, None),
         };
-        changed.iter().any(|slot| {
-            let old = self.live.table.get(slot).copied();
+        changed.items().iter().any(|&id| {
+            let slot = self.interner.slot(id);
+            let old = self.live.table_get(id);
             let new = versions
-                .get(slot)
+                .get(&slot)
                 .and_then(|revision| self.archive.get(*revision));
             let walks = |record: Option<&Record>| {
                 record.is_some_and(|record| {
@@ -2202,9 +3787,9 @@ impl<'a> Binder<'a> {
 
     /// Rows depend on record content, so a revision with identical content
     /// changes only the slot's version.
-    fn same_content(&self, slot: i64, versions: &FastMap<i64, i64>) -> bool {
+    fn same_content_id(&self, id: SlotId, slot: i64, versions: &FastMap<i64, i64>) -> bool {
         match (
-            self.live.table.get(&slot),
+            self.live.table_get(id),
             versions
                 .get(&slot)
                 .and_then(|revision| self.archive.get(*revision)),
@@ -2222,11 +3807,16 @@ impl<'a> Binder<'a> {
     /// every edge gives its curve a sense. Every vertex is read with its
     /// point. Other records are read only through a reference from a walked
     /// record.
-    fn inert(record: &Record, covered: impl Fn(i64) -> bool) -> bool {
+    fn inert_id(&self, record: &Record, covered: impl Fn(SlotId) -> bool) -> bool {
         match record.head() {
             "body" | "lump" | "region" | "shell" | "subshell" | "wire" | "face" => false,
-            "edge" | "tedge" => record.ref_at(8).is_none_or(|curve| !covered(curve)),
-            "vertex" | "tvertex" => vertex_point(record).is_none_or(|point| !covered(point)),
+            "edge" | "tedge" => record
+                .ref_at(8)
+                .and_then(|curve| self.interner.get(curve))
+                .is_none_or(|curve| !covered(curve)),
+            "vertex" | "tvertex" => vertex_point(record)
+                .and_then(|point| self.interner.get(point))
+                .is_none_or(|point| !covered(point)),
             _ => true,
         }
     }
@@ -2235,78 +3825,571 @@ impl<'a> Binder<'a> {
     /// read: the edge, its endpoints, their points, its curve carriers and
     /// their attributes. The walks of the other saved-range edges read only
     /// slots of their face units.
-    fn free_edge_slots(&self) -> FastSlots {
-        let table = &self.live.table;
-        let mut unit = FastSlots::default();
+    fn free_edge_slots(&self) -> MarkSet<SlotId> {
+        let cap = self.interner.len();
+        let mut unit = MarkSet::with_capacity(cap);
+        if self.free_saved_edges.is_empty() {
+            return unit;
+        }
         let mut carriers = Vec::new();
-        for &edge in &self.saved_edges {
-            let Some(record) = table
-                .get(&edge)
-                .filter(|_| !self.units.edge_users.contains_key(&edge))
-            else {
+        for &edge in self.free_saved_edges.items() {
+            let Some(record) = self.live.table_get(edge) else {
                 continue;
             };
             unit.insert(edge);
-            for vertex in [3, 5].into_iter().filter_map(|field| record.ref_at(field)) {
-                unit.insert(vertex);
-                unit.extend(
-                    table
-                        .get(&vertex)
-                        .copied()
-                        .filter(|vertex| matches!(vertex.head(), "vertex" | "tvertex"))
-                        .and_then(vertex_point),
-                );
+            for field in [3, 5] {
+                if let Some(vertex) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
+                    unit.insert(vertex);
+                    if let Some(point) = self
+                        .live
+                        .table_get(vertex)
+                        .filter(|v| matches!(v.head(), "vertex" | "tvertex"))
+                        .and_then(vertex_point)
+                        .and_then(|s| self.interner.get(s))
+                    {
+                        unit.insert(point);
+                    }
+                }
             }
-            carriers.extend(record.ref_at(8));
+            if let Some(curve) = record.ref_at(8).and_then(|s| self.interner.get(s)) {
+                carriers.push(curve);
+            }
         }
-        close_carriers(table, &mut unit, carriers);
-        close_attributes(&self.live, &mut unit);
+        let mut visited = MarkSet::with_capacity(cap);
+        let mut pending = Vec::new();
+        close_carriers(
+            &self.live,
+            &self.interner,
+            &mut unit,
+            &mut visited,
+            &mut carriers,
+        );
+        close_attributes(
+            &self.live,
+            &self.interner,
+            &mut unit,
+            &mut visited,
+            &mut pending,
+        );
         unit
     }
 
     /// The changed slots whose records before the change no walk reads.
-    fn old_inert(&self, changed: &Slots) -> FastSlots {
+    fn old_inert_from_expanded(&mut self) {
+        self.old_inert_scratch.clear();
         let free_edges = std::cell::OnceCell::new();
-        changed
-            .iter()
-            .filter(|&&slot| {
-                self.live.table.get(&slot).is_none_or(|record| {
-                    let covered = |slot: i64| {
-                        self.units.reverse.contains_key(&slot)
-                            || self.container_reverse.contains_key(&slot)
-                            || self.wires.contains(&slot)
-                            || free_edges
-                                .get_or_init(|| self.free_edge_slots())
-                                .contains(&slot)
-                    };
-                    !covered(slot) && Self::inert(record, covered)
-                })
-            })
-            .copied()
-            .collect()
+        for &id in self.expanded_scratch.items() {
+            let inert = self.live.table_get(id).is_none_or(|record| {
+                let covered = |slot: SlotId| {
+                    !self.units.reverse_empty(slot)
+                        || self
+                            .container_reverse
+                            .get(slot.idx())
+                            .is_some_and(|b| !b.is_empty())
+                        || self.wires.contains(slot)
+                        || free_edges
+                            .get_or_init(|| self.free_edge_slots())
+                            .contains(slot)
+                };
+                !covered(id) && self.inert_id(record, covered)
+            });
+            if inert {
+                self.old_inert_scratch.insert(id);
+            }
+        }
     }
 
     /// Whether no walk reads the record of `slot` after the change. Every
     /// record's subtype references are admitted, so a record with one is
     /// read.
-    fn new_inert(
+    fn new_inert_id(
         &self,
-        slot: i64,
+        id: SlotId,
         versions: &FastMap<i64, i64>,
-        free_edges: &FastSlots,
-        covered: impl Fn(i64) -> bool,
+        free_edges: &MarkSet<SlotId>,
+        covered: impl Fn(SlotId) -> bool,
     ) -> bool {
-        let Some(record) = self.live.table.get(&slot) else {
+        let Some(record) = self.live.table_get(id) else {
             return true;
         };
         let covered =
-            |slot: i64| covered(slot) || self.wires.contains(&slot) || free_edges.contains(&slot);
+            |id: SlotId| covered(id) || self.wires.contains(id) || free_edges.contains(id);
+        let slot = self.interner.slot(id);
         versions
             .get(&slot)
             .and_then(|revision| self.revision_subtypes.get(revision))
             .is_none_or(|meta| meta.references.is_empty())
-            && !covered(slot)
-            && Self::inert(record, covered)
+            && !covered(id)
+            && self.inert_id(record, covered)
+    }
+
+    fn prepare_incremental(
+        &mut self,
+        all: &Slots,
+        versions: &FastMap<i64, i64>,
+    ) -> Option<PreparedIncremental> {
+        self.revisions_scratch.clear();
+        self.restamped_scratch.clear();
+        for &slot in all {
+            let id = self.interner.intern(slot)?;
+            self.ensure_slot_cap();
+            if self.same_content_id(id, slot, versions) {
+                self.restamped_scratch.insert(id);
+            } else {
+                self.revisions_scratch.push(id);
+            }
+        }
+        let revisions = std::mem::take(&mut self.revisions_scratch);
+        self.resolution_changes_into(&revisions, versions);
+        let had_free_saved = !self.free_saved_edges.is_empty();
+        let saved_pre_touched = had_free_saved
+            && (compact_set_meets_mark(&self.free_saved_edges, &self.expanded_scratch)
+                || meets_map_mark(&self.free_saved_edge_deps, &self.expanded_scratch));
+        let orphan_containers_pre = !self.orphan_containers.is_empty();
+        self.attribute_targets_from_expanded(true);
+        self.touched_scratch.clear();
+        self.units
+            .touching_into(&self.all_targets_scratch, &mut self.touched_scratch);
+        if self.saved_limit.is_some() {
+            self.old_changed_edges_scratch.clear();
+            for &id in &revisions {
+                if self
+                    .live
+                    .table_get(id)
+                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                {
+                    self.old_changed_edges_scratch.insert(id);
+                }
+            }
+        }
+        self.affected_bodies_scratch.clear();
+        self.extend_container_targets_from_expanded();
+        let reuse_containers = self.keeps_container_links_ids(&revisions, versions);
+        self.old_inert_from_expanded();
+        self.old_container_covered_scratch.clear();
+        for &id in self.expanded_scratch.items() {
+            if self
+                .container_reverse
+                .get(id.idx())
+                .is_some_and(|b| !b.is_empty())
+            {
+                self.old_container_covered_scratch.insert(id);
+            }
+        }
+        let mut wire_changed = !self.wires.is_empty()
+            && (compact_set_meets_mark(&self.wires, &self.expanded_scratch)
+                || self.wire_roots_changed_mark(&self.expanded_scratch, versions));
+        let restamped_ids = self.restamped_scratch.items().to_vec();
+        let restamp_ok = self.restamp_ids(&restamped_ids, versions);
+        let update_res = if restamp_ok.is_some() {
+            self.update_ids(&revisions, versions)
+        } else {
+            None
+        };
+        self.revisions_scratch = revisions;
+        let saved_edge_added = update_res?;
+        self.attribute_targets_from_expanded(false);
+        self.units
+            .touching_into(&self.targets_scratch, &mut self.touched_scratch);
+        self.rebuilt_scratch.clear();
+        for &pid in self.touched_scratch.items() {
+            if let Some(part) = self.units.part(pid) {
+                self.rebuilt_scratch.insert(part.face);
+            }
+        }
+        for &id in self.targets_scratch.items() {
+            if self
+                .live
+                .table_get(id)
+                .is_some_and(|record| record.head() == "face")
+            {
+                self.rebuilt_scratch.insert(id);
+            }
+        }
+        self.all_targets_scratch
+            .extend(self.targets_scratch.items().iter().copied());
+        let next_units = face_units(
+            &self.live,
+            &self.interner,
+            &self.rebuilt_scratch,
+            &mut self.face_scratch,
+        );
+        self.dirty_scratch.clear();
+        self.dirty_new_anchors.clear();
+        for &face in self.rebuilt_scratch.items() {
+            let old = self.units.faces.get(&face);
+            let new = next_units.get(&face);
+            let whole = !old
+                .zip(new)
+                .is_some_and(|(old, new)| old.same_split_with_built(new));
+            if let Some(old_unit) = old {
+                for &pid in &old_unit.parts {
+                    if whole
+                        || self.units.part(pid).is_some_and(|part| {
+                            sorted_meets_mark(&part.slots, &self.all_targets_scratch)
+                        })
+                    {
+                        self.dirty_scratch.insert(pid);
+                    }
+                }
+            }
+            if let Some(new_unit) = new {
+                for built_part in &new_unit.parts {
+                    if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
+                        if let Some(old_pid) = old.and_then(|old_unit| {
+                            old_unit.parts.iter().copied().find(|&pid| {
+                                self.units
+                                    .part(pid)
+                                    .is_some_and(|p| p.anchor == built_part.anchor)
+                            })
+                        }) {
+                            self.dirty_scratch.insert(old_pid);
+                        } else {
+                            self.dirty_new_anchors.push((face, built_part.anchor));
+                        }
+                    }
+                }
+            }
+        }
+        self.extend_container_targets_from_expanded();
+        let container_outcome = self.update_containers_into(reuse_containers);
+        if wire_changed
+            || self.revisions_scratch.iter().any(|&id| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|record| record.head() == "wire")
+            })
+        {
+            wire_slots_into(
+                &self.live,
+                &self.interner,
+                &mut self.wires,
+                &mut self.wires_pending,
+            );
+            wire_changed |= compact_set_meets_mark(&self.wires, &self.expanded_scratch);
+        }
+        let rebuilt_slots = std::cell::OnceCell::new();
+        let covered = |id: SlotId| {
+            !self.units.reverse_empty(id)
+                || self.old_container_covered_scratch.contains(id)
+                || self
+                    .container_reverse
+                    .get(id.idx())
+                    .is_some_and(|b| !b.is_empty())
+                || rebuilt_slots
+                    .get_or_init(|| built_units_slot_set(next_units.values(), self.interner.len()))
+                    .contains(id)
+        };
+        let free_edges = std::cell::OnceCell::new();
+        let old_covered = self.expanded_scratch.items().iter().all(|&id| {
+            covered(id)
+                || (self.old_inert_scratch.contains(id)
+                    && self.new_inert_id(
+                        id,
+                        versions,
+                        free_edges.get_or_init(|| self.free_edge_slots()),
+                        covered,
+                    ))
+        });
+        let mut old_edge_ownership: FastMap<SlotId, bool> = FastMap::default();
+        if let Some(limit) = self.saved_limit {
+            self.seen_faces_scratch.clear();
+            self.seen_faces_scratch
+                .extend(self.revisions_scratch.iter().copied());
+            for id in self
+                .rebuilt_scratch
+                .items()
+                .iter()
+                .filter_map(|face| self.units.faces.get(face))
+                .flat_map(|unit| unit.reached_edges.iter().copied())
+                .chain(
+                    next_units
+                        .values()
+                        .flat_map(|unit| unit.reached_edges.iter().copied()),
+                )
+            {
+                let slot = self.interner.slot(id);
+                if !(1..limit).contains(&slot) {
+                    continue;
+                }
+                let is_edge = if self.seen_faces_scratch.contains(id) {
+                    self.old_changed_edges_scratch.contains(id)
+                } else {
+                    self.live
+                        .table_get(id)
+                        .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                };
+                if is_edge {
+                    old_edge_ownership.insert(id, !self.units.edge_users_empty(id));
+                }
+            }
+        }
+        let orphan_containers = orphan_containers_pre || !self.orphan_containers.is_empty();
+        let saved_container_touched = had_free_saved
+            && (saved_pre_touched
+                || match container_outcome {
+                    ContainerOutcome::None => false,
+                    ContainerOutcome::Borrowed(body) => {
+                        let slots = &self.containers[&body].slots;
+                        if saved_edge_added {
+                            self.free_saved_edges.items().iter().any(|&id| {
+                                !self.expanded_scratch.contains(id)
+                                    && (slots.binary_search(&id).is_ok()
+                                        || self.live.table_get(id).is_some_and(|record| {
+                                            [3, 5, 8]
+                                                .iter()
+                                                .filter_map(|&f| {
+                                                    record
+                                                        .ref_at(f)
+                                                        .and_then(|s| self.interner.get(s))
+                                                })
+                                                .any(|dep| slots.binary_search(&dep).is_ok())
+                                        }))
+                            })
+                        } else {
+                            sorted_meets_compact_set(slots, &self.free_saved_edges)
+                                || sorted_meets_map(slots, &self.free_saved_edge_deps)
+                        }
+                    }
+                    ContainerOutcome::Multi => {
+                        if saved_edge_added {
+                            self.free_saved_edges.items().iter().any(|&id| {
+                                !self.expanded_scratch.contains(id)
+                                    && (self.container_keys_scratch.contains(id)
+                                        || self.live.table_get(id).is_some_and(|record| {
+                                            [3, 5, 8]
+                                                .iter()
+                                                .filter_map(|&f| {
+                                                    record
+                                                        .ref_at(f)
+                                                        .and_then(|s| self.interner.get(s))
+                                                })
+                                                .any(|dep| {
+                                                    self.container_keys_scratch.contains(dep)
+                                                })
+                                        }))
+                            })
+                        } else {
+                            compact_set_meets_mark(
+                                &self.free_saved_edges,
+                                &self.container_keys_scratch,
+                            ) || meets_map_mark(
+                                &self.free_saved_edge_deps,
+                                &self.container_keys_scratch,
+                            )
+                        }
+                    }
+                });
+        let pre_fallback =
+            orphan_containers || saved_container_touched || wire_changed || !old_covered;
+        if pre_fallback {
+            self.units.replace_with_transitions(
+                &self.rebuilt_scratch,
+                next_units,
+                &mut self.unit_transitions,
+                &self.dirty_new_anchors,
+                &mut self.post_dirty_pids,
+            );
+            self.units.flush_free_parts();
+            self.sync_unit_transitions();
+            let saved_ownership_changed = old_edge_ownership.iter().any(|(&id, &was_reached)| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                    && was_reached == self.units.edge_users_empty(id)
+            });
+            let reason = if orphan_containers {
+                "orphan-container"
+            } else if saved_container_touched {
+                "saved-free-containers"
+            } else if saved_ownership_changed {
+                "saved-edge-ownership"
+            } else if wire_changed {
+                "wire-change"
+            } else {
+                "uncovered-change"
+            };
+            return Some(PreparedIncremental {
+                reason: Some(reason),
+                container: container_outcome,
+                fast_containers: false,
+            });
+        }
+        self.first_scratch.clone_from(&self.dirty_scratch);
+        self.units
+            .neighbours_into(&self.dirty_scratch, &mut self.first_scratch);
+        self.units
+            .slots_into(&self.first_scratch, &mut self.old_first_scratch);
+        self.second_scratch.clear();
+        self.units
+            .touching_into(&self.old_first_scratch, &mut self.second_scratch);
+        self.second_scratch
+            .extend(self.first_scratch.items().iter().copied());
+        let mut tangled = self
+            .units
+            .tangled(&self.second_scratch, &mut self.seen_faces_scratch);
+        self.units.replace_with_transitions(
+            &self.rebuilt_scratch,
+            next_units,
+            &mut self.unit_transitions,
+            &self.dirty_new_anchors,
+            &mut self.post_dirty_pids,
+        );
+        self.sync_unit_transitions();
+        for &pid in &self.post_dirty_pids {
+            self.dirty_scratch.insert(pid);
+            self.first_scratch.insert(pid);
+        }
+        self.units
+            .neighbours_into(&self.dirty_scratch, &mut self.first_scratch);
+        self.units
+            .slots_into(&self.first_scratch, &mut self.new_first_scratch);
+        self.keys_scratch.clone_from(&self.old_first_scratch);
+        self.keys_scratch
+            .extend(self.new_first_scratch.items().iter().copied());
+        self.units
+            .touching_into(&self.new_first_scratch, &mut self.second_scratch);
+        self.second_scratch
+            .extend(self.first_scratch.items().iter().copied());
+        tangled |= self
+            .units
+            .tangled(&self.second_scratch, &mut self.seen_faces_scratch);
+        self.units
+            .slots_into(&self.second_scratch, &mut self.input_scratch);
+        self.units.context_into(
+            &self.second_scratch,
+            &mut self.seen_faces_scratch,
+            &mut self.input_scratch,
+        );
+        self.units.flush_free_parts();
+        let saved_ownership_changed = old_edge_ownership.iter().any(|(&id, &was_reached)| {
+            self.live
+                .table_get(id)
+                .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                && was_reached == self.units.edge_users_empty(id)
+        });
+        let global_dep = !saved_ownership_changed && !tangled && self.global_dependency_check();
+        let empty_shell = || match container_outcome {
+            ContainerOutcome::None => false,
+            ContainerOutcome::Borrowed(body) => self.containers[&body].shells.iter().any(|id| {
+                self.live.table_get(id).is_some_and(|record| {
+                    record.head() == "shell"
+                        && (record.ref_at(7).is_none()
+                            || !shell_nonempty(&self.live, &self.interner, record))
+                })
+            }),
+            ContainerOutcome::Multi => self.container_keys_scratch.items().iter().any(|&id| {
+                self.live.table_get(id).is_some_and(|record| {
+                    record.head() == "shell"
+                        && (record.ref_at(7).is_none()
+                            || !shell_nonempty(&self.live, &self.interner, record))
+                })
+            }),
+        };
+        let container_saved_edge = || match container_outcome {
+            ContainerOutcome::None => false,
+            ContainerOutcome::Borrowed(body) => {
+                let unit = &self.containers[&body];
+                unit.saved_edges.iter().any(|id| {
+                    self.live
+                        .table_get(id)
+                        .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                        && !self.units.edge_users_empty(id)
+                        && self.units.edge_users[id.idx()].iter().all(|face| {
+                            !self.units.faces.get(&face).is_some_and(|funit| {
+                                funit.is_subset_sorted(&unit.slots, &self.units.slab)
+                            })
+                        })
+                })
+            }
+            ContainerOutcome::Multi => {
+                self.saved_limit.is_some()
+                    && self.container_keys_scratch.items().iter().any(|&id| {
+                        self.saved_edges.contains(id)
+                            && self
+                                .live
+                                .table_get(id)
+                                .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
+                            && !self.units.edge_users_empty(id)
+                            && self.units.edge_users[id.idx()].iter().all(|face| {
+                                !self.units.faces.get(&face).is_some_and(|funit| {
+                                    funit.is_subset_mark(
+                                        &self.container_keys_scratch,
+                                        &self.units.slab,
+                                    )
+                                })
+                            })
+                    })
+            }
+        };
+        let reason = if saved_ownership_changed {
+            Some("saved-edge-ownership")
+        } else if tangled {
+            Some("shared-loop-chain")
+        } else if global_dep {
+            Some("global-dependency")
+        } else if empty_shell() {
+            Some("empty-shell")
+        } else if container_saved_edge() {
+            Some("container-saved-edge")
+        } else {
+            None
+        };
+        if reason.is_some() {
+            return Some(PreparedIncremental {
+                reason,
+                container: container_outcome,
+                fast_containers: false,
+            });
+        }
+        let fast_containers = self.wires.is_empty()
+            && match container_outcome {
+                ContainerOutcome::None => true,
+                ContainerOutcome::Borrowed(body) => {
+                    let unit = &self.containers[&body];
+                    unit.fast_eligible
+                        && (!reuse_containers
+                            || self.revisions_scratch.iter().all(|&id| {
+                                self.live.table_get(id).is_none_or(|record| {
+                                    record
+                                        .ref_at(0)
+                                        .and_then(|attr| self.interner.get(attr))
+                                        .and_then(|attr| self.live.table_get(attr))
+                                        .is_none_or(|attr| attr.name.ends_with("-attrib"))
+                                })
+                            }))
+                }
+                ContainerOutcome::Multi => self.container_keys_scratch.items().iter().all(|&id| {
+                    self.live.table_get(id).is_none_or(|record| {
+                        !matches!(
+                            record.head(),
+                            "wire"
+                                | "loop"
+                                | "coedge"
+                                | "tcoedge"
+                                | "edge"
+                                | "tedge"
+                                | "vertex"
+                                | "tvertex"
+                        ) && (record.head() != "face"
+                            || record
+                                .ref_at(3)
+                                .and_then(|next| self.interner.get(next))
+                                .and_then(|next| self.live.table_get(next))
+                                .is_none_or(|next| next.head() == "face"))
+                            && record
+                                .ref_at(0)
+                                .and_then(|attribute| self.interner.get(attribute))
+                                .and_then(|attribute| self.live.table_get(attribute))
+                                .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
+                    })
+                }),
+            };
+        Some(PreparedIncremental {
+            reason: None,
+            container: container_outcome,
+            fast_containers,
+        })
     }
 
     /// Compute the B-rep decode plan for one incremental step, updating all
@@ -2320,317 +4403,116 @@ impl<'a> Binder<'a> {
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
     ) -> Option<PlanStep<'a>> {
-        let (revisions, restamped): (Slots, Slots) = all
-            .iter()
-            .partition(|&&slot| !self.same_content(slot, versions));
-        let revisions = &revisions;
-        let expanded = self.resolution_changes(revisions, versions);
-        let changed = &expanded;
-        let saved_containers: FastSlots = self
-            .saved_edges
-            .iter()
-            .copied()
-            .filter(|slot| !self.units.edge_users.contains_key(slot))
-            .collect();
-        let saved_container_ref_changed = saved_containers.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                [3, 5, 8]
-                    .iter()
-                    .filter_map(|&field| record.ref_at(field))
-                    .any(|dep| changed.contains(&dep))
-            })
-        });
-        let orphan_containers = !self.orphan_containers.is_empty();
-        let mut all_targets = self.attribute_targets(changed);
-        let mut touched = self.units.touching(&all_targets);
-        let old_changed_edges: FastSlots = revisions
-            .iter()
-            .filter(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-            })
-            .copied()
-            .collect();
-        let mut affected_bodies = self.container_targets(changed);
-        let reuse_containers = self.keeps_container_links(revisions, versions);
-        let old_inert = self.old_inert(changed);
-        let old_container_covered: FastSlots = changed
-            .iter()
-            .filter(|slot| self.container_reverse.contains_key(slot))
-            .copied()
-            .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
-            || self.wire_roots_changed(changed, versions);
-        self.restamp(&restamped, versions)?;
-        self.update(revisions, versions)?;
-        let targets = self.attribute_targets(changed);
-        touched.extend(self.units.touching(&targets));
-        let mut rebuilt: FastSlots = touched.iter().map(|&(face, _)| face).collect();
-        rebuilt.extend(
-            targets
-                .iter()
-                .filter(|slot| {
-                    self.live
-                        .table
-                        .get(slot)
-                        .is_some_and(|record| record.head() == "face")
-                })
-                .copied(),
-        );
-        all_targets.extend(targets);
-        let next_units = face_units(&self.live, &rebuilt);
-        let mut dirty = Parts::default();
-        for &face in &rebuilt {
-            let old = self.units.faces.get(&face);
-            let new = next_units.get(&face);
-            let whole = !old.zip(new).is_some_and(|(old, new)| old.same_split(new));
-            for unit in old.into_iter().chain(new) {
-                for (&anchor, own) in &unit.parts {
-                    if whole || meets(own, &all_targets) {
-                        dirty.insert((face, anchor));
-                    }
-                }
-            }
-        }
-        affected_bodies.extend(self.container_targets(changed));
-        let (container_keys, container_input) =
-            self.update_containers(affected_bodies, reuse_containers);
-        if wire_changed
-            || revisions.iter().any(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| record.head() == "wire")
-            })
-        {
-            self.wires = wire_slots(&self.live);
-            wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
-        }
-        let rebuilt_slots = std::cell::OnceCell::new();
-        let covered = |slot: i64| {
-            self.units.reverse.contains_key(&slot)
-                || old_container_covered.contains(&slot)
-                || self.container_reverse.contains_key(&slot)
-                || rebuilt_slots
-                    .get_or_init(|| FaceUnit::slots(next_units.values()))
-                    .contains(&slot)
-        };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
-        let old_edge_ownership: FastMap<_, _> = rebuilt
-            .iter()
-            .filter_map(|face| self.units.faces.get(face))
-            .chain(next_units.values())
-            .flat_map(|unit| unit.reached_edges.iter().copied())
-            .filter(|slot| {
-                self.saved_limit
-                    .is_some_and(|limit| (1..limit).contains(slot))
-            })
-            .filter(|slot| {
-                if revisions.contains(slot) {
-                    old_changed_edges.contains(slot)
-                } else {
-                    self.live
-                        .table
-                        .get(slot)
-                        .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                }
-            })
-            .map(|slot| (slot, self.units.edge_users.contains_key(&slot)))
-            .collect();
-        let orphan_containers = orphan_containers || !self.orphan_containers.is_empty();
-        let saved_container_touched = !saved_containers.is_empty()
-            && (saved_container_ref_changed
-                || !saved_containers.is_disjoint(&container_keys)
-                || saved_containers.iter().any(|slot| changed.contains(slot))
-                || saved_containers.iter().any(|slot| {
-                    self.live.table.get(slot).is_some_and(|record| {
-                        [3, 5, 8]
-                            .iter()
-                            .filter_map(|&field| record.ref_at(field))
-                            .any(|dep| changed.contains(&dep) || container_keys.contains(&dep))
-                    })
-                }));
-        let pre_fallback =
-            orphan_containers || saved_container_touched || wire_changed || !old_covered;
-        if pre_fallback {
-            self.units.replace(&rebuilt, next_units);
-            let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                    && *was_reached != self.units.edge_users.contains_key(slot)
-            });
-            let reason = if orphan_containers {
-                "orphan-container"
-            } else if saved_container_touched {
-                "saved-free-containers"
-            } else if saved_ownership_changed {
-                "saved-edge-ownership"
-            } else if wire_changed {
-                "wire-change"
-            } else {
-                "uncovered-change"
-            };
+        let prepared = self.prepare_incremental(&all, versions)?;
+        if let Some(reason) = prepared.reason {
             return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
-        let mut first = dirty.clone();
-        first.extend(self.units.neighbours(&dirty));
-        let old_first = self.units.slots(&first);
-        let mut second = self.units.touching(&old_first);
-        second.extend(&first);
-        let mut tangled = self.units.tangled(&second);
-        self.units.replace(&rebuilt, next_units);
-        first.extend(self.units.neighbours(&dirty));
-        let new_first = self.units.slots(&first);
-        let mut keys = old_first;
-        keys.extend(&new_first);
-        second.extend(self.units.touching(&new_first));
-        second.extend(first);
-        tangled |= self.units.tangled(&second);
-        let mut input = self.units.slots(&second);
-        input.extend(self.units.context(&second));
-        let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
-            self.live
-                .table
-                .get(slot)
-                .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                && *was_reached != self.units.edge_users.contains_key(slot)
-        });
-        let reason = if saved_ownership_changed {
-            Some("saved-edge-ownership")
-        } else if tangled {
-            Some("shared-loop-chain")
-        } else if self.global_dependency(&input) {
-            Some("global-dependency")
-        } else if container_input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                record.head() == "shell"
-                    && (record.ref_at(7).is_none() || !shell_nonempty(&self.live, record))
-            })
-        }) {
-            Some("empty-shell")
-        } else if container_input.iter().any(|slot| {
-            self.saved_limit
-                .is_some_and(|limit| (1..limit).contains(slot))
-                && self
-                    .live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                && self.units.edge_users.get(slot).is_some_and(|faces| {
-                    !faces.iter().any(|face| {
-                        self.units
-                            .faces
-                            .get(face)
-                            .is_some_and(|unit| unit.is_subset(&container_input))
-                    })
-                })
-        }) {
-            Some("container-saved-edge")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
-        }
-        let fast_containers = self.wires.is_empty()
-            && container_input.iter().all(|slot| {
-                self.live.table.get(slot).is_none_or(|record| {
-                    !matches!(
-                        record.head(),
-                        "wire"
-                            | "loop"
-                            | "coedge"
-                            | "tcoedge"
-                            | "edge"
-                            | "tedge"
-                            | "vertex"
-                            | "tvertex"
-                    ) && (record.head() != "face"
-                        || record
-                            .ref_at(3)
-                            .and_then(|next| self.live.table.get(&next))
-                            .is_none_or(|next| next.head() == "face"))
-                        && record
-                            .ref_at(0)
-                            .and_then(|attribute| self.live.table.get(&attribute))
-                            .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
-                })
-            });
-        let live = |slots: &FastSlots| {
-            slots
-                .iter()
-                .filter(|slot| self.live.table.contains_key(slot))
-                .count()
-        };
-        let container_cost = if container_keys.is_empty() || fast_containers {
+        let input_live = self
+            .input_scratch
+            .items()
+            .iter()
+            .filter(|&&id| self.live.contains(id))
+            .count();
+        let container_cost = if prepared.fast_containers {
             0
         } else {
-            work_units(live(&container_input))
+            work_units(match prepared.container {
+                ContainerOutcome::None => 0,
+                ContainerOutcome::Borrowed(body) => self.containers[&body]
+                    .slots
+                    .iter()
+                    .filter(|&&id| self.live.contains(id))
+                    .count(),
+                ContainerOutcome::Multi => self
+                    .container_keys_scratch
+                    .items()
+                    .iter()
+                    .filter(|&&id| self.live.contains(id))
+                    .count(),
+            })
         };
-        if work_units(live(&input))
+        if work_units(input_live)
             .checked_add(container_cost)
             .is_none_or(|cost| cost > left)
         {
             return Some(Err(OverBudget));
         }
-        let ordered_input = sorted_slots(&input);
-        let input_records: Vec<&'a Record> = ordered_input
-            .iter()
-            .filter_map(|slot| self.live.table.get(slot).copied())
-            .collect();
-        let container = if container_keys.is_empty() {
-            ParallelContainerPlan::None
-        } else if fast_containers {
-            let ordered_container_input = sorted_slots(&container_input);
-            let records: Vec<&'a Record> = ordered_container_input
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .filter(|record| {
-                    matches!(
-                        record.head(),
-                        "body" | "lump" | "region" | "shell" | "subshell" | "face"
-                    ) || record.name.ends_with("-attrib")
-                })
-                .collect();
-            let kept_faces: Vec<i64> = records
-                .iter()
-                .filter(|record| {
-                    record.head() == "face"
-                        && record.ref_at(5).is_some()
-                        && record
-                            .ref_at(7)
-                            .is_some_and(|surface| self.live.table.contains_key(&surface))
-                })
-                .filter_map(|record| i64::try_from(record.index).ok())
-                .collect();
-            ParallelContainerPlan::Fast {
-                records,
-                kept_faces,
+        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let container = match prepared.container {
+            ContainerOutcome::None => ParallelContainerPlan::None,
+            ContainerOutcome::Borrowed(body) => {
+                let unit = &self.containers[&body];
+                if prepared.fast_containers {
+                    ParallelContainerPlan::Fast {
+                        records: sorted_slice_records(&unit.row_slots, &self.live, &self.interner),
+                        kept_faces: unit.kept_faces.clone(),
+                    }
+                } else {
+                    ParallelContainerPlan::Complex {
+                        records: sorted_slice_records(&unit.slots, &self.live, &self.interner),
+                    }
+                }
             }
-        } else {
-            let ordered_container_input = sorted_slots(&container_input);
-            let records: Vec<&'a Record> = ordered_container_input
-                .iter()
-                .filter_map(|slot| self.live.table.get(slot).copied())
-                .collect();
-            ParallelContainerPlan::Complex { records }
+            ContainerOutcome::Multi => {
+                if self.container_keys_scratch.is_empty() {
+                    ParallelContainerPlan::None
+                } else if prepared.fast_containers {
+                    let all_records = sorted_mark_records(
+                        &self.container_keys_scratch,
+                        &self.live,
+                        &self.interner,
+                    );
+                    let records: Vec<&'a Record> = all_records
+                        .into_iter()
+                        .filter(|record| {
+                            matches!(
+                                record.head(),
+                                "body" | "lump" | "region" | "shell" | "subshell" | "face"
+                            ) || record.name.ends_with("-attrib")
+                        })
+                        .collect();
+                    let kept_faces: Vec<i64> = records
+                        .iter()
+                        .filter(|record| {
+                            record.head() == "face"
+                                && record.ref_at(5).is_some()
+                                && record
+                                    .ref_at(7)
+                                    .and_then(|surface| self.interner.get(surface))
+                                    .is_some_and(|surface| self.live.contains(surface))
+                        })
+                        .filter_map(|record| i64::try_from(record.index).ok())
+                        .collect();
+                    ParallelContainerPlan::Fast {
+                        records,
+                        kept_faces,
+                    }
+                } else {
+                    ParallelContainerPlan::Complex {
+                        records: sorted_mark_records(
+                            &self.container_keys_scratch,
+                            &self.live,
+                            &self.interner,
+                        ),
+                    }
+                }
+            }
         };
-        let ordered_keys = sorted_slots(&keys);
-        let ordered_container_keys = sorted_slots(&container_keys);
+        let ordered_keys = sorted_mark_i64(&self.keys_scratch, &self.interner);
+        let ordered_container_keys = match prepared.container {
+            ContainerOutcome::None => Vec::new(),
+            ContainerOutcome::Borrowed(body) => {
+                sorted_slice_i64(&self.containers[&body].slots, &self.interner)
+            }
+            ContainerOutcome::Multi => {
+                sorted_mark_i64(&self.container_keys_scratch, &self.interner)
+            }
+        };
+        let restamped = if self.restamped_scratch.is_empty() {
+            Vec::new()
+        } else {
+            sorted_mark_i64(&self.restamped_scratch, &self.interner)
+        };
         Some(Ok(ParallelStepPlan::Incremental {
             ordinal,
             newer_ordinal,
@@ -2655,7 +4537,7 @@ impl<'a> Binder<'a> {
         diff: Vec<(i64, Option<i64>)>,
         left: usize,
     ) -> PlanStep<'a> {
-        if work_units(self.live.table.len()) > left {
+        if work_units(self.live.len()) > left {
             return Err(OverBudget);
         }
         Ok(ParallelStepPlan::ReplaceFull {
@@ -2670,14 +4552,21 @@ impl<'a> Binder<'a> {
 
     /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
-        let mut ordered: Vec<(i64, &'a Record)> = self
-            .live
-            .table
-            .iter()
-            .map(|(&slot, &record)| (slot, record))
-            .collect();
-        ordered.sort_unstable_by_key(|&(slot, _)| slot);
-        ordered.into_iter().map(|(_, record)| record).collect()
+        if self.interner.has_overflow() {
+            let mut ordered: Vec<(i64, &'a Record)> = (0..self.interner.len())
+                .filter_map(|idx| {
+                    let id = SlotId::from_idx(idx)?;
+                    let record = self.live.table_get(id)?;
+                    Some((self.interner.slot(id), record))
+                })
+                .collect();
+            ordered.sort_unstable_by_key(|&(slot, _)| slot);
+            ordered.into_iter().map(|(_, record)| record).collect()
+        } else {
+            (0..self.interner.len())
+                .filter_map(|idx| SlotId::from_idx(idx).and_then(|id| self.live.table_get(id)))
+                .collect()
+        }
     }
 
     /// Replace keyed rows and return the two sides of this transition.
@@ -2691,224 +4580,10 @@ impl<'a> Binder<'a> {
         stats: &mut Statistics,
     ) -> Result<Option<(AsmHistoricalTopology, AsmHistoricalTopology)>, cadmpeg_core::CodecError>
     {
-        let (revisions, restamped): (Slots, Slots) = changed
-            .iter()
-            .partition(|&&slot| !self.same_content(slot, versions));
-        let revisions = &revisions;
-        let expanded = self.resolution_changes(revisions, versions);
-        let changed = &expanded;
-        let saved_containers: FastSlots = previous
-            .bodies()
-            .filter(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_none_or(|record| record.head() != "body")
-            })
-            .copied()
-            .collect();
-        let saved_container_ref_changed = saved_containers.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                [3, 5, 8]
-                    .iter()
-                    .filter_map(|&field| record.ref_at(field))
-                    .any(|dep| changed.contains(&dep))
-            })
-        });
-        let orphan_containers = !self.orphan_containers.is_empty();
-        let mut all_targets = self.attribute_targets(changed);
-        let mut touched = self.units.touching(&all_targets);
-        let old_changed_edges: FastSlots = revisions
-            .iter()
-            .filter(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-            })
-            .copied()
-            .collect();
-        let mut affected_bodies = self.container_targets(changed);
-        let reuse_containers = self.keeps_container_links(revisions, versions);
-        let old_inert = self.old_inert(changed);
-        let old_container_covered: FastSlots = changed
-            .iter()
-            .filter(|slot| self.container_reverse.contains_key(slot))
-            .copied()
-            .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
-            || self.wire_roots_changed(changed, versions);
-        if self.restamp(&restamped, versions).is_none()
-            || self.update(revisions, versions).is_none()
-        {
+        let Some(prepared) = self.prepare_incremental(changed, versions) else {
             return Ok(None);
-        }
-        let targets = self.attribute_targets(changed);
-        touched.extend(self.units.touching(&targets));
-        let mut rebuilt: FastSlots = touched.iter().map(|&(face, _)| face).collect();
-        rebuilt.extend(
-            targets
-                .iter()
-                .filter(|slot| {
-                    self.live
-                        .table
-                        .get(slot)
-                        .is_some_and(|record| record.head() == "face")
-                })
-                .copied(),
-        );
-        all_targets.extend(targets);
-        let next_units = face_units(&self.live, &rebuilt);
-        let mut dirty = Parts::default();
-        for &face in &rebuilt {
-            let old = self.units.faces.get(&face);
-            let new = next_units.get(&face);
-            let whole = !old.zip(new).is_some_and(|(old, new)| old.same_split(new));
-            for unit in old.into_iter().chain(new) {
-                for (&anchor, own) in &unit.parts {
-                    if whole || meets(own, &all_targets) {
-                        dirty.insert((face, anchor));
-                    }
-                }
-            }
-        }
-        affected_bodies.extend(self.container_targets(changed));
-        let (container_keys, container_input) =
-            self.update_containers(affected_bodies, reuse_containers);
-        if wire_changed
-            || revisions.iter().any(|slot| {
-                self.live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| record.head() == "wire")
-            })
-        {
-            self.wires = wire_slots(&self.live);
-            wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
-        }
-        let rebuilt_slots = std::cell::OnceCell::new();
-        let covered = |slot: i64| {
-            self.units.reverse.contains_key(&slot)
-                || old_container_covered.contains(&slot)
-                || self.container_reverse.contains_key(&slot)
-                || rebuilt_slots
-                    .get_or_init(|| FaceUnit::slots(next_units.values()))
-                    .contains(&slot)
         };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
-        // Only a rebuilt face unit can change an edge's face ownership.
-        let old_edge_ownership: FastMap<_, _> = rebuilt
-            .iter()
-            .filter_map(|face| self.units.faces.get(face))
-            .chain(next_units.values())
-            .flat_map(|unit| unit.reached_edges.iter().copied())
-            .filter(|slot| {
-                self.saved_limit
-                    .is_some_and(|limit| (1..limit).contains(slot))
-            })
-            .filter(|slot| {
-                if revisions.contains(slot) {
-                    old_changed_edges.contains(slot)
-                } else {
-                    self.live
-                        .table
-                        .get(slot)
-                        .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                }
-            })
-            .map(|slot| (slot, self.units.edge_users.contains_key(&slot)))
-            .collect();
-        let mut first = dirty.clone();
-        first.extend(self.units.neighbours(&dirty));
-        let old_first = self.units.slots(&first);
-        let mut second = self.units.touching(&old_first);
-        second.extend(&first);
-        let mut tangled = self.units.tangled(&second);
-        self.units.replace(&rebuilt, next_units);
-        first.extend(self.units.neighbours(&dirty));
-        // A B-side neighbour may have A-side neighbours absent from the first
-        // expansion. Its unchanged unit is already present in both indexes.
-        let new_first = self.units.slots(&first);
-        let mut keys = old_first;
-        keys.extend(&new_first);
-        second.extend(self.units.touching(&new_first));
-        second.extend(first);
-        tangled |= self.units.tangled(&second);
-        let mut input = self.units.slots(&second);
-        input.extend(self.units.context(&second));
-        let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
-            self.live
-                .table
-                .get(slot)
-                .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                && *was_reached != self.units.edge_users.contains_key(slot)
-        });
-        let orphan_containers = orphan_containers || !self.orphan_containers.is_empty();
-        let saved_container_touched = !saved_containers.is_empty()
-            && (saved_container_ref_changed
-                || !saved_containers.is_disjoint(&container_keys)
-                || saved_containers.iter().any(|slot| changed.contains(slot))
-                || saved_containers.iter().any(|slot| {
-                    self.live.table.get(slot).is_some_and(|record| {
-                        [3, 5, 8]
-                            .iter()
-                            .filter_map(|&field| record.ref_at(field))
-                            .any(|dep| changed.contains(&dep) || container_keys.contains(&dep))
-                    })
-                }));
-        let reason = if orphan_containers {
-            Some("orphan-container")
-        } else if saved_container_touched {
-            Some("saved-free-containers")
-        } else if saved_ownership_changed {
-            Some("saved-edge-ownership")
-        } else if wire_changed {
-            Some("wire-change")
-        } else if !old_covered {
-            Some("uncovered-change")
-        } else if tangled {
-            Some("shared-loop-chain")
-        } else if self.global_dependency(&input) {
-            Some("global-dependency")
-        } else if container_input.iter().any(|slot| {
-            self.live.table.get(slot).is_some_and(|record| {
-                record.head() == "shell"
-                    && (record.ref_at(7).is_none() || !shell_nonempty(&self.live, record))
-            })
-        }) {
-            Some("empty-shell")
-        } else if container_input.iter().any(|slot| {
-            self.saved_limit
-                .is_some_and(|limit| (1..limit).contains(slot))
-                && self
-                    .live
-                    .table
-                    .get(slot)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                && self.units.edge_users.get(slot).is_some_and(|faces| {
-                    !faces.iter().any(|face| {
-                        self.units
-                            .faces
-                            .get(face)
-                            .is_some_and(|unit| unit.is_subset(&container_input))
-                    })
-                })
-        }) {
-            Some("container-saved-edge")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
+        if let Some(reason) = prepared.reason {
             *stats.fallbacks.entry(reason).or_default() += 1;
             return self.replace_full(ctx, previous, bytes, stats);
         }
@@ -2926,11 +4601,10 @@ impl<'a> Binder<'a> {
                     .with_save_format_version(version),
             );
         }
-        let ordered_input = sorted_slots(&input);
-        let Some(part) = decode_ordered_slots(
+        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let Some(part) = decode_record_list(
             ctx,
-            &self.live,
-            &ordered_input,
+            &input_records,
             bytes,
             &DecodeSlotsEnv {
                 header: self.header,
@@ -2943,35 +4617,52 @@ impl<'a> Binder<'a> {
             *stats.fallbacks.entry("subset-decode").or_default() += 1;
             return self.replace_full(ctx, previous, bytes, stats);
         };
-        let fast_containers = self.wires.is_empty()
-            && container_input.iter().all(|slot| {
-                self.live.table.get(slot).is_none_or(|record| {
-                    !matches!(
-                        record.head(),
-                        "wire"
-                            | "loop"
-                            | "coedge"
-                            | "tcoedge"
-                            | "edge"
-                            | "tedge"
-                            | "vertex"
-                            | "tvertex"
-                    ) && (record.head() != "face"
-                        || record
-                            .ref_at(3)
-                            .and_then(|next| self.live.table.get(&next))
-                            .is_none_or(|next| next.head() == "face"))
-                        && record
-                            .ref_at(0)
-                            .and_then(|attribute| self.live.table.get(&attribute))
-                            .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
-                })
-            });
-        let container_part = if container_keys.is_empty() {
+        let container_empty = match prepared.container {
+            ContainerOutcome::None => true,
+            ContainerOutcome::Borrowed(body) => self.containers[&body].slots.is_empty(),
+            ContainerOutcome::Multi => self.container_keys_scratch.is_empty(),
+        };
+        let container_part = if container_empty {
             None
-        } else if fast_containers {
-            let ordered_container_input = sorted_slots(&container_input);
-            match container_rows(ctx, &self.live, &ordered_container_input, bytes) {
+        } else if prepared.fast_containers {
+            let res = match prepared.container {
+                ContainerOutcome::None => Ok(None),
+                ContainerOutcome::Borrowed(body) => {
+                    let unit = &self.containers[&body];
+                    let records = sorted_slice_records(&unit.row_slots, &self.live, &self.interner);
+                    container_rows_precollected(ctx, &records, &unit.kept_faces, bytes)
+                }
+                ContainerOutcome::Multi => {
+                    let all_records = sorted_mark_records(
+                        &self.container_keys_scratch,
+                        &self.live,
+                        &self.interner,
+                    );
+                    let records: Vec<&'a Record> = all_records
+                        .into_iter()
+                        .filter(|record| {
+                            matches!(
+                                record.head(),
+                                "body" | "lump" | "region" | "shell" | "subshell" | "face"
+                            ) || record.name.ends_with("-attrib")
+                        })
+                        .collect();
+                    let kept_faces: Vec<i64> = records
+                        .iter()
+                        .filter(|record| {
+                            record.head() == "face"
+                                && record.ref_at(5).is_some()
+                                && record
+                                    .ref_at(7)
+                                    .and_then(|surface| self.interner.get(surface))
+                                    .is_some_and(|surface| self.live.contains(surface))
+                        })
+                        .filter_map(|record| i64::try_from(record.index).ok())
+                        .collect();
+                    container_rows_precollected(ctx, &records, &kept_faces, bytes)
+                }
+            };
+            match res {
                 Ok(Some(part)) => Some(part),
                 Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
                 Ok(None) | Err(_) => {
@@ -2984,11 +4675,18 @@ impl<'a> Binder<'a> {
                 .fallbacks
                 .entry("container-complex-decode")
                 .or_default() += 1;
-            let ordered_container_input = sorted_slots(&container_input);
-            let Some(part) = decode_ordered_slots(
+            let records = match prepared.container {
+                ContainerOutcome::None => Vec::new(),
+                ContainerOutcome::Borrowed(body) => {
+                    sorted_slice_records(&self.containers[&body].slots, &self.live, &self.interner)
+                }
+                ContainerOutcome::Multi => {
+                    sorted_mark_records(&self.container_keys_scratch, &self.live, &self.interner)
+                }
+            };
+            let Some(part) = decode_record_list(
                 ctx,
-                &self.live,
-                &ordered_container_input,
+                &records,
                 bytes,
                 &DecodeSlotsEnv {
                     header: self.header,
@@ -3003,36 +4701,43 @@ impl<'a> Binder<'a> {
             };
             Some(part)
         };
-        // Restamped rows are unchanged, but their versions still enter the transition.
-        let ordered_keys = sorted_slots(&keys);
-        let ordered_container_keys = sorted_slots(&container_keys);
-        let ordered_shown = if restamped.is_empty() {
-            None
-        } else {
-            let mut shown = keys;
-            shown.extend(&restamped);
-            Some(sorted_slots(&shown))
+        let ordered_keys = sorted_mark_i64(&self.keys_scratch, &self.interner);
+        let ordered_container_keys = match prepared.container {
+            ContainerOutcome::None => Vec::new(),
+            ContainerOutcome::Borrowed(body) => {
+                sorted_slice_i64(&self.containers[&body].slots, &self.interner)
+            }
+            ContainerOutcome::Multi => {
+                sorted_mark_i64(&self.container_keys_scratch, &self.interner)
+            }
         };
-        let ordered_shown_containers = if restamped.is_empty() {
-            None
+        let restamped = if self.restamped_scratch.is_empty() {
+            Vec::new()
         } else {
-            let mut shown_containers = container_keys;
-            shown_containers.extend(&restamped);
-            Some(sorted_slots(&shown_containers))
+            sorted_mark_i64(&self.restamped_scratch, &self.interner)
         };
-        let shown_slice = ordered_shown.as_deref().unwrap_or(&ordered_keys);
-        let shown_containers_slice = ordered_shown_containers
-            .as_deref()
-            .unwrap_or(&ordered_container_keys);
-        let mut prior = previous.project(shown_slice, false);
-        let containers = previous.project(shown_containers_slice, true);
-        append_containers(&mut prior, containers);
-        previous.replace(part, &ordered_keys, false);
-        if let Some(part) = container_part {
-            previous.replace(part, &ordered_container_keys, true);
+        let mut prior = AsmHistoricalTopology::default();
+        let mut older = AsmHistoricalTopology::default();
+        previous.replace_diff(
+            part,
+            &ordered_keys,
+            &restamped,
+            changed,
+            false,
+            (&mut prior, &mut older),
+        );
+        if let Some(cpart) = container_part {
+            previous.replace_diff(
+                cpart,
+                &ordered_container_keys,
+                &restamped,
+                changed,
+                true,
+                (&mut prior, &mut older),
+            );
+        } else if !restamped.is_empty() {
+            previous.project_both(&restamped, true, &mut prior, &mut older);
         }
-        let mut older = previous.project(shown_slice, false);
-        append_containers(&mut older, previous.project(shown_containers_slice, true));
         Ok(Some((older, prior)))
     }
 
@@ -3053,80 +4758,103 @@ impl<'a> Binder<'a> {
 
     /// Whether a record of `input` is a container, or depends on a record
     /// outside `input` that a partial decode of `input` would not see.
-    fn global_dependency(&self, input: &FastSlots) -> bool {
-        let global = input.iter().any(|&slot| {
-            let Some(record) = self.live.table.get(&slot) else {
-                return false;
-            };
-            if matches!(
-                record.head(),
-                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-            ) {
-                return true;
+    fn global_dependency_check(&mut self) -> bool {
+        let input = &self.input_scratch;
+        let second = &self.second_scratch;
+        let seen_faces = &mut self.seen_faces_scratch;
+        let p1 = compact_set_meets_mark(&self.live.containers_and_wires, input);
+        let p2 = !self.free_edge_targets.is_empty()
+            && meets_map_mark_filtered(&self.free_edge_targets, input, |id| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+            });
+        let p3 = !self.free_vertex_targets.is_empty()
+            && meets_map_mark_filtered(&self.free_vertex_targets, input, |id| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+            });
+        let p4_ref0 = !self.live.non_attrib_ref0_targets.is_empty()
+            && compact_set_meets_mark_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
+                self.live
+                    .ref0_owners
+                    .get(&id)
+                    .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
+            });
+        let p4_attr = if p1 || p2 || p3 || p4_ref0 {
+            false
+        } else {
+            let mut hit = false;
+            seen_faces.clear();
+            for &pid in second.items() {
+                let Some(part) = self.units.part(pid) else {
+                    continue;
+                };
+                if part.attribs.iter().any(|a| {
+                    self.live
+                        .incoming
+                        .get(a.idx())
+                        .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
+                }) {
+                    hit = true;
+                    break;
+                }
+                if seen_faces.insert(part.face) {
+                    if let Some(unit) = self.units.faces.get(&part.face) {
+                        if unit.context_attribs.iter().any(|a| {
+                            self.live.incoming.get(a.idx()).is_some_and(|owners| {
+                                owners.iter().any(|owner| !input.contains(owner))
+                            })
+                        }) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
             }
-            // Shared attributes must retain the global record-order winner.
-            if record.name.ends_with("-attrib") {
-                return self
-                    .live
-                    .incoming
-                    .get(&slot)
-                    .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)));
-            }
-            let Some(readers) = self.live.readers.get(&slot) else {
-                return false;
-            };
-            // classify_edge_curve_senses also sees saved and wire-only edges.
-            readers
-                .edges
-                .iter()
-                .any(|edge| !self.units.edge_users.contains_key(edge))
-                || readers
-                    .vertices
-                    .iter()
-                    .any(|vertex| !self.units.reverse.contains_key(vertex))
-                || readers
-                    .first_field
-                    .iter()
-                    .any(|owner| !input.contains(owner))
-        });
+            hit
+        };
+        let global = p1 || p2 || p3 || p4_ref0 || p4_attr;
         #[cfg(test)]
-        assert_eq!(global, self.scanned_global_dependency(input));
+        assert_eq!(global, self.scanned_global_dependency_mark(input));
         global
     }
 
-    /// [`Self::global_dependency`] from every owner of every slot.
+    /// [`Self::global_dependency_mark`] from every owner of every slot.
     #[cfg(test)]
-    fn scanned_global_dependency(&self, input: &FastSlots) -> bool {
-        input.iter().any(|&slot| {
-            let Some(record) = self.live.table.get(&slot) else {
+    fn scanned_global_dependency_mark(&self, input: &MarkSet<SlotId>) -> bool {
+        input.items().iter().any(|&id| {
+            let Some(record) = self.live.table_get(id) else {
                 return false;
             };
-            if matches!(
-                record.head(),
-                "body" | "lump" | "region" | "shell" | "subshell" | "wire"
-            ) {
+            if is_container_or_wire(record) {
                 return true;
             }
-            let Some(owners) = self.live.incoming.get(&slot) else {
+            let Some(owners) = self.live.incoming.get(id.idx()) else {
                 return false;
             };
+            if owners.is_empty() {
+                return false;
+            }
             // Shared attributes must retain the global record-order winner.
             if record.name.ends_with("-attrib") {
                 return owners.iter().any(|owner| !input.contains(owner));
             }
+            let slot = self.interner.slot(id);
             owners.iter().any(|owner| {
-                let Some(candidate) = self.live.table.get(owner) else {
+                let Some(candidate) = self.live.table_get(owner) else {
                     return false;
                 };
                 match candidate.head() {
                     // classify_edge_curve_senses also sees saved and wire-only edges.
                     "edge" | "tedge"
-                        if !self.units.edge_users.contains_key(owner)
+                        if self.units.edge_users_empty(owner)
                             && edge_refers_to(candidate, slot) =>
                     {
                         return true;
                     }
-                    "vertex" | "tvertex" if !self.units.reverse.contains_key(owner) => {
+                    "vertex" | "tvertex" if self.units.reverse_empty(owner) => {
                         return true;
                     }
                     _ => {}
@@ -3142,11 +4870,9 @@ impl<'a> Binder<'a> {
         bytes: &[u8],
         stats: &mut Statistics,
     ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-        let mut ordered: Vec<i64> = self.live.table.keys().copied().collect();
-        ordered.sort_unstable();
-        decode_ordered_slots(
+        let ordered = self.ordered_records();
+        decode_record_list(
             ctx,
-            &self.live,
             &ordered,
             bytes,
             &DecodeSlotsEnv {
@@ -3169,70 +4895,84 @@ fn edge_refers_to(edge: &Record, slot: i64) -> bool {
 }
 
 /// Avoid scratch retention by proving that each shell emits a container row.
-fn shell_nonempty(live: &Live<'_>, shell: &Record) -> bool {
-    let mut face_roots = shell.ref_at(5).into_iter().collect::<Vec<_>>();
-    let mut wires = shell.ref_at(6).into_iter().collect::<Vec<_>>();
-    let mut subshells = shell.ref_at(4).into_iter().collect::<Vec<_>>();
-    let mut visited = FastSlots::default();
-    while let Some(slot) = subshells.pop() {
-        if !visited.insert(slot) {
+fn shell_nonempty(live: &Live<'_>, interner: &SlotInterner, shell: &Record) -> bool {
+    let mut face_roots = shell
+        .ref_at(5)
+        .and_then(|s| interner.get(s))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut wires = shell
+        .ref_at(6)
+        .and_then(|s| interner.get(s))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut subshells = shell
+        .ref_at(4)
+        .and_then(|s| interner.get(s))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut visited = FastSet::<SlotId>::default();
+    while let Some(id) = subshells.pop() {
+        if !visited.insert(id) {
             return false;
         }
         if let Some(record) = live
-            .table
-            .get(&slot)
+            .table_get(id)
             .filter(|record| record.head() == "subshell")
         {
-            face_roots.extend(record.ref_at(6));
-            wires.extend(record.ref_at(7));
-            subshells.extend(record.ref_at(4));
-            subshells.extend(record.ref_at(5));
+            if let Some(f) = record.ref_at(6).and_then(|s| interner.get(s)) {
+                face_roots.push(f);
+            }
+            if let Some(w) = record.ref_at(7).and_then(|s| interner.get(s)) {
+                wires.push(w);
+            }
+            for field in [4, 5] {
+                if let Some(sub) = record.ref_at(field).and_then(|s| interner.get(s)) {
+                    subshells.push(sub);
+                }
+            }
         } else {
             return false;
         }
     }
     for mut current in face_roots.into_iter().map(Some) {
-        let mut visited = FastSlots::default();
-        while let Some(slot) = current {
-            if !visited.insert(slot) {
+        let mut visited = FastSet::<SlotId>::default();
+        while let Some(id) = current {
+            if !visited.insert(id) {
                 break;
             }
-            let Some(record) = live.table.get(&slot) else {
+            let Some(record) = live.table_get(id) else {
                 break;
             };
             if record.head() == "face"
                 && record.ref_at(5).is_some()
                 && record
                     .ref_at(7)
-                    .is_some_and(|surface| live.table.contains_key(&surface))
+                    .and_then(|s| interner.get(s))
+                    .is_some_and(|surface| live.contains(surface))
             {
                 return true;
             }
-            current = record.ref_at(3);
+            current = record.ref_at(3).and_then(|s| interner.get(s));
         }
     }
     for mut current in wires.into_iter().map(Some) {
-        let mut visited = FastSlots::default();
-        while let Some(slot) = current {
-            if !visited.insert(slot) {
+        let mut visited = FastSet::<SlotId>::default();
+        while let Some(id) = current {
+            if !visited.insert(id) {
                 break;
             }
-            let Some(wire) = live
-                .table
-                .get(&slot)
-                .filter(|record| record.head() == "wire")
-            else {
+            let Some(wire) = live.table_get(id).filter(|record| record.head() == "wire") else {
                 break;
             };
-            let mut coedge = wire.ref_at(4);
-            let mut coedges = FastSlots::default();
-            while let Some(slot) = coedge {
-                if !coedges.insert(slot) {
+            let mut coedge = wire.ref_at(4).and_then(|s| interner.get(s));
+            let mut coedges = FastSet::<SlotId>::default();
+            while let Some(cid) = coedge {
+                if !coedges.insert(cid) {
                     break;
                 }
                 let Some(record) = live
-                    .table
-                    .get(&slot)
+                    .table_get(cid)
                     .filter(|record| matches!(record.head(), "coedge" | "tcoedge"))
                 else {
                     break;
@@ -3240,33 +4980,40 @@ fn shell_nonempty(live: &Live<'_>, shell: &Record) -> bool {
                 if record.ref_at(6).is_some() {
                     return true;
                 }
-                coedge = record.ref_at(3);
+                coedge = record.ref_at(3).and_then(|s| interner.get(s));
             }
             if wire.ref_at(4).is_none()
                 && wire
                     .ref_at(6)
-                    .and_then(|slot| live.table.get(&slot))
+                    .and_then(|s| interner.get(s))
+                    .and_then(|vid| live.table_get(vid))
                     .is_some_and(|record| matches!(record.head(), "vertex" | "tvertex"))
             {
                 return true;
             }
-            current = wire.ref_at(3);
+            current = wire.ref_at(3).and_then(|s| interner.get(s));
         }
     }
     false
 }
 
 /// Wire reachability affects non-container rows, which the container splice
-/// omits. Shells and subshells start the walks; `Binder::wire_roots_changed`
+/// omits. Shells and subshells start the walks; `Binder::wire_roots_changed_mark`
 /// tracks them.
-fn wire_slots(live: &Live<'_>) -> FastSlots {
-    let mut unit = FastSlots::default();
-    let mut pending = live.kind("wire").collect::<Vec<_>>();
-    while let Some(slot) = pending.pop() {
-        if !unit.insert(slot) {
+fn wire_slots_into(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    unit: &mut CompactSet,
+    pending: &mut Vec<SlotId>,
+) {
+    unit.clear();
+    pending.clear();
+    pending.extend_from_slice(live.kind("wire"));
+    while let Some(id) = pending.pop() {
+        if !unit.insert(id) {
             continue;
         }
-        let Some(record) = live.table.get(&slot) else {
+        let Some(record) = live.table_get(id) else {
             continue;
         };
         let fields: &[usize] = match record.head() {
@@ -3282,19 +5029,25 @@ fn wire_slots(live: &Live<'_>) -> FastSlots {
             }
             "body" | "lump" | "region" | "shell" | "subshell" | "face" | "loop" => &[],
             _ => {
-                pending.extend(record.tokens.iter().filter_map(|token| match token {
-                    Token::Ref(slot) if *slot >= 0 => Some(*slot),
-                    _ => None,
-                }));
+                for token in record.tokens.iter() {
+                    if let Token::Ref(slot) = token {
+                        if *slot >= 0 {
+                            if let Some(target) = interner.get(*slot) {
+                                pending.push(target);
+                            }
+                        }
+                    }
+                }
                 &[]
             }
         };
         for &field in fields {
-            pending.extend(record.ref_at(field));
+            if let Some(target) = record.ref_at(field).and_then(|s| interner.get(s)) {
+                pending.push(target);
+            }
         }
-        pending.extend(live.attributes.get(&slot).into_iter().flatten().copied());
+        pending.extend(live.attr_iter(id));
     }
-    unit
 }
 
 #[cfg(test)]

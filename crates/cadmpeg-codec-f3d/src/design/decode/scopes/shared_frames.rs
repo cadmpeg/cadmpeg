@@ -50,11 +50,12 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
 }
 
 /// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`,
-/// `Shell` and `SurfaceStitch`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 3] = [
+/// `Shell`, `SurfaceStitch` and `OffsetFaces`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
+    "D087EFE5-2D28-42E6-BB45-61739E7D0204",
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -89,7 +90,9 @@ pub(in crate::design) fn exact_fixed_scalar(
             companion_indices.sort_unstable();
             if bytes.get(start + 11..start + 19) != Some(&[0; 8])
                 || bytes.get(start + 19..start + 24) != Some(&[1, 1, 0, 0, 0])
-                || !TYPED_SCALAR_OWNER_TYPES.contains(&owner.1)
+                || !TYPED_SCALAR_OWNER_TYPES
+                    .iter()
+                    .any(|guid| guid.eq_ignore_ascii_case(owner.1))
                 || repeated_owner != owner
                 || trailing_owner != owner
                 || companion_indices != [record_index.checked_add(1)?, record_index.checked_add(2)?]
@@ -227,6 +230,20 @@ mod tests {
         let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
+
+    #[test]
+    fn offset_faces_typed_distance_keeps_signed_value() {
+        for owner in [
+            b"D087EFE5-2D28-42E6-BB45-61739E7D0204",
+            b"D087EFE5-2D28-42e6-BB45-61739E7D0204",
+        ] {
+            let bytes = typed_scalar(owner);
+            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+            let scalar = exact_fixed_scalar(&bytes, &records, 30).unwrap();
+            assert_eq!(scalar.owner_record_index, Some(10));
+            assert_eq!(scalar.value.get(), -2.5);
+        }
     }
 
     #[test]

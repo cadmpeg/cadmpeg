@@ -4,25 +4,36 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, EdgeEnds, FaceLoops, LoopBoundary, LoopRing, PcurveUse, Point, Region,
+    Body, BodyKind, EdgeEnds, FaceLoops, IncreasingParameterInterval, LoopBoundary, LoopRing,
+    ParameterInterval, PcurveUse, Point, Region,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::write_step_outcome_with_workers;
 use crate::options::{StepSchema, StepWriteOptions};
 use crate::test_support::write_context;
-use crate::writer::local::{external_ref, LocalEmitter};
-use crate::writer::{Emitter, StepEmit};
 
 fn write_with_workers(
     ir: &CadIr,
@@ -388,31 +399,6 @@ fn non_finite_carrier_cascade_matches_serial_in_parallel_chunks() {
     let late_edge = ir.geometry.edges.last_mut().expect("edge");
     late_edge.set_curve(None).unwrap();
     assert_serial_parallel_identical(&ir, StepSchema::Ap214);
-
-    // Also verify `LocalEmitter` non-finite mark / cascade matches `Emitter`.
-    let mut serial = Emitter::for_schema(StepSchema::Ap214);
-    let sp0 = serial.coordinates(false, &[1.0, 2.0, 3.0]);
-    let sv0 = serial.emit("VERTEX_POINT", &format!("'',{sp0}"));
-    let sp_bad = serial.coordinates(false, &[f64::NAN, 0.0, 0.0]);
-    let sv_bad = serial.emit("VERTEX_POINT", &format!("'',{sp_bad}"));
-    let sv_good = serial.emit("VERTEX_POINT", &format!("'',{sp0}"));
-
-    let mut parallel = Emitter::for_schema(StepSchema::Ap214);
-    let gp0 = parallel.coordinates(false, &[1.0, 2.0, 3.0]);
-    let gv0 = parallel.emit("VERTEX_POINT", &format!("'',{gp0}"));
-    let mut local = LocalEmitter::for_schema(StepSchema::Ap214);
-    let lp_bad = local.coordinates(false, &[f64::NAN, 0.0, 0.0]);
-    let lv_bad = local.emit("VERTEX_POINT", &format!("'',{lp_bad}"));
-    let lp0 = local.coordinates(false, &[1.0, 2.0, 3.0]);
-    let lv_good = local.emit("VERTEX_POINT", &format!("'',{lp0}"));
-    let ext_v = external_ref(0);
-    let le_ok = local.emit("TEST_PAIR", &format!("{ext_v},{lv_good}"));
-    let _ = (lv_bad, le_ok);
-    let resolved = parallel.stitch_local(local, &[gv0]);
-    let ext_r = resolved[0];
-    serial.emit("TEST_PAIR", &format!("{sv0},{sv_good}"));
-    let _ = (sv_bad, ext_r);
-    assert_eq!(parallel.into_lines(), serial.into_lines());
 }
 
 #[test]
@@ -468,4 +454,199 @@ fn resource_limit_refusal_is_deterministic_between_serial_and_parallel() {
             p.is_ok()
         ),
     }
+}
+
+fn linear_nurbs_curve(axis: Vector3, span_count: usize) -> NurbsCurve {
+    let mut knots = vec![0.0, 0.0];
+    for step in 1..span_count {
+        let frac =
+            f64::from(u32::try_from(step).unwrap()) / f64::from(u32::try_from(span_count).unwrap());
+        knots.push(10.0 * frac);
+    }
+    knots.extend([10.0, 10.0]);
+    let points = (0..=span_count)
+        .map(|i| {
+            let t = 10.0
+                * (f64::from(u32::try_from(i).unwrap())
+                    / f64::from(u32::try_from(span_count).unwrap()));
+            Point3::new(axis.x * t, axis.y * t, axis.z * t)
+        })
+        .collect();
+    NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
+}
+
+fn attach_early_intersection_edge(ir: &mut CadIr) {
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
+    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
+    let spline = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            grid.iter()
+                .map(|&x| {
+                    grid.iter()
+                        .map(|&y| Point3::new(x, y, 0.3 * x * y))
+                        .collect()
+                })
+                .collect(),
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    let mut add_surface = |name: &str, geometry: SolvedSurfaceGeometry| {
+        let id = SurfaceId::mint(name).unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: id.clone(),
+            geometry: SurfaceGeometry::Solved(geometry),
+            source_object: None,
+        });
+        id
+    };
+    let cyl_id = add_surface(
+        "test:model:surface#approx-cylinder",
+        SolvedSurfaceGeometry::Cylinder(cylinder),
+    );
+    let spline_id = add_surface(
+        "test:model:surface#approx-spline",
+        SolvedSurfaceGeometry::Nurbs(spline),
+    );
+    let segments = 8_u32;
+    let on_both = |i: u32| {
+        let t = 0.3 + 1.6 * f64::from(i) / f64::from(segments);
+        Point3::new(t.cos(), t.sin(), 0.15 * (2.0 * t).sin())
+    };
+    let mut knots = vec![0.0];
+    knots.extend((0..=segments).map(f64::from));
+    knots.push(f64::from(segments));
+    let chart =
+        NurbsCurve::from_lanes(1, knots, (0..=segments).map(on_both).collect(), None, false)
+            .unwrap();
+    let curve_id = CurveId::mint("test:model:curve#approx-intersection").unwrap();
+    let proc_id = ProceduralCurveId::mint("test:model:procedural-curve#approx").unwrap();
+    let side = |surface| IntcurveSupportSide {
+        surface: Some(surface),
+        pcurve: None,
+    };
+    let context = IntcurveSupportContext::try_new(
+        [side(cyl_id), side(spline_id)],
+        [0.0, f64::from(segments)],
+        [Vec::new(), Vec::new(), Vec::new()],
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        proc_id.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: None,
+            cache: None,
+        },
+    ));
+    ir.geometry.curves.push(Curve {
+        id: curve_id.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction: proc_id,
+            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+        },
+        parameter_range: None,
+        source_object: None,
+    });
+    let edge = &mut ir.geometry.edges[0];
+    edge.set_curve(Some(curve_id)).unwrap();
+    edge.set_param_range(Some(
+        ParameterInterval::new([0.0, f64::from(segments)]).unwrap(),
+    ));
+    let ends: Vec<_> = edge.vertices().cloned().collect();
+    for (vertex_id, point) in ends.iter().zip([on_both(0), on_both(segments)]) {
+        let point_id = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id == *vertex_id)
+            .unwrap()
+            .point
+            .clone();
+        ir.geometry
+            .points
+            .iter_mut()
+            .find(|p| p.id == point_id)
+            .unwrap()
+            .set_position(FinitePoint3::new(point).unwrap());
+    }
+}
+
+/// Ensures multi-worker STEP export preserves the exact serial interleaving of
+/// `Approximator` surface and curve sampling when the shared pole budget is
+/// exhausted across a model with >= 64 faces.
+#[test]
+fn approximator_budget_order_matches_serial_with_multiple_workers() {
+    let mut ir = multi_region_shared_carriers_ir(17, false);
+    attach_early_intersection_edge(&mut ir);
+
+    let mut add_line_curve = |tag: &str, axis: Vector3, spans: usize| {
+        let cid = CurveId::mint(format!("test:model:curve#sum_{tag}")).unwrap();
+        let nurbs = linear_nurbs_curve(axis, spans);
+        ir.geometry.curves.push(Curve {
+            id: cid.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
+            source_object: None,
+        });
+        cid
+    };
+
+    let u85 = add_line_curve("u85", Vector3::new(1.0, 0.0, 0.0), 85);
+    let v85 = add_line_curve("v85", Vector3::new(0.0, 1.0, 0.0), 85);
+
+    // Replace one face per block (blocks 1..=16) with an unsolved Sum surface
+    // of 256x256 = 65,536 poles (16 * 65,536 = 1,048,576 = MAX_POLES). If all
+    // surfaces resolve upfront before the early intersection curve (block 0),
+    // the intersection curve runs out of poles and degrades to its chart.
+    for block in 1..=16 {
+        let face_idx = block * 6;
+        let sid = SurfaceId::mint(format!("test:model:surface#approx_face_{block}")).unwrap();
+        let pid =
+            ProceduralSurfaceId::mint(format!("test:model:proc_surf#approx_{block}")).unwrap();
+        let def = ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(
+                u85.clone(),
+                v85.clone(),
+                Vector3::new(0.0, 0.0, 0.0),
+                None,
+            )
+            .unwrap(),
+        );
+        ir.geometry.surfaces.push(Surface {
+            id: sid.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: pid.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry
+            .add_procedural_surface(&sid, ProceduralSurface::new(pid, def, None))
+            .unwrap();
+        ir.geometry.faces[face_idx].surface = sid;
+    }
+
+    let ctx = write_context();
+    let (serial_bytes, serial_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 1, ctx).expect("1T");
+    let (par_bytes, par_outcome) = write_with_workers(&ir, StepSchema::Ap214, 4, ctx).expect("4T");
+    assert_eq!(par_bytes, serial_bytes);
+    assert_eq!(par_outcome.census, serial_outcome.census);
+    assert_eq!(par_outcome.losses.len(), serial_outcome.losses.len());
+    let text = String::from_utf8(par_bytes).unwrap();
+    assert!(
+        text.contains("B_SPLINE_CURVE_WITH_KNOTS('',3,"),
+        "early intersection curve should be fitted at degree 3 before surface budget exhaustion"
+    );
 }

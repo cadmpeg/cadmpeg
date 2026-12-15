@@ -11032,7 +11032,7 @@ name = "one_run_4"
 offset = 21
 type = "bytes[4]"
 source = "spec"
-anchor = "four bytes of value `1`"
+anchor = "four flag bytes of value `0` or `1`"
 
 [[record.field]]
 name = "operation"
@@ -11893,7 +11893,7 @@ anchor = "the u64 record index of a Sketch text entity"
 name = "sketch_profile_region_member"
 kind = "byte"
 section = "3.1"
-anchor = "Each member is 40 bytes: u32 kind `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
+anchor = "Each member is 40 bytes: u32 kind `2` or `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
 size = 40
 note = "The member repeats within each selected region. Region and member counts and the later-region marker are outside this fixed member frame."
 
@@ -11902,7 +11902,7 @@ name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 kind `3`"
+anchor = "u32 kind `2` or `3`"
 
 [[record.field]]
 name = "curve_primary_id"
@@ -62032,6 +62032,52 @@ offset = 231
 type = "u32"
 source = "spec"
 anchor = "The section-shape word is 15 bytes after the position word"
+
+[[record]]
+name = "offset_faces_typed_prologue"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+size = 210
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed header and scope prefix."
+
+[[record.field]]
+name = "distance_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "one"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.field]]
+name = "group_reference"
+offset = 76
+type = "bytes[51]"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
+
+[[record.gap]]
+offset = 127
+size = 79
+note = "Scope context and prefix fields."
+
+[[record.field]]
+name = "reference_count"
+offset = 206
+type = "u32"
+source = "spec"
+anchor = "The inline-typed marker-zero prologue has layout `offset_faces_typed_prologue`"
 
 [[record]]
 name = "pathless_attributed_external_placement_prefix"

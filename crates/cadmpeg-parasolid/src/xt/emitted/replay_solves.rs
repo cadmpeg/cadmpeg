@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
@@ -66,9 +68,9 @@ struct SharedSolves {
     blend_workers: AtomicUsize,
     projections: Arc<Projections>,
     spines: SolvedSpines,
-    sections: Mutex<Memo<Option<SolvedBlend>>>,
-    rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
-    charts: Mutex<Memo<Option<RefinedChart>>>,
+    sections: RwLock<Memo<Option<SolvedBlend>>>,
+    rolling: RwLock<Memo<Result<BlendFit, FitFailure>>>,
+    charts: RwLock<Memo<Option<RefinedChart>>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
@@ -77,15 +79,15 @@ struct SharedSolves {
     /// changed its boundary misses its section fit and can still span the
     /// stretch an earlier state fitted. These entries hold the surfaces of
     /// the section fits again, so they have their own budget.
-    stretches: Mutex<Memo<Option<BlendCache>>>,
+    stretches: RwLock<Memo<Option<BlendCache>>>,
     stretch_fits: Budget,
-    covers: Mutex<Memo<Option<bool>>>,
-    vertex_misses: Mutex<Memo<Option<f64>>>,
-    chart_ranges: Mutex<Memo<Option<ChartEdgeRange>>>,
-    edge_pcurves: Mutex<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
-    surface_curves: Mutex<Memo<Option<NurbsCurve>>>,
-    curve_parameters: Mutex<Memo<InverseResolution<f64>>>,
-    surface_residuals: Mutex<Memo<Option<f64>>>,
+    covers: RwLock<Memo<Option<bool>>>,
+    vertex_misses: RwLock<Memo<Option<f64>>>,
+    chart_ranges: RwLock<Memo<Option<ChartEdgeRange>>>,
+    edge_pcurves: RwLock<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
+    surface_curves: RwLock<Memo<Option<NurbsCurve>>>,
+    curve_parameters: RwLock<Memo<InverseResolution<f64>>>,
+    surface_residuals: RwLock<Memo<Option<f64>>>,
     edges: Budget,
 }
 
@@ -99,10 +101,10 @@ type FaceFit = (
 pub struct StateBaseline {
     marks: HashMap<u32, usize, FastBuildHasher>,
     changes: HashMap<u32, Vec<usize>, FastBuildHasher>,
-    faces: Mutex<Memo<FaceFit>>,
-    rails: Mutex<Memo<Option<usize>>>,
+    faces: RwLock<Memo<FaceFit>>,
+    rails: RwLock<Memo<Option<usize>>>,
     rail_budget: Budget,
-    charts: Mutex<Memo<Option<RefinedChart>>>,
+    charts: RwLock<Memo<Option<RefinedChart>>>,
     budget: Budget,
 }
 
@@ -270,7 +272,7 @@ impl<T: Clone> Flight<T> {
 /// Ends a running solve, on every return and unwind of the thread that runs
 /// it.
 struct Landing<'m, T> {
-    memo: &'m Mutex<Memo<T>>,
+    memo: &'m RwLock<Memo<T>>,
     key: InputKey,
     flight: Arc<Flight<T>>,
     outcome: Option<Shared<T>>,
@@ -278,7 +280,7 @@ struct Landing<'m, T> {
 
 impl<T> Drop for Landing<'_, T> {
     fn drop(&mut self) {
-        lock(self.memo).running.remove(&self.key);
+        write_lock(self.memo).running.remove(&self.key);
         *lock(&self.flight.outcome) = self
             .outcome
             .take()
@@ -301,6 +303,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The shared value behind `rw`, also after a thread panicked while it held it.
+fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    rw.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The exclusive value behind `rw`, also after a thread panicked while it held it.
+fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rw.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl<T> Default for Memo<T> {
     fn default() -> Self {
         Self {
@@ -319,9 +331,9 @@ trait Generations {
     fn evict(&self, state: u64) -> (u64, usize);
 }
 
-impl<T> Generations for Mutex<Memo<T>> {
+impl<T> Generations for RwLock<Memo<T>> {
     fn oldest_before(&self, state: u64) -> Option<u64> {
-        lock(self)
+        read_lock(self)
             .entries
             .values()
             .map(|entry| entry.used.load(Ordering::Relaxed))
@@ -332,7 +344,7 @@ impl<T> Generations for Mutex<Memo<T>> {
     fn evict(&self, state: u64) -> (u64, usize) {
         let mut bytes = 0;
         let mut count = 0;
-        lock(self).entries.retain(|_, entry| {
+        write_lock(self).entries.retain(|_, entry| {
             let keep = entry.used.load(Ordering::Relaxed) != state;
             if !keep {
                 bytes += entry.bytes;
@@ -490,7 +502,7 @@ impl ReplaySolves {
     fn fit<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &Mutex<Memo<T>>,
+        memo: &RwLock<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -508,7 +520,7 @@ impl ReplaySolves {
     fn edge<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &Mutex<Memo<T>>,
+        memo: &RwLock<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -855,7 +867,7 @@ impl Budget {
         &self,
         ctx: &DecodeContext<'_>,
         group: &[&dyn Generations],
-        memo: &Mutex<Memo<T>>,
+        memo: &RwLock<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -864,8 +876,22 @@ impl Budget {
             return run();
         };
         let state = self.state.load(Ordering::Relaxed);
+        let hit = {
+            let memo = read_lock(memo);
+            memo.entries.get(&key).map(|entry| {
+                entry.used.store(state, Ordering::Relaxed);
+                (entry.result.clone(), Arc::clone(&entry.trace))
+            })
+        };
+        if let Some((result, trace)) = hit {
+            return if ctx.accept_trace(&trace) {
+                Ok(result)
+            } else {
+                run()
+            };
+        }
         let found = {
-            let mut memo = lock(memo);
+            let mut memo = write_lock(memo);
             if let Some(entry) = memo.entries.get(&key) {
                 entry.used.store(state, Ordering::Relaxed);
                 Found::Stored(entry.result.clone(), Arc::clone(&entry.trace))
@@ -917,7 +943,7 @@ impl Budget {
             if let Some(bytes) = bytes {
                 let mut held = lock(&self.held);
                 if self.make_room(&mut held, group, bytes) {
-                    let mut memo = lock(memo);
+                    let mut memo = write_lock(memo);
                     if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
                         memo.entries.insert(
                             key,

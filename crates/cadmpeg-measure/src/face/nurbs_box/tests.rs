@@ -109,6 +109,7 @@ fn trim_membership_removes_the_carrier_peak_from_the_box() {
             error: 0.0,
             base: 0.0,
         },
+        integral_exact: true,
     })];
     let boundary = Aabb {
         min: [0.0, 0.0, 0.0],

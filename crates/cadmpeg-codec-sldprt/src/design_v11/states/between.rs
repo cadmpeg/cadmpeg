@@ -890,10 +890,10 @@ const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
-const MAX_STATE_WORKERS: usize = 12;
+const MAX_STATE_WORKERS: usize = 10;
 /// Count completed and queued states against the same memory bound.
 // resource-cap: MAX_PENDING_STATES = N
-const MAX_PENDING_STATES: usize = 16;
+const MAX_PENDING_STATES: usize = 10;
 
 impl Ahead<'_, '_, '_> {
     /// The read of the state after delta `index`, when the scout wrote it and
@@ -1020,13 +1020,20 @@ impl Queue {
             let Some(job) = job else {
                 return;
             };
-            let outcome = job.written.records().ok().map(|transmit| {
+            let Job {
+                index,
+                mark,
+                written,
+                checkpoint,
+            } = job;
+            let outcome = written.records().ok().map(|transmit| {
                 let arena = DecodeArena::new();
-                let local = job.checkpoint.resume(&arena);
-                let result = read(&local, transmit, job.mark, prefix);
+                let local = checkpoint.resume(&arena);
+                let result = read(&local, transmit, mark, prefix);
                 (result, local.take_trace())
             });
-            lock(&self.shared).done.insert(job.index, outcome);
+            drop(written);
+            lock(&self.shared).done.insert(index, outcome);
             self.signal.notify_all();
         }
     }

@@ -2,6 +2,8 @@
 //! Walk the reachable topology graph, collect wire and shell chains, and
 //! classify edge curve senses.
 
+mod intcurve_recovery;
+
 use super::records::{MeshSurfaceSentinel, WireMembers, WireSide, WireTopology};
 use crate::ids::{brep_id, IdFormat};
 use crate::nurbs;
@@ -15,6 +17,10 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::Sense;
+use intcurve_recovery::{
+    edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve, EdgeUseContext,
+    RecoveredCurve,
+};
 use std::collections::HashSet;
 
 use super::{FastMap, FastSet};
@@ -24,7 +30,7 @@ use super::geometry::{
     analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface, edge_curve_sense,
     is_analytic_curve, is_analytic_surface, is_coedge_record, is_edge_record, is_vertex_record,
     pcurve_ranges_on_domain, procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, vertex_point_ref,
+    reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::{count_kind, id, AsmBrep, Carriers, DecodePurpose, Reachable, WireShellTopology};
 /// Pass 1: classify carriers and decode analytic geometry. Returns the seeded
@@ -285,6 +291,14 @@ pub(super) fn keep_faces_and_carriers(
     Ok(())
 }
 
+/// Coedge surface/pcurve references gathered while walking loops so cacheless
+/// procedural `intcurve` recovery can see all adjacent faces.
+#[derive(Clone, Copy)]
+struct CoedgeUseRef {
+    surface: Option<i64>,
+    pcurve: Option<i64>,
+}
+
 /// Pass 2 (topology): walk each kept face's loops and coedge rings, pulling in
 /// the supporting edge/vertex/point graph and decoding curve and pcurve carriers.
 pub(super) fn walk_reachable_topology(
@@ -306,6 +320,7 @@ pub(super) fn walk_reachable_topology(
         shared,
     };
     let Carriers {
+        surface_geo,
         curve_geo,
         procedural_curve_defs,
         pcurve_geo,
@@ -322,8 +337,12 @@ pub(super) fn walk_reachable_topology(
         curves: kept_curves,
         pcurves: kept_pcurves,
         undecoded_carriers,
+        approximated_procedural_curves,
         ..
     } = &mut *reach;
+    let mut edge_coedge_uses: super::FastMap<i64, Vec<CoedgeUseRef>> = super::FastMap::default();
+    let mut pending_intcurve_edges: std::collections::BTreeMap<i64, Vec<i64>> =
+        std::collections::BTreeMap::new();
     // Walk each kept face's loops and coedge rings, collecting supporting graph.
     let mut face_indices = kept_faces.iter().copied().collect::<Vec<_>>();
     face_indices.sort_unstable();
@@ -448,6 +467,12 @@ pub(super) fn walk_reachable_topology(
                     }
                     if let Some(ei) = ce.ref_at(6) {
                         if let Some(edge) = by_index.get(&ei) {
+                            if is_edge_record(edge) {
+                                edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
+                                    surface: face.ref_at(7),
+                                    pcurve: coedge_pcurve_ref(ce),
+                                });
+                            }
                             // An edge is shared by two coedges; process (and
                             // count its curve loss) only the first time it is
                             // reached so shared edges are not double-counted.
@@ -467,6 +492,9 @@ pub(super) fn walk_reachable_topology(
                                 match edge.ref_at(8) {
                                     Some(cv) if curve_geo.contains_key(&cv) => {
                                         kept_curves.insert(cv);
+                                    }
+                                    Some(cv) if pending_intcurve_edges.contains_key(&cv) => {
+                                        pending_intcurve_edges.entry(cv).or_default().push(ei);
                                     }
                                     Some(cv) => {
                                         if let Some(crec) = by_index.get(&cv) {
@@ -570,12 +598,10 @@ pub(super) fn walk_reachable_topology(
                                                 );
                                                 kept_curves.insert(cv);
                                             } else {
-                                                undecoded_carriers.insert(cv);
-
-                                                count_kind(
-                                                    &mut out.stats.procedural_curve_kinds,
-                                                    crec.head(),
-                                                );
+                                                pending_intcurve_edges
+                                                    .entry(cv)
+                                                    .or_default()
+                                                    .push(ei);
                                             }
                                         } else {
                                             count_kind(
@@ -596,6 +622,72 @@ pub(super) fn walk_reachable_topology(
                 }
             }
             loop_ref = lp.ref_at(3);
+        }
+    }
+    for (cv, edge_indices) in pending_intcurve_edges {
+        let Some(crec) = by_index.get(&cv) else {
+            continue;
+        };
+        let mut uses = Vec::with_capacity(edge_indices.len());
+        for ei in edge_indices {
+            let Some(edge) = by_index.get(&ei) else {
+                continue;
+            };
+            let (start, end, tolerance) = edge_endpoints_and_tolerance(edge, by_index);
+            let mut adjacent_surfaces = Vec::new();
+            let mut coedge_pcurves = Vec::new();
+            if let Some(ce_uses) = edge_coedge_uses.get(&ei) {
+                for &CoedgeUseRef { surface, pcurve } in ce_uses {
+                    if let Some(sr) = surface {
+                        if !adjacent_surfaces.contains(&sr) {
+                            adjacent_surfaces.push(sr);
+                        }
+                        if let Some(pc_ref) = pcurve {
+                            if let Some(PcurveGeometry::Nurbs { nurbs }) =
+                                pcurve_geo.get(&super::PcurveRecordIndex(pc_ref))
+                            {
+                                coedge_pcurves.push((sr, nurbs.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            uses.push(EdgeUseContext {
+                start,
+                end,
+                raw_range: edge_raw_range(edge),
+                sense: sense_at(edge, 9),
+                tolerance,
+                adjacent_surfaces,
+                coedge_pcurves,
+            });
+        }
+        let embedded = decodes
+            .cacheless_curve_supports(ctx, &crec.tokens)
+            .transpose()?;
+        if let Some(recovered) = recover_cacheless_intcurve(
+            ctx,
+            record_reversed(crec),
+            embedded.as_ref(),
+            surface_geo,
+            &uses,
+        )? {
+            let curve = match recovered {
+                RecoveredCurve::Exact(curve) => curve,
+                RecoveredCurve::Approximated {
+                    curve,
+                    max_residual,
+                } => {
+                    approximated_procedural_curves.insert(cv, max_residual);
+                    curve
+                }
+            };
+            curve_geo.insert(cv, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
+            out.stats.nurbs_curves += 1;
+            kept_curves.insert(cv);
+        } else {
+            undecoded_carriers.insert(cv);
+            count_kind(&mut out.stats.procedural_curve_kinds, crec.head());
         }
     }
     Ok(())
@@ -776,6 +868,7 @@ fn keep_wire_edge(
         shared,
     };
     let Carriers {
+        surface_geo,
         curve_geo,
         procedural_curve_defs,
         ..
@@ -786,6 +879,7 @@ fn keep_wire_edge(
         points: kept_points,
         curves: kept_curves,
         undecoded_carriers,
+        approximated_procedural_curves,
         ..
     } = reach;
     let Some(edge) = by_index
@@ -868,9 +962,43 @@ fn keep_wire_edge(
             }));
             kept_curves.insert(curve_index);
         } else {
-            undecoded_carriers.insert(curve_index);
-
-            count_kind(&mut out.stats.procedural_curve_kinds, curve_record.head());
+            let (start, end, tolerance) = edge_endpoints_and_tolerance(edge, by_index);
+            let uses = [EdgeUseContext {
+                start,
+                end,
+                raw_range: edge_raw_range(edge),
+                sense: sense_at(edge, 9),
+                tolerance,
+                adjacent_surfaces: Vec::new(),
+                coedge_pcurves: Vec::new(),
+            }];
+            let embedded = decodes
+                .cacheless_curve_supports(ctx, &curve_record.tokens)
+                .transpose()?;
+            if let Some(recovered) = recover_cacheless_intcurve(
+                ctx,
+                record_reversed(curve_record),
+                embedded.as_ref(),
+                surface_geo,
+                &uses,
+            )? {
+                let curve = match recovered {
+                    RecoveredCurve::Exact(curve) => curve,
+                    RecoveredCurve::Approximated {
+                        curve,
+                        max_residual,
+                    } => {
+                        approximated_procedural_curves.insert(curve_index, max_residual);
+                        curve
+                    }
+                };
+                entry.insert(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)));
+                out.stats.nurbs_curves += 1;
+                kept_curves.insert(curve_index);
+            } else {
+                undecoded_carriers.insert(curve_index);
+                count_kind(&mut out.stats.procedural_curve_kinds, curve_record.head());
+            }
         }
     } else {
         kept_curves.insert(curve_index);
