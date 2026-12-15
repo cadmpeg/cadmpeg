@@ -660,6 +660,7 @@ fn model_operand(operand: &NativeOperand) -> Operand<Planar> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     });
     Operand::Model(Box::new(OrderedSelection {
         at: Anchor::Input,

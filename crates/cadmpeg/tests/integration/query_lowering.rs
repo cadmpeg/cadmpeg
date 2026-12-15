@@ -814,6 +814,7 @@ mod solidcraft_export {
                         domain: None,
                         witness: None,
                         resolved: Some(vec![EntityRef::Body(body)]),
+                        resolution: None,
                     }])
                     .unwrap(),
                 ),

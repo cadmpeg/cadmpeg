@@ -1363,6 +1363,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
                 domain: None,
                 witness: None,
                 resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
+                resolution: None,
             };
             let selection =
                 SetSelection {

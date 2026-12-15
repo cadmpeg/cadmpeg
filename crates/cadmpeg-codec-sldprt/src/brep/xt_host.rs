@@ -107,7 +107,34 @@ fn stream_kind(header: &StreamHeader) -> XtKind {
 
 /// One body stream of a site: its bytes, its header, and the name of the
 /// stream alone that its given-up parts name.
-pub(crate) type BodyStream<'a> = (&'a [u8], &'a StreamHeader, StreamName);
+/// One Parasolid body stream (`bytes`, `header`, site `stream`) and any
+/// immediately following `: MESH FILE` stream payload for received mesh facets.
+#[derive(Clone)]
+pub(crate) struct BodyStream<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) header: &'a StreamHeader,
+    pub(crate) stream: StreamName,
+    pub(crate) mesh_file: Option<&'a [u8]>,
+}
+
+impl<'a> BodyStream<'a> {
+    /// Wrap one Parasolid body stream without an attached `: MESH FILE`.
+    pub(crate) fn new(bytes: &'a [u8], header: &'a StreamHeader, stream: StreamName) -> Self {
+        Self {
+            bytes,
+            header,
+            stream,
+            mesh_file: None,
+        }
+    }
+
+    /// Attach the `: MESH FILE` stream payload whose `PSM_MESH` records supply
+    /// received `MESH` faces in this stream.
+    pub(crate) fn with_mesh_file(mut self, mesh_file: Option<&'a [u8]>) -> Self {
+        self.mesh_file = mesh_file;
+        self
+    }
+}
 
 /// Decode one site's body streams through the shared XT driver.
 ///
@@ -142,7 +169,7 @@ pub(crate) fn decode_written_with_solves(
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => return Ok(Err(error.to_string())),
             };
-            let bodies = [(records.source(), &header, stream.clone())];
+            let bodies = [BodyStream::new(records.source(), &header, stream.clone())];
             match decode_site_prefix(ctx, &bodies, stream, Some(solves), Some(records)) {
                 Ok(prefix) => prefix,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -225,21 +252,21 @@ fn decode_site_prefix<'a>(
     } else {
         SiteRead::Current
     };
-    for (payload, header, _) in bodies {
-        crate::parasolid::header_body(payload, header)?;
+    for body in bodies {
+        crate::parasolid::header_body(body.bytes, body.header)?;
     }
     let streams: Vec<XtStream<'_>> = bodies
         .iter()
-        .map(|(bytes, header, _)| XtStream {
-            bytes,
+        .map(|body| XtStream {
+            bytes: body.bytes,
             origin: XtOrigin {
                 carrier: Carrier::new(stream.as_str().to_owned()),
                 offset: 0,
                 compressed: false,
             },
-            kind: stream_kind(header),
-            schema: Some(&header.schema),
-            mesh_file: None,
+            kind: stream_kind(body.header),
+            schema: Some(&body.header.schema),
+            mesh_file: body.mesh_file,
         })
         .collect();
     let mut host = SldprtXtHost {
@@ -247,10 +274,10 @@ fn decode_site_prefix<'a>(
         read,
         inputs: bodies
             .iter()
-            .map(|(_, header, part_stream)| StreamInput {
-                body_offset: header.body_offset,
-                deltas: crate::parasolid::is_deltas_stream(header),
-                part_stream: part_stream.clone(),
+            .map(|body| StreamInput {
+                body_offset: body.header.body_offset,
+                deltas: crate::parasolid::is_deltas_stream(body.header),
+                part_stream: body.stream.clone(),
             })
             .collect(),
         solves: records.is_some().then_some(solves).flatten().cloned(),
@@ -277,10 +304,10 @@ fn decode_site_prefix<'a>(
             if host.extras.stats.source_entity_records == 0 {
                 host.extras.stats.source_entity_records = bodies
                     .iter()
-                    .map(|(payload, header, _)| {
+                    .map(|body| {
                         let records =
-                            cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(payload);
-                        stream_entity_facts(payload, header.body_offset, records.as_ref())
+                            cadmpeg_parasolid::xt::emitted::topology::nodes::sequence(body.bytes);
+                        stream_entity_facts(body.bytes, body.header.body_offset, records.as_ref())
                             .entity_count
                     })
                     .sum();

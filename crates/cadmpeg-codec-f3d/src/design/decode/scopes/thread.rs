@@ -225,6 +225,10 @@ fn thread_references_hold(
     construction: &mut DesignThreadConstruction,
 ) -> Option<()> {
     let reference_count = scope.reference_members().len();
+    if construction.form == DesignThreadForm::Standard {
+        construction.face_group_record_indices =
+            construction.form.scoped_face_groups(scope, owners);
+    }
     if matches!(
         construction.form,
         DesignThreadForm::CompactExtended(_)

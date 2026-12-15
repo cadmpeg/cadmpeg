@@ -169,6 +169,7 @@ fn selection(target: PickTarget) -> OrderedSelection {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .expect("one pick"),
         ),

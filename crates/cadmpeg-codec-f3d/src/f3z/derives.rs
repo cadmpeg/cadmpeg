@@ -238,6 +238,7 @@ fn source_selection(
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         });
     }
     let mut seen_sketches = Vec::new();
@@ -253,6 +254,7 @@ fn source_selection(
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         });
     }
     if picks.is_empty() {
