@@ -1714,12 +1714,22 @@ mod tests {
 
     #[test]
     fn spatial_sweep_paths_require_only_lines() {
-        for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ"] {
+        for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ", "UNKNOWNXYZ"] {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
             let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
             let text = format!(
-                "DATA; #1=DESIGNSKETCHXYZ('path',#2); #2=SKETCHXYZ('',(#3,#4));                  #3=FIGUREPRIMITIVEXYZ((),(),#5); #4=FIGUREPRIMITIVEXYZ((),(),#6);                  #5=LINEXYZ(); #6={geometry}(); ENDSEC;"
+                "DATA;
+                #1=DESIGNSKETCHXYZ('path',#2);
+                #2=SKETCHXYZ('',(#3,#4),(),(),#7);
+                #3=FIGUREPRIMITIVEXYZ((),(),#5);
+                #4=FIGUREPRIMITIVEXYZ((),(),#6);
+                #5=LINEXYZ($,#8,#9);
+                #6={geometry}($,#8,#9);
+                #7=CONSTRAINTCONTEXTXYZ((),());
+                #8=CARTESIAN_POINT($,(1.,2.,3.));
+                #9=VECTOR($,#10,4.);
+                #10=DIRECTION($,(0.,0.,1.)); ENDSEC;"
             );
             let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
             let mut reader = Reader {
@@ -1729,20 +1739,24 @@ mod tests {
                 axis_at: BTreeMap::new(),
                 history: History::default(),
             };
+            let sketch = reader.spatial_sketch(part.get(1).unwrap()).unwrap();
             reader.history.features.push(Feature {
-                record: 7,
+                record: 11,
                 name: "path".to_owned(),
-                operation: Operation::SpatialSketch(Box::new(SpatialSketch {
-                    record: 1,
-                    name: "path".to_owned(),
-                    entities: Vec::new(),
-                })),
+                operation: Operation::SpatialSketch(Box::new(sketch)),
             });
             assert_eq!(
                 reader.sweep_sketch(1, "path").is_ok(),
                 geometry == "LINEXYZ"
             );
             assert!(reader.sweep_sketch(1, "profile").is_err());
+            let unresolved = reader
+                .history
+                .losses
+                .iter()
+                .filter(|loss| loss.code == AlibreLossCode::HistorySweepSketchUnresolved.kind())
+                .count();
+            assert_eq!(unresolved, if geometry == "LINEXYZ" { 1 } else { 2 });
         }
     }
 
