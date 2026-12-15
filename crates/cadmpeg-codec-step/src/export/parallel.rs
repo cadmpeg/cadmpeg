@@ -106,6 +106,7 @@ impl<'a> Builder<'a> {
                         Some(emit_brep_region_chunk(
                             tables,
                             fork_ctx,
+                            regions[reg_idx].id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
                         ))
@@ -427,31 +428,13 @@ impl<'a> Builder<'a> {
         }
 
         let region_shells = meta.shells();
-        let Some((outer_id, void_ids)) = region_shells.split_first() else {
+        let Some((_, void_ids)) = region_shells.split_first() else {
             return;
         };
         let outer = chunk.outer.map(|(r, c)| (map_ref(r), c));
-        if outer.is_none() {
-            self.topology_relation_loss(
-                format!("region:{}:outer-shell:{}", region.id, outer_id),
-                StepLossCode::RegionNoWritableOuterShell,
-                format!("region {} has no writable outer shell", region.id),
-            );
-        }
         let mut voids = Vec::with_capacity(chunk.voids.len());
-        for (sid, void_opt) in void_ids.iter().zip(chunk.voids) {
-            if let Some((r, c)) = void_opt {
-                voids.push((map_ref(r), c));
-            } else {
-                self.topology_relation_loss(
-                    format!("region:{}:void-shell:{}", region.id, sid),
-                    StepLossCode::RegionOmittedVoidShell,
-                    format!(
-                        "region {} omitted void shell {} because it has no writable faces",
-                        region.id, sid
-                    ),
-                );
-            }
+        for (r, c) in chunk.voids.into_iter().flatten() {
+            voids.push((map_ref(r), c));
         }
 
         let partial = meta.complete.is_none();
@@ -1653,6 +1636,7 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 fn emit_brep_region_chunk<'a>(
     tables: &ModelTables<'a>,
     context: &DecodeContext<'_>,
+    region_id: &str,
     region_shells: &[ShellId],
     closed: bool,
 ) -> ChunkOutcome<'a> {
@@ -1664,12 +1648,28 @@ fn emit_brep_region_chunk<'a>(
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
+    if runner.chunk.outer.is_none() {
+        runner.topology_relation_loss(
+            format!("region:{region_id}:outer-shell:{outer_id}"),
+            StepLossCode::RegionNoWritableOuterShell,
+            format!("region {region_id} has no writable outer shell"),
+        );
+    }
     let void_reversed = closed;
     runner.chunk.voids.reserve(void_ids.len());
     for sid in void_ids {
         let void = runner.emit_shell(sid.as_str(), closed, void_reversed);
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
+        }
+        if void.is_none() {
+            runner.topology_relation_loss(
+                format!("region:{region_id}:void-shell:{sid}"),
+                StepLossCode::RegionOmittedVoidShell,
+                format!(
+                    "region {region_id} omitted void shell {sid} because it has no writable faces"
+                ),
+            );
         }
         runner.chunk.voids.push(void);
     }

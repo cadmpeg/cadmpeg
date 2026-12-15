@@ -893,3 +893,97 @@ fn parallel_regions_byte_identical_to_serial() {
         }
     }
 }
+
+#[test]
+fn parallel_region_shell_omission_losses_interleave_like_serial() {
+    let mut ir = CadIr::empty();
+    append_self_contained_cubes(&mut ir, 0, 4);
+
+    // Repurpose cubes 0, 1, 2 into one self-contained solid region with:
+    // - outer shell sc0: no writable faces -> RegionNoWritableOuterShell
+    // - void1 shell sc1: no writable faces -> RegionOmittedVoidShell
+    // - void2 shell sc2: one classified face with missing outer loop -> ShellOmittedOuterFace + RegionOmittedVoidShell
+    // Keep cube 3 as a second self-contained solid region so wave_indices.len() >= 2.
+    let reg0_id = ir.geometry.regions[0].id.clone();
+    let body0_id = ir.geometry.regions[0].body.clone();
+    let outer_id = ir.geometry.shells[0].id.clone();
+    let void1_id = ir.geometry.shells[1].id.clone();
+    let void2_id = ir.geometry.shells[2].id.clone();
+    let reg3 = ir.geometry.regions[3].clone();
+    let body3 = ir.geometry.bodies[3].clone();
+    let body0 = ir.geometry.bodies[0].clone();
+
+    ir.geometry.bodies = vec![body0, body3];
+    ir.geometry.regions = vec![
+        Region::new(
+            reg0_id.clone(),
+            body0_id,
+            vec![outer_id.clone(), void1_id.clone(), void2_id.clone()],
+        ),
+        reg3,
+    ];
+    for sh in &mut ir.geometry.shells {
+        if sh.id == void1_id || sh.id == void2_id {
+            sh.region = reg0_id.clone();
+        }
+    }
+
+    // Remove all faces from outer_id and void1_id, and leave one broken classified face on void2_id.
+    let mut kept_void2_face = false;
+    let missing_loop = LoopId::mint("test:model:loop#missing_ring").unwrap();
+    ir.geometry.faces.retain_mut(|face| {
+        if face.shell == outer_id || face.shell == void1_id {
+            return false;
+        }
+        if face.shell == void2_id {
+            if !kept_void2_face {
+                kept_void2_face = true;
+                face.loops = FaceLoops::Classified {
+                    outer: missing_loop.clone(),
+                    inner: Vec::new(),
+                };
+                return true;
+            }
+            return false;
+        }
+        true
+    });
+
+    let ctx = write_context();
+    let (serial_bytes, serial_outcome) =
+        write_with_workers(&ir, StepSchema::Ap214, 1, ctx).expect("1T");
+    let (par_bytes, par_outcome) = write_with_workers(&ir, StepSchema::Ap214, 4, ctx).expect("4T");
+    assert_eq!(par_bytes, serial_bytes);
+    let serial_losses: Vec<(String, &str)> = serial_outcome
+        .losses
+        .iter()
+        .map(|l| (format!("{:?}", l.code), l.message.as_str()))
+        .collect();
+    let par_losses: Vec<(String, &str)> = par_outcome
+        .losses
+        .iter()
+        .map(|l| (format!("{:?}", l.code), l.message.as_str()))
+        .collect();
+    assert_eq!(par_losses, serial_losses);
+
+    let outer_idx = par_losses
+        .iter()
+        .position(|(_, m)| m.contains("has no writable outer shell"))
+        .expect("outer shell loss");
+    let void1_idx = par_losses
+        .iter()
+        .position(|(_, m)| m.contains("omitted void shell") && m.contains("sc1"))
+        .expect("void1 omission loss");
+    let void2_face_idx = par_losses
+        .iter()
+        .position(|(_, m)| m.contains("omitted face") && m.contains("sc2"))
+        .expect("void2 face loss");
+    let void2_idx = par_losses
+        .iter()
+        .position(|(_, m)| m.contains("omitted void shell") && m.contains("sc2"))
+        .expect("void2 omission loss");
+    assert!(
+        outer_idx < void1_idx && void1_idx < void2_face_idx && void2_face_idx < void2_idx,
+        "unexpected loss order: {par_losses:?}"
+    );
+}
