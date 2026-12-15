@@ -126,20 +126,30 @@ pub(crate) fn sketches(
                     continue;
                 }
             };
-            if is_kernel_transmit_header(&stream.header.description)
-                && !brep.stats.synthetic_body_grouping
-                && brep
-                    .bodies
-                    .iter()
-                    .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
-            {
-                losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
-                    format!(
-                        "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
-                        stream.offset
-                    ),
-                ));
-                continue;
+            match kernel_snapshot_kind(
+                &stream.header,
+                &brep.bodies,
+                brep.stats.synthetic_body_grouping,
+            ) {
+                Some(cadmpeg_ir::topology::BodyKind::Solid) => {
+                    losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
+                        format!(
+                            "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
+                            stream.offset
+                        ),
+                    ));
+                    continue;
+                }
+                Some(cadmpeg_ir::topology::BodyKind::Sheet) => {
+                    losses.push(crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained.note(
+                        format!(
+                            "Nested support-face transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
+                            stream.offset
+                        ),
+                    ));
+                    continue;
+                }
+                _ => {}
             }
             let configuration = configuration(section);
             let node_indices = stream_node_indices(&stream.payload, &brep.annotations);
@@ -169,6 +179,41 @@ pub(crate) fn sketches(
 /// header, which names no sketch.
 fn is_kernel_transmit_header(description: &str) -> bool {
     description.starts_with(": TRANSMIT FILE")
+}
+
+/// Whether `schema` is a numeric Parasolid kernel schema (`SCH_<n>_...`) rather
+/// than a `SolidWorks` profile schema (`SCH_SW_...`).
+fn is_numeric_kernel_schema(schema: &str) -> bool {
+    schema
+        .strip_prefix("SCH_")
+        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+}
+
+/// Returns the retained body kind when a nested kernel transmit in
+/// `ResolvedFeatures` is a body or support-face snapshot rather than a
+/// sketch profile.
+pub(crate) fn kernel_snapshot_kind(
+    header: &crate::parasolid::StreamHeader,
+    bodies: &[cadmpeg_ir::topology::Body],
+    synthetic_body_grouping: bool,
+) -> Option<cadmpeg_ir::topology::BodyKind> {
+    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
+        return None;
+    }
+    if bodies
+        .iter()
+        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    } else if is_numeric_kernel_schema(header.schema.value())
+        && bodies
+            .iter()
+            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Sheet)
+    } else {
+        None
+    }
 }
 
 /// The id of the sketch that planar face `face_ordinal` of nested stream

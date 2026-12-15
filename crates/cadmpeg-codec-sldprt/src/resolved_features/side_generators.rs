@@ -9,8 +9,9 @@
 //! that no `+84` names. The decoder states nothing for a face the rule does
 //! not settle.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
 use crate::layout::profile_line_side_words as side_words;
 use cadmpeg_core::decode::View;
 
@@ -434,6 +435,79 @@ fn linked_polygon_faces(
     faces.iter().all(Option::is_some).then_some(faces)
 }
 
+/// Two endpoints of a line or bounded arc in sketch coordinates.
+fn curve_endpoints(
+    geometry: &crate::design_read::sketches::SketchGeometry,
+) -> Option<([f64; 2], [f64; 2])> {
+    match geometry.definition() {
+        SketchGeometryDefinition::Line { start, end } => {
+            let (start, end) = (start.get(), end.get());
+            Some(([start.u, start.v], [end.u, end.v]))
+        }
+        SketchGeometryDefinition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let center = center.get();
+            let radius = radius.get();
+            let point = |angle: f64| {
+                let (sin, cos) = angle.sin_cos();
+                [center.u + radius * cos, center.v + radius * sin]
+            };
+            Some((point(start_angle.get()), point(end_angle.get())))
+        }
+        _ => None,
+    }
+}
+
+/// Converts a raw `CurveSideTail` into `LineSides` for the marker-stream join.
+fn tail_line_sides(tail: CurveSideTail) -> LineSides {
+    let direct_form =
+        tail.next_side == DIRECT_FORM_FACE && tail.identity != 0 && tail.identity != u32::MAX;
+    LineSides {
+        state: tail.state,
+        next_side: (!direct_form).then_some(tail.next_side),
+    }
+}
+
+/// Candidate side-face resolution for a curve record in a sketch list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FaceCandidate {
+    /// Side face explicitly stated by `prev.next_side` or a 14-byte list header.
+    Explicit(u32),
+    /// Side word `1` alongside a nonzero, non-null identity word.
+    DirectFormOne,
+}
+
+/// Extracts `(lane_key, record_offset)` from a `:record:{offset}` entity id.
+fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
+    let rest = id
+        .as_str()
+        .strip_prefix("sldprt:model:sketch-entity#markers:")?;
+    let (lane_and_ordinal, offset) = rest.rsplit_once(":record:")?;
+    let (lane_key, _ordinal) = lane_and_ordinal.rsplit_once(':')?;
+    Some((lane_key, offset.parse().ok()?))
+}
+
+/// Finds the lane whose `:record:{offset}` id suffix matches `entities`.
+fn record_lane<'l>(
+    entities: &[&SketchEntity],
+    lanes: &'l [FeatureInputLane],
+) -> Option<&'l FeatureInputLane> {
+    let (want_key, _) = entities
+        .iter()
+        .find_map(|entity| record_id_lane_and_offset(entity.id()))?;
+    lanes.iter().find(|lane| {
+        let key = lane
+            .id
+            .rsplit_once('#')
+            .map_or(lane.id.as_str(), |(_, tail)| tail);
+        key == want_key
+    })
+}
+
 fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
     super::markers::marker_native_code(payload, offset) == Some(1)
         && super::markers::marker_is_geometry_locus(payload, offset)
@@ -497,6 +571,7 @@ impl SideGenerators {
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         tags: &LaneTagClasses,
+        outside_profile: &HashSet<SketchEntityId>,
     ) -> Self {
         let history = HistoryFeatures::new(histories);
         let mut markers = HashMap::<&str, (&FeatureInputLane, &SketchInputEntity)>::new();
@@ -532,7 +607,7 @@ impl SideGenerators {
             let Some(entities) = entities.get(sketch) else {
                 continue;
             };
-            out.extrusion(source, entities, &markers, tags);
+            out.extrusion(source, entities, &markers, tags, lanes, outside_profile);
         }
         out
     }
@@ -543,14 +618,17 @@ impl SideGenerators {
         entities: &[&SketchEntity],
         markers: &HashMap<&str, (&FeatureInputLane, &SketchInputEntity)>,
         tags: &LaneTagClasses,
+        lanes: &[FeatureInputLane],
+        outside_profile: &HashSet<SketchEntityId>,
     ) {
-        let Some((lane, first)) = entities
+        let marker_hit = entities
             .iter()
             .find_map(|entity| markers.get(entity.native_ref.as_deref()?))
+            .copied();
+        let Some(lane) = marker_hit
+            .map(|(lane, _)| lane)
+            .or_else(|| record_lane(entities, lanes))
         else {
-            return;
-        };
-        let Some(owner) = first.feature_ref.as_deref() else {
             return;
         };
         let Some(classes) = SurfaceClasses::of(lane, tags.get(&lane.id)) else {
@@ -572,6 +650,14 @@ impl SideGenerators {
                 None => return,
             }
         }
+        let excluded =
+            |entity: &&SketchEntity| entity.construction || outside_profile.contains(entity.id());
+        if self.try_sketch_list_join(source, entities, lane, markers, &sides, &excluded) {
+            return;
+        }
+        let Some(owner) = marker_hit.and_then(|(_, first)| first.feature_ref.as_deref()) else {
+            return;
+        };
         let by_marker = entities
             .iter()
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity)))
@@ -581,34 +667,37 @@ impl SideGenerators {
             .iter()
             .filter(|marker| {
                 marker.feature_ref.as_deref() == Some(owner)
-                    && marker.kind() == SketchInputKind::LineOrCircle
+                    && matches!(
+                        marker.kind(),
+                        SketchInputKind::LineOrCircle | SketchInputKind::Arc
+                    )
                     && (marker.line_sides().is_some()
                         || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
                             super::endpoints::current_extended_zero_tail_92_profile_curve(
                                 &lane.native_payload,
                                 offset,
-                            )
+                            ) || curve_side_tail(&lane.native_payload, offset).is_some()
                         })
                         || by_marker.get(marker.id()).is_some_and(|entity| {
                             matches!(
                                 entity.geometry.definition(),
                                 SketchGeometryDefinition::Line { .. }
+                                    | SketchGeometryDefinition::Arc { .. }
                             ) && usize::try_from(marker.offset()).ok().is_some_and(|offset| {
                                 zero_tail_geometry_line(&lane.native_payload, offset)
                             })
                         }))
-                    && !by_marker
-                        .get(marker.id())
-                        .is_some_and(|entity| entity.construction)
+                    && !by_marker.get(marker.id()).is_some_and(&excluded)
             })
             .collect::<Vec<_>>();
         stream.sort_unstable_by_key(|marker| marker.offset());
         let record_ids = stream.iter().map(|marker| marker.id()).collect::<Vec<_>>();
-        for entity in entities.iter().filter(|entity| !entity.construction) {
+        for entity in entities.iter().filter(|entity| !excluded(entity)) {
             let admitted = match entity.geometry.definition() {
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Point { .. } => {
-                    true
-                }
+                SketchGeometryDefinition::Line { .. }
+                | SketchGeometryDefinition::Arc { .. }
+                | SketchGeometryDefinition::Circle { .. }
+                | SketchGeometryDefinition::Point { .. } => true,
                 SketchGeometryDefinition::Native { .. } => entity
                     .native_ref
                     .as_deref()
@@ -622,19 +711,20 @@ impl SideGenerators {
         let mut records = stream
             .iter()
             .map(|marker| {
-                let sides = marker.line_sides().unwrap_or(LineSides {
-                    state: 0,
-                    next_side: Some(0),
-                });
+                let tail = usize::try_from(marker.offset())
+                    .ok()
+                    .and_then(|offset| curve_side_tail(&lane.native_payload, offset));
+                let sides = marker
+                    .line_sides()
+                    .or_else(|| tail.map(tail_line_sides))
+                    .unwrap_or(LineSides {
+                        state: 0,
+                        next_side: Some(0),
+                    });
                 let entity = by_marker.get(marker.id()).copied();
                 let read = entity.and_then(|entity| {
-                    let SketchGeometryDefinition::Line { start, end } =
-                        entity.geometry.definition()
-                    else {
-                        return None;
-                    };
-                    let (start, end) = (start.get(), end.get());
-                    Some(([start.u, start.v], [end.u, end.v], entity.id().clone()))
+                    let (start, end) = curve_endpoints(&entity.geometry)?;
+                    Some((start, end, entity.id().clone()))
                 });
                 Record { sides, read }
             })
@@ -677,6 +767,222 @@ impl SideGenerators {
                     .push(entity.clone());
             }
         }
+    }
+
+    /// Joins curves of `entities` directly from `SketchRecordLists` (`curve_side_tail`
+    /// and 14-byte curve-list headers). Returns `false` when the lane carries no
+    /// unique curve list for `entities` so the marker-stream join can run.
+    fn try_sketch_list_join(
+        &mut self,
+        source: u32,
+        entities: &[&SketchEntity],
+        lane: &FeatureInputLane,
+        markers: &HashMap<&str, (&FeatureInputLane, &SketchInputEntity)>,
+        sides: &BTreeSet<u32>,
+        excluded: &dyn Fn(&&SketchEntity) -> bool,
+    ) -> bool {
+        let lists = SketchRecordLists::new(&lane.native_payload);
+        let entity_offset = |entity: &SketchEntity| -> Option<usize> {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                let (marker_lane, marker) = markers.get(native_ref)?;
+                if marker_lane.id == lane.id {
+                    return usize::try_from(marker.offset()).ok();
+                }
+            }
+            record_id_lane_and_offset(entity.id()).map(|(_, offset)| offset)
+        };
+        let mut by_offset = HashMap::<usize, Vec<&SketchEntity>>::new();
+        let mut list_indices = BTreeSet::new();
+        let mut all_curves_mapped = true;
+        for entity in entities {
+            let is_curve = !matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Point { .. }
+            );
+            let offset = entity_offset(entity);
+            if !excluded(entity) && is_curve {
+                if let Some(list) = offset.and_then(|offset| lists.list_of(offset)) {
+                    list_indices.insert(list);
+                } else {
+                    all_curves_mapped = false;
+                }
+            }
+            if let Some(offset) = offset {
+                by_offset.entry(offset).or_default().push(*entity);
+            }
+        }
+        let (Some(&list_index), true) = (list_indices.first(), list_indices.len() == 1) else {
+            return false;
+        };
+        let raw_offsets = lists.curves_of(list_index);
+        if raw_offsets.is_empty() {
+            return false;
+        }
+        let tails = raw_offsets
+            .iter()
+            .map(|&offset| curve_side_tail(&lane.native_payload, offset))
+            .collect::<Vec<_>>();
+        if tails.iter().all(Option::is_none) {
+            return false;
+        }
+        let mut active_slots = Vec::<Option<&SketchEntity>>::with_capacity(raw_offsets.len());
+        let mut raw_candidates = Vec::<Option<FaceCandidate>>::with_capacity(raw_offsets.len());
+        let mut at_list_boundary = Vec::<bool>::with_capacity(raw_offsets.len());
+        let mut duplicate_offset = false;
+        for (index, &offset) in raw_offsets.iter().enumerate() {
+            let mut active = by_offset
+                .get(&offset)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|entity| {
+                    !excluded(entity)
+                        && matches!(
+                            entity.geometry.definition(),
+                            SketchGeometryDefinition::Line { .. }
+                                | SketchGeometryDefinition::Arc { .. }
+                                | SketchGeometryDefinition::Circle { .. }
+                        )
+                })
+                .collect::<Vec<_>>();
+            let entity = match active.len() {
+                1 => Some(active.swap_remove(0)),
+                0 => None,
+                _ => {
+                    duplicate_offset = true;
+                    None
+                }
+            };
+            active_slots.push(entity);
+            let prev_tail = index
+                .checked_sub(1)
+                .and_then(|prev| tails[prev])
+                .filter(|prev| prev.full_end == offset);
+            at_list_boundary.push(prev_tail.is_none());
+            let candidate = if let Some(prev) = prev_tail {
+                if prev.state == 0 && prev.next_side != 0 {
+                    if prev.next_side == DIRECT_FORM_FACE
+                        && prev.identity != 0
+                        && prev.identity != u32::MAX
+                    {
+                        Some(FaceCandidate::DirectFormOne)
+                    } else {
+                        Some(FaceCandidate::Explicit(prev.next_side))
+                    }
+                } else {
+                    None
+                }
+            } else {
+                let header_start = offset.checked_sub(14);
+                let header_clear = index == 0
+                    || header_start.is_some_and(|header| {
+                        tails[index - 1].is_none_or(|prev| {
+                            prev.short_end == Some(header) || prev.full_end <= header
+                        })
+                    });
+                header_clear
+                    .then(|| curve_list_header(&lane.native_payload, offset))
+                    .flatten()
+                    .and_then(|(first_side, first_id)| {
+                        (first_side != 0
+                            && sides.contains(&first_side)
+                            && (first_side != DIRECT_FORM_FACE
+                                || (first_id != 0 && first_id != u32::MAX)))
+                            .then_some(FaceCandidate::Explicit(first_side))
+                    })
+            };
+            raw_candidates.push(candidate);
+        }
+        if duplicate_offset {
+            return true;
+        }
+        let has_explicit_one = active_slots
+            .iter()
+            .zip(&raw_candidates)
+            .any(|(entity, cand)| {
+                entity.is_some() && matches!(cand, Some(FaceCandidate::Explicit(DIRECT_FORM_FACE)))
+            });
+        let mut resolved = vec![None; raw_offsets.len()];
+        let mut claimed = BTreeSet::new();
+        let mut duplicate_claim = false;
+        let mut outside_sides = false;
+        for (index, (entity, cand)) in active_slots.iter().zip(&raw_candidates).enumerate() {
+            if entity.is_none() {
+                continue;
+            }
+            let face = match cand {
+                Some(FaceCandidate::Explicit(face)) => Some(*face),
+                Some(FaceCandidate::DirectFormOne)
+                    if !has_explicit_one && sides.contains(&DIRECT_FORM_FACE) =>
+                {
+                    Some(DIRECT_FORM_FACE)
+                }
+                Some(FaceCandidate::DirectFormOne) | None => None,
+            };
+            if let Some(face) = face {
+                if !sides.contains(&face) {
+                    outside_sides = true;
+                    continue;
+                }
+                if !claimed.insert(face) {
+                    duplicate_claim = true;
+                }
+                resolved[index] = Some(face);
+            }
+        }
+        let unnamed = active_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entity)| {
+                (entity.is_some() && resolved[index].is_none()).then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let mut remaining = sides.difference(&claimed).copied();
+        let active_curves = active_slots.iter().flatten().copied().collect::<Vec<_>>();
+        let open_end_records = active_curves
+            .iter()
+            .filter_map(|entity| {
+                let (start, end) = curve_endpoints(&entity.geometry)?;
+                Some(Record {
+                    sides: LineSides {
+                        state: 0,
+                        next_side: None,
+                    },
+                    read: Some((start, end, entity.id().clone())),
+                })
+            })
+            .collect::<Vec<_>>();
+        let only_circle = active_curves.len() == 1
+            && matches!(
+                active_curves[0].geometry.definition(),
+                SketchGeometryDefinition::Circle { .. }
+            );
+        let first_active = active_slots.iter().position(Option::is_some);
+        if !outside_sides && !duplicate_claim {
+            if let ([only_idx], Some(only_face), None) =
+                (unnamed.as_slice(), remaining.next(), remaining.next())
+            {
+                if all_curves_mapped
+                    && active_curves.len() == sides.len()
+                    && (at_list_boundary[*only_idx] || first_active == Some(*only_idx))
+                    && (only_circle || contour_closes(&open_end_records))
+                {
+                    resolved[*only_idx] = Some(only_face);
+                }
+            }
+        }
+        if resolved.iter().all(Option::is_none) {
+            return false;
+        }
+        for (entity, face) in active_slots.into_iter().zip(resolved) {
+            if let (Some(entity), Some(face)) = (entity, face) {
+                self.by_face
+                    .entry((source, face))
+                    .or_default()
+                    .push(entity.id().clone());
+            }
+        }
+        true
     }
 
     /// The generator of each face that has one, whose entity satisfies

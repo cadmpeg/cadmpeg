@@ -548,6 +548,15 @@ pub(super) fn plan<'a>(
     missing_states: MissingStateForm,
     fallback: &Fallback,
 ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
+    plan_with_expressions(target, missing_states, fallback, &BTreeMap::new())
+}
+
+pub(super) fn plan_with_expressions<'a>(
+    target: &'a CadIr,
+    missing_states: MissingStateForm,
+    fallback: &Fallback,
+    expressions: &BTreeMap<String, String>,
+) -> Result<Option<NeutralDesign<'a>>, CodecError> {
     #[cfg(test)]
     if FAIL_ENDED_PLANS.with(std::cell::Cell::get) && !fallback.ends.is_empty() {
         return Err(CodecError::NotImplemented(
@@ -557,7 +566,7 @@ pub(super) fn plan<'a>(
     let Some(scope) = root_scope(target) else {
         return Ok(None);
     };
-    let mut parameters = parameters::plan(target, &scope.definition);
+    let mut parameters = parameters::plan(target, &scope.definition, expressions);
     let features = scope_features(target, scope);
     let mut sketches = sketch_plan(
         target,

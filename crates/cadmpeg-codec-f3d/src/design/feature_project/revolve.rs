@@ -315,7 +315,7 @@ pub(crate) fn face_axis(
                 .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
                 .all(|axis| {
                     axis.is_some_and(|axis| {
-                        crate::history::body_closures::same_axis_line(
+                        crate::history_records::same_axis_line(
                             (first.origin.get(), *first.direction.as_raw()),
                             (axis.origin.get(), *axis.direction.as_raw()),
                         )
@@ -325,7 +325,7 @@ pub(crate) fn face_axis(
         });
     match (entity_axis, recipe_axis) {
         (Some(entity), Some(recipe))
-            if crate::history::body_closures::same_axis_line(
+            if crate::history_records::same_axis_line(
                 (entity.origin.get(), *entity.direction.as_raw()),
                 (recipe.origin.get(), *recipe.direction.as_raw()),
             ) =>

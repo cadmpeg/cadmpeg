@@ -108,7 +108,8 @@ fn normal(
     if chart.singular_at(point, alpha) {
         return Ok(None);
     }
-    let Some(([u, v], partials)) = chart.invert_with_partials(eval, point, None, alpha)? else {
+    let Some(([u, v], partials)) = chart.invert_with_partials_charged(eval, point, None, alpha)?
+    else {
         return Ok(None);
     };
     let partials = match partials {

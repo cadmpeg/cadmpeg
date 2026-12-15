@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
 
+pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
+    entry.rsplit('/').next()?.strip_prefix("BREP.")
+}
+
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
         *target.entry(kind).or_default() += count;

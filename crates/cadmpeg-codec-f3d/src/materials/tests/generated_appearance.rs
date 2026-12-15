@@ -439,12 +439,12 @@ fn synthetic_rgba_f3d(
         BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
         GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
     };
-    use crate::design::presentation::{
+    use crate::records::entity_header::DESIGN_MODULE_BODY;
+    use crate::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
     let mut bulk = Vec::new();

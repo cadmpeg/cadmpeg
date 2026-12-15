@@ -810,6 +810,7 @@ fn an_unknown_label_keeps_its_nx_kind() {
         (
             FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("nx:TUBE"),
+                marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },
