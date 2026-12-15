@@ -2,8 +2,9 @@
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
-use super::HistoricalRecordArchive;
 use crate::clock::Instant;
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::history_records::CachedRecordArchive;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
@@ -12,56 +13,9 @@ use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::time::Duration;
-
-/// Fast non-cryptographic hasher for internal bounded slot-index tables.
-#[derive(Default)]
-pub(crate) struct SlotHasher(u64);
-
-impl SlotHasher {
-    #[inline]
-    fn mix(&mut self, value: u64) {
-        let mixed = self.0.rotate_left(5) ^ value;
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl Hasher for SlotHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.mix(u64::from(byte));
-        }
-    }
-
-    #[inline]
-    fn write_i64(&mut self, value: i64) {
-        self.mix(u64::from_ne_bytes(value.to_ne_bytes()));
-    }
-
-    #[inline]
-    fn write_u32(&mut self, value: u32) {
-        self.mix(u64::from(value));
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.mix(value);
-    }
-}
-
-pub(crate) type FastBuildHasher = BuildHasherDefault<SlotHasher>;
-pub(crate) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
-pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 mod dense;
 mod indexed;

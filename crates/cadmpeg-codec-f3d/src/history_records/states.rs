@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
 
-use super::binding::FastMap;
+use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
-pub(super) fn unique_history_state(
+pub(crate) fn unique_history_state(
     histories: &[AsmHistory],
     state_id: i64,
 ) -> Option<(&AsmHistory, &AsmDeltaState)> {
@@ -23,7 +23,7 @@ pub(super) fn unique_history_state(
 
 /// State ids are local to a history. Only unique states participate in pairs,
 /// and a direct link in any history takes priority over longer chains.
-pub(super) struct StateLookup<'a> {
+pub(crate) struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
     states: Vec<FastMap<i64, StateLink>>,
@@ -35,10 +35,10 @@ struct StateLink {
 }
 
 impl<'a> StateLookup<'a> {
-    pub(super) fn new(histories: &'a [AsmHistory]) -> Self {
+    pub(crate) fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut states = Vec::with_capacity(histories.len());
+        let mut states = Vec::new();
         for (h, history) in histories.iter().enumerate() {
             names
                 .entry(history.id.as_str())
@@ -75,11 +75,11 @@ impl<'a> StateLookup<'a> {
         }
     }
 
-    pub(super) fn named(&self, name: &str) -> Option<usize> {
+    pub(crate) fn named(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied().flatten()
     }
 
-    pub(super) fn previous(&self, history: Option<usize>, id: i64) -> Option<i64> {
+    pub(crate) fn previous(&self, history: Option<usize>, id: i64) -> Option<i64> {
         let h = match history {
             Some(h) => h,
             None => {
@@ -109,7 +109,7 @@ impl<'a> StateLookup<'a> {
         false
     }
 
-    pub(super) fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
+    pub(crate) fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
         let Some(holders) = self.holders.get(&id) else {
             return Vec::new();
         };
@@ -135,7 +135,7 @@ impl<'a> StateLookup<'a> {
         }
     }
 
-    pub(super) fn pair(
+    pub(crate) fn pair(
         &self,
         history: Option<usize>,
         id: i64,
@@ -176,21 +176,21 @@ pub(crate) fn effective_scope_previous_history_state_id(
 
 /// The history state a scope produces and the state it follows.
 #[derive(Clone, Copy)]
-pub(super) struct ScopeStates {
-    pub(super) state_id: i64,
-    pub(super) history: HistoryPlacement,
-    pub(super) previous: PreviousState,
+pub(crate) struct ScopeStates {
+    pub(crate) state_id: i64,
+    pub(crate) history: HistoryPlacement,
+    pub(crate) previous: PreviousState,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum HistoryPlacement {
+pub(crate) enum HistoryPlacement {
     Bound(Option<usize>),
     Inferred(usize),
     Unresolved,
 }
 
 impl HistoryPlacement {
-    pub(super) fn index(self) -> Option<usize> {
+    pub(crate) fn index(self) -> Option<usize> {
         match self {
             Self::Bound(index) => index,
             Self::Inferred(index) => Some(index),
@@ -201,13 +201,13 @@ impl HistoryPlacement {
 
 #[derive(Clone, Copy)]
 pub(crate) struct PlacedState {
-    pub(super) history: usize,
-    pub(super) state_id: i64,
+    pub(crate) history: usize,
+    pub(crate) state_id: i64,
 }
 
 /// The state that a scope's history state follows.
 #[derive(Clone, Copy)]
-pub(super) enum PreviousState {
+pub(crate) enum PreviousState {
     Linked(i64, PredecessorSource),
     /// No history holds the history state.
     Unheld,
@@ -218,14 +218,14 @@ pub(super) enum PreviousState {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum PredecessorSource {
+pub(crate) enum PredecessorSource {
     Stored,
     BoundHistory,
     OtherHolders(Option<usize>),
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum StateConflict {
+pub(crate) enum StateConflict {
     /// Two histories link the state to these two states.
     Histories(i64, i64),
     /// One history links the state to the first state by its transition and
@@ -328,7 +328,7 @@ fn linked_previous_state<'h>(
 /// state to which the histories with the scope's bound history id link its
 /// state, else the state to which every history that holds its state links
 /// it.
-pub(super) fn scope_states(
+pub(crate) fn scope_states(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
@@ -390,7 +390,7 @@ pub(super) fn scope_states(
     })
 }
 
-pub(super) fn bound_history_index(histories: &[AsmHistory], id: &str) -> Option<usize> {
+pub(crate) fn bound_history_index(histories: &[AsmHistory], id: &str) -> Option<usize> {
     let mut matching = histories
         .iter()
         .enumerate()
@@ -441,7 +441,7 @@ pub(crate) fn unique_header_history_state_pair(
     )
 }
 
-pub(super) fn unique_state_pair_by(
+pub(crate) fn unique_state_pair_by(
     histories: &[AsmHistory],
     state_id: i64,
     previous_state_id: i64,
@@ -460,7 +460,7 @@ pub(super) fn unique_state_pair_by(
     matches.next().is_none().then_some(pair)
 }
 
-pub(super) fn history_state_pair(
+pub(crate) fn history_state_pair(
     history: &AsmHistory,
     state_id: i64,
     previous_state_id: i64,
@@ -475,7 +475,7 @@ pub(super) fn history_state_pair(
     )
 }
 
-pub(super) fn state_pair_by(
+pub(crate) fn state_pair_by(
     history: &AsmHistory,
     state_id: i64,
     previous_state_id: i64,
@@ -517,7 +517,7 @@ pub(crate) fn bound_scope_history<'a>(
     matches.next().is_none().then_some(history)
 }
 
-pub(super) fn bound_history_state_pair<'a>(
+pub(crate) fn bound_history_state_pair<'a>(
     scope_id: &str,
     state_id: i64,
     previous_state_id: i64,
@@ -532,7 +532,7 @@ pub(super) fn bound_history_state_pair<'a>(
     )
 }
 
-pub(super) fn insert_scope_history_binding(
+pub(crate) fn insert_scope_history_binding(
     resolved: &mut HashMap<String, String>,
     scope_id: &str,
     history_id: &str,
@@ -542,7 +542,7 @@ pub(super) fn insert_scope_history_binding(
     resolved.insert(scope, history);
 }
 
-pub(super) fn history_state_reaches(
+pub(crate) fn history_state_reaches(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
@@ -555,7 +555,7 @@ pub(super) fn history_state_reaches(
     )
 }
 
-pub(super) fn state_reaches_by(
+pub(crate) fn state_reaches_by(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
@@ -587,7 +587,7 @@ pub(super) fn state_reaches_by(
 /// Read the unique predecessor through the history header's `next` link.
 /// Read only `state_id`, `node_index`, and `next_ref`, so the result does not
 /// depend on history binding.
-pub(super) fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {
+pub(crate) fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {
     state.next_ref.and_then(|node_index| {
         let mut states = history
             .states()
@@ -600,7 +600,7 @@ pub(super) fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaSta
 
 /// Read the bound transition predecessor, else the raw `next` link.
 /// Reject disagreement between the transition predecessor and the header link.
-pub(super) fn transition_or_header_previous_state_id(
+pub(crate) fn transition_or_header_previous_state_id(
     history: &AsmHistory,
     state: &AsmDeltaState,
 ) -> Option<i64> {
@@ -621,7 +621,7 @@ fn reconcile_previous(state: &AsmDeltaState, linked: Option<i64>) -> Option<i64>
     }
 }
 
-pub(super) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {
+pub(crate) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {
     let mut states = HashMap::new();
     for state in history.states() {
         states
@@ -632,14 +632,14 @@ pub(super) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&
     states
 }
 
-pub(super) fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
+pub(crate) fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
     state
         .transition
         .as_ref()
         .is_some_and(|transition| transition.topology.bodies.inserted.contains(&slot))
 }
 
-pub(super) fn updates_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
+pub(crate) fn updates_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
     state
         .transition
         .as_ref()

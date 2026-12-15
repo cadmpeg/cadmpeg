@@ -18,7 +18,7 @@ use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjectNames, FeatureObjectStarts};
 use super::selections::{marker_local_links, operand_accepts_marker};
-use super::sketch_lists::{CurveForm, FramedCurve, SketchRecordLists};
+use super::sketch_lists::{curve_form, CurveForm, FramedCurve, ListedRecord, SketchRecordLists};
 use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
     SPATIAL_VERTEX_PREFIX,
@@ -71,6 +71,15 @@ pub(crate) fn spatial_sketches(
             (names, starts)
         })
         .collect::<Vec<_>>();
+    let has_declared_spatial = nodes
+        .iter()
+        .any(|node| matches!(node.role, Role::SpatialSketch(_)));
+    let lane_lists = has_declared_spatial.then(|| {
+        lanes
+            .iter()
+            .map(|lane| SketchRecordLists::new(&lane.native_payload))
+            .collect::<Vec<_>>()
+    });
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
     for node in nodes {
@@ -84,7 +93,7 @@ pub(crate) fn spatial_sketches(
             continue;
         };
         let mut point_candidates = Vec::new();
-        for (lane, objects) in lanes.iter().zip(&lane_objects) {
+        for (lane_index, (lane, objects)) in lanes.iter().zip(&lane_objects).enumerate() {
             let mut relation_ranges = Vec::new();
             for (start, end) in spatial_relation_manager_ranges(lane) {
                 if lane.scalars.iter().any(|scalar| {
@@ -132,21 +141,23 @@ pub(crate) fn spatial_sketches(
                 }
             }
             if !points.is_empty() {
-                point_candidates.push((lane, objects, points));
+                point_candidates.push((lane_index, lane, objects, points));
             }
         }
-        if let Some((lane, objects, points)) = point_candidates.first().filter(|(_, _, points)| {
-            point_candidates.iter().all(|(_, _, candidate)| {
-                candidate
-                    .iter()
-                    .map(|(_, point, _)| point)
-                    .eq(points.iter().map(|(_, point, _)| point))
+        if let Some(&(lane_index, lane, objects, ref points)) =
+            point_candidates.first().filter(|(_, _, _, points)| {
+                point_candidates.iter().all(|(_, _, _, candidate)| {
+                    candidate
+                        .iter()
+                        .map(|(_, point, _)| point)
+                        .eq(points.iter().map(|(_, point, _)| point))
+                })
             })
-        }) {
+        {
             let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
                 continue;
             };
-            let mut projected = Vec::new();
+            let mut projected: Vec<ProjectedSpatialEntity> = Vec::new();
             let mut valid_points = true;
             for (native_ref, point, offset) in points {
                 let Ok(geometry) =
@@ -157,10 +168,43 @@ pub(crate) fn spatial_sketches(
                     valid_points = false;
                     break;
                 };
-                projected.push((*offset, Some((*native_ref).to_owned()), geometry));
+                projected.push(ProjectedSpatialEntity {
+                    offset: *offset,
+                    native_ref: Some((*native_ref).to_owned()),
+                    geometry,
+                    endpoints: None,
+                });
             }
             if !valid_points {
                 continue;
+            }
+            if declared_spatial {
+                if let Some(lists) = lane_lists.as_ref().and_then(|lists| lists.get(lane_index)) {
+                    let framed = spatial_framed_lines(lane, native_ref, lists);
+                    let framed_agrees =
+                        point_candidates.iter().all(|&(other_index, other, _, _)| {
+                            other_index == lane_index
+                                || lane_lists
+                                    .as_ref()
+                                    .and_then(|lists| lists.get(other_index))
+                                    .is_some_and(|other_lists| {
+                                        spatial_framed_lines(other, native_ref, other_lists)
+                                            .iter()
+                                            .map(|line| &line.geometry)
+                                            .eq(framed.iter().map(|line| &line.geometry))
+                                    })
+                        });
+                    if framed_agrees {
+                        for line in framed {
+                            projected.push(ProjectedSpatialEntity {
+                                offset: line.offset,
+                                native_ref: Some(line.marker_id),
+                                geometry: line.geometry,
+                                endpoints: Some((line.start_offset, line.end_offset)),
+                            });
+                        }
+                    }
+                }
             }
             let lines = spatial_line_vertices(record, lane, objects).unwrap_or_default();
             let mut projected_lines = Vec::new();
@@ -172,13 +216,34 @@ pub(crate) fn spatial_sketches(
                     valid_lines = false;
                     break;
                 };
-                projected_lines.push((lines.0 + offsets[0], None, geometry));
+                projected_lines.push(ProjectedSpatialEntity {
+                    offset: lines.0 + offsets[0],
+                    native_ref: None,
+                    geometry,
+                    endpoints: None,
+                });
             }
             if !valid_lines {
                 continue;
             }
             projected.extend(projected_lines);
-            projected.sort_unstable_by_key(|left| left.0);
+            projected.sort_unstable_by_key(|left| left.offset);
+            let point_ids_by_offset = projected
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    matches!(
+                        item.geometry.definition(),
+                        SpatialSketchGeometryDefinition::Point { .. }
+                    )
+                })
+                .map(|(index, item)| {
+                    (
+                        item.offset,
+                        format!("{}:entity:{index}", sketch_id.as_str()),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
             let sketch_record_id = sketch_id.clone();
             let name = node.name.clone();
             let configuration = if point_candidates.len() == 1 {
@@ -193,16 +258,26 @@ pub(crate) fn spatial_sketches(
                 configuration,
                 native_ref: Some(native_lane_ref),
             });
-            for (index, (offset, native_ref, geometry)) in projected.into_iter().enumerate() {
+            for (index, item) in projected.into_iter().enumerate() {
                 let entity_id = format!("{}:entity:{index}", sketch_id.as_str());
                 let Ok(entity_id) = SpatialSketchEntityId::mint(entity_id) else {
                     continue;
                 };
                 let owner = sketch_id.clone();
                 entities.push({
-                    let mut entity = SpatialSketchEntity::new(entity_id, owner, geometry);
-                    entity.construction = spatial_marker_construction(&lane.native_payload, offset);
-                    entity.with_native_ref(native_ref)
+                    let mut entity = SpatialSketchEntity::new(entity_id, owner, item.geometry);
+                    entity.construction =
+                        spatial_marker_construction(&lane.native_payload, item.offset);
+                    if let Some((start_offset, end_offset)) = item.endpoints {
+                        if let (Some(start_id), Some(end_id)) = (
+                            point_ids_by_offset.get(&start_offset),
+                            point_ids_by_offset.get(&end_offset),
+                        ) {
+                            entity =
+                                entity.with_endpoint_refs(vec![start_id.clone(), end_id.clone()]);
+                        }
+                    }
+                    entity.with_native_ref(item.native_ref)
                 });
             }
             node.role = Role::SpatialSketch(Some(sketch_id));
@@ -228,47 +303,94 @@ pub(crate) fn spatial_sketches(
                 candidates.push((lane, vertices));
             }
         }
-        let [(lane, vertices)] = candidates.as_slice() else {
-            continue;
-        };
-        if vertices
-            .chunks_exact(2)
-            .any(|vertices| vertices[0] == vertices[1])
-        {
+        if let [(lane, vertices)] = candidates.as_slice() {
+            if vertices
+                .chunks_exact(2)
+                .any(|vertices| vertices[0] == vertices[1])
+            {
+                continue;
+            }
+            let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
+                continue;
+            };
+            let mut projected = Vec::new();
+            let mut valid_lines = true;
+            for (index, vertices) in vertices.chunks_exact(2).enumerate() {
+                let entity_id = format!("{}:entity:{index}", sketch_id.as_str());
+                let (Ok(entity_id), Ok(geometry)) = (
+                    SpatialSketchEntityId::mint(entity_id),
+                    SpatialSketchGeometry::try_line_from_parts(vertices[0], vertices[1]),
+                ) else {
+                    valid_lines = false;
+                    break;
+                };
+                let owner = sketch_id.clone();
+                projected.push(SpatialSketchEntity::new(entity_id, owner, geometry));
+            }
+            if !valid_lines {
+                continue;
+            }
+
+            let sketch_record_id = sketch_id.clone();
+            let name = node.name.clone();
+            let configuration = lane.configuration.clone();
+            let native_lane_ref = lane.id.clone();
+            sketches.push(SpatialSketch {
+                id: sketch_record_id,
+                name,
+                configuration,
+                native_ref: Some(native_lane_ref),
+            });
+            entities.extend(projected);
+            node.role = Role::SpatialSketch(Some(sketch_id));
             continue;
         }
+        if !candidates.is_empty() {
+            continue;
+        }
+        let Some(lane_lists) = lane_lists.as_ref() else {
+            continue;
+        };
+        let framed_candidates = lanes
+            .iter()
+            .zip(lane_lists)
+            .filter_map(|(lane, lists)| {
+                let lines = spatial_framed_lines(lane, native_ref, lists);
+                (!lines.is_empty()).then_some((lane, lines))
+            })
+            .collect::<Vec<_>>();
+        let Some((lane, framed_lines)) = framed_candidates.first().filter(|(_, first)| {
+            framed_candidates.iter().all(|(_, candidate)| {
+                candidate
+                    .iter()
+                    .map(|line| &line.geometry)
+                    .eq(first.iter().map(|line| &line.geometry))
+            })
+        }) else {
+            continue;
+        };
         let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
             continue;
         };
-        let mut projected = Vec::new();
-        let mut valid_lines = true;
-        for (index, vertices) in vertices.chunks_exact(2).enumerate() {
-            let entity_id = format!("{}:entity:{index}", sketch_id.as_str());
-            let (Ok(entity_id), Ok(geometry)) = (
-                SpatialSketchEntityId::mint(entity_id),
-                SpatialSketchGeometry::try_line_from_parts(vertices[0], vertices[1]),
-            ) else {
-                valid_lines = false;
-                break;
-            };
-            let owner = sketch_id.clone();
-            projected.push(SpatialSketchEntity::new(entity_id, owner, geometry));
-        }
-        if !valid_lines {
-            continue;
-        }
-
-        let sketch_record_id = sketch_id.clone();
-        let name = node.name.clone();
-        let configuration = lane.configuration.clone();
-        let native_lane_ref = lane.id.clone();
+        let configuration = (framed_candidates.len() == 1)
+            .then(|| lane.configuration.clone())
+            .flatten();
         sketches.push(SpatialSketch {
-            id: sketch_record_id,
-            name,
+            id: sketch_id.clone(),
+            name: node.name.clone(),
             configuration,
-            native_ref: Some(native_lane_ref),
+            native_ref: Some(lane.id.clone()),
         });
-        entities.extend(projected);
+        for (index, line) in framed_lines.iter().enumerate() {
+            let entity_id = format!("{}:entity:{index}", sketch_id.as_str());
+            let Ok(entity_id) = SpatialSketchEntityId::mint(entity_id) else {
+                continue;
+            };
+            let mut entity =
+                SpatialSketchEntity::new(entity_id, sketch_id.clone(), line.geometry.clone());
+            entity.construction = spatial_marker_construction(&lane.native_payload, line.offset);
+            entities.push(entity.with_native_ref(Some(line.marker_id.clone())));
+        }
         node.role = Role::SpatialSketch(Some(sketch_id));
     }
     (sketches, entities)
@@ -311,8 +433,143 @@ fn spatial_line_vertices(
     .then_some(SpatialLineVertices(start, offsets, vertices))
 }
 
+struct ProjectedSpatialEntity {
+    offset: usize,
+    native_ref: Option<String>,
+    geometry: SpatialSketchGeometry,
+    endpoints: Option<(usize, usize)>,
+}
+
+struct FramedSpatialLine {
+    offset: usize,
+    marker_id: String,
+    geometry: SpatialSketchGeometry,
+    start_offset: usize,
+    end_offset: usize,
+}
+
+fn spatial_framed_lines(
+    lane: &FeatureInputLane,
+    native_ref: &str,
+    lists: &SketchRecordLists,
+) -> Vec<FramedSpatialLine> {
+    let payload = &lane.native_payload;
+    let owner_by_offset = lane
+        .sketch_entities
+        .iter()
+        .filter_map(|marker| {
+            usize::try_from(marker.offset())
+                .ok()
+                .map(|offset| (offset, marker.feature_ref.as_deref()))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut lines = Vec::new();
+    for marker in &lane.sketch_entities {
+        if marker.feature_ref.as_deref() != Some(native_ref) {
+            continue;
+        }
+        let Ok(offset) = usize::try_from(marker.offset()) else {
+            continue;
+        };
+        let Some(ListedRecord::Curve {
+            sketch,
+            later: false,
+        }) = lists.record(offset)
+        else {
+            continue;
+        };
+        let Some(first) = sketch.point(0) else {
+            continue;
+        };
+        if owner_by_offset
+            .get(&first)
+            .copied()
+            .flatten()
+            .is_some_and(|owner| owner != native_ref)
+        {
+            continue;
+        }
+        let Some(CurveForm::Line { start, end }) = curve_form(payload, offset) else {
+            continue;
+        };
+        let (Some(start_offset), Some(end_offset)) = (sketch.point(start), sketch.point(end))
+        else {
+            continue;
+        };
+        if owner_by_offset
+            .get(&start_offset)
+            .copied()
+            .flatten()
+            .is_some_and(|owner| owner != native_ref)
+            || owner_by_offset
+                .get(&end_offset)
+                .copied()
+                .flatten()
+                .is_some_and(|owner| owner != native_ref)
+        {
+            continue;
+        }
+        let (Some(start_point), Some(end_point)) = (
+            spatial_listed_point(payload, start_offset),
+            spatial_listed_point(payload, end_offset),
+        ) else {
+            continue;
+        };
+        let (Some(start_point), Some(end_point)) =
+            (FinitePoint3::new(start_point), FinitePoint3::new(end_point))
+        else {
+            continue;
+        };
+        let Ok(geometry) = SpatialSketchGeometry::try_line_from_parts(start_point, end_point)
+        else {
+            continue;
+        };
+        lines.push(FramedSpatialLine {
+            offset,
+            marker_id: marker.id().to_owned(),
+            geometry,
+            start_offset,
+            end_offset,
+        });
+    }
+    lines
+}
+
+fn spatial_listed_point(payload: &[u8], offset: usize) -> Option<Point3> {
+    marker_spatial_coordinates(payload, offset).or_else(|| {
+        use crate::layout::sketch_record_head as head;
+        let record = payload.get(offset..)?;
+        if !matches!(
+            record.get(..5),
+            Some(prefix)
+                if prefix == SKETCH_MARKER
+                    || prefix == LEGACY_SKETCH_MARKER
+                    || prefix == LEGACY_EXTENDED_SKETCH_MARKER
+        ) || View::f32_le_at(record, head::MINUS_ONE)? != -1.0
+            || View::u16_le_at(record, head::OBJECT_POINTER)? != 0
+        {
+            return None;
+        }
+        let tag_offset = if record.get(head::ZERO_PAD..head::ZERO_PAD + 8) == Some(&[0; 8]) {
+            spatial_pre::COORDINATE_TAG
+        } else {
+            head::ZERO_PAD
+        };
+        if !matches!(View::u16_le_at(record, tag_offset)?, 0x000e | 0x000f) {
+            return None;
+        }
+        marker_spatial_point(payload, offset.checked_add(tag_offset + 2)?)
+    })
+}
+
 fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
     use crate::layout::sketch_record_head as head;
+    if packed_legacy_marker_body(payload, offset) {
+        return Some(*payload.get(offset + 29)? & 8 != 0);
+    }
+    if compact_legacy_marker_body(payload, offset) {
+        return Some(*payload.get(offset + 31)? & 8 != 0);
+    }
     let record = payload.get(offset..)?;
     if !matches!(record.get(..5), Some(prefix) if prefix == SKETCH_MARKER || prefix == LEGACY_SKETCH_MARKER || prefix == LEGACY_EXTENDED_SKETCH_MARKER)
         || View::f32_le_at(record, head::MINUS_ONE)? != -1.0

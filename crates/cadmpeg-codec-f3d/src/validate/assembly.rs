@@ -108,7 +108,8 @@ pub(super) fn rigid_group_members_link(
     stream_types: &std::collections::HashMap<u64, (&str, u32)>,
 ) -> bool {
     if rigid_as_built && alignment.form.is_some() {
-        let Some(layout) = design::assembly::RigidGroupLayout::for_scope(scope) else {
+        let Some(layout) = records::feature::scope_layout::RigidGroupLayout::for_scope(scope)
+        else {
             return false;
         };
         Some(layout.members) == alignment.additional_members.len().checked_add(2)
