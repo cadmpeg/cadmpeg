@@ -73,7 +73,7 @@ Transferred content covers analytic and NURBS geometry, connected B-rep topology
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 Autodesk, ShapeManager, Spatial ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

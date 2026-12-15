@@ -25,7 +25,7 @@ cargo add cadmpeg-container cadmpeg-core
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [caps]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/decode-resource-caps.md

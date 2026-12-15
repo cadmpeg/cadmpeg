@@ -534,7 +534,7 @@ Run `cadmpeg help <command>` for full command options.
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [contributing]: https://github.com/cadmpeg/cadmpeg/blob/main/CONTRIBUTING.md

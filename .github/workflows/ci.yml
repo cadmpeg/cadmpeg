@@ -497,15 +497,15 @@ jobs:
   msrv:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.full == 'true' || needs.changes.outputs.audit == 'true') && github.event.pull_request.draft != true)) }}
-    name: MSRV check (1.88)
+    name: MSRV check (1.89)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
       CI_FULL: ${{ needs.changes.outputs.full }}
       CI_CODEC_FEATURES: ${{ needs.changes.outputs.codec_scope }}
-      RUSTUP_TOOLCHAIN: "1.88"
-      # `[workspace.lints]` denies warnings on every toolchain, and 1.88's lint
+      RUSTUP_TOOLCHAIN: "1.89"
+      # `[workspace.lints]` denies warnings on every toolchain, and 1.89's lint
       # set differs from the pinned one's. This job checks compilation, not
       # lints; deny-by-default lints stay hard errors.
       RUSTFLAGS: "-A warnings"
@@ -519,7 +519,7 @@ jobs:
       - name: Install MSRV toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.88"
+          toolchain: "1.89"
 
       - name: Hash the Cargo profiles
         id: profiles

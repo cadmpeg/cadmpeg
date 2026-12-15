@@ -26,7 +26,7 @@ PowerShell (Windows):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/cadmpeg/cadmpeg/releases/latest/download/cadmpeg-installer.ps1 | iex"
 ```
 
-From source (Rust 1.88 or later):
+From source (Rust 1.89 or later):
 
 ```sh
 git clone https://github.com/cadmpeg/cadmpeg

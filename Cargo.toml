@@ -48,7 +48,7 @@ edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
 homepage = "https://github.com/cadmpeg/cadmpeg"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.8" }

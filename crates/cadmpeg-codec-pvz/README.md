@@ -66,7 +66,7 @@ When an `.ol` member's exact B-rep stream fails to decode, its tessellation stil
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 Format knowledge (no code) draws on `openpvz-rs` by Calum Knott (MIT).
 
