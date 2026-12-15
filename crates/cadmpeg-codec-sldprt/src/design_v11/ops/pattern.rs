@@ -21,6 +21,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
+use crate::carchive::reader::PatternBodyCarrier;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -249,10 +250,27 @@ impl Reader<'_> {
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
-        if axis.is_none() {
-            self.unread("the axis of a circular pattern");
-        }
-        let axis = self.placed("the axis reference of a circular pattern", axis);
+        let reference = self
+            .context
+            .read
+            .seeds(self.record)
+            .and_then(|(lane, list)| {
+                let at = list.axis_reference?;
+                list.axis?;
+                let picked = picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?;
+                picks::named(std::iter::once(Some(picked)))
+            });
+        let axis = if let Some(reference) = reference {
+            let reference = self.selection(reference);
+            let mut construction = picks::coincident(reference);
+            construction.resolved = axis;
+            construction
+        } else {
+            if axis.is_none() {
+                self.unread("the axis of a circular pattern");
+            }
+            self.placed("the axis reference of a circular pattern", axis)
+        };
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
             let names = dimensions.iter().copied();
@@ -381,6 +399,37 @@ impl Reader<'_> {
     }
 }
 
+/// The native values of a body pattern, as native options.
+fn body_options(carrier: &PatternBodyCarrier) -> impl Iterator<Item = (CodecName, NativeOption)> {
+    let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
+    let list = move |values: &[u32]| {
+        NativeOption::List(values.iter().map(|&value| integer(value)).collect())
+    };
+    let end = carrier.end.as_ref();
+    [
+        Some((
+            "body_pattern_helper_byte",
+            integer(u32::from(carrier.helper_byte)),
+        )),
+        end.map(|end| {
+            let rows = end
+                .rows
+                .iter()
+                .map(|(key, values)| NativeOption::List(vec![integer(*key), list(values)]));
+            ("body_pattern_end_rows", NativeOption::List(rows.collect()))
+        }),
+        end.map(|end| ("body_pattern_end_body_ids", list(&end.body_ids))),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|(name, option)| {
+        Some((
+            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?,
+            option,
+        ))
+    })
+}
+
 /// The pick of an entry of the seed list at `at` that names no feature before
 /// the pattern.
 fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option<Picked> {
@@ -413,7 +462,26 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
             PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
         }
     };
-    let seeds = if record.input_class.as_deref() == Some("moMirrorSolid_c") {
+    let bodies = reader.context.read.seeds(record).and_then(|(lane, list)| {
+        let (at, count) = list.body_sources?;
+        picks::named(
+            (0..count).map(|slot| picks::text(&format!("{}@body-list:{at}:{slot}", lane.id), None)),
+        )
+    });
+    if let Some(carrier) = reader
+        .context
+        .read
+        .seeds(record)
+        .and_then(|(_, list)| list.body_carrier.as_ref())
+    {
+        native_options.extend(body_options(carrier));
+    }
+    let seeds = if let Some(bodies) = bodies {
+        PatternSeeds::Bodies {
+            bodies: reader.selection(bodies),
+            join: None,
+        }
+    } else if record.input_class.as_deref() == Some("moMirrorSolid_c") {
         PatternSeeds::Bodies {
             bodies: reader.unread_picks("the bodies of a mirror"),
             join: None,

@@ -104,16 +104,6 @@ pub(super) enum DesignPath {
     Bodyless,
 }
 
-/// A contained phase-2 failure. A document that carries one keeps its product
-/// and geometry records and holds none of the records phase 2 produces.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DesignIntentFailure {
-    /// Globally unique deterministic identifier for this native record.
-    pub(crate) id: String,
-    /// The error that stopped design-intent decoding.
-    pub(crate) reason: String,
-}
-
 /// Native Design records that phase 2 produces.
 #[derive(Debug, Default)]
 pub(super) struct DesignNative {
@@ -977,7 +967,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         );
     }
     for history in &mut design.asm_histories {
-        if history.states().len() > crate::history::KEEP_MATERIALIZED_MAX_STATES {
+        if history.states().len() > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES {
             history.release_topologies();
         }
     }
@@ -1393,7 +1383,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             // A fillet or chamfer that took the one history in which its edges
             // resolve reads its input topology and outputs from that history.
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
-            crate::design::edge_resolve::fragment_fallback::apply(
+            crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
                 edge_operands_ref,
                 edge_identities_ref,
@@ -1496,10 +1486,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     losses.extend(pre_group_losses);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,
-        &edge_groups,
-        &design.design_edge_operands,
-        &design.design_edge_identity_operands,
-        &equal_radius_blend_groups,
+        &crate::design::edge_resolve::group_edges::BindInputs {
+            scopes: &design.design_parameter_scopes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            selected: &edge_groups,
+            operands: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            equal_radius_blend_groups: &equal_radius_blend_groups,
+        },
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));
@@ -1719,10 +1714,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
     )?;
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
-    let selected = crate::design::swept_selections::read(
+    let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
-        &crate::design::swept_selections::Sources {
+        &crate::history::swept_selections::Sources {
             scopes: &design.design_parameter_scopes,
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_operands,
@@ -1768,9 +1763,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
-    crate::design::swept_selections::bind_operand_regions(
+    crate::history::swept_selections::bind_operand_regions(
         &mut design.design_parameter_scopes,
-        &crate::design::swept_selections::OperandSources {
+        &crate::history::swept_selections::OperandSources {
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_source_groups,
             profiles: &bound_profiles,
@@ -2783,6 +2778,13 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
+    crate::history::shell_walls::bind_shell_wall_selections(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        &design.design_face_operands,
+        &scope_histories,
+        &design.asm_histories,
+    );
     profile_losses.extend(
         crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
             scan,

@@ -67,7 +67,7 @@ thread_local! {
 /// reuse. A section depends on `u` alone, and a sampled fit evaluates many `v` at each `u`, so
 /// within the scope each section is solved once. The scope is for reads of one unchanging
 /// model: the memo is keyed by payload address. Nested scopes share the outermost memo.
-pub(crate) fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
+pub fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
     struct Scope {
         opened: bool,
     }
@@ -219,6 +219,7 @@ struct Support<'surface, 'ctx, 'arena> {
     admission: admission::EvaluationAdmission<'ctx, 'arena>,
     geometry: &'surface SurfaceGeometry,
     parameters: Option<[f64; 2]>,
+    surface_token: Option<super::nurbs_projection::SurfaceToken>,
 }
 
 impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
@@ -230,17 +231,19 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             admission,
             geometry,
             parameters: None,
+            surface_token: None,
         }
     }
 
     fn closest_foot(&mut self, point: Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
         match self.geometry.solved() {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                let found = super::nurbs_projection::foot(
+                let found = super::nurbs_projection::foot_with_token(
                     self.admission,
                     nurbs,
                     point,
                     self.parameters,
+                    &mut self.surface_token,
                     || {
                         closest_nurbs_point(
                             self.admission,

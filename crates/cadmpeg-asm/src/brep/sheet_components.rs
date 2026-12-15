@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Connected face components of sheet shells.
 
-use std::collections::HashMap;
-
 use cadmpeg_ir::ids::{FaceId, ShellId};
 use cadmpeg_ir::topology::{BodyKind, LoopBoundary, Shell};
 
-use super::AsmBrep;
+use super::{AsmBrep, FastMap};
 use crate::ids::{brep_id, IdFormat};
 
 fn root(parents: &mut [usize], mut node: usize) -> usize {
@@ -18,9 +16,16 @@ fn root(parents: &mut [usize], mut node: usize) -> usize {
 }
 
 pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
-    let loop_faces: HashMap<_, _> = out.loops.iter().map(|l| (&l.id, &l.face)).collect();
-    let edges: HashMap<_, _> = out.edges.iter().map(|e| (&e.id, e)).collect();
-    let mut incidences: HashMap<&FaceId, Vec<(bool, &str)>> = HashMap::new();
+    if !out
+        .bodies
+        .iter()
+        .any(|b| b.kind == BodyKind::Sheet && b.unstated.is_none())
+    {
+        return;
+    }
+    let loop_faces: FastMap<_, _> = out.loops.iter().map(|l| (&l.id, &l.face)).collect();
+    let edges: FastMap<_, _> = out.edges.iter().map(|e| (&e.id, e)).collect();
+    let mut incidences: FastMap<&FaceId, Vec<(bool, &str)>> = FastMap::default();
     for coedge in &out.coedges {
         let Some(face) = loop_faces.get(&coedge.owner_loop) else {
             continue;
@@ -75,7 +80,7 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
             continue;
         }
         let mut parents: Vec<_> = (0..faces.len()).collect();
-        let mut first = HashMap::new();
+        let mut first = FastMap::default();
         for (i, (_, face)) in faces.iter().enumerate() {
             for incidence in incidences.get(&face.id).into_iter().flatten() {
                 let other = *first.entry(*incidence).or_insert(i);
@@ -85,7 +90,7 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
             }
         }
         let mut components: Vec<Vec<usize>> = Vec::new();
-        let mut groups = HashMap::new();
+        let mut groups = FastMap::default();
         for (i, (face_index, _)) in faces.iter().enumerate() {
             let next = components.len();
             let group = *groups.entry(root(&mut parents, i)).or_insert_with(|| {

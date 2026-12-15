@@ -11,7 +11,13 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::NonNegativeReal;
+
+use super::make;
 
 /// The dimension of a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,30 +39,41 @@ const MAX_DEPTH: usize = 64;
 // resource-cap: MAX_REFERENCES = 2
 const MAX_REFERENCES: usize = 64;
 
-/// Units: name, dimension, and size in millimetres or radians.
-const UNITS: &[(&str, Kind, f64)] = &[
-    ("mm", Kind::Length, 1.0),
-    ("cm", Kind::Length, 10.0),
-    ("m", Kind::Length, 1000.0),
-    ("um", Kind::Length, 0.001),
-    ("µm", Kind::Length, 0.001),
-    ("in", Kind::Length, 25.4),
-    ("inch", Kind::Length, 25.4),
-    ("ft", Kind::Length, 304.8),
-    ("yd", Kind::Length, 914.4),
-    ("km", Kind::Length, 1_000_000.0),
-    ("mil", Kind::Length, 0.0254),
-    ("nm", Kind::Length, 0.000_001),
-    ("deg", Kind::Angle, DEGREE),
-    ("rad", Kind::Angle, 1.0),
-];
+pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
+    Some(match name {
+        "mm" => UnitSymbol::Mm,
+        "cm" => UnitSymbol::Cm,
+        "m" => UnitSymbol::M,
+        "um" | "µm" => UnitSymbol::Um,
+        "in" | "inch" => UnitSymbol::In,
+        "ft" => UnitSymbol::Ft,
+        "yd" => UnitSymbol::Yd,
+        "km" => UnitSymbol::Km,
+        "nm" => UnitSymbol::Nm,
+        "deg" => UnitSymbol::Deg,
+        "rad" => UnitSymbol::Rad,
+        _ => return None,
+    })
+}
+
+pub(super) fn single_unit(symbol: UnitSymbol) -> Option<Unit> {
+    Some(Unit(vec![UnitFactor {
+        symbol,
+        power: std::num::NonZeroI8::new(1)?,
+    }]))
+}
 
 /// The dimension and size of a unit name.
-pub(super) fn unit(name: &str) -> Option<(Kind, f64)> {
-    UNITS
-        .iter()
-        .find(|(unit, _, _)| *unit == name)
-        .map(|(_, kind, size)| (*kind, *size))
+fn unit(name: &str) -> Option<(Kind, f64)> {
+    if name == "mil" {
+        return Some((Kind::Length, 0.0254));
+    }
+    let (size, quantity) = symbol(name)?.canonical();
+    match quantity {
+        Quantity::LENGTH => Some((Kind::Length, size)),
+        Quantity::ANGLE => Some((Kind::Angle, size)),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +97,90 @@ impl Value {
             _ => self.v,
         }
     }
+}
+
+/// Only the record being decoded needs a tree. Its dependencies are evaluated
+/// for their values, but enter the tree as references, never as substitutions.
+struct Parsed {
+    value: Value,
+    node: Option<Box<Node<ParameterRef>>>,
+}
+
+impl Parsed {
+    fn in_kind(self, kind: Kind) -> Option<Node<ParameterRef>> {
+        let node = *self.node?;
+        if self.value.kind == kind {
+            return Some(node);
+        }
+        let symbol = match (self.value.kind, kind) {
+            (Kind::Unitless, Kind::Length) => UnitSymbol::Mm,
+            (Kind::Unitless, Kind::Angle) => UnitSymbol::Deg,
+            _ => return None,
+        };
+        with_unit(node, symbol)
+    }
+
+    fn sum(self, op: char, right: Self) -> Option<Self> {
+        let (a, b, kind) = combine(self.value, right.value)?;
+        let (v, op) = if op == '+' {
+            (a + b, AddOp::Add)
+        } else {
+            (a - b, AddOp::Subtract)
+        };
+        let node = self
+            .in_kind(kind)
+            .zip(right.in_kind(kind))
+            .map(|(a, b)| Box::new(Node::add(a, op, b)));
+        Some(Self {
+            value: Value { v, kind },
+            node,
+        })
+    }
+
+    fn product(self, op: char, right: Self) -> Self {
+        let a = self.value;
+        let b = right.value;
+        let (v, operator) = if op == '*' {
+            (a.v * b.v, MulOp::Multiply)
+        } else {
+            (a.v / b.v, MulOp::Divide)
+        };
+        let kind = match (a.kind, b.kind, op) {
+            (kind, Kind::Unitless, _) | (Kind::Unitless, kind, '*') => kind,
+            (left, right, '/') if left == right => Kind::Unitless,
+            // SolidCraft keeps the left dimension instead of composing powers.
+            _ => {
+                return Self {
+                    value: Value { v, kind: a.kind },
+                    node: None,
+                }
+            }
+        };
+        let node = self
+            .node
+            .zip(right.node)
+            .map(|(a, b)| Box::new(Node::mul(*a, operator, *b)));
+        Self {
+            value: Value { v, kind },
+            node,
+        }
+    }
+}
+
+fn with_unit(mut node: Node<ParameterRef>, symbol: UnitSymbol) -> Option<Node<ParameterRef>> {
+    let unit = single_unit(symbol)?;
+    if let Node::Number { unit: literal, .. } = &mut node {
+        *literal = unit;
+        return Some(node);
+    }
+    Some(Node::mul(
+        node,
+        MulOp::Multiply,
+        Node::Number {
+            value: NonNegativeReal::new(1.0)?,
+            unit,
+        },
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -192,6 +293,8 @@ pub(super) struct Parameter {
     pub(super) kind: Kind,
     /// The size of the parameter's unit.
     pub(super) scale: f64,
+    /// An empty declaration is dimensionless. Unknown units cannot project.
+    unit: Option<String>,
 }
 
 /// The design's parameters, by name.
@@ -211,17 +314,18 @@ impl Scope {
             ) else {
                 continue;
             };
-            let (kind, scale) = record
+            let declared = record
                 .get("unit")
                 .and_then(serde_json::Value::as_str)
-                .and_then(unit)
-                .unwrap_or((Kind::Unitless, 1.0));
+                .filter(|name| !name.is_empty());
+            let (kind, scale) = declared.and_then(unit).unwrap_or((Kind::Unitless, 1.0));
             parameters.insert(
                 name.to_owned(),
                 Parameter {
                     expression: expression.to_owned(),
                     kind,
                     scale,
+                    unit: declared.map(str::to_owned),
                 },
             );
         }
@@ -230,7 +334,7 @@ impl Scope {
 
     /// The value of `text` as a `kind`, in millimetres or radians.
     pub(super) fn eval(&self, text: &str, kind: Kind) -> Option<f64> {
-        let value = self.value(text, 0)?;
+        let value = self.parse(text, 0, false)?.value;
         let result = value.as_kind(kind);
         result.is_finite().then_some(result)
     }
@@ -255,8 +359,17 @@ impl Scope {
     /// pure number, with the dimension of its unit.
     pub(super) fn parameter_value(&self, name: &str) -> Option<(f64, Kind)> {
         let kind = self.parameters.get(name)?.kind;
-        let value = self.parameter(name, 0)?.as_kind(kind);
+        let value = self.parameter(name, 0, false)?.value.as_kind(kind);
         value.is_finite().then_some((value, kind))
+    }
+
+    pub(super) fn definition(&self, name: &str) -> Option<(f64, Kind, Option<Node<ParameterRef>>)> {
+        let kind = self.parameters.get(name)?.kind;
+        let parsed = self.parameter(name, 0, true)?;
+        let value = parsed.value.as_kind(kind);
+        value
+            .is_finite()
+            .then(|| (value, kind, parsed.node.map(|node| *node)))
     }
 
     /// The parameters that `text` names, in the order of their first use. A
@@ -277,32 +390,50 @@ impl Scope {
         names
     }
 
-    fn value(&self, text: &str, references: usize) -> Option<Value> {
+    fn parse(&self, text: &str, references: usize, project: bool) -> Option<Parsed> {
         let tokens = tokens(text)?;
         let mut parser = Parser {
             scope: self,
             tokens: &tokens,
             at: 0,
             references,
+            project,
         };
         let value = parser.sum(0)?;
         (parser.at == tokens.len()).then_some(value)
     }
 
-    fn parameter(&self, name: &str, references: usize) -> Option<Value> {
+    fn parameter(&self, name: &str, references: usize, project: bool) -> Option<Parsed> {
         if references >= MAX_REFERENCES {
             return None;
         }
         let parameter = self.parameters.get(name)?;
-        let value = self.value(&parameter.expression, references + 1)?;
-        Some(match (value.kind, parameter.kind) {
-            (Kind::Unitless, Kind::Unitless) => value,
-            (Kind::Unitless, kind) => Value {
-                v: value.v * parameter.scale,
-                kind,
-            },
-            _ => value,
-        })
+        let mut parsed = self.parse(&parameter.expression, references + 1, project)?;
+        if parsed.value.kind == Kind::Unitless && parameter.kind != Kind::Unitless {
+            parsed.value.v *= parameter.scale;
+            parsed.value.kind = parameter.kind;
+            parsed.node = parsed.node.and_then(|node| {
+                // A bare reference with a different declared kind stays native.
+                if matches!(*node, Node::Reference(_)) {
+                    return None;
+                }
+                with_unit(*node, symbol(parameter.unit.as_deref()?)?).map(Box::new)
+            });
+        }
+        if !parameter.matches(parsed.value.kind) {
+            parsed.node = None;
+        }
+        Some(parsed)
+    }
+}
+
+impl Parameter {
+    fn matches(&self, kind: Kind) -> bool {
+        self.kind == kind
+            && self
+                .unit
+                .as_deref()
+                .is_none_or(|name| symbol(name).is_some())
     }
 }
 
@@ -311,6 +442,7 @@ struct Parser<'p> {
     tokens: &'p [Token],
     at: usize,
     references: usize,
+    project: bool,
 }
 
 fn combine(a: Value, b: Value) -> Option<(f64, f64, Kind)> {
@@ -328,24 +460,19 @@ impl Parser<'_> {
         self.tokens.get(self.at)
     }
 
-    fn sum(&mut self, depth: usize) -> Option<Value> {
+    fn sum(&mut self, depth: usize) -> Option<Parsed> {
         if depth > MAX_DEPTH {
             return None;
         }
         let mut left = self.product(depth + 1)?;
         while let Some(Token::Operator(op @ ('+' | '-'))) = self.peek().cloned() {
             self.at += 1;
-            let right = self.product(depth + 1)?;
-            let (a, b, kind) = combine(left, right)?;
-            left = Value {
-                v: if op == '+' { a + b } else { a - b },
-                kind,
-            };
+            left = left.sum(op, self.product(depth + 1)?)?;
         }
         Some(left)
     }
 
-    fn product(&mut self, depth: usize) -> Option<Value> {
+    fn product(&mut self, depth: usize) -> Option<Parsed> {
         let mut left = self.power(depth + 1)?;
         loop {
             let op = match self.peek() {
@@ -360,52 +487,52 @@ impl Parser<'_> {
             };
             let right = self.power(depth + 1)?;
             if op == '%' {
-                let (a, b, kind) = combine(left, right)?;
-                left = Value { v: a % b, kind };
+                let (a, b, kind) = combine(left.value, right.value)?;
+                left = Parsed {
+                    value: Value { v: a % b, kind },
+                    node: None,
+                };
                 continue;
             }
-            let kind = match (left.kind, right.kind, op) {
-                (kind, Kind::Unitless, _) | (Kind::Unitless, kind, '*') => kind,
-                (left_kind, right_kind, '/') if left_kind == right_kind => Kind::Unitless,
-                (kind, _, _) => kind,
-            };
-            left = Value {
-                v: if op == '*' {
-                    left.v * right.v
-                } else {
-                    left.v / right.v
-                },
-                kind,
-            };
+            left = left.product(op, right);
         }
         Some(left)
     }
 
-    fn power(&mut self, depth: usize) -> Option<Value> {
+    fn power(&mut self, depth: usize) -> Option<Parsed> {
         let base = self.unary(depth + 1)?;
         if self.peek() == Some(&Token::Operator('^')) {
             self.at += 1;
             let exponent = self.power(depth + 1)?;
-            return Some(Value {
-                v: base.v.powf(exponent.v),
-                kind: base.kind,
-            });
+            let value = Value {
+                v: base.value.v.powf(exponent.value.v),
+                kind: base.value.kind,
+            };
+            let node = base
+                .in_kind(Kind::Unitless)
+                .zip(exponent.in_kind(Kind::Unitless))
+                .map(|(a, b)| Box::new(Node::binary(BinaryOp::Power, a, b)));
+            return Some(Parsed { value, node });
         }
         Some(base)
     }
 
-    fn unary(&mut self, depth: usize) -> Option<Value> {
+    fn unary(&mut self, depth: usize) -> Option<Parsed> {
         if depth > MAX_DEPTH {
             return None;
         }
         match self.peek() {
             Some(Token::Operator('-')) => {
                 self.at += 1;
-                let value = self.unary(depth + 1)?;
-                Some(Value {
-                    v: -value.v,
-                    ..value
-                })
+                let mut parsed = self.unary(depth + 1)?;
+                parsed.value.v = -parsed.value.v;
+                parsed.node = parsed.node.map(|operand| {
+                    Box::new(Node::Unary {
+                        op: UnaryOp::Negate,
+                        operand,
+                    })
+                });
+                Some(parsed)
             }
             Some(Token::Operator('+')) => {
                 self.at += 1;
@@ -416,29 +543,42 @@ impl Parser<'_> {
     }
 
     /// A primary and the unit names that follow it: `5 mm`, `(a + b) deg`.
-    fn postfix(&mut self, depth: usize) -> Option<Value> {
-        let mut value = self.primary(depth + 1)?;
+    fn postfix(&mut self, depth: usize) -> Option<Parsed> {
+        let mut parsed = self.primary(depth + 1)?;
         while let Some(Token::Name(name)) = self.peek() {
             let Some((kind, size)) = unit(name) else {
                 break;
             };
-            if value.kind != Kind::Unitless {
+            if parsed.value.kind != Kind::Unitless {
                 break;
             }
+            parsed.node = parsed
+                .node
+                .and_then(|node| with_unit(*node, symbol(name)?).map(Box::new));
             self.at += 1;
-            value = Value {
-                v: value.v * size,
+            parsed.value = Value {
+                v: parsed.value.v * size,
                 kind,
             };
         }
-        Some(value)
+        Some(parsed)
     }
 
-    fn primary(&mut self, depth: usize) -> Option<Value> {
+    fn primary(&mut self, depth: usize) -> Option<Parsed> {
         match self.peek()?.clone() {
             Token::Number(v) => {
                 self.at += 1;
-                Some(Value::num(v))
+                Some(Parsed {
+                    value: Value::num(v),
+                    node: NonNegativeReal::new(v)
+                        .filter(|_| self.project)
+                        .map(|value| {
+                            Box::new(Node::Number {
+                                value,
+                                unit: Unit::default(),
+                            })
+                        }),
+                })
             }
             Token::Open => {
                 self.at += 1;
@@ -462,22 +602,93 @@ impl Parser<'_> {
                         }
                     }
                     self.at += 1;
-                    return function(&name, &arguments);
+                    let values: Vec<_> = arguments.iter().map(|arg| arg.value).collect();
+                    let value = function(&name, &values)?;
+                    let node = if self.project {
+                        project_call(&name, arguments, value.kind).map(Box::new)
+                    } else {
+                        None
+                    };
+                    return Some(Parsed { value, node });
                 }
                 match name.as_str() {
-                    "pi" | "PI" => Some(Value::num(PI)),
+                    "pi" | "PI" => Some(Parsed {
+                        value: Value::num(PI),
+                        node: self.project.then(|| Box::new(Node::Constant(Constant::Pi))),
+                    }),
                     _ => match unit(&name) {
                         // A bare unit is one of it: `in` is one inch.
                         Some((kind, size)) if !self.scope.parameters.contains_key(&name) => {
-                            Some(Value { v: size, kind })
+                            Some(Parsed {
+                                value: Value { v: size, kind },
+                                node: symbol(&name).filter(|_| self.project).and_then(|symbol| {
+                                    Some(Box::new(Node::Number {
+                                        value: NonNegativeReal::new(1.0)?,
+                                        unit: single_unit(symbol)?,
+                                    }))
+                                }),
+                            })
                         }
-                        _ => self.scope.parameter(&name, self.references),
+                        _ => {
+                            let value = self.scope.parameter(&name, self.references, false)?.value;
+                            let parameter = self.scope.parameters.get(&name)?;
+                            let node = (self.project
+                                && parameter.matches(value.kind)
+                                && value.v.is_finite())
+                            .then(|| {
+                                Box::new(Node::Reference(ParameterRef {
+                                    target: RefTarget::Parameter(make::parameter_id(&name)),
+                                    through: None,
+                                }))
+                            });
+                            Some(Parsed { value, node })
+                        }
                     },
                 }
             }
             _ => None,
         }
     }
+}
+
+fn project_call(name: &str, arguments: Vec<Parsed>, result: Kind) -> Option<Node<ParameterRef>> {
+    if arguments.iter().any(|arg| !arg.value.v.is_finite()) {
+        return None;
+    }
+    if name == "pow" {
+        let [base, exponent]: [_; 2] = arguments.try_into().ok()?;
+        return Some(Node::binary(
+            BinaryOp::Power,
+            base.in_kind(Kind::Unitless)?,
+            exponent.in_kind(Kind::Unitless)?,
+        ));
+    }
+    let name = if name == "log" { "log10" } else { name };
+    let function = Function::ALL.iter().copied().find(|f| f.name() == name)?;
+    let first = arguments.first()?.value.kind;
+    let kind = match function {
+        Function::Sin | Function::Cos | Function::Tan if first != Kind::Length => Kind::Angle,
+        Function::Abs | Function::Sign => first,
+        Function::Atan2 if arguments[1].value.kind == first => first,
+        Function::Min | Function::Max if arguments.len() >= 2 => result,
+        Function::Asin
+        | Function::Acos
+        | Function::Atan
+        | Function::Sqrt
+        | Function::Exp
+        | Function::Ln
+        | Function::Log10
+        | Function::Floor
+        | Function::Ceil
+        | Function::Round
+        | Function::Trunc => Kind::Unitless,
+        _ => return None,
+    };
+    let args = arguments
+        .into_iter()
+        .map(|arg| arg.in_kind(kind))
+        .collect::<Option<_>>()?;
+    Some(Node::Call { function, args })
 }
 
 fn function(name: &str, arguments: &[Value]) -> Option<Value> {
@@ -581,6 +792,7 @@ fn function(name: &str, arguments: &[Value]) -> Option<Value> {
 mod tests {
     use super::*;
     use cadmpeg_core::json;
+    use cadmpeg_ir::design::expr::parse;
 
     fn scope() -> Scope {
         Scope::of(&[
@@ -636,5 +848,41 @@ mod tests {
         let (turn, kind) = scope.parameter_value("turn").unwrap();
         assert!((turn - PI / 2.0).abs() < 1e-15 && kind == Kind::Angle);
         assert_eq!(scope.parameter_value("loop"), None);
+    }
+
+    #[test]
+    fn neutral_formulas_keep_authored_units_and_operand_kinds() {
+        for (text, unit, expected) in [
+            ("10 mm", "mm", "10[mm]"),
+            ("-1,5 cm", "mm", "-1.5[cm]"),
+            ("2", "in", "2[in]"),
+            ("90° + 1", "rad", "90[deg] + 1[deg]"),
+            ("=2 (5 mm + 1) / 3", "mm", "2 * (5[mm] + 1[mm]) / 3"),
+            ("atan2(2 mm; 3 mm)", "deg", "atan2(2[mm], 3[mm])"),
+            ("sin(30)", "", "sin(30[deg])"),
+            ("5 cm / 2 mm", "", "5[cm] / 2[mm]"),
+            ("2 ^ 3", "", "2 ^ 3"),
+        ] {
+            let scope = Scope::of(&[json!({"name":"x", "expr":text, "unit":unit})]);
+            let (_, _, node) = scope.definition("x").unwrap();
+            assert_eq!(node, Some(parse(expected, &[], &[]).unwrap()), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_numeric_result_does_not_prove_a_neutral_formula() {
+        for (text, unit) in [
+            ("10", "unknown"),
+            ("10 deg", "mm"),
+            ("2 mm * 3 mm", "mm"),
+            ("2 / 3 mm", ""),
+            ("sqrt(4 mm)", "mm"),
+            ("atan2(90 deg; 1)", "rad"),
+            ("2 mil", "mm"),
+        ] {
+            let scope = Scope::of(&[json!({"name":"x", "expr":text, "unit":unit})]);
+            let (_, _, node) = scope.definition("x").unwrap();
+            assert!(node.is_none(), "{text}");
+        }
     }
 }

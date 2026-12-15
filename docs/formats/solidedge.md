@@ -516,7 +516,8 @@ name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
 station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
-edge, and at its end when the vertex is the end point.
+edge, and at its end when the vertex is the end point. The stored vertex
+order does not follow the direction of the edge.
 
 ### 7.4 Chamfers
 

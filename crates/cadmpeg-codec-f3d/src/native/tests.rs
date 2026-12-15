@@ -1570,7 +1570,7 @@ fn write_path_protein_bounds_remain_local_constants() {
     // The write-path rewriter has no DecodeContext and keeps these local caps.
     assert_eq!(crate::container::MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
     assert_eq!(
-        crate::container::MAX_INFLATED_ENTRY_BYTES,
+        crate::zip_write::MAX_INFLATED_ENTRY_BYTES,
         128 * 1024 * 1024
     );
 }

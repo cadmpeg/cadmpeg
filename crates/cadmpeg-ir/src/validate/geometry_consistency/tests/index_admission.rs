@@ -33,6 +33,7 @@ fn geometric_checks_reuse_the_prepared_index_without_copying_native_identities()
         &index,
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .unwrap();
     super::super::check_procedural_support_consistency(

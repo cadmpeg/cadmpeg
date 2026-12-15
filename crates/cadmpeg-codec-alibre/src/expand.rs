@@ -1172,6 +1172,7 @@ fn connector(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let selection = Selection {
         at: Anchor::Current,
