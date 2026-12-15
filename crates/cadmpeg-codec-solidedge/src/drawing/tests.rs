@@ -380,6 +380,9 @@ fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
     for view_id in [4, 5, 6] {
         let mut body = vec![0; 623];
         body[34..38].copy_from_slice(&8_u32.to_le_bytes());
+        if table.is_some() {
+            body[link::TABLE..link::TABLE + 4].copy_from_slice(&5_u32.to_le_bytes());
+        }
         for at in [50, 82, 114] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
@@ -593,6 +596,14 @@ fn transfer_attached_dimension(views: &[u32]) -> (CadIr, Vec<LossNote>) {
 }
 
 fn transfer_attached_dimension_kind(views: &[u32], selector: u16) -> (CadIr, Vec<LossNote>) {
+    transfer_attached_dimension_table(views, selector, None)
+}
+
+fn transfer_attached_dimension_table(
+    views: &[u32],
+    selector: u16,
+    table: Option<Vec<u8>>,
+) -> (CadIr, Vec<LossNote>) {
     let mut sheet = drawing_sheet(1, 1, 0, "Sheet");
     let mut references = Vec::new();
     for reference in views.iter().chain(&[20]) {
@@ -603,6 +614,9 @@ fn transfer_attached_dimension_kind(views: &[u32], selector: u16) -> (CadIr, Vec
     for &view in views {
         let mut body = vec![0; 623];
         body[34..38].copy_from_slice(&8_u32.to_le_bytes());
+        if table.is_some() {
+            body[link::TABLE..link::TABLE + 4].copy_from_slice(&5_u32.to_le_bytes());
+        }
         for at in [50, 82, 114] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
@@ -619,7 +633,7 @@ fn transfer_attached_dimension_kind(views: &[u32], selector: u16) -> (CadIr, Vec
     let mut association = vec![0; association::FORM];
     association.extend(member_list(association::FORM_VALUE, &[(11, 12), (13, 14)]));
     for (object_id, form, body) in [
-        (5, 4, vec![0; 8]),
+        (5, 4, table.unwrap_or_else(|| vec![0; 8])),
         (10, 5, association),
         (11, 5, vec![0; 51]),
         (13, 5, vec![0; 51]),
@@ -1174,4 +1188,68 @@ fn non_linear_dimensions_keep_view_and_model_edge_targets() {
         assert_eq!(charged(&losses, Loss::DrawingDimensionTargetAssumed), 1);
         assert_eq!(charged(&losses, Loss::DrawingDimensionTargetUnread), 0);
     }
+}
+
+#[test]
+fn dimension_targets_use_unique_primary_curve_indices() {
+    use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
+    for edges in [vec![52_u32, 24], vec![52, 24, 52]] {
+        let mut table = vec![0; ct::LEN];
+        table[ct::COUNT..ct::COUNT + 4]
+            .copy_from_slice(&u32::try_from(edges.len()).expect("count").to_le_bytes());
+        for edge in &edges {
+            let mut line = vec![0; cl::LEN];
+            line[0] = 0x67;
+            line[cl::DX..cl::DX + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+            line[cl::LENGTH..cl::LENGTH + 8].copy_from_slice(&0.125_f64.to_le_bytes());
+            line[cl::EDGE..cl::EDGE + 4].copy_from_slice(&edge.to_le_bytes());
+            table.extend(line);
+        }
+        let (ir, losses) = transfer_attached_dimension_table(&[4], 259, Some(table.clone()));
+        let annotation = attached_dimension(&ir);
+        let first = if edges.len() == 2 {
+            InstanceTarget::new(PmiTarget::ViewElement {
+                view: id(4),
+                element: Some(ViewElementRef::Curve(0)),
+            })
+        } else {
+            edge_target(4, 52)
+        };
+        assert_eq!(
+            annotation.targets,
+            [
+                first,
+                InstanceTarget::new(PmiTarget::ViewElement {
+                    view: id(4),
+                    element: Some(ViewElementRef::Curve(1)),
+                })
+            ]
+        );
+        assert_eq!(
+            charged(&losses, Loss::DrawingDimensionTargetAssumed),
+            usize::from(edges.len() != 2)
+        );
+        table.truncate(table.len() - 1);
+        assert!(table_curve_indices(&table).is_empty());
+    }
+}
+
+#[test]
+fn dimension_curve_indices_count_conic_segments() {
+    let mut segmented = synthetic_conic(0x73, 0.25, cs::LEN + 2 + 8 + 4);
+    segmented[cp::FORM] = 6;
+    segmented[cs::COUNT..cs::COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
+    segmented[cs::LEN + 2..cs::LEN + 10].copy_from_slice(&std::f64::consts::PI.to_le_bytes());
+    let edge = segmented.len() - 4;
+    segmented[edge..].copy_from_slice(&91_u32.to_le_bytes());
+    let mut circle = synthetic_conic(0x73, 1.0, cc::LEN);
+    circle[cc::EDGE..cc::EDGE + 4].copy_from_slice(&92_u32.to_le_bytes());
+    let mut table = vec![0; ct::LEN];
+    table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&2_u32.to_le_bytes());
+    table.extend(segmented);
+    table.extend(circle);
+    assert_eq!(
+        table_curve_indices(&table),
+        BTreeMap::from([(91, vec![0, 1]), (92, vec![2])])
+    );
 }

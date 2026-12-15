@@ -1352,10 +1352,16 @@ The model identifier equals the model identifier of the view-table record
 that draws the attached curve. It names the attached model edge.
 
 The decoder sets the dimension measuring view to the owning view. It adds
-one view-element target per model identifier, in member order. The view
-element names the model identifier as a native integer name and charges
-`drawing.dimension-target-assumed`, because the view curve sequence is not
-attached to the view. A member association that no unique view member
+one view-element target per model identifier, in member order. A
+class-qualified direct view-table reference selects the curve table for
+attachment. Match the primary record model identifier to the edge broker
+identifier within the owning view.
+Count decoded curves, including each segment of a segmented conic, from
+zero in primary record order. A single matching curve supplies the PMI
+view-element curve index. Multiple matching curves, an unread primary
+sequence or an absent direct table reference retain the model identifier
+as a native integer name and charge `drawing.dimension-target-assumed`.
+A member association that no unique view member
 association names, a target that is not an edge broker, or a broker without
 identifiers charges `drawing.dimension-target-unread`. A view member
 association that no unique drawing view lists, or members in different
@@ -1372,6 +1378,7 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
 scalar, length, one flag byte and a model identifier. Its end is start plus
 direction times length. The line has a fixed length. A secondary counted

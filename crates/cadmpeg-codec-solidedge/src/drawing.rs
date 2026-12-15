@@ -148,8 +148,8 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
-    views(cluster, types, &owners, ir, losses);
-    dimensions(cluster, types, &owners, ir, losses);
+    let curves = views(cluster, types, &owners, ir, losses);
+    dimensions(cluster, types, &owners, &curves, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
@@ -271,7 +271,8 @@ fn views(
     owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> BTreeMap<(u32, u32), Vec<u32>> {
+    let mut curve_indices = BTreeMap::new();
     let mut ordered_views: Vec<_> = cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDrawingView3d"))
@@ -306,6 +307,11 @@ fn views(
                 }
                 if table_orientation_matches(body, &view) {
                     view.curves = table_curves(body, losses);
+                    if direct.is_some() {
+                        for (edge, indices) in table_curve_indices(body) {
+                            curve_indices.insert((object.id, edge), indices);
+                        }
+                    }
                     losses.push(if direct.is_some() {
                         Loss::DrawingCurveAssumed.note("class-qualified direct reference selects curve table owner")
                     } else {
@@ -392,6 +398,7 @@ fn views(
             DrawingDefinition::View(Box::new(view)),
         ));
     }
+    curve_indices
 }
 
 use crate::layout::{
@@ -634,6 +641,7 @@ fn dimensions(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
+    curves: &BTreeMap<(u32, u32), Vec<u32>>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -680,23 +688,32 @@ fn dimensions(
                     .note(format!("dimension {}: {problem}", object.id)),
             );
         }
-        if !targets.is_empty() {
-            losses.push(Loss::DrawingDimensionTargetAssumed.note(
-                "edge broker model identifier names the view element; the view curve index is unattached",
-            ));
-        }
+        let mut target_assumed = false;
         let targets = targets
             .into_iter()
             .map(|(view, identifier)| {
+                let element = match curves.get(&(view, identifier)).map(Vec::as_slice) {
+                    Some([index]) => ViewElementRef::Curve(*index),
+                    _ => {
+                        target_assumed = true;
+                        ViewElementRef::Native(NativeName {
+                            codec: cadmpeg_ir::codec_id!("solidedge"),
+                            value: NativeNameValue::Integers(vec![i64::from(identifier)]),
+                        })
+                    }
+                };
                 InstanceTarget::new(PmiTarget::ViewElement {
                     view: id(view),
-                    element: Some(ViewElementRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("solidedge"),
-                        value: NativeNameValue::Integers(vec![i64::from(identifier)]),
-                    })),
+                    element: Some(element),
                 })
             })
             .collect();
+        if target_assumed {
+            losses.push(
+                Loss::DrawingDimensionTargetAssumed
+                    .note("edge broker model identifier has no unique primary view curve"),
+            );
+        }
         let mut annotation =
             PmiAnnotation::new(identity.clone(), targets, PmiDefinition::Dimension(payload));
         if let Some(offset) = text_offset(body) {
@@ -866,6 +883,41 @@ use crate::layout::{
     drawing_curve_table as ct,
 };
 use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
+
+fn table_curve_indices(body: &[u8]) -> BTreeMap<u32, Vec<u32>> {
+    let mut indices: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let Some(count) = View::u32_le_at(body, ct::COUNT) else {
+        return indices;
+    };
+    let mut at = ct::LEN;
+    let mut index = 0_u32;
+    for _ in 0..count {
+        let Some(raw) = body.get(at..) else {
+            return BTreeMap::new();
+        };
+        let Some((size, entries)) = curve_record(raw) else {
+            return BTreeMap::new();
+        };
+        let Some(edge) = size
+            .checked_sub(4)
+            .and_then(|offset| View::u32_le_at(raw, offset))
+        else {
+            return BTreeMap::new();
+        };
+        for _ in entries {
+            indices.entry(edge).or_default().push(index);
+            let Some(next) = index.checked_add(1) else {
+                return BTreeMap::new();
+            };
+            index = next;
+        }
+        let Some(next) = at.checked_add(size) else {
+            return BTreeMap::new();
+        };
+        at = next;
+    }
+    indices
+}
 
 fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
     let mut curves = Vec::new();
