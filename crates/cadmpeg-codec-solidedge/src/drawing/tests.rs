@@ -1607,7 +1607,9 @@ fn document_projection_is_transferred_to_working_sheets() {
     ))
     .unwrap();
     let mut ir = CadIr::empty();
-    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut Vec::new());
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
+    assert_eq!(charged(&losses, Loss::DrawingViewProjectionAssumed), 1);
     let projection = ir
         .model
         .drawings

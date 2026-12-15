@@ -325,6 +325,12 @@ fn transfer(
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
+    if projection.is_some() && !set.sheets.is_empty() {
+        losses.push(
+            Loss::DrawingViewProjectionAssumed
+                .note("document projection-angle preference applies to the working sheet"),
+        );
+    }
     let curves = views(cluster, types, &owners, models, projection, ir, losses);
     dimensions(cluster, types, &owners, &curves, ir, losses);
     ir.model
@@ -475,13 +481,12 @@ fn views(
     tables.sort_by_key(|o| o.id);
     let paired = ordered_views.len() == tables.len();
     for (ordinal, object) in ordered_views.into_iter().enumerate() {
-        losses.push(if projection.is_some() {
-            Loss::DrawingViewProjectionAssumed
-                .note("document projection-angle preference applies to the working sheet")
-        } else {
-            Loss::DrawingViewProjectionUnread
-                .note("document projection-angle preference is absent, invalid or conflicting")
-        });
+        if projection.is_none() {
+            losses
+                .push(Loss::DrawingViewProjectionUnread.note(
+                    "document projection-angle preference is absent, invalid or conflicting",
+                ));
+        }
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
         if let Some((product, _)) = models.get(&object.id) {
