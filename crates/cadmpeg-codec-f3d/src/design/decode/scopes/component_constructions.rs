@@ -6,8 +6,8 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::decode::sketch::next_indexed_record_offset;
-use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::metastream::next_indexed_record_offset;
+use crate::metastream::IndexedRecordOffsets;
 
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::decode::text::{fixed_guid_end, fixed_utf16_ascii_eq};

@@ -11,8 +11,8 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::indexed_design_record_header as indexed_header;
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 
 /// An indexed-record header: `u32 3`, three class-tag digits, `u32 index`.

@@ -45,7 +45,7 @@ pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
     [
         CONTAINER_GUID,
         crate::records::body_ownership::COMPONENT_GUID,
-        crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+        crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
     ]
     .iter()
     .any(|guid| data.type_guid.as_str().eq_ignore_ascii_case(guid))
@@ -78,7 +78,7 @@ pub(crate) fn valid_owner<'a>(
         && lookup(body).is_some_and(|data| {
             data.type_guid
                 .as_str()
-                .eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID)
+                .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
 }
 
@@ -146,7 +146,7 @@ fn owners_with_frames(
             lookup(body).is_some_and(|data| {
                 data.type_guid
                     .as_str()
-                    .eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID)
+                    .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
             })
         }) else {
             complete = false;

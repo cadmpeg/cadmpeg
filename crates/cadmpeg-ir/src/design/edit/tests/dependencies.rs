@@ -131,6 +131,7 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
             3,
             FeatureOperation::Native {
                 kind: crate::codec_name!("test:op"),
+                marker: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:inputs"),
                     NativeOption::OrderedSelection(Selection {
@@ -365,6 +366,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
             3,
             FeatureOperation::Native {
                 kind: crate::codec_name!("test:op"),
+                marker: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:profile"),
                     NativeOption::OrderedSelection(Selection {

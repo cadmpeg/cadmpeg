@@ -35,6 +35,7 @@ pub(crate) struct ApproximationCounts {
     blend: Count,
     inverse_boundary: Count,
     tilted_circle_line: Count,
+    boundary_pcurve: Count,
     absent_tolerance: usize,
     seam_crossings: usize,
     support_deviation: Count,
@@ -165,6 +166,103 @@ impl ApproximationCounts {
         self.inverse_boundary.add(distance);
     }
 
+    pub(super) fn boundary_pcurves(&mut self, model: &cadmpeg_ir::document::Topology) {
+        use std::collections::{HashMap, HashSet};
+
+        use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
+        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
+        let procedural_curves: HashMap<_, _, FastBuildHasher> = model
+            .procedural_curves
+            .iter()
+            .map(|procedural| (procedural.id.as_str(), procedural))
+            .collect();
+        let curve_chart_tolerances: HashMap<_, f64, FastBuildHasher> = model
+            .curves
+            .iter()
+            .filter_map(|curve| {
+                let CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(_),
+                } = &curve.geometry
+                else {
+                    return None;
+                };
+                let procedural = procedural_curves.get(construction.as_str())?;
+                if !matches!(
+                    procedural.definition(),
+                    ProceduralCurveDefinition::Intersection { .. }
+                ) {
+                    return None;
+                }
+                let tolerance = procedural
+                    .definition()
+                    .stated_cache_fit_tolerance()
+                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+                Some((curve.id.as_str(), tolerance))
+            })
+            .collect();
+        let edge_chart_tolerances: HashMap<_, f64, FastBuildHasher> = model
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                let tolerance = edge
+                    .curve()
+                    .and_then(|curve| curve_chart_tolerances.get(curve.as_str()).copied())?;
+                Some((edge.id.as_str(), tolerance))
+            })
+            .collect();
+        let pcurves: HashMap<_, _, FastBuildHasher> = model
+            .pcurves
+            .iter()
+            .map(|pcurve| (pcurve.id.as_str(), pcurve))
+            .collect();
+        let mut pcurve_tolerances: HashMap<_, (f64, f64), FastBuildHasher> = HashMap::default();
+        let mut ordered_ids: Vec<&str> = Vec::new();
+        let mut seen_ids: HashSet<&str, FastBuildHasher> = HashSet::default();
+        for coedge in &model.coedges {
+            let chart_tolerance = edge_chart_tolerances
+                .get(coedge.edge.as_str())
+                .copied()
+                .unwrap_or(0.0);
+            for used in &coedge.pcurves {
+                let id = used.pcurve.as_str();
+                if id.contains(":pcurve#cylinder:") || id.contains(":pcurve#nurbs-surface-cache:") {
+                    continue;
+                }
+                let Some(pcurve) = pcurves.get(id) else {
+                    continue;
+                };
+                let Some(fit) = pcurve
+                    .metadata
+                    .fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+                else {
+                    continue;
+                };
+                if seen_ids.insert(id) {
+                    ordered_ids.push(id);
+                }
+                pcurve_tolerances
+                    .entry(id)
+                    .and_modify(|(stored_fit, max_chart)| {
+                        *stored_fit = stored_fit.max(fit);
+                        *max_chart = max_chart.max(chart_tolerance);
+                    })
+                    .or_insert((fit, chart_tolerance));
+            }
+        }
+        for id in ordered_ids {
+            let Some(&(fit, chart_tolerance)) = pcurve_tolerances.get(id) else {
+                continue;
+            };
+            if fit > FIT_TOLERANCE_MM && fit > chart_tolerance {
+                self.boundary_pcurve.add(fit);
+            }
+        }
+    }
+
     pub(super) fn record(&mut self, event: ApproximationEvent) {
         match event {
             ApproximationEvent::Intersection(tolerance) => match tolerance {
@@ -205,6 +303,11 @@ impl ApproximationCounts {
             (
                 counts.tilted_circle_line,
                 "cylinder line pcurve(s) of circles tilted from the cylinder axis",
+                "fit tolerance",
+            ),
+            (
+                counts.boundary_pcurve,
+                "boundary pcurve(s)",
                 "fit tolerance",
             ),
         ] {

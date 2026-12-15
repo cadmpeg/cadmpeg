@@ -357,6 +357,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     };
     let native = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)?,
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

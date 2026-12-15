@@ -11,6 +11,7 @@ use super::{
     EvaluationFailure, SurfacePartials,
 };
 use crate::geometry::nurbs::NurbsSurface;
+use crate::index::FastBuildHasher;
 use crate::math::solve::least_squares_step;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{ExtendedReal, FiniteReal};
@@ -19,7 +20,8 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::ResourceLimit;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 /// [`super::nurbs_surface_parameter_near_point`], with the local evaluation
 /// at the candidate when it has one. `start` is a local evaluation that may
@@ -267,7 +269,7 @@ const KEPT_POLES: usize = 1 << 16;
 thread_local! {
     static COARSE_GRIDS: RefCell<CoarseGrids> = const {
         RefCell::new(CoarseGrids {
-            grids: BTreeMap::new(),
+            grids: HashMap::with_hasher(BuildHasherDefault::new()),
             poles: 0,
         })
     };
@@ -276,7 +278,7 @@ thread_local! {
 /// The coarse grids one thread keeps, by the address of the surface each was
 /// last searched on.
 struct CoarseGrids {
-    grids: BTreeMap<usize, CoarseGrid>,
+    grids: HashMap<usize, Box<CoarseGrid>, FastBuildHasher>,
     /// The poles of the surfaces in `grids`.
     poles: usize,
 }
@@ -295,7 +297,7 @@ struct CoarseGrid {
 
 impl CoarseGrid {
     /// This thread's grid of `surface`, or an empty one.
-    fn take(surface: &NurbsSurface) -> Self {
+    fn take(surface: &NurbsSurface) -> Box<Self> {
         let kept = COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
             let grid = grids.grids.remove(&std::ptr::from_ref(surface).addr())?;
@@ -307,19 +309,21 @@ impl CoarseGrid {
                 .as_ref()
                 .is_some_and(|(kept, _)| kept == surface)
         })
-        .unwrap_or_else(|| Self {
-            surface: surface
-                .u_count()
-                .checked_mul(surface.v_count())
-                .filter(|poles| *poles <= KEPT_SURFACE_POLES)
-                .map(|poles| (surface.clone(), poles)),
-            points: [None; COARSE_NODES],
-            hull: CoarseHullState::Unbuilt,
+        .unwrap_or_else(|| {
+            Box::new(Self {
+                surface: surface
+                    .u_count()
+                    .checked_mul(surface.v_count())
+                    .filter(|poles| *poles <= KEPT_SURFACE_POLES)
+                    .map(|poles| (surface.clone(), poles)),
+                points: [None; COARSE_NODES],
+                hull: CoarseHullState::Unbuilt,
+            })
         })
     }
 
     /// Keep this grid of `surface` for the next search on it.
-    fn keep(self, surface: &NurbsSurface) {
+    fn keep(self: Box<Self>, surface: &NurbsSurface) {
         if self.surface.is_none() {
             return;
         }

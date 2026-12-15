@@ -7,8 +7,8 @@ use crate::bytes::lp_utf16_bounded;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_guid_end;
+use crate::metastream::IndexedRecordOffsets;
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -1186,7 +1186,7 @@ fn legacy_external_body_reference(
     let guid_at = field(reference::TYPE_GUID)?;
     let guid_text_at = guid_at.checked_add(4)?;
     let guid = bytes.get(guid_text_at..field(reference::CLOSING_ZERO)?)?;
-    let type_guid = crate::design::presentation::BROWSER_NODE_TYPE_GUID;
+    let type_guid = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
     if browser_node == 0
         || source == 0
         || usize::try_from(View::u32_le_at(bytes, guid_at)?).ok()? != type_guid.len()

@@ -440,6 +440,7 @@ fn native(source: &Source<'_>, native_options: NativeOptions) -> FeatureOperatio
             source.kind().unwrap_or("feature"),
         )
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("onshape:feature")),
+        marker: None,
         native_options,
         source_settings: NativeOptions::new(),
     }
