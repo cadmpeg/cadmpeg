@@ -125,6 +125,7 @@ fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(Selection {
         at: Anchor::Input,
