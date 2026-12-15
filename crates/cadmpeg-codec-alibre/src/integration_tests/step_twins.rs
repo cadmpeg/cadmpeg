@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 // STEP exports round coordinates and approximate spline carriers independently.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const BOX_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-5;
+
+/// The surface histogram with each procedural carrier counted as the fitted
+/// spline that it caches. A loft face keeps its skinning construction in the
+/// Alibre decode, and STEP states only the spline.
+fn solved_surface_kinds(body: &BodyMeasures) -> BTreeMap<SurfaceKind, usize> {
+    let mut kinds = body.surface_kinds().clone();
+    if let Some(procedural) = kinds.remove(&SurfaceKind::Procedural) {
+        *kinds.entry(SurfaceKind::Nurbs).or_insert(0) += procedural;
+    }
+    kinds
+}
 
 #[test]
 fn every_corpus_part_matches_its_step_twin() {
@@ -47,8 +60,8 @@ fn every_corpus_part_matches_its_step_twin() {
             assert_eq!(part.faces(), twin.faces(), "face count");
             assert_eq!(part.edges(), twin.edges(), "edge count");
             assert_eq!(
-                part.surface_kinds(),
-                twin.surface_kinds(),
+                solved_surface_kinds(&part),
+                solved_surface_kinds(&twin),
                 "surface histogram"
             );
             let volume = |body: &BodyMeasures| {
