@@ -9,8 +9,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::{
     compact_line_reference_directions, declared_line_reference_directions,
-    linear_pattern_display_directions, temporary_axis_reference, typed_linear_pattern_dimensions,
-    without_rounding, TypedRun,
+    linear_pattern_display_directions, linear_pattern_lines, temporary_axis_reference,
+    typed_linear_pattern_dimensions, without_rounding, TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -33,6 +33,16 @@ const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
 /// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
 const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
 
+/// A direction of a linear pattern.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PatternDirection {
+    /// The direction of the line that the lane stores.
+    pub(crate) line: UnitVector3,
+    /// Whether the instances run against `line`; `None` where the lane
+    /// stores no reverse flag.
+    pub(crate) reversed: Option<bool>,
+}
+
 /// The operands that the lane objects of a pattern store, each with the
 /// values that the lanes give it.
 #[derive(Debug, Default)]
@@ -40,12 +50,15 @@ pub(crate) struct PatternOperands<'a> {
     /// The count and the spacing that its typed dimension objects name.
     pub(crate) run: Option<TypedRun<'a>>,
     /// The directions of its runs, in order.
-    pub(crate) directions: Vec<UnitVector3>,
+    pub(crate) directions: Vec<PatternDirection>,
     pub(crate) axes: Vec<AxisValue>,
     /// The frames of its mirror plane.
     pub(crate) planes: Vec<PlaneFrame>,
     pub(crate) plane_sources: Vec<&'a Feature>,
     pub(crate) seeds: Vec<&'a Feature>,
+    /// The seeds that the copy identities of a linear or mirror pattern
+    /// name, in stream order.
+    pub(crate) copied_seeds: Vec<&'a Feature>,
     /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
 }
@@ -101,11 +114,19 @@ pub(crate) fn pattern_operands<'a>(
             };
             if native_object_class(class) == NativeClassKind::MirrorPattern {
                 let slice = &lane.native_payload[start..end];
-                let frame = explicit_reference_plane_frame(slice);
+                let embedded = mirror_plane_block(slice);
+                let frame_end = embedded.map_or(slice.len(), |(_, block_end)| block_end);
+                let frame = explicit_reference_plane_frame(&slice[..frame_end]);
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.planes, frame.ok().flatten());
+                if class == "moMirrorPattern_c" {
+                    extend(
+                        &mut pattern.copied_seeds,
+                        object.copied_seeds(identities, &records),
+                    );
+                }
                 let compact = plane_index.reference_source(start, end);
-                let embedded = mirror_plane_source(slice);
+                let embedded = embedded.map(|(source, _)| source);
                 let source = match (compact, embedded) {
                     (Some(compact), Some(embedded)) if compact != embedded => None,
                     _ => compact.or(embedded),
@@ -131,6 +152,10 @@ pub(crate) fn pattern_operands<'a>(
                     pattern.run = typed_linear_pattern_dimensions(record, lane, start, end);
                 }
                 extend(&mut pattern.directions, object.directions());
+                extend(
+                    &mut pattern.copied_seeds,
+                    object.copied_seeds(identities, &records),
+                );
             } else if class == "moCurvePattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 let seed = index.checked_sub(1).and_then(|index| starts.get(index));
@@ -155,8 +180,10 @@ fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>)
     }
 }
 
-fn mirror_plane_source(payload: &[u8]) -> Option<u32> {
-    let mut sources = Vec::new();
+/// The source identifier of the one feature that the embedded mirror-plane
+/// blocks of `payload` name, and the offset where the last of them ends.
+fn mirror_plane_block(payload: &[u8]) -> Option<(u32, usize)> {
+    let mut blocks = Vec::<(u32, usize)>::new();
     for m3 in memchr::memmem::find_iter(payload, &MIRROR_PLANE_SENTINEL) {
         if m3 >= 4 && payload.get(m3 - 4..m3) == Some(&MIRROR_PLANE_SENTINEL[..4]) {
             continue;
@@ -186,15 +213,17 @@ fn mirror_plane_source(payload: &[u8]) -> Option<u32> {
         let Some(tail) = payload.get(m3 + sentinel_len..) else {
             continue;
         };
-        if !mirror_plane_tail_matches(tail) {
+        let Some(tail_end) = mirror_plane_tail_end(tail) else {
             continue;
-        }
-        extend(&mut sources, Some(fid));
+        };
+        blocks.push((fid, m3 + sentinel_len + tail_end));
     }
-    match sources[..] {
-        [source] => Some(source),
-        _ => None,
+    let (source, _) = *blocks.first()?;
+    if blocks.iter().any(|(other, _)| *other != source) {
+        return None;
     }
+    let end = blocks.iter().map(|(_, end)| *end).max()?;
+    Some((source, end))
 }
 
 fn has_unit_component_prefix(prefix: &[u8]) -> bool {
@@ -242,47 +271,43 @@ fn finite_f64s(bytes: &[u8], offset: usize, count: usize) -> bool {
     })
 }
 
-fn mirror_plane_tail_matches(tail: &[u8]) -> bool {
-    let Some(word) = View::u32_le_at(tail, 0) else {
-        return false;
-    };
+/// The offset in `tail` where a mirror-plane block that `tail` starts ends,
+/// after its 21 closing zero bytes.
+fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
+    let word = View::u32_le_at(tail, 0)?;
     if word > 2 || View::u32_le_at(tail, 4).is_none() {
-        return false;
+        return None;
     }
-    [0usize, 8, 12, 16].into_iter().any(|pad_len| {
-        let Some(pad) = tail.get(8..8 + pad_len) else {
-            return false;
-        };
+    [0usize, 8, 12, 16].into_iter().find_map(|pad_len| {
+        let pad = tail.get(8..8 + pad_len)?;
         if !has_mirror_plane_pad(pad) {
-            return false;
+            return None;
         }
         let body_start = 8 + pad_len;
         if !finite_f64s(tail, body_start, 10) {
-            return false;
+            return None;
         }
-        let (Some(nx), Some(ny), Some(nz)) = (
-            View::f64_le_at(tail, body_start + 56),
-            View::f64_le_at(tail, body_start + 64),
-            View::f64_le_at(tail, body_start + 72),
-        ) else {
-            return false;
-        };
+        let nx = View::f64_le_at(tail, body_start + 56)?;
+        let ny = View::f64_le_at(tail, body_start + 64)?;
+        let nz = View::f64_le_at(tail, body_start + 72)?;
         let norm = (nx * nx + ny * ny + nz * nz).sqrt();
         if !norm.is_finite() || (norm - 1.0).abs() > EPS_MIRROR_PLANE_NORMAL {
-            return false;
+            return None;
         }
         let transform_count = match tail.get(body_start + 80).copied() {
             Some(0) => 3usize,
             Some(1) => 12,
-            _ => return false,
+            _ => return None,
         };
         if !finite_f64s(tail, body_start + 81, transform_count) {
-            return false;
+            return None;
         }
         let scale_offset = body_start + 81 + transform_count * 8;
-        View::f64_le_at(tail, scale_offset)
+        let end = scale_offset + 29;
+        (View::f64_le_at(tail, scale_offset)
             .is_some_and(|scale| scale.to_bits() == 1.0_f64.to_bits())
-            && tail.get(scale_offset + 8..scale_offset + 29) == Some(&[0u8; 21][..])
+            && tail.get(scale_offset + 8..end) == Some(&[0u8; 21][..]))
+        .then_some(end)
     })
 }
 
@@ -334,9 +359,74 @@ impl<'a> Object<'a> {
         }
     }
 
-    /// The one or two directions of the linear pattern.
-    fn directions(&self) -> Vec<UnitVector3> {
+    /// The seeds that the copy identities anywhere in the lane name: the
+    /// second component of each identity whose first component is the
+    /// pattern, without a candidate that another candidate copies.
+    fn copied_seeds(
+        &self,
+        identities: &[FeatureInputGeneratedSurfaceIdentity],
+        records: &[&'a Feature],
+    ) -> Vec<&'a Feature> {
+        let Some(pattern) = self.record.source_value() else {
+            return Vec::new();
+        };
+        let source = |component: &crate::records::FeatureInputComponentPathEntry| {
+            View::u32_le_at(component.type_signature.as_ref(), 4)
+        };
+        let mut ordered = identities.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|identity| identity.offset);
+        let copied = |owner: u32| {
+            ordered.iter().filter_map(move |identity| {
+                let components = &identity.components;
+                let last = components.last()?;
+                if components.first().and_then(source) != Some(owner)
+                    || source(last) != Some(identity.feature_source_id.value())
+                    || last.local_id != Some(identity.local_identity)
+                {
+                    return None;
+                }
+                components.get(1).and_then(source)
+            })
+        };
+        let mut candidates = Vec::new();
+        extend(
+            &mut candidates,
+            copied(pattern).filter(|candidate| *candidate != pattern),
+        );
+        candidates
+            .iter()
+            .filter(|&&candidate| {
+                !candidates
+                    .iter()
+                    .any(|&other| other != candidate && copied(other).any(|copy| copy == candidate))
+            })
+            .filter_map(|&candidate| {
+                let mut named = records
+                    .iter()
+                    .filter(|record| record.source_value() == Some(candidate));
+                named.next().filter(|_| named.next().is_none()).copied()
+            })
+            .filter(|seed| seed.id != self.record.id)
+            .collect()
+    }
+
+    /// The one or two directions of the linear pattern. The line blocks of
+    /// the interval give the directions with their reverse flags; without
+    /// them, the line references or display dimensions give the directions
+    /// without a sense.
+    fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
+        if let Some(lines) = linear_pattern_lines(payload, self.start, self.end) {
+            return lines
+                .directions
+                .into_iter()
+                .zip([0, 1])
+                .map(|(line, index)| PatternDirection {
+                    line: without_rounding(line),
+                    reversed: lines.reversed.map(|flags| flags[index]),
+                })
+                .collect();
+        }
         let interval = u64_from_index(self.start)..u64_from_index(self.end);
         let declarations = self.lane.classes.iter().filter(|class| {
             class.name == "moLineRef_w"
@@ -385,5 +475,14 @@ impl<'a> Object<'a> {
             unique.clear();
         }
         unique
+            .into_iter()
+            .map(|line| PatternDirection {
+                line,
+                reversed: None,
+            })
+            .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

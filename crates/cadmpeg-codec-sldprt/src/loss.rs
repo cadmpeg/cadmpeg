@@ -787,6 +787,11 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
     DesignHoleStartAssumed,
+    /// Pattern seeds named by the copy identities of their faces, which omit
+    /// a seed whose faces no copy identity names.
+    DesignPatternSeedsFromCopies,
+    /// Linear-pattern directions whose sense no reverse flag states.
+    DesignPatternDirectionSenseUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -1195,6 +1200,8 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternDirectionSenseUnread => "design.pattern-direction-sense-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1498,6 +1505,8 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternDirectionSenseUnread
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1673,6 +1682,8 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternDirectionSenseUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -2323,6 +2334,8 @@ mod tests {
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",
+                "design.pattern-seeds-from-copies",
+                "design.pattern-direction-sense-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

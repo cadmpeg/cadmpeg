@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::construction::{
+    AxisValue, Construction, ConstructionKind, InputReference, PostStep,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
-use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
+use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, RunSides, Spacing};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
@@ -27,14 +29,24 @@ use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
 };
 use crate::resolved_features::axes::TypedRun;
-use crate::resolved_features::patterns::PatternOperands;
+use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::WalkedPatterns;
+
+/// An operand of a pattern that names a seed.
+#[derive(Clone, Copy, PartialEq)]
+enum SeedOperand {
+    /// The generated-surface identities of a circular pattern.
+    Identities,
+    /// The copy identities of a linear or mirror pattern.
+    Copies,
+}
 
 /// What the objects of a pattern store, besides what its record states.
 #[derive(Default)]
 struct Stored<'a> {
     property_seeds: Option<&'a str>,
-    operand_seed: bool,
+    /// Which operand of the pattern names the sketch as its seed.
+    operand_seed: Option<SeedOperand>,
     operands: PatternOperands<'a>,
     /// The names of its seed list.
     seeds: Vec<Option<&'a str>>,
@@ -137,16 +149,22 @@ fn pattern(
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
+    let unread_sense = stored
+        .operands
+        .directions
+        .iter()
+        .any(|direction| direction.reversed.is_none());
     let mut operands = stored.operands;
     if stored.plane_source {
         operands
             .plane_sources
             .push(&native.feature_histories[0].features[0]);
     }
-    if stored.operand_seed {
-        operands
-            .seeds
-            .push(&native.feature_histories[0].features[0]);
+    let seed = &native.feature_histories[0].features[0];
+    match stored.operand_seed {
+        Some(SeedOperand::Identities) => operands.seeds.push(seed),
+        Some(SeedOperand::Copies) => operands.copied_seeds.push(seed),
+        None => {}
     }
     objects.patterns.insert(record.id.clone(), operands);
     let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -163,7 +181,7 @@ fn pattern(
         && note.message.contains(feature.id.as_str())));
     if class != "moMirrorSolid_c"
         && stored.seeds.is_empty()
-        && !stored.operand_seed
+        && stored.operand_seed.is_none()
         && stored.property_seeds.is_none()
         && stored.body_sources.is_none()
     {
@@ -171,6 +189,22 @@ fn pattern(
             == SldprtLossCode::DesignOperandUnread.kind()
             && note.message.contains("the seeds of a pattern")));
     }
+    let noted = |code: SldprtLossCode| {
+        typed
+            .operations
+            .iter()
+            .any(|note| note.code == code.kind() && note.message.contains(feature.id.as_str()))
+    };
+    assert_eq!(
+        noted(SldprtLossCode::DesignPatternSeedsFromCopies),
+        stored.operand_seed == Some(SeedOperand::Copies)
+            && stored.seeds.is_empty()
+            && stored.property_seeds.is_none()
+    );
+    assert_eq!(
+        noted(SldprtLossCode::DesignPatternDirectionSenseUnread),
+        unread_sense
+    );
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
@@ -322,7 +356,10 @@ fn pitch(
 fn the_dimensions_of_a_linear_pattern_hold_its_two_runs() {
     let stored = Stored {
         operands: PatternOperands {
-            directions: vec![x()],
+            directions: vec![PatternDirection {
+                line: x(),
+                reversed: None,
+            }],
             ..PatternOperands::default()
         },
         ..Stored::default()
@@ -572,7 +609,7 @@ fn an_operand_seed_selects_the_preceding_feature() {
         "moLPattern_c",
         &[],
         Stored {
-            operand_seed: true,
+            operand_seed: Some(SeedOperand::Identities),
             ..Stored::default()
         },
         assert_sketch_seed,
@@ -784,5 +821,58 @@ fn a_mirror_plane_on_a_face_keeps_its_resolved_frame() {
         };
         assert_eq!(layout.plane.inputs.len(), 1);
         assert!(layout.plane.resolved.is_some());
+    });
+}
+
+#[test]
+fn a_reverse_flag_turns_the_run_against_its_line() {
+    let direction = |reversed| PatternDirection {
+        line: x(),
+        reversed: Some(reversed),
+    };
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![direction(true), direction(false)],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "3"), ("D2", "4"), ("D3", "10"), ("D4", "20")];
+    pattern("moLPattern_c", &dimensions, stored, |pattern, _, _| {
+        let [Some(first), Some(second)] = runs(pattern) else {
+            panic!("the layout has two runs");
+        };
+        assert_eq!(
+            first.direction.resolved.map(Vector3::from),
+            Some(Vector3::new(-1.0, 0.0, 0.0))
+        );
+        assert_eq!(
+            first.direction.after,
+            [PostStep::Flip(Dimension::Literal(true))]
+        );
+        assert_eq!(
+            second.direction.resolved.map(Vector3::from),
+            Some(Vector3::new(1.0, 0.0, 0.0))
+        );
+        assert!(second.direction.after.is_empty());
+        for run in [first, second] {
+            assert_eq!(run.run.sides, Some(RunSides::One));
+        }
+    });
+}
+
+#[test]
+fn the_copy_identities_name_the_seeds_without_a_seed_list() {
+    let stored = Stored {
+        operand_seed: Some(SeedOperand::Copies),
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "3"), ("D3", "10")];
+    pattern("moLPattern_c", &dimensions, stored, |pattern, sketch, _| {
+        let Picks::Named(picks) = &seeds(pattern).picks else {
+            panic!("the seeds are named");
+        };
+        assert!(matches!(picks.as_slice(),
+            [pick] if pick.target == PickTarget::FeatureResult(sketch.clone())));
     });
 }

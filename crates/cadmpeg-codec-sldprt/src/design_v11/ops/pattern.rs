@@ -5,13 +5,14 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
-    CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, Spacing,
+    CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
+    Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
@@ -85,7 +86,7 @@ impl Reader<'_> {
         Spacing::Pitch { count, pitch }
     }
 
-    /// The features that the seed list of the pattern holds, else the one
+    /// The features that the seed list of the pattern holds, else the ones
     /// that its other records name.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
@@ -167,6 +168,9 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
+        } else if !operands.copied_seeds.is_empty() {
+            self.out.copied_seeds.push(self.feature.id.clone());
+            picks::named(operands.copied_seeds.iter().map(|seed| result(seed)))
         } else {
             None
         };
@@ -184,15 +188,31 @@ impl Reader<'_> {
         pitch: &str,
     ) -> LinearRun {
         let direction = match &operands.directions[..] {
-            directions @ ([_] | [_, _]) => directions.get(index),
+            directions @ ([_] | [_, _]) => directions.get(index).copied(),
             _ => None,
         };
+        let resolved = direction.map(|direction| match direction.reversed {
+            Some(true) => direction.line.reversed(),
+            _ => direction.line,
+        });
+        let mut construction =
+            self.placed("the direction references of a linear pattern", resolved);
+        let mut spaced = run(self.pitch(count, pitch));
+        match direction.map(|direction| direction.reversed) {
+            Some(Some(reversed)) => {
+                if reversed {
+                    construction.after = vec![PostStep::Flip(Dimension::Literal(true))];
+                }
+                spaced.sides = Some(RunSides::One);
+            }
+            Some(None) if self.out.unread_senses.last() != Some(&self.feature.id) => {
+                self.out.unread_senses.push(self.feature.id.clone());
+            }
+            _ => {}
+        }
         LinearRun {
-            direction: self.placed(
-                "the direction references of a linear pattern",
-                direction.copied(),
-            ),
-            run: run(self.pitch(count, pitch)),
+            direction: construction,
+            run: spaced,
         }
     }
 

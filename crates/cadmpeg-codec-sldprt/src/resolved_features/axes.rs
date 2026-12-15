@@ -12,9 +12,11 @@ use super::scalars::FeatureObjectNames;
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
-use crate::layout::revolution_line_reference_addressed_prefix as addressed;
+use crate::layout::linear_pattern_line_block_prefix as line_block;
+use crate::layout::linear_pattern_reverse_flags as reverse_flags;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
+use crate::layout::revolution_line_reference_versioned_prefix as versioned;
 use crate::layout::temporary_axis_compact_boundary as axis_compact_end;
 use crate::layout::temporary_axis_declared_boundary_prefix as axis_declared_end;
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
@@ -100,8 +102,8 @@ fn line_reference_tail_axis(
 }
 
 /// Axes read from the tail of every `moLineRef_w` record in an object
-/// interval whose handle run is followed by zero bytes, an optional stream
-/// address, and the tail with its zero byte before a class declaration or an
+/// interval whose handle run is followed by zero bytes, an optional version
+/// number, and the tail with its zero byte before a class declaration or an
 /// instance token. The words before the handles are not read (DI-86). The
 /// handle run at `+223` of an `moTempAxisRef_w` declaration belongs to that
 /// record, which [`temporary_axis_reference`] reads.
@@ -111,7 +113,7 @@ fn line_reference_tail_axes(
     object_end: usize,
 ) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
-    const ADDRESS: std::ops::Range<usize> = 4..8;
+    const VERSION: std::ops::Range<usize> = 4..8;
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
     let Some(end) = super::DeclaredEnd::of(object_end, payload.len()).map(super::DeclaredEnd::get)
     else {
@@ -156,7 +158,7 @@ fn line_reference_tail_axes(
                 bytes
                     .iter()
                     .enumerate()
-                    .all(|(index, byte)| ADDRESS.contains(&index) || *byte == 0)
+                    .all(|(index, byte)| VERSION.contains(&index) || *byte == 0)
             });
             let terminated = payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
                 == Some(record_tail::ZERO_VALUE.as_slice())
@@ -168,15 +170,15 @@ fn line_reference_tail_axes(
             let field = |offset: usize, value: &[u8]| {
                 payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
             };
-            let addressed_gap = gap == addressed::LEN
+            let versioned_gap = gap == versioned::LEN
                 && handle_count == 3
-                && field(addressed::ZERO_WORD, &addressed::ZERO_WORD_VALUE)
-                && View::u32_le_at(payload, handles_end + addressed::ADDRESS)
-                    .is_some_and(|address| address != 0)
-                && field(addressed::ZERO_RUN, &addressed::ZERO_RUN_VALUE)
-                && field(addressed::MARKER, &addressed::MARKER_VALUE)
-                && field(addressed::ZERO_SCALAR, &addressed::ZERO_SCALAR_VALUE);
-            if !(zero_gap || addressed_gap) || !terminated {
+                && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
+                && View::u32_le_at(payload, handles_end + versioned::VERSION)
+                    .is_some_and(|version| version != 0)
+                && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
+                && field(versioned::MARKER, &versioned::MARKER_VALUE)
+                && field(versioned::ZERO_SCALAR, &versioned::ZERO_SCALAR_VALUE);
+            if !(zero_gap || versioned_gap) || !terminated {
                 continue;
             }
             if let Some(axis) = line_reference_tail_axis(payload, tail) {
@@ -292,6 +294,149 @@ pub(super) fn declared_line_reference_directions(
         }
     }
     directions
+}
+
+/// The lines of the directions of a linear pattern and its reverse flags
+/// (sldprt.md §2).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LinearPatternLines {
+    /// The line direction of each line block, in stream order.
+    pub(super) directions: Vec<UnitVector3>,
+    /// Whether each direction is reversed; `None` where no flag word precedes
+    /// the first line block.
+    pub(super) reversed: Option<[bool; 2]>,
+}
+
+/// The lines that the line blocks of a linear-pattern interval store, or
+/// `None` when the interval holds no line block. More than two line blocks
+/// give no direction.
+pub(super) fn linear_pattern_lines(
+    payload: &[u8],
+    object_start: usize,
+    object_end: usize,
+) -> Option<LinearPatternLines> {
+    let end = object_end.min(payload.len());
+    let blocks = linear_pattern_line_blocks(payload, object_start, end);
+    let first = blocks.first()?.0;
+    let directions = if blocks.len() <= 2 {
+        blocks.iter().map(|(_, direction)| *direction).collect()
+    } else {
+        Vec::new()
+    };
+    Some(LinearPatternLines {
+        directions,
+        reversed: linear_pattern_reverse_flags(payload, object_start, first),
+    })
+}
+
+/// The handle offset and line direction of each line block that starts in
+/// `object_start..object_end`.
+fn linear_pattern_line_blocks(
+    payload: &[u8],
+    object_start: usize,
+    object_end: usize,
+) -> Vec<(usize, UnitVector3)> {
+    const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
+    let is_handle =
+        |offset: usize| payload.get(offset..offset + HANDLE.len()) == Some(HANDLE.as_slice());
+    let mut blocks = Vec::new();
+    for start in object_start..object_end {
+        if !is_handle(start)
+            || !is_handle(start + HANDLE.len())
+            || start.checked_sub(HANDLE.len()).is_some_and(is_handle)
+        {
+            continue;
+        }
+        let (handles, leads): (usize, &[usize]) = if is_handle(start + 2 * HANDLE.len()) {
+            (3, &[20])
+        } else {
+            (2, &[8, 16])
+        };
+        let prefix = start + handles * HANDLE.len();
+        let zero_word = prefix + line_block::ZERO_WORD;
+        if payload.get(zero_word..zero_word + line_block::ZERO_WORD_VALUE.len())
+            != Some(line_block::ZERO_WORD_VALUE.as_slice())
+        {
+            continue;
+        }
+        let zeros = prefix + line_block::LEN;
+        let direction = leads.iter().find_map(|lead| {
+            let tail = zeros + lead;
+            if !payload.get(zeros..tail)?.iter().all(|byte| *byte == 0)
+                || payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
+                    != Some(record_tail::ZERO_VALUE.as_slice())
+            {
+                return None;
+            }
+            line_reference_tail_axis(payload, tail).map(|(_, direction)| direction)
+        });
+        if let Some(direction) = direction {
+            blocks.push((start, direction));
+        }
+    }
+    blocks
+}
+
+/// The reverse flags of a linear pattern: the last flag word within 400
+/// bytes before its first line block at `block` that the first direction's
+/// reference follows.
+fn linear_pattern_reverse_flags(
+    payload: &[u8],
+    object_start: usize,
+    block: usize,
+) -> Option<[bool; 2]> {
+    const WINDOW: usize = 400;
+    const LINE_REFERENCE: &[u8] = b"\xff\xff\x01\x00\x0b\x00moLineRef_w";
+    let token = |offset: usize| {
+        View::u16_le_at(payload, offset)
+            .is_some_and(is_class_token)
+            .then_some(offset + 2)
+    };
+    let class = |offset: usize| {
+        if payload.get(offset..offset + CLASS_MARKER.len()) != Some(CLASS_MARKER) {
+            return None;
+        }
+        let length = usize::from(View::u16_le_at(payload, offset + CLASS_MARKER.len())?);
+        let name = offset + CLASS_MARKER.len() + 2;
+        let declared = payload.get(name..name + length)?;
+        (declared.starts_with(b"mo")
+            && declared
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
+        .then_some(name + length)
+    };
+    let flag = |offset: usize| match payload.get(offset) {
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => None,
+    };
+    let flags = |at: usize| {
+        let first = flag(at + reverse_flags::FIRST)?;
+        let second = flag(at + reverse_flags::SECOND)?;
+        let fixed = payload.get(at + reverse_flags::ZERO..at + reverse_flags::LEN)?;
+        if fixed[..reverse_flags::ZERO_VALUE.len()] != reverse_flags::ZERO_VALUE
+            || fixed[reverse_flags::ZERO_VALUE.len()..] != reverse_flags::SEPARATOR_VALUE
+        {
+            return None;
+        }
+        let reference = at + reverse_flags::LEN;
+        let entity =
+            if payload.get(reference..reference + LINE_REFERENCE.len()) == Some(LINE_REFERENCE) {
+                reference + LINE_REFERENCE.len()
+            } else {
+                token(reference)?
+            };
+        let instance = class(entity).or_else(|| token(entity))?;
+        let count = token(instance)?;
+        if View::u32_le_at(payload, count) != Some(2) {
+            return None;
+        }
+        let pair = count + 4 + 3;
+        let value = View::u32_le_at(payload, pair)?;
+        (View::u32_le_at(payload, pair + 4) == Some(value) && pair + 8 <= block)
+            .then_some([first, second])
+    };
+    (object_start..block).rev().take(WINDOW - 1).find_map(flags)
 }
 
 pub(super) fn linear_pattern_display_directions(
@@ -1966,3 +2111,6 @@ mod axes_tests;
 
 #[cfg(test)]
 mod addressed_reference_tests;
+
+#[cfg(test)]
+mod linear_pattern_tests;

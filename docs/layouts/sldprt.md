@@ -2514,7 +2514,7 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
-## `revolution_line_reference_addressed_prefix`
+## `revolution_line_reference_versioned_prefix`
 
 Spec §2 · layout: byte offsets · size: 32 B
 
@@ -2526,10 +2526,40 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `zero_word` | `bytes[4]` | little | spec | a zero u32 at +0 · value `[0, 0, 0, 0]` |
-| 4 | 4 | `address` | `u32` | little | spec | a nonzero stream address at +4 |
+| 4 | 4 | `version` | `u32` | little | spec | a nonzero version number at +4 |
 | 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
 | 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `linear_pattern_line_block_prefix`
+
+Spec §2 · layout: byte offsets · size: 8 B
+
+Offsets begin at the end of the handle words; zero bytes and the moLineRef_w tail follow at +8.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `bytes[4]` | little | spec | A zero u32 and a u32 version number follow the handle words · value `[0, 0, 0, 0]` |
+| 4 | 4 | `version` | `u32` | little | spec | A zero u32 and a u32 version number follow the handle words |
+
+## `linear_pattern_reverse_flags`
+
+Spec §2 · layout: byte offsets · size: 6 B
+
+Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `first` | `u8` | little | spec | Its byte 0 is the flag of the first direction |
+| 1 | 1 | `second` | `u8` | little | spec | its byte 1 is the flag of the second direction |
+| 2 | 2 | `zero` | `bytes[2]` | little | spec | bytes 2 and 3 are zero · value `[0, 0]` |
+| 4 | 2 | `separator` | `bytes[2]` | little | spec | The u32 before u16 `0` and the first direction's reference · value `[0, 0]` |
 
 ## `blend_options_block`
 
@@ -4040,7 +4070,7 @@ Spec §2 · layout: byte offsets · size: 136 B
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `handles` | `bytes[8]` | little | spec | Its handle pair is at +0 |
 | 8 | 4 | `zero_at_8` | `u32` | little | spec | zero u32 at +8 |
-| 12 | 4 | `address` | `u32` | little | spec | nonzero stream address at +12 |
+| 12 | 4 | `version` | `u32` | little | spec | nonzero version number at +12 |
 | 16 | 8 | `prefix_zero` | `bytes[8]` | little | spec | eight zero bytes at +16 |
 | 24 | 40 | `leading_scalars` | `f64[5]` | little | spec | Five leading scalar values start at +24 |
 | 64 | 24 | `direction` | `f64[3]` | little | spec | the unit xyz direction starts at +64 |
