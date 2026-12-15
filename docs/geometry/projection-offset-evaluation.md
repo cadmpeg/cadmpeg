@@ -44,5 +44,7 @@ each span secant and the acceleration bound. The normalized direction bound uses
 the third derivative and this positive lower bound.
 
 Discontinuous spline sources, nonpositive rational weights, and offset sources
-with a tangent discontinuity remain refused. A span whose offset direction or
+with a tangent discontinuity remain refused. The discontinuity can lie inside the
+range or at its end, when the source continues past that end: the source
+tangent at the end is then the tangent of the next span. A span whose offset direction or
 support projection cannot be bounded within the patch cap remains refused.

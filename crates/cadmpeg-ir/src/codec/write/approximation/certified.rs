@@ -72,7 +72,9 @@ pub(super) fn fit(
             let degree = usize::try_from(curve.degree()).ok()?;
             if degree == 0
                 || curve.knots().as_slice().windows(degree).any(|knots| {
-                    knots[0] > range[0] && knots[0] < range[1] && knots[0] == knots[degree - 1]
+                    knots[0] > range[0]
+                        && (knots[0] < range[1] || (knots[0] == range[1] && range[1] < domain[1]))
+                        && knots[0] == knots[degree - 1]
                 })
             {
                 return None;
