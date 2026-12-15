@@ -329,3 +329,41 @@ fn the_lateral_faces_of_an_extrusion_are_its_sides() {
         assert_eq!(role_at(ir, face), Some(GenerationRole::Side));
     }
 }
+
+#[test]
+fn loft_caps_follow_section_order() {
+    let result = decode(super::LOFT);
+    let ir = result.ir();
+    assert_eq!(
+        role_at(ir, ([0.0, 0.0, -1.0], [0.0, 0.0, 0.0])),
+        Some(GenerationRole::Start)
+    );
+    assert_eq!(
+        role_at(ir, ([0.0, 0.0, 1.0], [0.0, 0.0, super::LOFT_HEIGHT])),
+        Some(GenerationRole::End)
+    );
+}
+
+#[test]
+fn a_full_revolution_keeps_its_profile_faces_without_angle_caps() {
+    let result = decode(super::CONE);
+    let roles: Vec<_> = result
+        .ir()
+        .design
+        .names
+        .entries()
+        .values()
+        .filter_map(|entry| match &entry.name {
+            Some(TopoName::Generated {
+                kind: NameKind::Face,
+                role: Some(role),
+                ..
+            }) => Some(role.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        roles,
+        vec![GenerationRole::Other(cadmpeg_ir::codec_name!("alibre:LF")); 3]
+    );
+}

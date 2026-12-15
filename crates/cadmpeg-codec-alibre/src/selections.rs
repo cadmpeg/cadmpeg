@@ -95,13 +95,18 @@ fn native(text: &str) -> Option<NativeName> {
 /// The role of a face of `record`, made by `operation`. For an extrusion, the
 /// front face is the cap on the plane of the sketch, whichever way the
 /// extrusion runs, the back face is the cap at the far end of the span, and a
-/// lateral face is swept from a sketch entity. The records of the other
-/// operations keep their code.
+/// lateral face is swept from a sketch entity. A loft names its first and
+/// last section caps. A revolution names its angle-zero and end-angle caps.
+/// The remaining records keep their code.
 fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
     match (operation, record.kind, record.code) {
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Front) => GenerationRole::Start,
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Back) => GenerationRole::End,
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Lateral) => GenerationRole::Side,
+        (Operation::Revolve { .. }, 5, FaceCode::Front) => GenerationRole::Start,
+        (Operation::Revolve { .. }, 5, FaceCode::Back) => GenerationRole::End,
+        (Operation::Loft { .. }, 9, FaceCode::Front) => GenerationRole::Start,
+        (Operation::Loft { .. }, 9, FaceCode::Back) => GenerationRole::End,
         (_, _, code) => GenerationRole::Other(match code {
             FaceCode::Lateral => cadmpeg_ir::codec_name!("alibre:LF"),
             FaceCode::Front => cadmpeg_ir::codec_name!("alibre:FF"),
@@ -377,5 +382,48 @@ impl Selections {
             witness: None,
             resolved: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_roles_require_the_operation_kind() {
+        let operations = [
+            (
+                Operation::Revolve {
+                    sketch: 0,
+                    axis_origin: [0.0; 3],
+                    axis_direction: [0.0, 0.0, 1.0],
+                    axis_feature: None,
+                    angle: 0,
+                },
+                5,
+            ),
+            (
+                Operation::Loft {
+                    sections: vec![0, 1],
+                },
+                9,
+            ),
+        ];
+        for (operation, kind) in operations {
+            for (code, expected) in [
+                (FaceCode::Front, GenerationRole::Start),
+                (FaceCode::Back, GenerationRole::End),
+            ] {
+                let mut record = FaceRecord {
+                    state: 0,
+                    kind,
+                    code,
+                    numbers: Vec::new(),
+                };
+                assert_eq!(role(&record, &operation), expected);
+                record.kind = EXTRUSION_KIND;
+                assert!(matches!(role(&record, &operation), GenerationRole::Other(_)));
+            }
+        }
     }
 }
