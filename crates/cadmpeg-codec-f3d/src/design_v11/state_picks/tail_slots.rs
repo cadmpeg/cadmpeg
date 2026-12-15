@@ -11,7 +11,7 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::read::takes_body_tails;
 use crate::design_v11::records::Records;
 use crate::history::face_resolution::historical_brep_source;
-use crate::history::history_states::{
+use crate::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,
 };
 use crate::ids::native_stream;
@@ -164,7 +164,11 @@ fn node_slot(
                 .histories
                 .iter()
                 .find(|history| Some(&history.id) == bound)?;
-            (held, None, Some(crate::ids::neutral_feature_id(creator)))
+            (
+                held,
+                None,
+                Some(crate::record_ids::neutral_feature_id(creator)),
+            )
         }
     };
     let mut states = history

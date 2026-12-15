@@ -67,6 +67,7 @@ fn body_name(name: &str) -> maps::BodyOperand {
 
 fn extrude_record() -> operation::Operation {
     operation::Operation::Extrude {
+        profile_normal: None,
         profile: native_profile(PROFILE_NAME),
         direction: unit(0.0, 0.0, -2.0),
         origin: operation::ExtrudeOrigin::ProfilePlane,
@@ -1958,4 +1959,26 @@ fn symmetric_revolve_uses_the_stored_total_angle() {
             limit: None,
         })
     );
+}
+
+#[test]
+fn extrude_states_profile_normal_sense() {
+    for reversed in [false, true] {
+        let mut recorded = extrude_record();
+        let operation::Operation::Extrude { profile_normal, .. } = &mut recorded else {
+            panic!("extrude");
+        };
+        *profile_normal = Some(reversed);
+        let FeatureOperation::Extrude(value) = admit(&recorded) else {
+            panic!("extrude");
+        };
+        assert_eq!(
+            value.direction,
+            Some(
+                cadmpeg_ir::design::ops::swept::ExtrudeDirection::ProfileNormal {
+                    reversed: Some(Dimension::Literal(reversed)),
+                }
+            )
+        );
+    }
 }

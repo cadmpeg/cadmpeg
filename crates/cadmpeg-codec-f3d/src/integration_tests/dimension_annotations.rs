@@ -59,7 +59,7 @@ fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entit
         .iter()
         .find(|parameter| parameter.record_index == 1204)
         .unwrap();
-    let expected_parameter = crate::ids::neutral_parameter_id(source_parameter);
+    let expected_parameter = crate::record_ids::neutral_parameter_id(source_parameter);
     let ir = wire(result.ir());
     let constraints = rows(&ir["design"]["sketch_constraints"])
         .iter()
@@ -108,7 +108,7 @@ fn dimension_annotation_empty_metadata_keeps_ambiguous_and_refused_dimensions_wi
             .iter()
             .find(|parameter| parameter.record_index == 1204)
             .unwrap();
-        let expected_parameter = crate::ids::neutral_parameter_id(source);
+        let expected_parameter = crate::record_ids::neutral_parameter_id(source);
         let ir = wire(result.ir());
         assert!(rows(&ir["design"]["sketch_constraints"])
             .iter()
@@ -158,7 +158,7 @@ fn presentation_frame_classes_resolve_through_type_table_ordinals() {
             .iter()
             .find(|parameter| parameter.record_index == 1204)
             .unwrap();
-        let expected_parameter = crate::ids::neutral_parameter_id(source);
+        let expected_parameter = crate::record_ids::neutral_parameter_id(source);
         let ir = wire(result.ir());
         let expected = (
             [1300, 1302].map(|index| Value::from(point_entity(&ir, &native, index))),

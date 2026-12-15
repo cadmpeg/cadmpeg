@@ -497,10 +497,38 @@ impl PrettyRecords<'_, '_> {
                 })
             })
         };
+        if crate::bounds::probe::probing() {
+            let headroom = crate::bounds::probe::current_headroom();
+            let check = |r: &R| {
+                let n = r.borrow().nesting();
+                n.levels + NATIVE_RECORD_INDENT_LEVEL <= crate::bounds::MAX_DOCUMENT_DEPTH
+                    && n.containers + NATIVE_RECORD_INDENT_LEVEL
+                        <= crate::bounds::MAX_DOCUMENT_DEPTH
+                    && headroom.is_none_or(|limit| {
+                        cadmpeg_core::decode::u64_from_index(n.levels.max(2)) <= limit
+                    })
+            };
+            let all_ok = if workers > 1 && records.len() >= 2048 {
+                let chunk_len = records.len().div_ceil(workers).max(512);
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = records
+                        .chunks(chunk_len)
+                        .map(|chunk| scope.spawn(move || chunk.iter().all(check)))
+                        .collect();
+                    handles.into_iter().all(|h| h.join().unwrap_or(false))
+                })
+            } else {
+                records.iter().all(check)
+            };
+            if all_ok {
+                return seq.end();
+            }
+            serial(&mut seq, records)?;
+            return seq.end();
+        }
         if workers <= 1
             || cfg!(target_arch = "wasm32")
             || records.len() < 2
-            || crate::bounds::probe::probing()
             || (records.len() < PARALLEL_RECORDS
                 && records.iter().map(|r| r.borrow().text_len()).sum::<usize>() < PARALLEL_BYTES)
         {
@@ -922,45 +950,58 @@ impl Serialize for DigestNativeRecord<'_, '_> {
         let probing = crate::bounds::probe::probing();
         // A deep record needs the full walk only to write its text or to
         // locate a refusal that can interrupt the record.
-        if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH
+        let headroom = if probing {
+            crate::bounds::probe::current_headroom()
+        } else {
+            self.ctx.map(DecodeContext::nesting_headroom)
+        };
+        if (max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH
             && (!probing
-                || self.ctx.is_some_and(|ctx| {
-                    cadmpeg_core::decode::u64_from_index(max_depth) > ctx.nesting_headroom()
-                }))
+                || (self.ctx.is_some()
+                    && headroom.is_some_and(|limit| {
+                        cadmpeg_core::decode::u64_from_index(max_depth) > limit
+                    }))))
+            || (probing
+                && self.ctx.is_some()
+                && max_depth > 2
+                && headroom
+                    .is_some_and(|limit| cadmpeg_core::decode::u64_from_index(max_depth) > limit))
         {
             return self.record.serialize(serializer);
         }
         // The raw struct and its string each consume a serializer level.
-        if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
-            let extra = max_depth - 2;
-            let enter = || {
-                ctx.enter_nested("walk document digest").map_err(|_| {
-                    serde::ser::Error::custom("canonical JSON resource admission refused")
-                })
-            };
-            match extra {
-                1 => {
-                    let _g1 = enter()?;
-                }
-                2 => {
-                    let _g1 = enter()?;
-                    let _g2 = enter()?;
-                }
-                3 => {
-                    let _g1 = enter()?;
-                    let _g2 = enter()?;
-                    let _g3 = enter()?;
-                }
-                4 => {
-                    let _g1 = enter()?;
-                    let _g2 = enter()?;
-                    let _g3 = enter()?;
-                    let _g4 = enter()?;
-                }
-                _ => {
-                    let mut guards = Vec::with_capacity(extra);
-                    for _ in 0..extra {
-                        guards.push(enter()?);
+        if !probing {
+            if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
+                let extra = max_depth - 2;
+                let enter = || {
+                    ctx.enter_nested("walk document digest").map_err(|_| {
+                        serde::ser::Error::custom("canonical JSON resource admission refused")
+                    })
+                };
+                match extra {
+                    1 => {
+                        let _g1 = enter()?;
+                    }
+                    2 => {
+                        let _g1 = enter()?;
+                        let _g2 = enter()?;
+                    }
+                    3 => {
+                        let _g1 = enter()?;
+                        let _g2 = enter()?;
+                        let _g3 = enter()?;
+                    }
+                    4 => {
+                        let _g1 = enter()?;
+                        let _g2 = enter()?;
+                        let _g3 = enter()?;
+                        let _g4 = enter()?;
+                    }
+                    _ => {
+                        let mut guards = Vec::with_capacity(extra);
+                        for _ in 0..extra {
+                            guards.push(enter()?);
+                        }
                     }
                 }
             }

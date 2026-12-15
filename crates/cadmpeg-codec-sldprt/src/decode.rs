@@ -3937,12 +3937,12 @@ fn has_profile_input(
             else {
                 continue;
             };
-            if stream.header.description.starts_with(": TRANSMIT FILE")
-                && !model.stats.synthetic_body_grouping
-                && model
-                    .bodies
-                    .iter()
-                    .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+            if crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+                &stream.header,
+                &model.bodies,
+                model.stats.synthetic_body_grouping,
+            )
+            .is_some()
             {
                 continue;
             }
