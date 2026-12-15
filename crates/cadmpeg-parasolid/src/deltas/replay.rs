@@ -7,7 +7,7 @@
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -552,6 +552,8 @@ impl<'r> MainLine<'r> {
                 end,
                 declarations,
             },
+            last_written_len: Cell::new(0),
+            cached_plans: RefCell::new(None),
         })
     }
 }
@@ -806,6 +808,8 @@ pub struct Replay<'a, 'r> {
     state: State<'r>,
     applied: usize,
     frame: Frame<'r>,
+    last_written_len: Cell<usize>,
+    cached_plans: RefCell<Option<Arc<BTreeMap<u16, SchemaPlan>>>>,
 }
 
 /// The partition bytes a written state reuses.
@@ -895,7 +899,8 @@ impl<'r> Replay<'_, 'r> {
     /// field lists, or when a node has no bytes to write.
     pub fn write(&self) -> Result<Written, TransmitError> {
         let order = self.transmit_order();
-        let mut out = self.frame.header.to_vec();
+        let mut out = Vec::with_capacity(self.last_written_len.get().max(self.frame.header.len()));
+        out.extend_from_slice(self.frame.header);
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
         let mut expected = Vec::with_capacity(self.state.nodes.len());
         let mut write = |kind: u16,
@@ -951,12 +956,31 @@ impl<'r> Replay<'_, 'r> {
             )?;
         }
         out.extend_from_slice(self.frame.end);
+        self.last_written_len.set(out.len());
+        let plans = self
+            .cached_plans
+            .borrow()
+            .as_ref()
+            .filter(|prev| {
+                prev.len() == written.len()
+                    && prev.iter().zip(written.iter()).all(|((k1, p1), (k2, p2))| {
+                        k1 == k2 && (std::ptr::eq(p1, *p2) || p1 == *p2)
+                    })
+            })
+            .map(Arc::clone);
+        let plans = plans.unwrap_or_else(|| {
+            let built = Arc::new(
+                written
+                    .into_iter()
+                    .map(|(kind, plan)| (kind, plan.clone()))
+                    .collect(),
+            );
+            *self.cached_plans.borrow_mut() = Some(Arc::clone(&built));
+            built
+        });
         Ok(Written {
             bytes: out,
-            plans: written
-                .into_iter()
-                .map(|(kind, plan)| (kind, plan.clone()))
-                .collect(),
+            plans,
             expected,
         })
     }
@@ -968,7 +992,7 @@ impl<'r> Replay<'_, 'r> {
 pub struct Written {
     bytes: Vec<u8>,
     expected: Vec<WrittenNode>,
-    plans: BTreeMap<u16, SchemaPlan>,
+    plans: Arc<BTreeMap<u16, SchemaPlan>>,
 }
 
 /// Widths from the first successful framing of this immutable encoding.
@@ -990,6 +1014,12 @@ pub(crate) struct WrittenNode {
 }
 
 impl Written {
+    /// Byte length of the written transmit buffer.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len()
+    }
+
     /// The node sequence of the written transmit, which reaches its
     /// terminator and holds the state's node indices and types in written
     /// order.
