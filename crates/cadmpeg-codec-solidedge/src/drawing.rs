@@ -369,11 +369,6 @@ fn views(
                     .note("identity diagonal selects the view numeric prefix"),
             );
             rotation = view_rotation(body, x);
-            if rotation.is_none() {
-                losses.push(
-                    Loss::DrawingViewRotationUnread.note("view rotation is unread or invalid"),
-                );
-            }
             view.scale = View::f64_le_at(body, scale).and_then(PositiveReal::new);
             position = View::f64_le_at(body, x)
                 .zip(View::f64_le_at(body, y))
@@ -386,6 +381,9 @@ fn views(
             }
         } else {
             losses.push(Loss::DrawingViewFormUnread.note("view prefix selector is unread"));
+        }
+        if rotation.is_none() {
+            losses.push(Loss::DrawingViewRotationUnread.note("view rotation is unread or invalid"));
         }
         let drawing = id(object.id);
         if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
