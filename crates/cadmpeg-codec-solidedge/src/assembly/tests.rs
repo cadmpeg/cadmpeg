@@ -260,6 +260,13 @@ fn unresolved_collection_uses_reference_objects() {
 }
 
 #[test]
+fn no_transferred_occurrence_states_no_design_scope() {
+    let result = decode(assembly_document(&[99], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert!(result.ir().design.scopes.is_empty());
+}
+
+#[test]
 fn site_that_is_not_a_site_object_is_not_transferred() {
     // Object 21 is an occurrence, not a site.
     let result = decode(assembly_document(
@@ -524,4 +531,37 @@ fn absent_space_map_without_assembly_evidence_stays_silent() {
     assert!(codes(&result)
         .iter()
         .all(|code| !code.starts_with("assembly.")));
+}
+
+#[test]
+fn occurrence_grounding_states_are_transferred() {
+    for (state, expected) in [(2, Some(true)), (4, Some(false)), (8, None)] {
+        let result = single(|spec| spec.state = state);
+        let occurrence = &occurrences(&result)[0];
+        let scopes = &result.ir().design.scopes;
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].occurrences[&occurrence.id].grounded, expected);
+        assert_eq!(
+            count(&result, "assembly.grounding-unread"),
+            usize::from(expected.is_none())
+        );
+    }
+}
+
+#[test]
+fn unread_assembly_storage_keeps_the_decode() {
+    for name in ["PSMspacemap", "PSMtypetable"] {
+        let mut bytes =
+            assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
+        let encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let at = bytes
+            .windows(encoded.len())
+            .position(|window| window == encoded)
+            .unwrap();
+        bytes[at + 116..at + 120].copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
+        let result = decode(bytes);
+        assert_eq!(count(&result, "assembly.storage-unread"), 1);
+        assert!(occurrences(&result).is_empty());
+        assert_eq!(count(&result, "feature.storage-unread"), 1);
+    }
 }
