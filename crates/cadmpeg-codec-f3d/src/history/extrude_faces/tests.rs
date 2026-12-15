@@ -233,3 +233,44 @@ fn extrude_target_face_that_the_caps_select_is_kept() {
     fixture.bind();
     assert_eq!(fixture.resolved(), fixture.bound(1));
 }
+
+#[test]
+fn extrude_start_resolved_far_cap_survives_coincidence_binding() {
+    let mut fixture = fixture(false);
+    let far = fixture.faces[1].id.clone();
+    fixture.operand.candidate_faces = vec![far.clone()];
+    let before = selected_limit(
+        &fixture.scope,
+        &fixture.group,
+        std::slice::from_ref(&fixture.operand),
+    )
+    .unwrap();
+    assert!(matches!(&before, FaceSelection::Resolved { faces, .. } if faces == &[far]));
+    fixture.bind();
+    let after = selected_limit(
+        &fixture.scope,
+        &fixture.group,
+        std::slice::from_ref(&fixture.operand),
+    )
+    .unwrap();
+    assert_eq!(after, before);
+    assert!(fixture.resolved().is_empty());
+}
+
+#[test]
+fn extrude_start_unresolved_far_cap_does_not_select_coincident_near_cap() {
+    let mut fixture = fixture(false);
+    let (operand, _, _) = start_geometry_fixture();
+    fixture.operand = operand;
+    fixture.bind();
+    assert!(fixture.resolved().is_empty());
+    assert!(matches!(
+        selected_limit(
+            &fixture.scope,
+            &fixture.group,
+            std::slice::from_ref(&fixture.operand),
+        )
+        .unwrap(),
+        FaceSelection::Native(_)
+    ));
+}
