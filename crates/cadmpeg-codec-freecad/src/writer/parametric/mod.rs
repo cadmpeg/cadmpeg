@@ -6,15 +6,26 @@ mod parameters;
 mod plan;
 mod sketch;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions};
 use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::synthesis::{dropped, group, label, omitted_coverage, placement, value};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
+
+fn local_settings(settings: &NativeOptions) -> impl Iterator<Item = (&CodecName, &NativeOption)> {
+    settings
+        .iter()
+        .filter(|(key, _)| key.as_str().starts_with("fcstd:"))
+}
 
 fn omitted_fields(losses: &mut Vec<LossNote>, id: &str, fields: &[(bool, &str)]) {
     let omitted = fields
@@ -117,16 +128,8 @@ fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Resul
         ("XY_Plane", "App::Plane", xy_plane().affine_rows()),
         ("XZ_Plane", "App::Plane", [x, neg_z, y]),
         ("YZ_Plane", "App::Plane", [z, x, y]),
-        ("Origin", "App::Point", [x, y, z]),
     ] {
-        let name = numbered(
-            if role == "Origin" {
-                "OriginPoint"
-            } else {
-                role
-            },
-            index,
-        );
+        let name = numbered(role, index);
         builder
             .add_object(&name, kind)?
             .add_dependency(&origin, &name)?
@@ -154,13 +157,27 @@ fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Resul
     Ok(())
 }
 
+fn editable(source: &Feature, target: &str) -> Result<FeatureLowering, CodecError> {
+    let name = NonBlankString::new(target)
+        .ok_or_else(|| CodecError::Malformed("empty FCStd object name".into()))?;
+    Ok(FeatureLowering::for_feature(
+        source,
+        LoweringOutcome::Editable,
+        vec![name],
+    ))
+}
+
 pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
     let plan = plan::lower(ir, &mut losses)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
+    let mut features = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;
-    if let Some(text) = plan.sheet_label {
-        label(&mut builder, "Parameters", text)?;
+    if let Some(sheet) = plan.sheet {
+        if let Some(text) = &sheet.name {
+            label(&mut builder, "Parameters", text)?;
+        }
+        features.push(editable(sheet, "Parameters")?);
     }
     let mut bodies: Vec<Vec<String>> = Vec::new();
     let mut pockets = 0;
@@ -195,6 +212,8 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
         builder
             .add_dependency(&body, &profile)?
             .add_dependency(&body, &name)?;
+        features.push(editable(step.sketch_feature, &profile)?);
+        features.push(editable(step.feature, &name)?);
         members.extend([profile, name]);
     }
     for (index, members) in bodies.into_iter().enumerate() {
@@ -228,5 +247,9 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
         NativeDispositions::dropped("which the FCStd design history does not carry"),
     );
     body.losses = losses;
+    body.lowering = Some(LoweringReport {
+        features,
+        freeze_boundaries: Vec::new(),
+    });
     Ok(body)
 }

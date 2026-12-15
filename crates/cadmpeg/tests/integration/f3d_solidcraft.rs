@@ -446,6 +446,7 @@ fn freeze_ir() -> CadIr {
     ir.model.product_definitions[0].bodies = vec![body.clone()];
     ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
@@ -464,6 +465,7 @@ fn freeze_ir() -> CadIr {
                     domain: None,
                     witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
+                    resolution: None,
                 }])
                 .unwrap(),
             ),
@@ -676,7 +678,7 @@ fn query_params_reports_the_rectangle_parameters() {
     let stdout = query(dir.path(), &["query", "params", "source.f3d"]);
     let (header, rows) = table(&stdout);
     let depth = row_named(&header, &rows, "d");
-    assert_eq!(column(&header, depth, "expression"), "((2 * w) + 5 mm)");
+    assert_eq!(column(&header, depth, "expression"), "2 * w + 5[mm]");
     assert_eq!(
         column(&header, row_named(&header, &rows, "w"), "value"),
         "20"
@@ -815,8 +817,14 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
+    let driven = entry(
+        &value["edit"]["recomputed_parameters"],
+        "parameter",
+        &depth_id,
+    );
     assert_cached(&driven["old_value"], 45.0);
+    assert_cached(&driven["new_value"], 65.0);
+    assert_eq!(value["edit"]["cleared_parameters"], json!([]));
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
@@ -1096,8 +1104,14 @@ fn edit_set_rewrites_a_solidcraft_file() {
     let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(&value["edit"]["cleared_parameters"], "parameter", &depth_id);
+    let driven = entry(
+        &value["edit"]["recomputed_parameters"],
+        "parameter",
+        &depth_id,
+    );
     assert_cached(&driven["old_value"], 45.0);
+    assert_cached(&driven["new_value"], 65.0);
+    assert_eq!(value["edit"]["cleared_parameters"], json!([]));
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");

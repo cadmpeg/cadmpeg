@@ -1483,7 +1483,8 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
 
 #[test]
 fn sketch_region_companion_closes_before_a_later_face_recipe() {
-    use crate::design::decode::{operands, sketch::IndexedRecordOffsets};
+    use crate::design::decode::operands;
+    use crate::metastream::IndexedRecordOffsets;
     use crate::records::{
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         recipes::{ConstructionRecipe, ConstructionRecipeKind},

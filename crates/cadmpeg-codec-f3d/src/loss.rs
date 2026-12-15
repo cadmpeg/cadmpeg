@@ -339,6 +339,7 @@ pub(crate) enum F3dLossCode {
     FaceRecipeMatchWorkExceeded,
     /// A complete Extrude profile boundary uses references to one earlier feature.
     FeatureFaceRecipePriorFeatureAssumed,
+    FeatureFaceRecipeDesignReferenceStaleAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -346,6 +347,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeFaceRecipeEveryNameAssumed,
     /// An Extrude start or termination pick names no unique face of its input state.
     FeatureExtrudeLimitFaceUnresolved,
+    /// A Shell removed-face pick names no unique face of its input state.
+    FeatureShellRemovedFaceUnresolved,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -1585,6 +1588,9 @@ impl F3dLossCode {
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
             Self::HistoryBindingWorkExceeded => "history.binding-work-exceeded",
             Self::RecipeSideSearchBudgetExceeded => "feature.recipe-search-budget-exceeded",
+            Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
+                "feature.face-recipe-design-reference-stale-assumed"
+            }
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -1595,6 +1601,7 @@ impl F3dLossCode {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
+            Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -2371,6 +2378,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
@@ -3169,6 +3178,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
+            | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
@@ -3703,6 +3714,20 @@ impl F3dLossCode {
     }
 }
 
+pub(crate) fn give_up_error(
+    cause: cadmpeg_ir::unknown::part::Cause,
+    message: impl std::fmt::Display,
+) -> cadmpeg_core::CodecError {
+    match cause {
+        cadmpeg_ir::unknown::part::Cause::Unreadable => {
+            cadmpeg_core::CodecError::malformed(message)
+        }
+        cadmpeg_ir::unknown::part::Cause::Undecoded => {
+            cadmpeg_core::CodecError::NotImplemented(message.to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::F3dLossCode;
@@ -3908,9 +3933,11 @@ mod tests {
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
+                "feature.face-recipe-design-reference-stale-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
+                "feature.shell-removed-face-unresolved",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",

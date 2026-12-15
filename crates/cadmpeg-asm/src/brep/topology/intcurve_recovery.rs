@@ -71,23 +71,23 @@ struct ConicBasis {
 }
 
 /// Read an edge's vertex coordinates (in mm) and combined vertex/edge tolerance.
-pub(super) fn edge_endpoints_and_tolerance(
+pub(super) fn edge_endpoints_and_tolerance<'r>(
     edge: &Record,
-    by_index: &super::super::FastMap<i64, &Record>,
+    mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> (Option<Point3>, Option<Point3>, f64) {
     let mut tol = edge_tolerance(edge)
         .filter(|v| v.is_finite() && *v > 0.0)
         .map_or(MIN_ENDPOINT_TOL_MM, |v| v * LEN_TO_MM);
-    let vertex_point = |slot: usize, tol: &mut f64| -> Option<Point3> {
+    let mut vertex_point = |slot: usize, tol: &mut f64| -> Option<Point3> {
         let vi = edge.ref_at(slot)?;
-        let v = by_index.get(&vi)?;
+        let v = lookup(vi)?;
         if let Some(vt) = evaluated_vertex_tolerance(v).filter(|x| x.is_finite() && *x > 0.0) {
             *tol = (*tol).max(vt * LEN_TO_MM);
         }
         let pi = super::super::geometry::vertex_point_ref(v)?;
-        let p = by_index.get(&pi)?;
+        let p = lookup(pi)?;
         let c = collect_carrier(p);
-        c.positions.first().map(|pos| scale_point(*pos))
+        c.first_position().map(scale_point)
     };
     let start = vertex_point(3, &mut tol);
     let end = vertex_point(5, &mut tol);

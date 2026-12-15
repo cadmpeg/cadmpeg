@@ -3,6 +3,7 @@
 
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
+use crate::records::recipes::DesignAxis;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -94,22 +95,6 @@ cadmpeg_core::named_optional_field!(
     u64,
     "axis_separator_flag_offset"
 );
-
-/// Proven origin and unit direction.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct DesignAxis {
-    pub(crate) origin: FinitePoint3,
-    pub(crate) direction: UnitVector3,
-}
-
-impl DesignAxis {
-    pub(crate) fn from_parts(origin: FinitePoint3, direction: FiniteVector3) -> Option<Self> {
-        Some(Self {
-            origin,
-            direction: UnitVector3::normalized(direction.get())?,
-        })
-    }
-}
 
 /// Proven origin and unit normal.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1166,8 +1151,8 @@ impl From<DesignRectangularPatternInstances> for DesignRectangularPatternInstanc
 #[cfg(test)]
 mod tests {
     use super::{
-        DesignAxis, DesignCircularPatternAxis, DesignCircularPatternAxisWire,
-        DesignPatternAxisWrapper, DesignPatternComponentInstance, DesignPatternInstance,
+        DesignCircularPatternAxis, DesignCircularPatternAxisWire, DesignPatternAxisWrapper,
+        DesignPatternComponentInstance, DesignPatternInstance,
         DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
         DesignRectangularPatternDistribution, DesignRectangularPatternInstances,
         DesignRectangularPatternInstancesWire, RectangularPatternSearchCap,
@@ -1175,6 +1160,7 @@ mod tests {
         RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT,
     };
     use crate::records::identity::Located;
+    use crate::records::recipes::DesignAxis;
     use crate::records::sketch_placement::SketchPlacementMatrix;
     use cadmpeg_core::serde_erase::json;
 

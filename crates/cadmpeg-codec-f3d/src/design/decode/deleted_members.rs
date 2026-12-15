@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope references that name deleted members.
 
-use super::sketch::{indexed_record_header_at, IndexedRecordOffsets, RawIndexedRecordHeader};
-#[cfg(test)]
-use super::sketch::{indexed_record_offsets, IndexedRecordHeader};
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::layout::record_timestamp_entry as entry;
 use crate::layout::record_timestamp_table_prefix as table;
+use crate::metastream::{indexed_record_header_at, IndexedRecordOffsets, RawIndexedRecordHeader};
+#[cfg(test)]
+use crate::metastream::{indexed_record_offsets, IndexedRecordHeader};
 use crate::records::{
     decal::DesignRecordHeader,
     feature::deleted_members::{DesignDeletedMembers, DesignRecordTimestamp},
@@ -256,7 +256,7 @@ pub(in crate::design::decode) fn timestamp_table_spans_by_owner(
 ) -> std::collections::HashMap<u32, Option<std::ops::Range<usize>>> {
     let mut spans = std::collections::HashMap::new();
     for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
-        let Some(raw) = super::sketch::raw_indexed_record_header_at(bytes, at) else {
+        let Some(raw) = crate::metastream::raw_indexed_record_header_at(bytes, at) else {
             continue;
         };
         if let Some((owner, table)) = raw_timestamp_table(bytes, raw) {
