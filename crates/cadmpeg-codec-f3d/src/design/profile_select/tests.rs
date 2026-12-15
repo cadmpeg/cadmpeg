@@ -16,10 +16,8 @@ use crate::design::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SpatialSketch, SpatialSketchEntity,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use crate::ids::{
-    neutral_sketch_curve_id, neutral_sketch_id, neutral_spatial_sketch_curve_id,
-    neutral_spatial_sketch_id,
-};
+use crate::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,

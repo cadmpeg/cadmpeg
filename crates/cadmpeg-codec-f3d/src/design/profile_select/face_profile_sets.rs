@@ -257,7 +257,7 @@ fn bind_one(
     let histories =
         super::histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let Some((history, state, previous_state)) =
-        crate::history::history_states::unique_history_state_pair(
+        crate::history_records::states::unique_history_state_pair(
             histories,
             state_id,
             previous_state_id,

@@ -46,7 +46,7 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
         let parameter = stated.iter().find(|parameter| parameter.name == name);
         parameter.unwrap().dependencies.clone()
     };
-    let width = crate::ids::neutral_parameter_id(&parameters[0]);
+    let width = crate::record_ids::neutral_parameter_id(&parameters[0]);
     assert_eq!(dependencies("Half"), [width]);
     assert_eq!(dependencies("Depth"), []);
 }
@@ -114,7 +114,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     };
     assert_eq!(
         read(&inputs, &mut vec![]).unwrap()[0].owner,
-        super::Owner::Feature(crate::ids::neutral_feature_id(&scopes[1]))
+        super::Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[1]))
     );
 
     let unlisted = Inputs {
@@ -206,7 +206,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             parameter.and_then(|parameter| parameter.hole.clone())
         })
     };
-    let hole_feature = Some(crate::ids::neutral_feature_id(&hole));
+    let hole_feature = Some(crate::record_ids::neutral_feature_id(&hole));
     let one = [
         hole.clone(),
         extrude.clone(),

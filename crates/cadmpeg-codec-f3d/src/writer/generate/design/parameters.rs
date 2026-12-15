@@ -641,10 +641,12 @@ pub(in crate::writer::generate) fn native_or_neutral(
         .map(|parameter| (&parameter.id, parameter))
         .collect::<HashMap<_, _>>();
     let sources = linked(
-        native
-            .design_parameters
-            .iter()
-            .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
+        native.design_parameters.iter().map(|record| {
+            (
+                record.id.as_str(),
+                crate::record_ids::neutral_parameter_id(record),
+            )
+        }),
         target.design.parameters.iter().map(|parameter| {
             (
                 &parameter.id,

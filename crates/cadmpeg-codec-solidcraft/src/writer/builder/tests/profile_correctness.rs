@@ -228,6 +228,7 @@ fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
         .collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());

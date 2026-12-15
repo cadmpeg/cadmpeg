@@ -6,13 +6,13 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_core::decode::View;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::{
     geometric_relationship_angular_relation as angular, geometric_relationship_group as group,
     geometric_relationship_linear_relation as linear,
     geometric_relationship_operand_locator as locator, geometric_relationship_point as point,
     geometric_relationship_selection_prefix as selection,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide, ANGULAR_RELATION_TYPE, COMPONENT_TYPE,

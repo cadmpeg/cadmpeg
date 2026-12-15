@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete unresolved treatment members from historical recipe boundaries.
 
-use super::group_edges::{GroupEdges, Treatment};
-use super::{
-    native_stream, resolved_edge_operand, DesignConstructionOperandGroup,
-    DesignEdgeIdentityOperand, DesignEdgeOperand,
+use crate::design::edge_resolve::group_edges::{GroupEdges, Treatment};
+use crate::design::edge_resolve::resolved_edge_operand;
+use crate::ids::native_stream;
+use crate::records::topology::{
+    construction::DesignConstructionOperandGroup,
+    edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
+    historical_context::AsmFaceBoundary,
 };
-use crate::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
@@ -35,7 +37,7 @@ pub(crate) fn apply(
     }
 }
 
-pub(super) fn apply_group(
+pub(crate) fn apply_group(
     edges: &mut GroupEdges,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],

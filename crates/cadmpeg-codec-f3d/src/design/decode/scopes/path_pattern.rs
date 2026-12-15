@@ -3,11 +3,11 @@
 
 use super::shared_frames::marked_record_reference;
 use crate::bytes::finite_reals_at;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::layout::{
     path_pattern_reordered_settings as reordered_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout,
 };
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };

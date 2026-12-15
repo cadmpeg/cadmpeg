@@ -13,11 +13,11 @@ use super::face_resolution::{
     resolve_split_tool_face, resolve_thread_face_by_transition,
     select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
-use super::history_states::StateLookup;
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -287,7 +287,7 @@ pub(crate) fn bind_face_operand_history_candidates(
         .collect::<std::collections::HashMap<_, _>>();
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut ids = super::binding::FastSet::default();
+    let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
         .iter()
         .all(|operand| ids.insert(operand.id.as_str()));
@@ -440,7 +440,7 @@ fn bind_offset_face_motion(
                     cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0),
                     held.topology(history, state),
                 ) {
-                    operand.resolved_face_slots = crate::design_v11::offset_face_selection(
+                    operand.resolved_face_slots = super::face_motion::offset_face_selection(
                         distance,
                         history,
                         (state, previous),
@@ -585,12 +585,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         .collect::<Vec<_>>();
         operand.alternate_selector_candidate_faces.clear();
     }
+    let records_shell_bindings = feature_family == Some(crate::design::DesignFeatureFamily::Shell);
     let Some(changed_faces) = face_changes_across_state_chain(history, state, previous_state_id)
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
         }
-        if has_extrude_face_group && reads_index {
+        if (has_extrude_face_group || records_shell_bindings) && reads_index {
             record_recipe_face_bindings(operand, topology, face_recipes);
         }
         return Ok(());
@@ -1052,7 +1053,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
 
-    if has_extrude_face_group && reads_index {
+    if (has_extrude_face_group || records_shell_bindings) && reads_index {
         record_recipe_face_bindings(operand, topology, face_recipes);
     }
 

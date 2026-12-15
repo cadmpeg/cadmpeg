@@ -2,7 +2,7 @@
 //! Edge operand history candidates, transitions, and active edge operands.
 
 use super::binding_histories::{visit_histories_parallel, BindingHistories};
-use super::body_closures::{same_axis_line, stable_ref};
+use super::body_closures::stable_ref;
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
     face_boundary_edges, face_changes_across_state_chain, side_one_common_edge,
@@ -11,7 +11,6 @@ use super::face_boundaries::{
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
-use super::history_states::StateLookup;
 use super::projection_was_finalized;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::TopologyQueryCache;
@@ -19,6 +18,8 @@ use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
 use super::treatment_index::TreatmentCache;
+use crate::history_records::same_axis_line;
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -69,7 +70,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     }
     let lookup = StateLookup::new(histories.get());
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut state_keys = super::binding::FastSet::default();
+    let mut state_keys = crate::history_records::fast_map::FastSet::default();
     let independent = histories
         .get()
         .iter()
@@ -380,14 +381,14 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 deleted: chain_deleted_edges,
                 updated: chain_updated_edges,
             } = edge_changes_across_state_chain(history, state, previous_state_id)?;
-            let preceding_faces = super::selection::FamilySlots::new(&topology.faces);
+            let preceding_faces = crate::history_records::FamilySlots::new(&topology.faces);
             let inserted_faces = result_topology
                 .faces
                 .iter()
                 .copied()
                 .filter(|face| !preceding_faces.contains(*face))
                 .collect::<Vec<_>>();
-            let result_edges = super::selection::FamilySlots::new(&result_topology.edges);
+            let result_edges = crate::history_records::FamilySlots::new(&result_topology.edges);
             let deleted_edges = topology
                 .edges
                 .iter()
@@ -649,7 +650,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
             )
         )
     {
-        let preceding_edges = super::selection::FamilySlots::new(&topology.edges);
+        let preceding_edges = crate::history_records::FamilySlots::new(&topology.edges);
         operand.resolved_edge_slot = operand.recipe_structure.as_ref().and_then(|structure| {
             super::reference_edge::primary_reference_common_edge(structure, |ordinal| {
                 let context = operand.recipe_reference_contexts.get(ordinal)?;
@@ -771,8 +772,8 @@ pub(crate) struct SideOneEdge {
 pub(super) fn design_axis(
     origin: cadmpeg_ir::math::Point3,
     direction: cadmpeg_ir::math::Vector3,
-) -> Option<crate::records::feature::patterns::DesignAxis> {
-    crate::records::feature::patterns::DesignAxis::from_parts(
+) -> Option<crate::records::recipes::DesignAxis> {
+    crate::records::recipes::DesignAxis::from_parts(
         cadmpeg_ir::units::FinitePoint3::new(origin)?,
         cadmpeg_ir::units::FiniteVector3::new(direction)?,
     )

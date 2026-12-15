@@ -307,7 +307,10 @@ fn run_passes(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut schedule = cadmpeg_core::parallelism::Schedule::default();
-    schedule.workers = schedule.workers.min(WORKERS);
+    schedule.workers = schedule
+        .workers
+        .min(WORKERS)
+        .min(cadmpeg_core::parallelism());
     if records >= EAGER_RECORDS {
         schedule.serial_span = std::time::Duration::ZERO;
     }
@@ -317,7 +320,7 @@ fn run_passes(
 /// The most worker threads one run of passes starts. One pass bounds a run's
 /// wall time, so more workers would only hold more passes' working memory at
 /// once.
-const WORKERS: usize = 4;
+const WORKERS: usize = 8;
 
 /// The records of a document from which its passes start on worker threads
 /// without a serial span. The first pass of a larger document runs past the
@@ -534,19 +537,22 @@ fn validate_model_with_index<'ir>(
         }),
         Pass::new(&["topology"], |ctx, findings| {
             topology::check_references_with(ctx, ir, ids, &doc_records, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
         Pass::new(&["evaluation_cycles"], |ctx, findings| {
             check_evaluation_cycles(ctx, ir, ids, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["pmi"], |findings| {
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
             check_topology_rules(ctx, ids, ids.native_view(), true, scope, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["annotations_native"], |findings| {
             check_native_links(ids.native_view(), ids, findings);
         }),
@@ -582,7 +588,7 @@ fn validate_model_with_index<'ir>(
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
-            referential_integrity::check_typed_references_with(
+            referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,
                 ids,
@@ -637,7 +643,8 @@ fn check_topology_rules(
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
             check_coedge_pairing(ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_child_list_reciprocity(ir, findings);
         }),
@@ -670,16 +677,19 @@ fn check_topology_rules(
                     check_carrier_reachability(ctx, reach, &ir.geometry, findings)
                 }
             },
-        ),
+        )
+        .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
             check_parameter_domains(ctx, ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
             check_surface_curve_fit_home(ir, findings);
         }),
         Pass::new(&["geometry_consistency"], move |ctx, findings| {
             check_edge_endpoint_consistency(ctx, index, findings)
-        }),
+        })
+        .first(),
         // The pcurve and procedural support comparisons share one allowance
         // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
@@ -690,7 +700,8 @@ fn check_topology_rules(
             }
             evaluations.report(findings);
             Ok(())
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_topology_tolerances(ir, findings);
         }),

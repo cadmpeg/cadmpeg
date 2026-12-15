@@ -235,7 +235,7 @@ impl<'a> Destination<'a> {
                     )?;
                     self.compare_wire(&decoded.documents).losses
                 } else {
-                    let decoded = crate::decode::decode(&local, root)?;
+                    let decoded = crate::f3z::decode_input(&local, root)?;
                     let read = decoded.ir;
                     let documents = read
                         .native
