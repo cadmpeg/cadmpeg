@@ -30,11 +30,14 @@ fn solved_surface_kinds(body: &BodyMeasures) -> BTreeMap<SurfaceKind, usize> {
 /// face-sense and loop-winding readings, which are independent, agree.
 fn stated_volume(body: &BodyMeasures) -> (f64, f64) {
     let volume = body.volume().as_ref().expect("volume must be stated");
-    if let Some(measured) = volume.measured() {
-        return (measured.value().value.get(), measured.numeric_error().get());
-    }
+    let unavailable = match volume {
+        Quantity::Measured(measured) => {
+            return (measured.value().value.get(), measured.numeric_error().get())
+        }
+        Quantity::Unavailable(unavailable) => unavailable,
+    };
     let reading = |wanted: Reading| {
-        volume
+        unavailable
             .candidates()
             .iter()
             .find(|candidate| candidate.reading() == wanted)
