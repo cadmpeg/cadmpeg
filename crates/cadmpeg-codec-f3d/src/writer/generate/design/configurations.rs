@@ -56,7 +56,6 @@ impl Source {
         if documents.is_empty() && translated.is_empty() {
             return Ok(Self::default());
         }
-        let mut direct = BTreeSet::new();
         let mut owned = BTreeSet::new();
         let mut scopes = BTreeSet::new();
         for column in documents
@@ -65,9 +64,7 @@ impl Source {
             .flat_map(|table| &table.columns)
         {
             match column.target {
-                ColumnTarget::Parameter(index) => {
-                    direct.insert(index);
-                }
+                ColumnTarget::Parameter(_) => {}
                 ColumnTarget::OwnedParameter(index) => {
                     owned.insert(index);
                 }
@@ -78,11 +75,7 @@ impl Source {
             }
         }
         let mut native = F3dNative {
-            design_parameters: if direct.is_empty() && owned.is_empty() && translated.is_empty() {
-                Vec::new()
-            } else {
-                namespace.arena_as_for_decode(ctx, "design_parameters")?
-            },
+            design_parameters: namespace.arena_as_for_decode(ctx, "design_parameters")?,
             design_parameter_owners: if owned.is_empty() {
                 Vec::new()
             } else {
@@ -101,12 +94,9 @@ impl Source {
             .filter(|record| translated.contains(record.id.as_str()))
             .map(|record| (record.id.clone(), record.expression().to_owned()))
             .collect();
-        native.design_parameters.retain(|record| {
-            direct.contains(&record.record_index)
-                || record
-                    .owner_record_index()
-                    .is_some_and(|index| owned.contains(&index))
-        });
+        if documents.is_empty() {
+            native.design_parameters.clear();
+        }
         native
             .design_parameter_owners
             .retain(|record| owned.contains(&record.record_index()));
@@ -176,6 +166,8 @@ pub(super) fn write(
         columns.rebase(rebased);
     }
     columns.place(&destinations.parameters);
+    let documents =
+        configuration_table::renamed_documents(&documents, &columns, &destinations.parameters)?;
     let decoded = columns.decoded(&documents)?;
     let mut stated = configuration_table::stated_rows(
         target,

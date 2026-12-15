@@ -52,7 +52,8 @@ use crate::writer::generate::presentation::GeneratedDesignRegistry;
 use crate::writer::generate::records::{
     encode_document_parameters, ParameterRecords, UserParameter,
 };
-use crate::writer::generate::reduce::named_loss;
+use crate::writer::generate::reduce::{named_loss, Failure};
+use crate::writer::generate::renames::Renames;
 
 /// The parameter collection the native path's parameter tails name.
 const NATIVE_PARAMETER_COLLECTION: u32 = 19;
@@ -222,7 +223,8 @@ pub(in crate::writer::generate) enum ParameterSource {
 #[derive(Default)]
 struct RecordEdits {
     names: BTreeMap<String, String>,
-    values: BTreeMap<String, (String, f64)>,
+    expressions: BTreeMap<String, String>,
+    values: BTreeMap<String, f64>,
     comments: BTreeMap<String, String>,
 }
 
@@ -664,7 +666,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
 pub(in crate::writer::generate) fn native_or_neutral(
     target: &CadIr,
     native: &F3dNative,
-) -> Result<ParameterSource, CodecError> {
+) -> Result<ParameterSource, Failure> {
     let root = super::root_scope(target);
     let planned = |held: &Held| {
         root.map_or_else(
@@ -813,21 +815,6 @@ pub(in crate::writer::generate) fn native_or_neutral(
         }
         let stored =
             ParameterDefinition::Expression(vocabulary.expression(record.expression(), parameter));
-        let respelled = reference_ids(&parameter.definition).into_iter().any(|id| {
-            written_name(id).is_none_or(|name| vocabulary.resolve(parameter, name) != Some(id))
-        });
-        let text = if parameter.definition == stored && !respelled {
-            record.expression().to_owned()
-        } else if let Some(text) = printed_expression(&parameter.definition, &written_name) {
-            text
-        } else {
-            unwritable.push(parameter.id.to_string());
-            continue;
-        };
-        if cached(parameter).is_none() && parameter.definition != stored {
-            unwritable.push(parameter.id.to_string());
-            continue;
-        }
         let evaluated = match (Form::of(parameter.kind.as_ref()), cached(parameter)) {
             (Some(form), Some(value))
                 if form.canonical(record.evaluated_value().get()) == value =>
@@ -835,17 +822,40 @@ pub(in crate::writer::generate) fn native_or_neutral(
                 record.evaluated_value().get()
             }
             (Some(form), Some(value)) => form.database(value),
-            (_, None) => record.evaluated_value().get(),
-            (None, Some(_)) => {
+            (_, None) if parameter.definition == stored => record.evaluated_value().get(),
+            (_, None) | (None, Some(_)) => {
                 unwritable.push(parameter.id.to_string());
                 continue;
             }
         };
-        if text != record.expression() || evaluated != record.evaluated_value().get() {
-            edits.values.insert(record.id.clone(), (text, evaluated));
+        if parameter.definition != stored {
+            let Some(text) = printed_expression(&parameter.definition, &written_name) else {
+                unwritable.push(parameter.id.to_string());
+                continue;
+            };
+            edits.expressions.insert(record.id.clone(), text);
+        }
+        if evaluated != record.evaluated_value().get() {
+            edits.values.insert(record.id.clone(), evaluated);
         }
     }
-    let (form, last_ordinal, mut losses) = user_form(native, &edits)?;
+    let renames = Renames::new(&native.design_parameters, |record| {
+        edits.names.get(&record.id).map(String::as_str)
+    });
+    if !renames.is_empty() {
+        for record in &native.design_parameters {
+            if edits.expressions.contains_key(&record.id) {
+                continue;
+            }
+            if let Some(text) = renames
+                .rewrite(Some(record), record.expression())
+                .map_err(Failure::terminal)?
+            {
+                edits.expressions.insert(record.id.clone(), text);
+            }
+        }
+    }
+    let (form, last_ordinal, mut losses) = user_form(native, &edits).map_err(Failure::design)?;
     losses.extend(parameter_renamed(
         "F3D",
         "renames these parameters to legal, unique Fusion names",
@@ -888,7 +898,8 @@ pub(in crate::writer::generate) fn native_or_neutral(
         })
         .collect();
     Ok(ParameterSource::Native(NativeParameters {
-        records: encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?,
+        records: encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)
+            .map_err(Failure::design)?,
         placed,
         appended,
         indices: Vec::new(),
@@ -945,10 +956,6 @@ fn user_form<'a>(
                 shared
             }
         };
-        let (expression, evaluated) = edits.values.get(&record.id).map_or_else(
-            || (record.expression(), record.evaluated_value().get()),
-            |(expression, evaluated)| (expression.as_str(), *evaluated),
-        );
         written.push(UserParameter {
             record,
             family_discriminator,
@@ -957,8 +964,15 @@ fn user_form<'a>(
                 .names
                 .get(&record.id)
                 .map_or_else(|| record.name(), String::as_str),
-            expression,
-            evaluated,
+            expression: edits
+                .expressions
+                .get(&record.id)
+                .map_or_else(|| record.expression(), String::as_str),
+            evaluated: edits
+                .values
+                .get(&record.id)
+                .copied()
+                .unwrap_or_else(|| record.evaluated_value().get()),
             comment: edits.comments.get(&record.id).map(String::as_str),
         });
     }

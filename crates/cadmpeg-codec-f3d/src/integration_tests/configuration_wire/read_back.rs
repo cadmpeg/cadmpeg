@@ -21,6 +21,8 @@ use crate::test_support::configuration_table::{
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
 
+mod renames;
+
 const ENTRY: &str = "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.test.dsgcfg";
 
 struct Corruption {

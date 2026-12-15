@@ -30,6 +30,7 @@ mod preconditions;
 mod presentation;
 mod records;
 mod reduce;
+mod renames;
 mod smbh;
 use preconditions::{
     body_members_naming, replaced_by_stamp, shadowing_record_headers, shared_body_visibilities,
@@ -164,7 +165,7 @@ fn writes_alone(
             let attributes = attributes::AttributeIndex::new(&target, &native);
             encode_brep(ctx, &target, &native, &attributes).is_ok()
         }
-        Stage::Design | Stage::NeutralDesign | Stage::Archive => attempt(
+        Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
             ctx,
             &target,
             &AttemptForm {
@@ -359,8 +360,7 @@ fn attempt(
     }
     let mut native_parameters = write_design
         .then(|| design::parameters::native_or_neutral(target, &native))
-        .transpose()
-        .map_err(Failure::design)?;
+        .transpose()?;
     let selection = if neutral.is_some() {
         BodySelection::Every
     } else {
@@ -394,7 +394,7 @@ fn attempt(
             &mut *staged,
             &ArchiveEntries::BaseFeature { members: &members },
         )
-        .map_err(Failure::archive)?;
+        .map_err(Failure::terminal)?;
         let mut configuration_losses = Vec::new();
         if let Some(destination) = configurations.destination {
             destination.read_back(
@@ -487,9 +487,13 @@ fn attempt(
             columns.rebase(rebased);
         }
         columns.place(&destinations.parameters);
-        let decoded = columns
-            .decoded(&native.design_configurations)
-            .map_err(Failure::design)?;
+        let documents = configuration_table::renamed_documents(
+            &native.design_configurations,
+            &columns,
+            &destinations.parameters,
+        )
+        .map_err(Failure::terminal)?;
+        let decoded = columns.decoded(&documents).map_err(Failure::design)?;
         let mut stated = configuration_table::stated_rows(
             target,
             &decoded.configurations,
@@ -509,7 +513,7 @@ fn attempt(
         let part_numbers = std::mem::take(&mut stated.part_numbers);
         let (written, plan) = configuration_table::generated(
             target,
-            &native.design_configurations,
+            &documents,
             &decoded,
             &stated,
             &columns,
@@ -558,7 +562,7 @@ fn attempt(
             .map_err(Failure::design)?;
             configurations.push((name.clone(), bytes));
         }
-        destination = Some(planned);
+        destination = Some(planned.into_owned());
         root = Some(plan);
     }
     let mut configuration_losses = table_losses;
@@ -605,7 +609,7 @@ fn attempt(
             proteins: &proteins,
         },
     )
-    .map_err(Failure::archive)?;
+    .map_err(Failure::terminal)?;
     if let Some(destination) = destination {
         destination.read_back(
             ctx.policy(),

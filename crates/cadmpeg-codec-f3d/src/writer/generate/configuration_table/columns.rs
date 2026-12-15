@@ -25,6 +25,7 @@ use crate::records::configuration::table::{ColumnTarget, ConfigurationColumn};
 use crate::records::configuration::DesignConfiguration;
 use crate::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 use crate::writer::generate::design::parameters::printed_expression;
+use crate::writer::generate::renames::Renames;
 use crate::writer::patch::parameters::Written;
 use crate::writer::primitives::Bases;
 
@@ -200,6 +201,16 @@ impl<'a> Columns<'a> {
     pub(super) fn parameter(&self, target: &ColumnTarget) -> Option<&ParameterId> {
         self.parameters
             .get(self.records.parameter(target)?.id.as_str())
+    }
+
+    pub(super) fn renames<'d>(
+        &'d self,
+        destinations: &'d DestinationParameters<'_>,
+    ) -> Renames<'d> {
+        Renames::new(self.records.parameters, |record| {
+            let id = self.parameters.get(record.id.as_str())?;
+            Some(destinations.get(id)?.name)
+        })
     }
 
     /// The stored record of the design parameter `id`.

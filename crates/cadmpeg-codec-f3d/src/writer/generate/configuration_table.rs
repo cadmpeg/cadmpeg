@@ -38,9 +38,9 @@ use crate::ids::neutral_configuration_id;
 use crate::native::F3dNative;
 use crate::records::configuration::table::{
     bind_column_target, new_document, new_row, property_component, push_column,
-    push_property_column, push_row, remove_row, set_cell, set_row_name, set_row_order,
-    write_test_rows, AdmittedTables, CellData, ColumnTarget, ConfigurationColumn, ConfigurationRow,
-    ConfigurationTable, ConfiguredValue, RowGuids, TableNames, TestRowTarget,
+    push_property_column, push_row, remove_row, rewrite_expressions, set_cell, set_row_name,
+    set_row_order, write_test_rows, AdmittedTables, CellData, ColumnTarget, ConfigurationColumn,
+    ConfigurationRow, ConfigurationTable, ConfiguredValue, RowGuids, TableNames, TestRowTarget,
 };
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use crate::writer::patch::parameters::Written as WrittenParameter;
@@ -71,6 +71,45 @@ pub(super) struct Written<'a, 'f> {
 /// empty table document (f3d-open-items.md DR-1069).
 const NEW_TABLE_NAME: &str = "Configurations";
 const NEW_TABLE_TYPE: &str = "Configurations";
+
+/// Rebind stored cells before projecting rows. This includes column-local
+/// properties and tables with no neutral row. New overrides already use
+/// destination names and must not go through a name swap a second time.
+pub(super) fn renamed_documents<'a>(
+    documents: &'a [DesignConfiguration],
+    columns: &Columns<'_>,
+    destinations: &DestinationParameters<'_>,
+) -> Result<Cow<'a, [DesignConfiguration]>, CodecError> {
+    let names = columns.renames(destinations);
+    if names.is_empty() {
+        return Ok(Cow::Borrowed(documents));
+    }
+    let mut payloads = vec![None; documents.len()];
+    for (document, updated) in documents.iter().zip(&mut payloads) {
+        if document.kind() != DesignConfigurationKind::Table {
+            continue;
+        }
+        let mut owners = BTreeMap::new();
+        for table in document.tables() {
+            for column in &table.columns {
+                let owner = columns.records.parameter(&column.target);
+                owners.insert((Some(table.position), column.id.as_str()), owner);
+                owners
+                    .entry((None, column.id.as_str()))
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(owner);
+            }
+        }
+        let mut payload = document.payload().clone();
+        if rewrite_expressions(&mut payload, |table, column, text| {
+            let owner = column.and_then(|id| *owners.get(&(table, id))?);
+            names.rewrite(owner, text)
+        })? {
+            *updated = Some(payload);
+        }
+    }
+    written(documents, payloads)
+}
 
 /// Write `documents` with the rows, cells, row order and rule targets of
 /// `configurations`, where they differ from `decoded`, the configurations
