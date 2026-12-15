@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The work bound and the diagnostic aggregation of assembly mate projection.
 use crate::test_support::{assembly::*, read_bytes, Charge, Report};
-use serde_json::{json, Value};
+use cadmpeg_core::json;
+use serde_json::Value;
 use std::path::Path;
 
 /// The row limit that bounds expanded mate and parameter work.
