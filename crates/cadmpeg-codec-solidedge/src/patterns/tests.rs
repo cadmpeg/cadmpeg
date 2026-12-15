@@ -365,3 +365,13 @@ fn pattern_without_the_parameter_guid_is_unread() {
     assert!(unresolved(&result));
     assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
+
+#[test]
+fn circular_over_one_turn_has_no_sense_note() {
+    let result = circular(3, 5.0 * FRAC_PI_6, [0.020, 0.015]);
+    assert!(matches!(
+        pattern(&result).layout,
+        PatternLayout::Circular(_)
+    ));
+    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+}

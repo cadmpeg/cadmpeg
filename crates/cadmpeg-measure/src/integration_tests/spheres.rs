@@ -844,3 +844,97 @@ fn a_three_arc_octant_with_a_detached_pole_has_its_geometric_area() {
         );
     }
 }
+
+#[test]
+fn a_spherical_octant_with_a_near_pole_join_and_two_piece_meridian_chain_is_contractible() {
+    let radius: f64 = 0.2;
+    let offset: f64 = 0.016_260_162_601_626;
+    let mut builder = Builder::new();
+    let v0 = builder.vertex([-radius, 0.0, 0.0]);
+    let v1 = builder.vertex([0.0, radius, 0.0]);
+    let v2 = builder.vertex([radius * offset.sin(), 0.0, -radius * offset.cos()]);
+
+    let e0 = builder.arc(
+        Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                axis: [0.0, 0.0, -1.0],
+                reference: [0.0, 1.0, 0.0],
+            },
+            radius,
+        },
+        [3.0 * FRAC_PI_2, 2.0 * PI],
+        &v0,
+        &v1,
+    );
+    let e1 = builder.arc(
+        Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                axis: [-offset.cos(), 0.0, -offset.sin()],
+                reference: [-offset.sin(), 0.0, offset.cos()],
+            },
+            radius,
+        },
+        [FRAC_PI_2, PI],
+        &v1,
+        &v2,
+    );
+    let e2 = builder.arc(
+        Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                axis: [0.0, 1.0, 0.0],
+                reference: [0.0, 0.0, 1.0],
+            },
+            radius,
+        },
+        [PI - offset, 3.0 * FRAC_PI_2],
+        &v2,
+        &v0,
+    );
+
+    let sphere = builder.sphere(Frame::z_up([0.0; 3]), radius);
+    let face = builder.face(
+        &sphere,
+        Sense::Forward,
+        &[vec![
+            (e0, Sense::Forward),
+            (e1, Sense::Forward),
+            (e2, Sense::Forward),
+        ]],
+        false,
+    );
+    builder.line_pcurve(
+        &face,
+        [0, 0],
+        [FRAC_PI_2, 0.0],
+        [-1.0, 0.0],
+        [3.0 * FRAC_PI_2, 2.0 * PI],
+    );
+    builder.line_pcurve(
+        &face,
+        [0, 2],
+        [0.0, FRAC_PI_2],
+        [0.0, -1.0],
+        [PI - offset, PI],
+    );
+    builder.line_pcurve(
+        &face,
+        [0, 2],
+        [PI, -3.0 * FRAC_PI_2],
+        [0.0, 1.0],
+        [PI, 3.0 * FRAC_PI_2],
+    );
+
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &faces());
+    let measures = only_face(&report).measures();
+    assert_eq!(measures.loops()[0].net_shift(), &Some([0, 0]));
+    let area = crate::test_support::builders::value(measures.area());
+    let expected = radius * radius * (FRAC_PI_2 + offset);
+    assert!(
+        (area - expected).abs() <= 1.0e-4,
+        "area {area} vs expected {expected}"
+    );
+}

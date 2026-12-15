@@ -125,6 +125,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "mm"
           }
         },
         {
@@ -139,6 +142,9 @@
           "source_name": "Child part",
           "storage": {
             "kind": "embedded"
+          },
+          "units": {
+            "length": "mm"
           }
         }
       ],
@@ -146,7 +152,40 @@
       "solver_settings": [],
       "tessellations": []
     },
-    "native": {},
+    "native": {
+      "step": {
+        "length_units": [
+          {
+            "contexts": [
+              {
+                "context_entity": "#21",
+                "factor_to_mm": 1.0,
+                "status": "declared",
+                "units": [
+                  {
+                    "factor_to_mm": 1.0,
+                    "kind": "si",
+                    "prefix": "MILLI",
+                    "source_entity": "#20",
+                    "unit": "METRE"
+                  }
+                ]
+              }
+            ],
+            "declared": {
+              "factor_to_mm": 1.0,
+              "kind": "si",
+              "prefix": "MILLI",
+              "source_entity": "#20",
+              "unit": "METRE"
+            },
+            "factor_to_mm": 1.0,
+            "id": "step:file:length-unit#document",
+            "status": "declared"
+          }
+        ]
+      }
+    },
     "process": {
       "features": [],
       "groups": [],

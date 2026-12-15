@@ -343,6 +343,8 @@ A profile is a group of cluster-0 objects with consecutive identifiers: a
 `CLSID_JProfileSet` object `S`, the `CLSID_JProfile` object `S` + 1, and
 the `CLSID_JProfile2d` object `S` + 2. A profile is stored only when a
 feature consumes it. All lengths are metres and all angles are radians.
+In some documents the `CLSID_JProfile2d` object has another identifier; the
+identifier at offset 127 of the `CLSID_JProfile` object names it.
 
 A `CLSID_JProfile` object stores the sketch frame:
 
@@ -463,7 +465,8 @@ The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
 value `3` extends it to both sides of the profile plane. For a revolved
 feature, value `2` sweeps towards the profile normal and value `1` away
-from it.
+from it. Value `6` extends a cutout of kind `14` or `16` to both sides of the
+profile plane.
 
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
@@ -493,6 +496,9 @@ A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
 the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
 `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
 the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
+Older layouts hold the same fields at an earlier offset: `p` is 128 in the
+434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and
+402-byte layouts.
 
 ### 7.2 Holes
 
@@ -568,7 +574,8 @@ name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
 station. A vertex proxy (§7.6) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
-edge, and at its end when the vertex is the end point.
+edge, and at its end when the vertex is the end point. The stored vertex
+order does not follow the direction of the edge.
 
 ### 7.4 Chamfers
 

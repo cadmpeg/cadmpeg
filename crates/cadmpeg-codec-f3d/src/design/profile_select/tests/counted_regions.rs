@@ -163,17 +163,20 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     for scope in scopes(&operand) {
         let mut scopes = [scope];
         let placements = [super::placement()];
-        crate::design::swept_selections::bind_operand_regions(
+        crate::history::swept_selections::bind_operand_regions(
             &mut scopes,
-            &crate::design::swept_selections::OperandSources {
+            &crate::history::swept_selections::OperandSources {
                 groups: &[],
                 faces: &[],
                 profiles: &std::collections::HashMap::new(),
+                loft_sections: &std::collections::HashMap::new(),
                 placements: &placements,
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
+                spatial_sketches: &[],
                 entities: &sketch_entities,
                 arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                linear_tolerance: 1.0e-7,
             },
         );
         let [bound] = scopes[0].profile_regions.as_slice() else {
@@ -225,17 +228,20 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     }
     let mut extrude = [scopes(&holed)[0].clone()];
     let placements = [super::placement()];
-    crate::design::swept_selections::bind_operand_regions(
+    crate::history::swept_selections::bind_operand_regions(
         &mut extrude,
-        &crate::design::swept_selections::OperandSources {
+        &crate::history::swept_selections::OperandSources {
             groups: &[],
             faces: &[],
             profiles: &std::collections::HashMap::new(),
+            loft_sections: &std::collections::HashMap::new(),
             placements: &placements,
             curves: &curves,
             sketches: std::slice::from_ref(&source),
+            spatial_sketches: &[],
             entities: &sketch_entities,
             arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+            linear_tolerance: 1.0e-7,
         },
     );
     let [bound] = extrude[0].profile_regions.as_slice() else {
@@ -440,17 +446,20 @@ fn base_flange_profile_bounded_by_intersecting_lines_resolves_to_sketch_region()
         .unwrap();
         assert!(bound.losses.is_empty(), "{:?}", bound.losses);
         let scope_slice = std::slice::from_mut(&mut base_flange);
-        crate::design::swept_selections::bind_operand_regions(
+        crate::history::swept_selections::bind_operand_regions(
             scope_slice,
-            &crate::design::swept_selections::OperandSources {
+            &crate::history::swept_selections::OperandSources {
                 groups: &[],
                 faces: &[],
                 profiles: &bound.profiles,
+                loft_sections: &bound.loft_sections,
                 placements: &placements,
                 curves: &curves,
                 sketches: std::slice::from_ref(&source),
+                spatial_sketches: &[],
                 entities: &entities,
                 arrangements: &cadmpeg_ir::design::regions::Arrangements::default(),
+                linear_tolerance: 1.0e-7,
             },
         );
         let [selected] = scope_slice[0].profile_regions.as_slice() else {

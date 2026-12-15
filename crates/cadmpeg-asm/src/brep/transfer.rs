@@ -16,7 +16,9 @@ use super::records::{
     TransformHints, VertexOwnership, WireTopology,
 };
 use super::stats::Stats;
-use super::{AsmBrep, UnboundedFace};
+use super::{
+    ApproximatedProceduralCurveEdge, AsmBrep, UnboundedFace, UndecodedProceduralCurveEdge,
+};
 
 const ASM_NATIVE_ARENAS: [&str; 12] = [
     "edge_continuities",
@@ -47,6 +49,12 @@ pub struct AsmTransferRemainder {
     /// Records the model decode read and left out; the embedding codec
     /// gives each up as a part.
     pub withheld: Vec<super::given_up::WithheldRecord>,
+    /// Procedural curve edges left without a curve carrier; the embedding
+    /// codec names each affected edge in its undecoded-curve loss note.
+    pub undecoded_procedural_curve_edges: Vec<UndecodedProceduralCurveEdge>,
+    /// Cacheless procedural curve edges recovered by fitting an approximate
+    /// cubic B-spline curve; the embedding codec emits an approximation loss.
+    pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
 }
 
 /// Neutral geometry and source links available to an inspecting codec.
@@ -198,6 +206,8 @@ pub fn transfer_typed(
         unbounded_faces,
         chain_order: _,
         withheld,
+        undecoded_procedural_curve_edges,
+        approximated_procedural_curve_edges,
         order: _,
     } = brep;
     ir.model.attributes.extend(attributes);
@@ -223,6 +233,8 @@ pub fn transfer_typed(
             annotation_records,
             unbounded_faces,
             withheld,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         },
     ))
 }

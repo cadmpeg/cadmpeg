@@ -1,7 +1,6 @@
 use super::{registered_version, scope_member_matches, Reader, WorkAxisRegistrations};
 use crate::bytes::reference_fields::ReadField;
 use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::work_axis_direct_carrier_class_297 as direct_297;
 use crate::layout::work_axis_direct_carrier_class_335 as direct_335;
 use crate::layout::work_axis_direct_scope_long as scope_long;
@@ -9,6 +8,7 @@ use crate::layout::work_axis_direct_scope_short as scope_short;
 use crate::layout::work_axis_direct_support as support_layout;
 use crate::layout::work_axis_endpoint_carrier as endpoint;
 use crate::layout::work_axis_two_point_carrier as two_point;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
     AxisEndpoint, AxisEndpointReading, DesignWorkAxisCandidate, DesignWorkAxisSource,
