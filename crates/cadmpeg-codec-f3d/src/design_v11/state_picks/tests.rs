@@ -1353,6 +1353,8 @@ mod extrude_extents {
     }
 }
 
+mod shell_removed_face_picks;
+
 #[test]
 fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {
     use crate::records::topology::construction::{

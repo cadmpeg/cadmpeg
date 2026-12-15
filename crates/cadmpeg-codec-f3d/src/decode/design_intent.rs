@@ -2788,6 +2788,13 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
+    crate::history::shell_walls::bind_shell_wall_selections(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        &design.design_face_operands,
+        &scope_histories,
+        &design.asm_histories,
+    );
     profile_losses.extend(
         crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
             scan,
