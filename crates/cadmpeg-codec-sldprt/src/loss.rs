@@ -267,6 +267,7 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     /// A classless native feature has no resolved tree role.
     FeatureClasslessRoleUnresolved,
+    FeatureSceneRoleAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -946,6 +947,7 @@ impl SldprtLossCode {
                 "feature.imported-surface-native-retained"
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1331,6 +1333,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1803,6 +1806,7 @@ impl SldprtLossCode {
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureSceneRoleAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -2096,6 +2100,7 @@ mod tests {
                 "feature.wrap-inputs-unread",
                 "feature.net-blend-inputs-unresolved",
                 "feature.classless-role-unresolved",
+                "feature.scene-role-assumed",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",

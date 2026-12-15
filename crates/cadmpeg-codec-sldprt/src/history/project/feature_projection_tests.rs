@@ -720,3 +720,19 @@ fn a_mate_reference_node_with_a_class_or_a_parameter_has_no_role() {
         .insert(cadmpeg_core::nonblank_literal!("D1"), "1".to_owned());
     assert_eq!(feature_tree_node_role(&roster[0], &roster), None);
 }
+
+#[test]
+fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
+    let mut node = feature("Gerichtet1", Some("91"), 0);
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.kind = "Gerichtet1".into();
+    assert_eq!(
+        feature_tree_node_role(&node, &[]),
+        Some(TreeNodeRole::DirectionalLight)
+    );
+    node.input_class = Some("moExtrusion_c".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+    node.input_class = None;
+    node.text = Some("operand".into());
+    assert_eq!(feature_tree_node_role(&node, &[]), None);
+}

@@ -80,8 +80,25 @@ pub(crate) fn feature_tree_node_role(
 ) -> Option<TreeNodeRole> {
     reserved_feature_tree_node_role(feature, history_features)
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
+        .or_else(|| scene_type_role(feature))
         .or_else(|| equation_container_role(feature))
         .or_else(|| mate_reference_role(feature, history_features))
+}
+
+pub(crate) fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
+        return None;
+    }
+    let token = feature.kind.trim_end_matches(|c: char| c.is_ascii_digit());
+    match token {
+        "Ambient" | "AmbientLight" | "Umgebung" => Some(TreeNodeRole::AmbientLight),
+        "Directional" | "DirectionalLight" | "DirectionLight" | "Gerichtet" => {
+            Some(TreeNodeRole::DirectionalLight)
+        }
+        "Point" | "PointLight" | "Punkt" => Some(TreeNodeRole::PointLight),
+        "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
+        _ => None,
+    }
 }
 
 /// Keywords type token of the node that opens a mate-reference group.

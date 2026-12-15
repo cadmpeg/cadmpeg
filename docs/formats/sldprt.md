@@ -1985,6 +1985,11 @@ A `moHelix_c` helix writes little-endian u16 `0` and u16 `1` of its own.
 
 A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1` of its own; the next object follows them (open item EV-42).
 
+`moAmbientLight_c` denotes a non-geometric ambient light.
+`moDirectionLight_c` denotes a non-geometric directional light.
+`moPointLight_c` denotes a non-geometric point light.
+`moSpotLight_c` denotes a non-geometric spot light.
+
 After the feature-object block, a `moAmbientLight_c` ambient light writes these bytes of its own:
 
 | Offset | Field |
