@@ -3,21 +3,26 @@
 //!
 //! A native file keeps the decoded [`CadIr`](cadmpeg_ir::CadIr). CADIR JSON,
 //! including `-`, is read with [`CadIr::read`](cadmpeg_ir::CadIr::read).
+//!
+//! TSV and JSON rows carry the same columns. In JSON a flag is a Boolean, a
+//! count or a measured value is a number, and an absent or unknown value is
+//! `null`. In TSV a flag is `yes` or `no`, an unknown flag is `unknown`, and
+//! an absent value is an empty cell.
 
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
-use cadmpeg_ir::design::configuration::{Arrangement, DesignConfiguration};
-use cadmpeg_ir::design::edit::EditError;
+use anyhow::{Context, Result};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::{CadIr, ReadOptions};
 use cadmpeg_registry::InputCatalog;
+use serde_json::Value;
 
 use super::document::reject_non_cadir;
 use super::load::{load_query_input, QueryDecodeArgs, QueryInput};
 use super::print_json;
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::{select_configuration, select_scope};
 
 /// One scope the view resolves, in document order.
 pub(super) struct ScopeChoice {
@@ -34,26 +39,91 @@ pub(super) struct ScopeChoice {
     pub(super) requested: bool,
 }
 
+/// One table cell: its TSV text and its JSON value.
+pub(super) struct Cell {
+    text: String,
+    json: Value,
+}
+
+impl Cell {
+    /// A text cell.
+    pub(super) fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            json: Value::String(text.clone()),
+            text,
+        }
+    }
+
+    /// A text cell that is empty in TSV and `null` in JSON where absent.
+    pub(super) fn optional(text: Option<impl Into<String>>) -> Self {
+        text.map_or(Self::null(), Self::text)
+    }
+
+    /// An absent value.
+    pub(super) fn null() -> Self {
+        Self {
+            text: String::new(),
+            json: Value::Null,
+        }
+    }
+
+    /// A flag.
+    pub(super) fn flag(value: bool) -> Self {
+        Self {
+            text: if value { "yes" } else { "no" }.to_owned(),
+            json: Value::Bool(value),
+        }
+    }
+
+    /// A flag that may be unknown.
+    pub(super) fn tristate(value: Option<bool>) -> Self {
+        value.map_or_else(
+            || Self {
+                text: "unknown".to_owned(),
+                json: Value::Null,
+            },
+            Self::flag,
+        )
+    }
+
+    /// A count.
+    pub(super) fn count(value: usize) -> Self {
+        Self {
+            text: value.to_string(),
+            json: Value::from(value),
+        }
+    }
+
+    /// A value whose TSV text and JSON form differ.
+    pub(super) fn shown(text: impl Into<String>, json: Value) -> Self {
+        Self {
+            text: text.into(),
+            json,
+        }
+    }
+
+    /// A JSON-only value.
+    pub(super) fn json(json: Value) -> Self {
+        Self {
+            text: String::new(),
+            json,
+        }
+    }
+}
+
 /// One TSV table and the JSON array of the same rows.
 pub(super) struct Table {
     /// The `view` field of the query envelope.
     pub(super) view: &'static str,
-    /// TSV header cells.
+    /// Column names, in TSV and JSON.
     pub(super) header: &'static [&'static str],
-    /// Sanitized TSV rows.
-    pub(super) rows: Vec<Vec<String>>,
-    /// JSON objects for `--json`. Counts are numbers. Other cells match the TSV text.
-    pub(super) json_rows: Vec<serde_json::Value>,
+    /// Columns only the JSON rows carry, after `header`.
+    pub(super) json_only: &'static [&'static str],
+    /// One cell per column of `header`, then of `json_only`.
+    pub(super) rows: Vec<Vec<Cell>>,
     /// Standard-error note printed when `rows` is empty. Printed for `--json` too.
     pub(super) empty_note: &'static str,
-}
-
-/// A record id and the name `--scope`, `--config`, and seed flags match.
-pub(super) struct Labeled {
-    /// The record id.
-    pub(super) id: String,
-    /// The record name, absent when the record states none.
-    pub(super) name: Option<String>,
 }
 
 /// Loads a typed document for one semantic view.
@@ -82,11 +152,30 @@ fn read_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<CadIr, Applicatio
 /// An empty table still prints its header. The empty note goes to standard error.
 pub(super) fn emit(json_output: bool, table: &Table) -> Result<()> {
     if json_output {
-        print_json(table.view, &table.json_rows)?;
+        let names = table.header.iter().chain(table.json_only);
+        let rows: Vec<Value> = table
+            .rows
+            .iter()
+            .map(|row| {
+                Value::Object(
+                    names
+                        .clone()
+                        .zip(row)
+                        .map(|(name, cell)| ((*name).to_owned(), cell.json.clone()))
+                        .collect(),
+                )
+            })
+            .collect();
+        print_json(table.view, &rows)?;
     } else {
         println!("{}", table.header.join("\t"));
         for row in &table.rows {
-            println!("{}", row.join("\t"));
+            let cells: Vec<String> = row
+                .iter()
+                .take(table.header.len())
+                .map(|cell| super::cell(&cell.text))
+                .collect();
+            println!("{}", cells.join("\t"));
         }
     }
     if table.rows.is_empty() {
@@ -97,35 +186,31 @@ pub(super) fn emit(json_output: bool, table: &Table) -> Result<()> {
 
 /// The scopes a view walks.
 ///
-/// `--scope` matches an exact id, then a unique definition name, then a unique
-/// id suffix. `--config` matches the same way among configurations of the
-/// selected scope, or of the whole document when `--scope` is absent.
-/// A miss or an ambiguous token lists the candidates and fails.
+/// `--scope` and `--config` resolve by [`crate::selection`]. `--config`
+/// searches the configurations of the selected scope, or of the whole
+/// document when `--scope` is absent.
 pub(super) fn scope_choices(
     ir: &CadIr,
     scope: Option<&str>,
     config: Option<&str>,
 ) -> Result<Vec<ScopeChoice>> {
-    let selected = match scope {
-        Some(request) => Some(resolve_scope(ir, request)?),
-        None => None,
-    };
-    let requested = match config {
-        Some(request) => Some(resolve_configuration(ir, request, selected.as_ref())?),
-        None => None,
-    };
-    let requested_scope = requested
-        .as_ref()
-        .and_then(|id| configuration(ir, id))
-        .map(|record| record.scope.clone());
+    let selected = scope
+        .map(|request| select_scope(ir, "--scope", request))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let requested = config
+        .map(|request| select_configuration(ir, "--config", request, selected.as_ref()))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let requested_scope = requested.map(|record| &record.scope);
     let mut choices = Vec::new();
     for record in &ir.design.scopes {
         if selected.as_ref().is_some_and(|id| id != &record.definition) {
             continue;
         }
-        let requested_here = requested_scope.as_ref() == Some(&record.definition);
+        let requested_here = requested_scope == Some(&record.definition);
         let configuration = if requested_here {
-            requested.clone()
+            requested.map(|record| record.id.clone())
         } else {
             record.active_configuration.clone()
         };
@@ -137,260 +222,4 @@ pub(super) fn scope_choices(
         });
     }
     Ok(choices)
-}
-
-/// Resolves one configuration id.
-pub(super) fn resolve_configuration(
-    ir: &CadIr,
-    request: &str,
-    scope: Option<&ProductDefinitionId>,
-) -> Result<ConfigurationId> {
-    let records: Vec<&DesignConfiguration> = ir
-        .design
-        .configurations
-        .iter()
-        .filter(|record| scope.is_none_or(|scope| &record.scope == scope))
-        .collect();
-    let items: Vec<Labeled> = records
-        .iter()
-        .map(|record| Labeled {
-            id: record.id.as_str().to_owned(),
-            name: record.name.as_ref().map(|name| name.as_str().to_owned()),
-        })
-        .collect();
-    let index = resolve_index("configuration", request, &items)?;
-    Ok(records[index].id.clone())
-}
-
-/// Resolves one product-definition id.
-pub(super) fn resolve_scope(ir: &CadIr, request: &str) -> Result<ProductDefinitionId> {
-    let items: Vec<Labeled> = ir
-        .design
-        .scopes
-        .iter()
-        .map(|scope| Labeled {
-            id: scope.definition.as_str().to_owned(),
-            name: definition_label(ir, &scope.definition),
-        })
-        .collect();
-    let index = resolve_index("scope", request, &items)?;
-    Ok(ir.design.scopes[index].definition.clone())
-}
-
-fn configuration<'a>(ir: &'a CadIr, id: &ConfigurationId) -> Option<&'a DesignConfiguration> {
-    ir.design
-        .configurations
-        .iter()
-        .find(|record| &record.id == id)
-}
-
-/// Resolves `request` against `items`.
-///
-/// Exact id wins. A unique name wins next, and an ambiguous name does not fall
-/// through to id suffixes. A unique id suffix is last. An empty request matches
-/// nothing.
-pub(super) fn resolve_index(kind: &str, request: &str, items: &[Labeled]) -> Result<usize> {
-    if request.is_empty() {
-        bail!(
-            "no {kind} matches \"{request}\"; candidates: {}",
-            describe(items, None)
-        );
-    }
-    if let Some(index) = items.iter().position(|item| item.id == request) {
-        return Ok(index);
-    }
-    let names = indexes(items, |item| item.name.as_deref() == Some(request));
-    if names.len() == 1 {
-        return Ok(names[0]);
-    }
-    if names.len() > 1 {
-        bail!(ambiguous_message(kind, request, items, &names));
-    }
-    let suffixes = indexes(items, |item| item.id.ends_with(request));
-    if suffixes.len() == 1 {
-        return Ok(suffixes[0]);
-    }
-    if suffixes.len() > 1 {
-        bail!(ambiguous_message(kind, request, items, &suffixes));
-    }
-    bail!(
-        "no {kind} matches \"{request}\"; candidates: {}",
-        describe(items, None)
-    )
-}
-
-fn indexes(items: &[Labeled], keep: impl Fn(&Labeled) -> bool) -> Vec<usize> {
-    items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| keep(item))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-fn ambiguous_message(kind: &str, request: &str, items: &[Labeled], indexes: &[usize]) -> String {
-    format!(
-        "ambiguous {kind} \"{request}\"; candidates: {}",
-        describe(items, Some(indexes))
-    )
-}
-
-fn describe(items: &[Labeled], indexes: Option<&[usize]>) -> String {
-    let text = |item: &Labeled| match &item.name {
-        Some(name) if !name.is_empty() => format!("{} ({name})", item.id),
-        _ => item.id.clone(),
-    };
-    let parts: Vec<String> = match indexes {
-        Some(indexes) => indexes
-            .iter()
-            .filter_map(|index| items.get(*index))
-            .map(text)
-            .collect(),
-        None => items.iter().map(text).collect(),
-    };
-    if parts.is_empty() {
-        "(none)".to_owned()
-    } else {
-        parts.join(", ")
-    }
-}
-
-/// The definition's label, or its source name when it has no label.
-pub(super) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
-    let definition = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| &definition.id == id)?;
-    definition
-        .label
-        .clone()
-        .or_else(|| definition.source_name.clone())
-        .filter(|name| !name.is_empty())
-}
-
-/// `yes` or `no`.
-pub(super) fn yes_no(value: bool) -> &'static str {
-    if value {
-        "yes"
-    } else {
-        "no"
-    }
-}
-
-/// TSV cells with tabs and newlines replaced.
-pub(super) fn cells(values: &[&str]) -> Vec<String> {
-    values.iter().copied().map(super::cell).collect()
-}
-
-/// A JSON object. Keys stay in the order given; the envelope writer sorts them.
-pub(super) fn object(pairs: Vec<(&str, serde_json::Value)>) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    for (key, value) in pairs {
-        map.insert(key.to_owned(), value);
-    }
-    serde_json::Value::Object(map)
-}
-
-/// A JSON string.
-pub(super) fn json_text(text: impl Into<String>) -> serde_json::Value {
-    serde_json::Value::String(text.into())
-}
-
-/// A JSON number from a `u64`.
-pub(super) fn json_u64(value: u64) -> serde_json::Value {
-    serde_json::Value::Number(serde_json::Number::from(value))
-}
-
-/// The decimal text of `value`.
-pub(super) fn count_text(value: usize) -> Result<String> {
-    u64::try_from(value)
-        .map(|count| count.to_string())
-        .context("a count does not fit in u64")
-}
-
-/// `value` as a JSON number.
-pub(super) fn count_json(value: usize) -> Result<serde_json::Value> {
-    u64::try_from(value)
-        .map(json_u64)
-        .context("a count does not fit in u64")
-}
-
-/// An [`EditError`] as a query failure.
-pub(super) fn edit(error: EditError) -> anyhow::Error {
-    anyhow::Error::from(error)
-}
-
-/// Arrangements in force for `scope`, nearest configuration first, then the
-/// scope's active arrangements. At most one arrangement of each kind is kept.
-pub(super) fn arrangements_in_force<'a>(
-    ir: &'a CadIr,
-    scope: &ProductDefinitionId,
-    chain: &[&'a DesignConfiguration],
-) -> Vec<&'a Arrangement> {
-    let base = ir
-        .design
-        .scopes
-        .iter()
-        .find(|record| &record.definition == scope)
-        .map(|record| &record.active_arrangements);
-    let mut in_force = Vec::new();
-    for named in chain
-        .iter()
-        .map(|level| &level.active_arrangements)
-        .chain(base)
-    {
-        for id in named {
-            let Some(arrangement) = ir
-                .design
-                .arrangements
-                .iter()
-                .find(|candidate| &candidate.id == id)
-            else {
-                continue;
-            };
-            if !in_force
-                .iter()
-                .any(|held: &&Arrangement| replaces(held, arrangement))
-            {
-                in_force.push(arrangement);
-            }
-        }
-    }
-    in_force
-}
-
-fn replaces(held: &Arrangement, other: &Arrangement) -> bool {
-    held.kind.is_some() && held.kind == other.kind
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{resolve_index, Labeled};
-
-    fn labeled(id: &str, name: Option<&str>) -> Labeled {
-        Labeled {
-            id: id.to_owned(),
-            name: name.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn an_empty_selector_matches_nothing() {
-        let items = [labeled("test:query:parameter#w", Some("w"))];
-        let error = resolve_index("parameter", "", &items).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("no parameter matches"));
-        assert!(message.contains("test:query:parameter#w"));
-    }
-
-    #[test]
-    fn an_exact_name_beats_an_id_suffix() {
-        let items = [
-            labeled("test:query:parameter#raw", Some("raw")),
-            labeled("test:query:parameter#length", Some("w")),
-        ];
-        let index = resolve_index("parameter", "w", &items).unwrap();
-        assert_eq!(items[index].id, "test:query:parameter#length");
-    }
 }

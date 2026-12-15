@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cadmpeg_ir::report::Severity;
 
@@ -26,6 +27,46 @@ const LIST_BYTES: usize = 240;
 const ITEMS_KEPT: usize = 3;
 /// The longest message a listing prints whole, in bytes.
 const MESSAGE_BYTES: usize = 960;
+
+/// Whether the terminal lists each kind of note and each entity count, as
+/// `--verbose` asks.
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
+/// Lists each kind of note and each entity count on the terminal when
+/// `verbose` is set. Otherwise one summary line stands for each listing.
+pub(crate) fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, Ordering::Relaxed);
+}
+
+/// Whether the terminal lists each kind of note and each entity count.
+pub(super) fn verbose() -> bool {
+    VERBOSE.load(Ordering::Relaxed)
+}
+
+/// Write one line that counts `severities` by severity, most severe first.
+pub(super) fn write_summary(
+    writer: &mut impl Write,
+    heading: &str,
+    severities: impl IntoIterator<Item = Severity>,
+) -> io::Result<()> {
+    let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
+    for severity in severities {
+        *counts.entry(std::cmp::Reverse(severity)).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return Ok(());
+    }
+    let total: usize = counts.values().sum();
+    let counts = counts
+        .iter()
+        .map(|(severity, count)| format!("{count} {}", severity.0))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(
+        writer,
+        "{heading}: {total} ({counts}); --verbose lists them"
+    )
+}
 
 /// Where a command writes every note whole: the `--report` file, when it
 /// writes one.

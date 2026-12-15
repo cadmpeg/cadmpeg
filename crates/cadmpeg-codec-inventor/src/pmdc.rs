@@ -156,7 +156,7 @@ cadmpeg_core::named_optional_field!(deserialize_flags_extension, u32, "flags_ext
 /// Segment major versions 10 and 13 read with the version-15 field rules after
 /// the record framing removes the class-offset words of [`class_offsets`].
 pub(crate) const fn record_version_supported(version: u8) -> bool {
-    matches!(version, 10 | 13 | 15..=23 | 25 | 28..=31)
+    matches!(version, 10 | 13 | 15..=23 | 25..=31)
 }
 
 /// The zero u32 that segment major versions from 28 store after a record's `flags`.

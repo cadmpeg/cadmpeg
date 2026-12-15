@@ -217,6 +217,7 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(Selection {
         at: Anchor::Input,

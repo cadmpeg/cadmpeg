@@ -36,7 +36,7 @@ macro_rules! propagate_resource {
 /// Read `count` control points in the marker-selected form, scaling positions to
 /// millimetres. Token-space counterpart of [`read_control_points`].
 fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Option<ReadPoles3> {
-    let mut poles = ReadPoles3::empty(marker.rational());
+    let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
     for _ in 0..count {
         let mut comps = [0.0f64; 4];
         for comp in comps.iter_mut().take(marker.cp_dims()) {
@@ -288,7 +288,7 @@ fn cache_from_subtype_refs<T, E>(
     table: &toks::SubtypeTable,
     decode_scope: impl Fn(toks::SubtypeScope<'_>) -> Result<CacheLookup<T>, E>,
 ) -> Option<Result<T, E>> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = toks::SmallSeen::default();
     let mut pending = Vec::new();
     pending.push(toks::subtype_refs(toks));
     while let Some(references) = pending.last_mut() {

@@ -65,6 +65,15 @@ impl Transform2 {
             .then_some(Self { rows })
     }
 
+    /// Build an affine transform from finite coefficients. Every coefficient
+    /// is finite, so the rows keep the admission of [`Self::affine`] without
+    /// a check.
+    pub fn from_finite_rows(rows: [[FiniteReal; 3]; 2]) -> Self {
+        Self {
+            rows: rows.map(|row| row.map(FiniteReal::get)),
+        }
+    }
+
     /// The affine rows, without the constant bottom row.
     #[must_use]
     pub fn affine_rows(self) -> [[f64; 3]; 2] {
@@ -97,6 +106,32 @@ impl Transform2 {
             finite_dot([row[0], row[1]], components).map_or_else(|plain| plain, FiniteReal::get)
         };
         Point2::new(apply(self.rows[0]), apply(self.rows[1]))
+    }
+
+    /// Composes two-dimensional transforms as `self * right` for column-vector
+    /// application.
+    pub fn compose(self, right: Self) -> Result<Self, TransformError> {
+        let left = self.rows();
+        let right = right.rows();
+        let mut rows = [[FiniteReal::ZERO; 3]; 2];
+        for (row, values) in rows.iter_mut().enumerate() {
+            for (column, value) in values.iter_mut().enumerate() {
+                *value = finite_dot(left[row], std::array::from_fn(|inner| right[inner][column]))
+                    .map_err(|_| TransformError::NonFinite)?;
+            }
+        }
+        Ok(Self::from_finite_rows(rows))
+    }
+
+    /// Sign of the linear determinant; absent for a singular map.
+    /// Products retain their exponent range until cancellation is complete.
+    pub fn orientation(self) -> Option<f64> {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        let mut determinant = ExactSignedSum::default();
+        determinant.add_product(a, d);
+        determinant.add_product(-b, c);
+        let value = determinant.finish()?;
+        Some(value.rescale(value.exponent())?.get().signum())
     }
 }
 
@@ -637,6 +672,36 @@ mod tests {
         ])
         .expect("finite rows");
         assert_eq!(overflow.scaled_translation(scale), None);
+    }
+
+    #[test]
+    fn planar_transform_composition_and_orientation_check_singularity() {
+        use crate::math::Point2;
+
+        let translate = Transform2::affine([[1.0, 0.0, 3.0], [0.0, 1.0, -4.0]]).unwrap();
+        let shear = Transform2::affine([[2.0, 0.5, 0.0], [0.0, 3.0, 0.0]]).unwrap();
+        let composed = translate.compose(shear).expect("finite composition");
+        assert_eq!(
+            composed.apply_point(Point2::new(1.0, 2.0)),
+            Point2::new(6.0, 2.0)
+        );
+        assert_eq!(Transform2::identity().compose(shear), Ok(shear));
+        assert_eq!(shear.orientation(), Some(1.0));
+
+        let reflected = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -2.0, 5.0]]).unwrap();
+        assert_eq!(reflected.orientation(), Some(-1.0));
+
+        let singular = Transform2::affine([[1.0, 2.0, 3.0], [2.0, 4.0, 5.0]]).unwrap();
+        assert_eq!(singular.orientation(), None);
+
+        let near_cancel = Transform2::affine([[1e200, 1e200, 0.0], [1e200, 1e200, 0.0]]).unwrap();
+        assert_eq!(near_cancel.orientation(), None);
+
+        let tiny = Transform2::affine([[1e-200, 0.0, 0.0], [0.0, 1e-200, 0.0]]).unwrap();
+        assert_eq!(tiny.orientation(), Some(1.0));
+
+        let overflow = Transform2::affine([[1e200, 0.0, 0.0], [0.0, 1e200, 0.0]]).unwrap();
+        assert_eq!(overflow.compose(overflow), Err(TransformError::NonFinite));
     }
 }
 

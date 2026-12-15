@@ -929,6 +929,7 @@ fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance(
         let pools = super::AheadPools::new(
             2,
             writer.evaluation.counters().map(WorkBudget::remaining),
+            false,
             writer.budget,
         );
         let jobs = [0, 1];
@@ -958,6 +959,142 @@ fn a_relaxed_worker_fit_commits_the_strict_refusal_only_at_its_original_balance(
         assert_eq!(
             writer.evaluation.exact_curve_work.consumed(),
             if earlier == 0 { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn ahead_strict_curve_exhaustion_matches_serial() {
+    let linear = 1.0e-5;
+    let (mut ir, base_curve) = cylinder_on_spline_intersection(linear);
+    let base_record = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|c| c.id == base_curve)
+        .unwrap()
+        .clone();
+    let total_curves = 45_usize;
+    let mut curve_ids = vec![base_curve];
+    for idx in 1..total_curves {
+        let mut copy = base_record.clone();
+        copy.id =
+            CurveId::mint(format!("test:approximation:curve#cylinder-on-spline-{idx}")).unwrap();
+        curve_ids.push(copy.id.clone());
+        ir.geometry.curves.push(copy);
+    }
+    let curve_strs: Vec<&str> = curve_ids.iter().map(CurveId::as_str).collect();
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    // Measure strict work of one curve so strict_curve_work exhausts around curve #12.
+    let mut probe = Approximator::new(&ir, &context);
+    assert!(probe.exact_intersection(curve_strs[0]).is_some());
+    let per_curve_strict = probe.evaluation.strict_curve_work.consumed();
+    assert!(per_curve_strict > 0);
+    let strict_cap = per_curve_strict * 12 + per_curve_strict / 2;
+
+    let run_serial = || {
+        let mut app = Approximator::new(&ir, &context);
+        app.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
+        let curves: Vec<_> = curve_strs
+            .iter()
+            .map(|c| app.exact_intersection(c))
+            .collect();
+        (
+            curves,
+            app.evaluation.counters().map(WorkBudget::consumed),
+            app.budget.samples,
+            app.budget.poles,
+            app.free_form_curve_fits(),
+            app.resource_limit(),
+        )
+    };
+    let (expected, exp_work, exp_samples, exp_poles, exp_ff, exp_refusal) = run_serial();
+    assert!(expected.iter().all(Option::is_some));
+    assert_eq!(exp_ff.0, total_curves - 12);
+
+    for workers in [1_usize, 8_usize] {
+        let mut ahead = Approximator::new(&ir, &context);
+        ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
+        ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
+
+        if workers > 1 {
+            // Zero post-exhaustion curves (after the crossing wave) fall back to serial.
+            let mut post_exhaustion_hits = 0_usize;
+            let mut seen_post_exhaustion = false;
+            let mut post_exhaustion_misses = 0_usize;
+            for &c in &curve_strs {
+                let entry = &ahead.exact_ahead[c].value;
+                if let Some(fit) = entry {
+                    if fit.assumed_strict_exhausted {
+                        seen_post_exhaustion = true;
+                        post_exhaustion_hits += 1;
+                    }
+                } else if seen_post_exhaustion {
+                    post_exhaustion_misses += 1;
+                }
+            }
+            assert_eq!(
+                post_exhaustion_misses, 0,
+                "workers={workers}: post-exhaustion curves fell back to serial"
+            );
+            assert!(
+                post_exhaustion_hits >= total_curves - 12 - workers,
+                "workers={workers}: expected most post-exhaustion curves cached, got {post_exhaustion_hits}"
+            );
+        } else {
+            assert!(ahead.exact_ahead.is_empty());
+        }
+
+        let actual: Vec<_> = curve_strs
+            .iter()
+            .map(|c| ahead.exact_intersection(c))
+            .collect();
+        assert!(ahead.exact_ahead.is_empty());
+        assert_eq!(actual.len(), expected.len());
+        for (idx, (a, b)) in actual.iter().zip(&expected).enumerate() {
+            match (a, b) {
+                (Some(SolvedCurveGeometry::Nurbs(na)), Some(SolvedCurveGeometry::Nurbs(nb))) => {
+                    assert_eq!(na.degree(), nb.degree(), "curve {idx} degree");
+                    assert_eq!(
+                        na.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        nb.knots().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        "curve {idx} knots"
+                    );
+                    assert_eq!(
+                        na.pole_rows()
+                            .raw_points()
+                            .iter()
+                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                            .collect::<Vec<_>>(),
+                        nb.pole_rows()
+                            .raw_points()
+                            .iter()
+                            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                            .collect::<Vec<_>>(),
+                        "curve {idx} poles"
+                    );
+                }
+                _ => assert_eq!(a, b, "curve {idx}"),
+            }
+        }
+        assert_eq!(
+            ahead.evaluation.counters().map(WorkBudget::consumed),
+            exp_work,
+            "workers={workers} work mismatch"
+        );
+        assert_eq!(
+            ahead.budget.samples, exp_samples,
+            "workers={workers} samples"
+        );
+        assert_eq!(ahead.budget.poles, exp_poles, "workers={workers} poles");
+        assert_eq!(ahead.free_form_curve_fits(), exp_ff, "workers={workers} ff");
+        assert_eq!(
+            ahead.resource_limit(),
+            exp_refusal,
+            "workers={workers} refusal"
         );
     }
 }

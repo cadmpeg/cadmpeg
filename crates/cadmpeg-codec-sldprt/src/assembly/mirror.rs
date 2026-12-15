@@ -416,6 +416,7 @@ fn operands(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Ok(MirrorComponents {
         seeds: Selection {
