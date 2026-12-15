@@ -486,11 +486,11 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-32. Plate-and-bend face plate without relief, transition, corner, and plate-control records
 
-**Question.** What relief, transition, and corner values does a 17-property attached plate state when its slots 9, 10, 11, and 13 are null and slot 5 holds the joined-edge collection? What thickness side does a plate-side enumeration value 1 select?
+**Question.** What relief, transition, and corner values does a 17-property attached plate state when its slots 9, 10, 11, and 13 are null and slot 5 holds the joined-edge collection?
 
-**Known.** The form has the attachment control in slot 4, a one-item edge collection in slot 5, a nonempty edge collection in slot 7, an empty feature-dimension list in slot 8, and null slots 6, 9 through 14. Slot 2 holds the plate-side enumeration `(2, 1)`. The plate and bend values of section 13.5 take their relief, transition, and corner values from the records of slots 9, 10, and 11, which this form lacks.
+**Known.** The form has the attachment control in slot 4, a one-item edge collection in slot 5, a nonempty edge collection in slot 7, an empty feature-dimension list in slot 8, and null slots 6, 9 through 14. Slot 2 holds the plate-side enumeration `(2, 1)`, selecting thickness against the consumed sketch normal. The plate and bend values of section 13.5 take their relief, transition, and corner values from the records of slots 9, 10, and 11, which this form lacks.
 
-**Need.** A design that sets the relief, transition, and corner values of a plate-and-bend face record away from the document-style defaults, with the stored plate and bend records, shows whether null slots select the style values. A design with both plate-side values and the resulting solid shows the side of value 1.
+**Need.** A design that sets the relief, transition, and corner values of a plate-and-bend face record away from the document-style defaults, with the stored plate and bend records, shows whether null slots select the style values.
 
 ### DE-29. Bend with a result collection of its own
 

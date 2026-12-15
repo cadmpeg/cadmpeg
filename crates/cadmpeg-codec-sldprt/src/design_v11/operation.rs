@@ -102,6 +102,7 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let input = ConstructionInput {
         role: Some(InputRole {

@@ -2119,6 +2119,7 @@ mod tests {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .unwrap(),
             ),
@@ -2266,6 +2267,7 @@ mod tests {
             domain: None,
             witness: None,
             resolved: Some(vec![EntityRef::Body(id)]),
+            resolution: None,
         };
         let target = Selection {
             at: Anchor::Input,
@@ -2357,6 +2359,7 @@ mod tests {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .unwrap(),
             ),
@@ -2766,6 +2769,7 @@ mod tests {
                                 domain: None,
                                 witness: Some(witness_at([20.0, 15.0, 10.0])),
                                 resolved: None,
+                                resolution: None,
                             }])
                             .unwrap(),
                         ),

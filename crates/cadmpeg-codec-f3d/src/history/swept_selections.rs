@@ -137,6 +137,7 @@ impl Selected {
                 member_slots: member_slots(group, sources.faces),
                 slots: slots.to_vec(),
                 inferred,
+                member_evidence: Vec::new(),
             };
             self.groups.insert(native.to_owned(), selection);
         }
@@ -331,7 +332,7 @@ impl OperandSources<'_> {
             native_stream(&placement.id) == Some(stream)
                 && placement.entity_id.suffix() == operand.entity_id.suffix()
         });
-        let id = crate::ids::neutral_sketch_id(placements.next()?);
+        let id = crate::record_ids::neutral_sketch_id(placements.next()?);
         if placements.next().is_some() {
             return None;
         }

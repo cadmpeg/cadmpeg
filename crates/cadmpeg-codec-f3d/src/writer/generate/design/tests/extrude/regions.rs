@@ -92,6 +92,7 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 })
                 .collect(),
         )

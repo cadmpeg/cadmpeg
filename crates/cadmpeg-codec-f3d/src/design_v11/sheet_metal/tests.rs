@@ -1251,7 +1251,7 @@ fn with_sketch_and_curves(
         record_index: 20,
         paired_class_tag: "277".to_owned().try_into().unwrap(),
     };
-    let sketch_id = crate::ids::neutral_sketch_id(&placement);
+    let sketch_id = crate::record_ids::neutral_sketch_id(&placement);
     document.records.design_sketch_placements.push(placement);
     let mut entities = Vec::new();
     let mut entity_ids = Vec::new();

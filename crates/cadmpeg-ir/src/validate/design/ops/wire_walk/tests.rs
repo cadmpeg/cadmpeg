@@ -96,6 +96,7 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

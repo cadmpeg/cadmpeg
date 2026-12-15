@@ -176,7 +176,7 @@ pub(super) fn resolved_face_group(
 }
 
 /// The state and the faces of it that the body recipes of `group` select.
-pub(super) fn body_recipe_faces(
+pub(crate) fn body_recipe_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignBodyRecipeOperand],
@@ -235,7 +235,7 @@ pub(super) fn body_recipe_faces(
 
 /// The preceding state of `scope` and the faces of it that the operands of
 /// `group` select.
-pub(super) fn group_faces(
+pub(crate) fn group_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -620,7 +620,7 @@ pub(crate) fn historical_face_selection_with_native(
     if faces.is_empty() {
         return None;
     }
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let prefix = crate::ids::feature_input_prefix(&feature, previous_state_id);
     let mut historical_faces = Vec::new();
     for face in faces {
@@ -691,7 +691,7 @@ pub(crate) fn resolved_historical_split_face_target_group_with_updated_faces(
     if faces.is_empty() {
         return None;
     }
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let prefix = crate::ids::feature_input_prefix(&feature, previous_state_id);
     let mut historical_faces = Vec::new();
     for face in faces {
@@ -2127,7 +2127,7 @@ pub(crate) fn direct_face_selection<'a>(
     for operand in &matching {
         members.push((operand.id.as_str(), operand.resolved_face_slots.as_slice()));
     }
-    let feature_id = crate::ids::neutral_feature_id(scope);
+    let feature_id = crate::record_ids::neutral_feature_id(scope);
     let historical_face = |previous_state_id, slot| {
         crate::ids::history_input_face_id(
             &crate::ids::feature_input_prefix(&feature_id, previous_state_id),
@@ -2190,7 +2190,7 @@ pub(crate) mod tests {
         resolved_historical_split_face_target_group_with_updated_faces, stable_face_support_set,
     };
     use crate::ids::feature_input_topology_id;
-    use crate::ids::neutral_feature_id;
+    use crate::record_ids::neutral_feature_id;
     use crate::records::topology::face::DesignFaceOperand;
     use crate::records::{
         dimensions::DesignRecipeReference,

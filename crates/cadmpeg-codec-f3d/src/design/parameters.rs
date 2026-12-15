@@ -186,7 +186,7 @@ pub(crate) fn read(
             continue;
         };
         if let Some(ordinal) = inputs.ordinals.positions.get(&(stream, scope.record_index)) {
-            let feature = ids::neutral_feature_id(scope);
+            let feature = crate::record_ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);
         }
@@ -261,7 +261,7 @@ pub(crate) fn read(
             let driven = record.driving() == Some(false)
                 || reading.is_some_and(|reading| reading.driven);
             Parameter {
-                id: ids::neutral_parameter_id(record),
+                id: crate::record_ids::neutral_parameter_id(record),
                 record: record.id.clone(),
                 owner,
                 ordinal: bound.map_or(record.source_ordinal, |(owner, _)| owner.local_ordinal()),

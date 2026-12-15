@@ -1979,6 +1979,7 @@ mod tests {
                             domain: None,
                             witness: None,
                             resolved: None,
+                            resolution: None,
                         }])
                         .unwrap(),
                     ),

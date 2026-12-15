@@ -1200,91 +1200,123 @@ struct EdgeMerge {
     opposite_dir: bool,
 }
 
+const EDGE_SAMPLE_PARALLEL_THRESHOLD: usize = 64;
+const EDGE_SAMPLE_CHUNK: usize = 32;
+
+fn sample_edge_descriptor(
+    ws: &SewingWorkspace<'_>,
+    carrier_index: &ModelIndex<'_>,
+    edge_id: &EdgeId,
+    edge: &Edge,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<EdgeDescriptor>, CodecError> {
+    let Some(ends) = &edge.ends else {
+        return Ok(None);
+    };
+    let Some(coedge_id) = ws.coedge_by_edge.get(edge_id) else {
+        return Ok(None);
+    };
+    let Some(coedge) = ws.coedges.get(coedge_id) else {
+        return Ok(None);
+    };
+    let Some(&face_idx) = ws.face_by_loop.get(&coedge.owner_loop) else {
+        return Ok(None);
+    };
+    let surface_id = &ws.faces[&ws.face_slots[face_idx].face_id].surface;
+    let (Some(p_start), Some(p_end)) = (ws.vertex_point(&ends.start), ws.vertex_point(&ends.end))
+    else {
+        return Ok(None);
+    };
+    let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let eval_target = EdgeEvalTarget {
+        ws,
+        face_idx,
+        edge,
+        coedge,
+        surface_id,
+        carrier_index,
+    };
+    for step in 0..=EDGE_SAMPLES {
+        let frac = count_to_f64(step)? / EDGE_SAMPLES_F64;
+        let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
+            samples.clear();
+            break;
+        };
+        samples.push(pt);
+    }
+    if samples.len() < 2 {
+        return Ok(None);
+    }
+    let length: f64 = samples.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if !length.is_finite() || length <= EPS_ZERO_LENGTH_MM {
+        return Ok(None);
+    }
+    let v_tol = ws.vertices[&ends.start]
+        .tolerance
+        .map_or(0.0, PositiveLength::get)
+        .max(
+            ws.vertices[&ends.end]
+                .tolerance
+                .map_or(0.0, PositiveLength::get),
+        );
+    let e_tol = edge.tolerance.map_or(0.0, PositiveLength::get);
+    let tol = e_tol
+        .max(v_tol)
+        .max(ws.face_slots[face_idx].tolerance)
+        .max(MIN_SEW_TOLERANCE_MM)
+        .min(length * EDGE_SNAP_LENGTH_FRACTION);
+    let closed = ends.start == ends.end || p_start.distance(p_end) <= tol;
+    let (mut min_xyz, mut max_xyz) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for &p in &samples {
+        min_xyz[0] = min_xyz[0].min(p.x);
+        min_xyz[1] = min_xyz[1].min(p.y);
+        min_xyz[2] = min_xyz[2].min(p.z);
+        max_xyz[0] = max_xyz[0].max(p.x);
+        max_xyz[1] = max_xyz[1].max(p.y);
+        max_xyz[2] = max_xyz[2].max(p.z);
+    }
+    Ok(Some(EdgeDescriptor {
+        edge_id: edge_id.clone(),
+        face_idx,
+        start: p_start,
+        end: p_end,
+        samples,
+        length,
+        tol,
+        closed,
+        aabb_min: min_xyz,
+        aabb_max: max_xyz,
+    }))
+}
+
 fn match_and_merge_edges(
     ws: &mut SewingWorkspace<'_>,
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<EdgeMerge>, CodecError> {
     let mut descs = Vec::new();
-    for (edge_id, edge) in &ws.edges {
-        let Some(ends) = &edge.ends else {
-            continue;
-        };
-        let Some(coedge_id) = ws.coedge_by_edge.get(edge_id) else {
-            continue;
-        };
-        let Some(coedge) = ws.coedges.get(coedge_id) else {
-            continue;
-        };
-        let Some(&face_idx) = ws.face_by_loop.get(&coedge.owner_loop) else {
-            continue;
-        };
-        let surface_id = &ws.faces[&ws.face_slots[face_idx].face_id].surface;
-        let (Some(p_start), Some(p_end)) =
-            (ws.vertex_point(&ends.start), ws.vertex_point(&ends.end))
-        else {
-            continue;
-        };
-        let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
-        let eval_target = EdgeEvalTarget {
-            ws,
-            face_idx,
-            edge,
-            coedge,
-            surface_id,
-            carrier_index,
-        };
-        for step in 0..=EDGE_SAMPLES {
-            let frac = count_to_f64(step)? / EDGE_SAMPLES_F64;
-            let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
-                samples.clear();
-                break;
-            };
-            samples.push(pt);
+    if ws.edges.len() < EDGE_SAMPLE_PARALLEL_THRESHOLD {
+        for (edge_id, edge) in &ws.edges {
+            if let Some(desc) = sample_edge_descriptor(ws, carrier_index, edge_id, edge, ctx)? {
+                descs.push(desc);
+            }
         }
-        if samples.len() < 2 {
-            continue;
-        }
-        let length: f64 = samples.windows(2).map(|w| w[0].distance(w[1])).sum();
-        if !length.is_finite() || length <= EPS_ZERO_LENGTH_MM {
-            continue;
-        }
-        let v_tol = ws.vertices[&ends.start]
-            .tolerance
-            .map_or(0.0, PositiveLength::get)
-            .max(
-                ws.vertices[&ends.end]
-                    .tolerance
-                    .map_or(0.0, PositiveLength::get),
-            );
-        let e_tol = edge.tolerance.map_or(0.0, PositiveLength::get);
-        let tol = e_tol
-            .max(v_tol)
-            .max(ws.face_slots[face_idx].tolerance)
-            .max(MIN_SEW_TOLERANCE_MM)
-            .min(length * EDGE_SNAP_LENGTH_FRACTION);
-        let closed = ends.start == ends.end || p_start.distance(p_end) <= tol;
-        let (mut min_xyz, mut max_xyz) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for &p in &samples {
-            min_xyz[0] = min_xyz[0].min(p.x);
-            min_xyz[1] = min_xyz[1].min(p.y);
-            min_xyz[2] = min_xyz[2].min(p.z);
-            max_xyz[0] = max_xyz[0].max(p.x);
-            max_xyz[1] = max_xyz[1].max(p.y);
-            max_xyz[2] = max_xyz[2].max(p.z);
-        }
-        descs.push(EdgeDescriptor {
-            edge_id: edge_id.clone(),
-            face_idx,
-            start: p_start,
-            end: p_end,
-            samples,
-            length,
-            tol,
-            closed,
-            aabb_min: min_xyz,
-            aabb_max: max_xyz,
+    } else {
+        let edge_items: Vec<(&EdgeId, &Edge)> = ws.edges.iter().collect();
+        let chunks: Vec<&[(&EdgeId, &Edge)]> = edge_items.chunks(EDGE_SAMPLE_CHUNK).collect();
+        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
+            chunk
+                .iter()
+                .map(|&(edge_id, edge)| {
+                    sample_edge_descriptor(ws, carrier_index, edge_id, edge, ctx)
+                })
+                .collect::<Result<Vec<_>, CodecError>>()
         });
+        for chunk_result in results {
+            for desc in chunk_result?.into_iter().flatten() {
+                descs.push(desc);
+            }
+        }
     }
 
     // Sort by minimum X coordinate and sweep only overlapping AABBs within max tolerance.
