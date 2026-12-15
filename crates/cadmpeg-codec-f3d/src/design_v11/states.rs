@@ -65,7 +65,7 @@ use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::ResolvedState;
+use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -154,23 +154,26 @@ pub(crate) struct Projection {
     pub(crate) marks: Vec<super::exactness::Mark>,
 }
 
-/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
-/// `records` and `walk`, and to `losses` a note for each state it does not
-/// state. Returns the native records that the evaluations reference and the
-/// document does not hold, the number of line endpoints projected in their
-/// stored snapshots, and the exactness of the input faces it resolves.
-/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
-/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
-/// scope.
-pub(crate) fn project(
+pub(crate) struct PreparedScopeProjection {
+    evaluations: Vec<Evaluation>,
+    carried: Vec<UnknownRecord>,
+    projected_ends: usize,
+    losses: Vec<LossNote>,
+}
+
+pub(crate) enum PreparedScope {
+    Projected(PreparedScopeProjection),
+    Unread(LossNote),
+}
+
+pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projection, CodecError> {
+) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
@@ -200,8 +203,34 @@ pub(crate) fn project(
         Ok(Ok(())) if ctx.accept_trace(&local.take_trace()) => Ok(()),
         Ok(Ok(())) => Err(unfit()),
     };
-    match outcome {
-        Ok(()) => {
+    Ok(match outcome {
+        Ok(()) => PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }),
+        Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
+            "scope {}: the states after its timeline items are not stated: {reason}.",
+            scope.definition
+        ))),
+    })
+}
+
+pub(crate) fn commit_projection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    scope: &Scope,
+    prepared: PreparedScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    match prepared {
+        PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let mut marks = Vec::new();
@@ -212,14 +241,32 @@ pub(crate) fn project(
                 marks,
             })
         }
-        Err(reason) => {
-            losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
-                "scope {}: the states after its timeline items are not stated: {reason}.",
-                scope.definition
-            )));
+        PreparedScope::Unread(loss) => {
+            losses.push(loss);
             Ok(Projection::default())
         }
     }
+}
+
+/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
+/// `records` and `walk`, and to `losses` a note for each state it does not
+/// state. Returns the native records that the evaluations reference and the
+/// document does not hold, the number of line endpoints projected in their
+/// stored snapshots, and the exactness of the input faces it resolves.
+/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
+/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
+/// scope.
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    commit_projection(ctx, ir, scope, prepared, losses)
 }
 
 /// The identity prefix of the records of the document whose stored
@@ -310,8 +357,13 @@ fn role(operation: &FeatureOperation) -> Role {
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
             Some(
-                "NewComponent" | "Paste" | "CopyPaste" | "CutPaste" | "BodyToComponent"
-                | "Position",
+                "NewComponent"
+                | "Paste"
+                | "CopyPaste"
+                | "CutPaste"
+                | "BodyToComponent"
+                | "Position"
+                | "GeometricRelationship",
             ) => Role::Assembly,
             _ => Role::Geometry,
         },
@@ -856,7 +908,7 @@ struct Consumed {
 /// The one owner of the current bodies of each history in `held`, if any.
 fn history_owners(
     held: &[BTreeSet<BodyId>],
-    current: &ResolvedState,
+    current: &ResolvedStateView<'_>,
 ) -> Vec<Option<ProductDefinitionId>> {
     held.iter()
         .map(|bodies| {
@@ -883,7 +935,7 @@ impl Consumed {
         pairs: &BTreeMap<u64, HistoryPairOwner>,
         defined: &BTreeSet<&ProductDefinitionId>,
         history: Option<&ProductDefinitionId>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) {
         for key in self.placed.keys() {
             let pair = pairs.get(key);
@@ -1360,7 +1412,7 @@ struct Chain<'c, 'e> {
     /// The one owner of the current bodies of each history, if any.
     owners: &'c [Option<ProductDefinitionId>],
     consumed: &'c [Consumed],
-    current: &'c ResolvedState,
+    current: &'c ResolvedStateView<'c>,
 }
 
 impl Chain<'_, '_> {
@@ -1447,7 +1499,7 @@ impl<'r> Reader<'r, '_> {
             );
         }
         let current = ir
-            .resolved_current_state(&scope.definition, &scope.at)
+            .resolved_current_state_view(&scope.definition, &scope.at)
             .map_err(|error| {
                 CodecError::malformed(format_args!(
                     "F3D scope {} has no current state: {error}",
@@ -1627,7 +1679,7 @@ impl<'r> Reader<'r, '_> {
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Vec<Consumed> {
         let mut out = histories
             .iter()
@@ -1721,7 +1773,7 @@ impl<'r> Reader<'r, '_> {
         heads: &[Option<i64>],
         consumed: &[Consumed],
         wants: &[Vec<Option<Want>>],
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
         struct Attempt {
@@ -1848,7 +1900,6 @@ impl<'r> Reader<'r, '_> {
                 max_inflight_weight: Some(WINDOW),
             }
             .with_heavy_weight(8 << 20);
-            // The worker count is bounded by the length of the History slice.
             'waves: for end in [2 * workers, 4 * workers, parallel] {
                 let end = end.min(parallel);
                 let start = out.len();
@@ -2289,7 +2340,7 @@ impl<'r> Reader<'r, '_> {
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ResolvedState,
+        current: &ResolvedStateView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {

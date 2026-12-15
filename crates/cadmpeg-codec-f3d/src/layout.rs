@@ -224,6 +224,58 @@ pub(crate) mod sketch_geometry_group_short_tail {
     pub(crate) const OWNER_MARKER_VALUE: u8 = 1;
 }
 
+/// Byte offsets for the `sketch_derivation_prefix` record.
+///
+/// Spec §Records of a Sketch item. Record length 22 B.
+///
+/// ```text
+/// Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+/// ```
+pub(crate) mod sketch_derivation_prefix {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTION_FLAG: usize = 21;
+}
+
+/// Byte offsets for the `sketch_derivation_prefix_v4` record.
+///
+/// Spec §Records of a Sketch item. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+/// ```
+pub(crate) mod sketch_derivation_prefix_v4 {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `leading_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const LEADING_FLAG: usize = 21;
+    /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_PAIR: usize = 22;
+    /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTION_FLAG: usize = 24;
+}
+
+/// Byte offsets for the `sketch_derivation_result_map_prefix` record.
+///
+/// Spec §Records of a Sketch item. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the result map's primary indexed header. The result entries and the eight closing bytes follow the count.
+/// ```
+pub(crate) mod sketch_derivation_result_map_prefix {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `result_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const RESULT_COUNT: usize = 21;
+}
+
 /// Byte offsets for the `design_decal_scope_prefix` record.
 ///
 /// Spec §3.1. Record length 44 B.
@@ -3787,6 +3839,34 @@ pub(crate) mod timeline_body_owner_marked_prefix {
     pub(crate) const BODY_COUNT: usize = 25;
 }
 
+/// Byte offsets for the `timeline_group_prefix` record.
+///
+/// Spec §3.1. Record length 30 B.
+pub(crate) mod timeline_group_prefix {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 21;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 25;
+    /// Offset of `member_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MEMBER_COUNT: usize = 26;
+}
+
+/// Byte offsets for the `timeline_group_marked_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+pub(crate) mod timeline_group_marked_prefix {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Offset of `zero_u32` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_U32: usize = 21;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 25;
+}
+
 /// Byte offsets for the `timeline_owned_base_feature_typed_body_entry` record.
 ///
 /// Spec §3.1. Record length 55 B.
@@ -6016,20 +6096,16 @@ pub(crate) mod shifted_extrude_offset_283_two_sided_tail {
 
 /// Byte offsets for the `thread_compact_hole_owners_prefix` record.
 ///
-/// Spec §3.1. Record length 42 B.
+/// Spec §3.1. Record length 38 B.
 ///
 /// ```text
-/// Relative to the primary Thread indexed header. The designation starts at offset 42.
+/// Relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the designation follows the class.
 /// ```
 pub(crate) mod thread_compact_hole_owners_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 42;
     /// Offset of `prefix_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const PREFIX_WORD: usize = 29;
-    /// Offset of `form_marker` (`bytes[5]`). Spec §3.1.
-    pub(crate) const FORM_MARKER: usize = 33;
-    /// Offset of `form_token` (`bytes[4]`). Spec §3.1.
-    pub(crate) const FORM_TOKEN: usize = 38;
+    /// Offset of `side` (`u8`). Spec §3.1.
+    pub(crate) const SIDE: usize = 33;
 }
 
 /// Byte offsets for the `marked_thread_hole_companion_flags` record.
@@ -6082,34 +6158,32 @@ pub(crate) mod thread_hole_companion_tail {
 
 /// Byte offsets for the `thread_standard_scope_prefix` record.
 ///
-/// Spec §3.1. Record length 38 B.
+/// Spec §3.1. Record length 34 B.
 ///
 /// ```text
-/// Direct-prefix offsets are relative to the primary Thread indexed header. The three LP-UTF16 fields begin at offset 38 and are outside this fixed prefix.
+/// Direct-prefix offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 34, and the three LP-UTF16 fields follow the class.
 /// ```
 pub(crate) mod thread_standard_scope_prefix {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 38;
+    pub(crate) const LEN: usize = 34;
     /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_RUN_10: usize = 11;
     /// Offset of `fixed_scalar` (`f64`, little-endian). Spec §3.1.
     pub(crate) const FIXED_SCALAR: usize = 21;
-    /// Offset of `standard_marker` (`bytes[5]`). Spec §3.1.
-    pub(crate) const STANDARD_MARKER: usize = 29;
-    /// Offset of `standard_prefix_tail` (`bytes[4]`). Spec §3.1.
-    pub(crate) const STANDARD_PREFIX_TAIL: usize = 34;
+    /// Offset of `side` (`u8`). Spec §3.1.
+    pub(crate) const SIDE: usize = 29;
 }
 
 /// Byte offsets for the `thread_owner_marked_scope_prefix` record.
 ///
-/// Spec §3.1. Record length 42 B.
+/// Spec §3.1. Record length 38 B.
 ///
 /// ```text
-/// Offsets are relative to the primary Thread indexed header. The three LP-UTF16 fields begin at offset 42 and are outside this fixed prefix.
+/// Offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the three LP-UTF16 fields follow the class.
 /// ```
 pub(crate) mod thread_owner_marked_scope_prefix {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 42;
+    pub(crate) const LEN: usize = 38;
     /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
     pub(crate) const ZERO_RUN_9: usize = 11;
     /// Offset of `owner_marker` (`u32`, little-endian). Spec §3.1.
@@ -6118,10 +6192,8 @@ pub(crate) mod thread_owner_marked_scope_prefix {
     pub(crate) const SEPARATOR: usize = 24;
     /// Offset of `fixed_scalar` (`f64`, little-endian). Spec §3.1.
     pub(crate) const FIXED_SCALAR: usize = 25;
-    /// Offset of `form_marker` (`bytes[5]`). Spec §3.1.
-    pub(crate) const FORM_MARKER: usize = 33;
-    /// Offset of `form_token` (`bytes[4]`). Spec §3.1.
-    pub(crate) const FORM_TOKEN: usize = 38;
+    /// Offset of `side` (`u8`). Spec §3.1.
+    pub(crate) const SIDE: usize = 33;
 }
 
 /// Byte offsets for the `thread_standard_construction_tail` record.
@@ -6155,11 +6227,11 @@ pub(crate) mod thread_compact_construction_tail {
 /// Spec §3.1. Record length 42 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte after the third LP-UTF16 string. This class-specific tail keeps the standard one-group reference table while using the compact scalar and no-reference trailer lanes.
+/// Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard one-group reference table, the compact scalar lanes, and the counted face-group trailer.
 /// ```
 pub(crate) mod thread_standard_legacy_construction_tail {
-    /// Offset of `legacy_trailer` (`bytes[4]`). Spec §3.1.
-    pub(crate) const LEGACY_TRAILER: usize = 38;
+    /// Offset of `counted_trailer` (`bytes[4]`). Spec §3.1.
+    pub(crate) const COUNTED_TRAILER: usize = 38;
 }
 
 /// Byte offsets for the `thread_compact_legacy_construction_tail` record.
@@ -6167,11 +6239,11 @@ pub(crate) mod thread_standard_legacy_construction_tail {
 /// Spec §3.1. Record length 42 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte after the third LP-UTF16 string. This class-specific tail keeps the compact paired reference table while using the legacy scalar and no-reference trailer lanes.
+/// Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the compact paired reference table, the compact scalar lanes, and the counted face-group trailer.
 /// ```
 pub(crate) mod thread_compact_legacy_construction_tail {
-    /// Offset of `legacy_trailer` (`bytes[4]`). Spec §3.1.
-    pub(crate) const LEGACY_TRAILER: usize = 38;
+    /// Offset of `counted_trailer` (`bytes[4]`). Spec §3.1.
+    pub(crate) const COUNTED_TRAILER: usize = 38;
 }
 
 /// Byte offsets for the `edge_flange_fixed_operation_section` record.
@@ -8033,7 +8105,7 @@ pub(crate) mod paramesh_flagged_mesh_collection_prefix {
 /// Spec §3.1. Record length 50 B.
 ///
 /// ```text
-/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49.
+/// Offsets are relative to the Revolve primary indexed header. The marked angle-owner reference occupies offsets 39 through 49. The 350- and 372-byte token-independent frames use this prefix.
 /// ```
 pub(crate) mod referenced_angle_revolve_prologue {
     /// Offset of `marker` (`u8`). Spec §3.1.
@@ -11807,16 +11879,14 @@ pub(crate) mod rectangular_pattern_compact_extent_direction_record {
 
 /// Byte offsets for the `thread_compact_owned_scope_prefix` record.
 ///
-/// Spec §3.1. Record length 46 B.
+/// Spec §3.1. Record length 42 B.
 pub(crate) mod thread_compact_owned_scope_prefix {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 46;
+    pub(crate) const LEN: usize = 42;
     /// Offset of `prefix_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const PREFIX_WORD: usize = 33;
-    /// Offset of `form_marker` (`bytes[5]`). Spec §3.1.
-    pub(crate) const FORM_MARKER: usize = 37;
-    /// Offset of `form_token` (`bytes[4]`). Spec §3.1.
-    pub(crate) const FORM_TOKEN: usize = 42;
+    /// Offset of `side` (`u8`). Spec §3.1.
+    pub(crate) const SIDE: usize = 37;
 }
 
 /// Byte offsets for the `thread_owner_extended_scope_prefix` record.
@@ -14877,6 +14947,18 @@ pub(crate) mod coil_matrix_new_body_section {
     pub(crate) const SECTION_PLACEMENT: usize = 216;
     /// Offset of `section_shape` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SECTION_SHAPE: usize = 231;
+}
+
+/// Byte offsets for the `assembly_version_four_short_connector_prefix` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to a version-four connector with the five-zero prefix.
+/// ```
+pub(crate) mod assembly_version_four_short_connector_prefix {
+    /// Stated value of `zeros` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZEROS_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
 /// Byte offsets for the `pathless_attributed_external_placement_prefix` record.

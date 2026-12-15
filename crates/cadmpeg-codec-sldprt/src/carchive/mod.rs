@@ -49,6 +49,12 @@ pub(crate) struct Walk {
     pub(crate) sketch_profiles: Vec<SketchProfile>,
     /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
+    /// Walked `moFaceRef_c` face references, in stream order.
+    pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
+    pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
+    /// Class names known from `Config-N` and walked declarations, by u16 map tag.
+    pub(crate) known_tags: std::collections::HashMap<u16, String>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -56,6 +62,8 @@ pub(crate) struct Walk {
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
+    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
+    pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
@@ -240,11 +248,19 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let known_tags = r
+        .known
+        .iter()
+        .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
+        .collect();
     let walk = Walk {
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
+        face_refs: r.face_refs,
+        plane_face_refs: r.plane_face_refs,
+        known_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
@@ -255,6 +271,7 @@ fn read<'b>(
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
         scale_tails: r.scale_tails,
+        macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         #[cfg(test)]
         trace: r.trace,

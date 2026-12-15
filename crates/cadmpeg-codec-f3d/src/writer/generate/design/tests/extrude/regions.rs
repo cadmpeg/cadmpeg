@@ -53,8 +53,8 @@ fn divided() -> Source {
 fn boundary(uses: &[(&str, Option<(u32, u32)>)]) -> Vec<BoundaryUse> {
     uses.iter()
         .map(|(name, piece)| BoundaryUse {
-            entity: entity_id("profile", name),
-            fragment: piece.map(|(index, count)| Fragment { index, count }),
+            fragment: piece.map(|(index, count)| Fragment::of(index, count)),
+            ..BoundaryUse::whole(entity_id("profile", name))
         })
         .collect()
 }
@@ -92,6 +92,7 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 })
                 .collect(),
         )

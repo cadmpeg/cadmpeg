@@ -53,10 +53,7 @@ fn circle(name: usize) -> SketchEntity {
 fn boundary(names: &[usize]) -> Vec<BoundaryUse> {
     names
         .iter()
-        .map(|name| BoundaryUse {
-            entity: curve(*name),
-            fragment: None,
-        })
+        .map(|name| BoundaryUse::whole(curve(*name)))
         .collect()
 }
 
@@ -160,6 +157,7 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
         member_slots: vec![None],
         slots: vec![7, 9],
         inferred: false,
+        member_evidence: Vec::new(),
     };
     let whole = PlanarProfileRef::Sketch(sketch(1).id);
     let profiled = bound(faces, None, sketch(1), &[]);

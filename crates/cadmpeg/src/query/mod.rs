@@ -5,9 +5,9 @@
 //! `<stem>.fidelity.json` decode sidecar, or, for the CADIR views, a native
 //! CAD file. It detects which one it was given and prints one named view.
 //! Aggregate views print tab-separated rows. `params`, `features`, `history`,
-//! `assembly`, and `dependents` print TSV from the typed design. `item`,
-//! `graph`, and `join` print pretty-printed JSON records (or a TSV projection
-//! with `--fields`).
+//! `assembly`, and `dependents` print TSV from the typed design. `group`
+//! prints TSV counts. `item`, `graph`, and `join` print pretty-printed JSON
+//! records (or a TSV projection with `--fields`).
 //! It replaces ad-hoc `jq` path exploration: the view names are stable and
 //! each view's help states which artifact kinds it accepts.
 
@@ -17,6 +17,7 @@ mod document;
 mod features;
 mod fidelity;
 mod graph;
+mod group;
 mod history;
 mod item;
 mod join;
@@ -49,6 +50,7 @@ use dependents::DependentsArgs;
 use features::FeaturesArgs;
 use fidelity::FidelityArgs;
 use graph::GraphArgs;
+use group::GroupArgs;
 use history::HistoryArgs;
 use item::ItemArgs;
 use join::JoinArgs;
@@ -61,19 +63,50 @@ pub(crate) enum QueryView {
     /// Aggregate artifact projections with common input and output arguments.
     #[command(flatten)]
     Aggregate(AggregateView),
-    /// One record by id.
+    /// Records of one arena, by id or by field value.
     ///
     /// Arena names are the dotted keys from `query counts --json`
     /// (`<home>.<arena>` or `native.<codec>.<arena>`; a bare name means
     /// the arena in its home). IDs match exactly, or as a unique suffix of the
-    /// JSON-string `id` field. With no IDs, prints the first record;
-    /// `--head N` prints the first N. Default output is pretty-printed JSON
-    /// (blank-line separated), not TSV — nested records do not fit the other
-    /// views' table convention. `--fields a,b.c` projects those paths as TSV
-    /// (null/absent → empty cell; arrays/objects → compact JSON; tab/newline
-    /// in strings → `\t`/`\n`). Alias: `record` (also `get`).
+    /// JSON-string `id` field. With no IDs, prints the first record, or every
+    /// record that matches `--where`; `--head N` prints the first N.
+    /// `--where PATH=VALUE` keeps records whose field equals VALUE and applies
+    /// before that limit. Repeat `--where` to require every predicate. `null`,
+    /// `true`, `false`, and a finite JSON number are typed (`1` matches
+    /// `1.0`). Any other unquoted text is a string. A double-quoted value is a
+    /// JSON string (`"true"`, `"null"`, `"42"`). A missing field matches
+    /// nothing, including `null`. A path step through an array reads that key
+    /// of each element, and the predicate holds when one of the values
+    /// matches. A path that reaches no value in any record of the arena is an
+    /// error that lists the fields. An ID that exists and fails `--where` is
+    /// an error that names the record. An unknown ID keeps the miss error.
+    /// Default output is pretty-printed JSON (blank-line separated), not TSV —
+    /// nested records do not fit the other views' table convention.
+    /// `--fields a,b.c` projects those paths as TSV (null/absent → empty cell;
+    /// arrays/objects and paths through arrays → compact JSON; backslash, tab,
+    /// newline, and carriage return → `\\`, `\t`, `\n`, `\r`). No match
+    /// prints the header and `(no matching records)` on standard error.
+    /// Alias: `record` (also `get`).
     #[command(visible_alias = "record", alias = "get")]
     Item(ItemArgs),
+    /// Count records in one arena by the value at `--by PATH`.
+    ///
+    /// Accepts a CADIR document, a native CAD file, or `-` for a JSON document
+    /// on standard input. A string, number, boolean, and JSON null are
+    /// separate groups. `1` and `1.0` share a number group. The string `"1"`
+    /// does not. A missing field is `<missing>` (kind `missing`). An array is
+    /// `<array>`. An object is `<object>`. A path step through an array reads
+    /// that key of each element; a record counts once in each distinct value
+    /// it reaches. A path that reaches no value in any record is an error that
+    /// lists the fields. Rows sort by count descending, then by kind
+    /// (`missing`, `null`, `boolean`, `number`, `string`, `array`, `object`),
+    /// then by the value text. `--where` uses the same predicates as
+    /// `query item`. TSV columns are `value`, `kind`, and `count`, escaped as
+    /// in `query item --fields`. No match prints the header and
+    /// `(no matching records)` on standard error. `--json` adds
+    /// `total_records`, `matched_records`, and one `groups` entry per value
+    /// with `value`, `kind`, and `count`.
+    Group(GroupArgs),
     /// Fields of an entity type.
     ///
     /// `query schema types ARENA` prints what this binary's IR types allow — every
@@ -82,6 +115,10 @@ pub(crate) enum QueryView {
     /// operation is `.definition.operation.kind`. Bare `query schema` lists every
     /// `<home>.<arena>` and its element type; `sidecar` prints the
     /// `<stem>.fidelity.json` decode-sidecar shape.
+    ///
+    /// `--raw` prints the compiled JSON Schema for the neutral document or the
+    /// decode sidecar, with no report envelope. It conflicts with `--json`.
+    /// An arena filter and `schema file` refuse it.
     ///
     /// Native arena records are per-document. `query schema file FILE ARENA`
     /// infers each dotted path's presence, JSON type, an example, and a
@@ -127,32 +164,35 @@ pub(crate) enum QueryView {
     ///
     /// `--scope` matches an exact product-definition id, a unique definition
     /// name, or a unique id suffix. `--config` matches an exact configuration
-    /// id, a unique configuration name, or a unique id suffix. Values come from
-    /// `configured_parameters` when a configuration is in force. With none, an
-    /// arrangement in force supplies a stated value or expression and the base
-    /// `parameter_cache` supplies the rest. `driver` is `expression`, `driven`,
+    /// id, a unique configuration name, or a unique id suffix. A configuration
+    /// in force supplies the values it states. With none, an arrangement in
+    /// force supplies a stated value or expression, and the base parameter
+    /// values supply the rest. `driver` is `expression`, `driven`,
     /// `assigned`, or `unset`. `overridden` is `yes` when the selected
     /// configuration or an arrangement in force states the parameter.
     Params(ParamsArgs),
     /// Timeline features in timeline order.
     ///
-    /// A feature that no container places is omitted. `suppressed` is `yes` or
-    /// `no` under a configuration, and `yes`, `no`, or `unknown` on the base.
-    /// `state_status` is `current`, `stale`, `failed`, `stateless`, or `none`.
+    /// A feature that no container places is omitted. `suppressed` is `yes`,
+    /// `no`, or `unknown`. `status` is `current`, `stale`, `failed`,
+    /// `stateless`, or `none`.
     Features(FeaturesArgs),
     /// Current states and stored evaluations.
     ///
-    /// Rows follow scope order, then timeline position. `kind` is `current` or
-    /// `evaluation`. JSON rows add `base_depth` and `name`. `base_depth` is the
-    /// length of an evaluation's base chain, `0` for a current state or an
-    /// evaluation with no content, and `null` on a cycle or a missing evaluation.
+    /// Rows follow scope order, then timeline position. `kind` is
+    /// `current_state` or `evaluation`. `name` is the name of the feature the
+    /// row's position follows. `base_depth` is the length of an evaluation's
+    /// base chain, `0` for a current state or an evaluation with no content,
+    /// and empty (`null` in JSON) on a cycle or a missing evaluation.
     History(HistoryArgs),
     /// Placed occurrences, or a bill of materials with `--bom`.
     ///
-    /// The walk starts at each root product definition. `--config` resolves one
-    /// configuration and applies to occurrences whose owner scope holds it.
-    /// `transform_kind` is `identity`, `rigid`, `similarity`, or `affine`.
-    /// `--bom` prints `count` and `active_count`.
+    /// The walk starts at each root product definition, or at the `--scope`
+    /// definition. `--config` resolves one configuration and applies to
+    /// occurrences whose owner scope holds it. `path` joins the occurrences of
+    /// a path with ` > `. `name` is the occurrence name. `transform_kind` is
+    /// `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count`
+    /// and `active_count`.
     Assembly(AssemblyArgs),
     /// What reads a parameter or a feature, or what that seed reads.
     ///
@@ -197,7 +237,9 @@ pub(crate) enum AggregateView {
     Coverage(QueryArgs),
     /// Check errors and warnings.
     ///
-    /// Accepts a command report written by `check` or `convert`.
+    /// Accepts a command report written by `check` or `convert`. `index` is
+    /// the finding's position in the report, the value `repro --finding`
+    /// takes.
     Findings(QueryArgs),
     /// What was dropped or reduced.
     ///
@@ -206,12 +248,14 @@ pub(crate) enum AggregateView {
     /// Feature lowering rows of an export.
     ///
     /// Reads `export.lowering` from a command report written by `convert` or
-    /// `edit`, including a dry-run report. `-` reads standard input.
-    /// A report with no export section exits 2. An export that omits lowering
-    /// exits 2 and names the target writer when the report states one.
-    /// The table is one row per source feature. Freeze boundaries follow as a
-    /// second table when the report has any.
-    Lowering(QueryArgs),
+    /// `edit`, including a dry-run report. `-` reads standard input. Unknown
+    /// keys are ignored. A report with no export section exits 2 and states
+    /// the refusal of a refused report. A writer that reports no lowering
+    /// prints the header and a note that names the writer. The table is one
+    /// row per source feature. `--freeze-boundaries` prints one row per freeze
+    /// boundary instead. JSON carries both, with `report_status` and
+    /// `report_refusal` of the read report.
+    Lowering(lowering::LoweringArgs),
     /// Entity counts.
     ///
     /// Accepts a CADIR document or a native CAD file (arena lengths, including
@@ -225,7 +269,7 @@ pub(crate) enum AggregateView {
 pub(crate) struct QueryArgs {
     /// JSON file, or `-` for standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
@@ -235,7 +279,7 @@ pub(crate) struct QueryArgs {
 pub(crate) struct CadirQueryArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
-    /// Print the projected subtree as JSON instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
     /// Native decode selection.
@@ -280,7 +324,7 @@ struct ReportProbe {
     /// Binary that wrote the report. Optional: not every report carries one.
     #[serde(default)]
     generator: Option<String>,
-    /// `ok` | `refused`.
+    /// `ok`, `refused`, or `failed`.
     status: String,
     /// Null on success.
     #[serde(default)]
@@ -297,10 +341,118 @@ struct ReportProbe {
     inputs: Vec<LoadReportProbe>,
     #[serde(default)]
     check_report: Option<CheckReportProbe>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "export_section")]
     export: Option<ExportReportProbe>,
     #[serde(default)]
     measure: Option<MeasureProbe>,
+    #[serde(default)]
+    dry_run: Option<bool>,
+    #[serde(default)]
+    planned_outputs: Option<Vec<String>>,
+    /// The `edit` command's object, one shape per key.
+    #[serde(default)]
+    edit: Option<BTreeMap<String, SectionShape>>,
+    /// Top-level sections this probe does not read, one shape per key.
+    #[serde(skip)]
+    other_sections: BTreeMap<String, SectionShape>,
+}
+
+/// Top-level report keys that [`ReportProbe`] reads, and the envelope keys.
+const READ_REPORT_KEYS: &[&str] = &[
+    "ir_version",
+    "command",
+    "generator",
+    "status",
+    "refusal",
+    "summary",
+    "decode_report",
+    "read_report",
+    "sidecar_stale",
+    "inputs",
+    "check_report",
+    "export",
+    "measure",
+    "dry_run",
+    "planned_outputs",
+    "edit",
+];
+
+/// The shape of one JSON value, read without materializing it.
+enum SectionShape {
+    Null,
+    Array(u64),
+    Object(u64),
+    Scalar(String),
+}
+
+impl SectionShape {
+    fn display(&self) -> String {
+        match self {
+            Self::Null => "null".to_owned(),
+            Self::Array(len) => format!("{len} entries"),
+            Self::Object(len) => format!("object with {len} fields"),
+            Self::Scalar(text) => cell(text),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SectionShape {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ShapeVisitor;
+
+        impl<'de> Visitor<'de> for ShapeVisitor {
+            type Value = SectionShape;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<SectionShape, A::Error> {
+                let mut len = 0;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    len += 1;
+                }
+                Ok(SectionShape::Array(len))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<SectionShape, A::Error> {
+                let mut len = 0;
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                    len += 1;
+                }
+                Ok(SectionShape::Object(len))
+            }
+
+            fn visit_unit<E>(self) -> Result<SectionShape, E> {
+                Ok(SectionShape::Null)
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<SectionShape, E> {
+                Ok(SectionShape::Scalar(value.to_string()))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<SectionShape, E> {
+                Ok(SectionShape::Scalar(value.to_string()))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<SectionShape, E> {
+                Ok(SectionShape::Scalar(value.to_string()))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<SectionShape, E> {
+                Ok(SectionShape::Scalar(value.to_string()))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<SectionShape, E> {
+                Ok(SectionShape::Scalar(value.to_owned()))
+            }
+        }
+
+        deserializer.deserialize_any(ShapeVisitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -406,12 +558,28 @@ struct ContainerSummaryProbe {
     losses: Vec<LossProbe>,
 }
 
+/// The export section, which only a JSON object states; a value of another
+/// type states no section.
+fn export_section<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<ExportReportProbe>, D::Error> {
+    match Option::<Value>::deserialize(deserializer)? {
+        Some(section @ Value::Object(_)) => json::from_value(section)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+        _ => Ok(None),
+    }
+}
+
 #[derive(Deserialize)]
 struct ExportReportProbe {
     #[serde(default)]
     identity: Option<ExportIdentityProbe>,
     #[serde(default)]
     losses: Vec<LossProbe>,
+    /// Read by `query lowering` alone, so a malformed value fails only that view.
+    #[serde(default)]
+    lowering: Option<Value>,
 }
 
 #[derive(cadmpeg_derive::DeserializeTagged)]
@@ -497,28 +665,46 @@ struct LossProbe {
     count: Option<u64>,
 }
 
-/// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
-/// kind is not projected.
+/// Wire loss code: `{ kind: "namespaced", value: { namespace, code, kind } }`
+/// or `{ kind: "shared", value: { kind } }`; the loss taxonomy is not
+/// projected.
 #[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
-    value: NamespacedLossCodeProbe,
+    value: LossCodeValueProbe,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_loss_namespace, String, "namespace");
+cadmpeg_core::named_optional_field!(deserialize_loss_code, String, "code");
+cadmpeg_core::named_optional_field!(deserialize_loss_kind, String, "kind");
+
 #[derive(Deserialize, PartialEq, Eq)]
-struct NamespacedLossCodeProbe {
-    namespace: String,
-    code: String,
+struct LossCodeValueProbe {
+    #[serde(default, deserialize_with = "deserialize_loss_namespace")]
+    namespace: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_loss_code")]
+    code: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_loss_kind")]
+    kind: Option<String>,
 }
 
 impl LossCodeProbe {
+    /// The code as `--reject-*` refusals and the terminal listing name it.
     fn display(&self) -> String {
-        format!("{}/{}", self.value.namespace, self.value.code)
+        match (&self.value.namespace, &self.value.code) {
+            (Some(namespace), Some(code)) => {
+                cadmpeg_ir::report::strictness::code_name_in(namespace, code)
+            }
+            _ => cadmpeg_ir::report::strictness::code_name_in(
+                "shared",
+                self.value.kind.as_deref().unwrap_or_default(),
+            ),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{push_decode_dialect_summary, DecodeReportProbe};
+    use super::{push_dialect_layers_summary, DecodeReportProbe};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -559,26 +745,42 @@ mod tests {
         .unwrap();
         let mut rows = Vec::new();
 
-        push_decode_dialect_summary(&mut rows, &decode).unwrap();
-        let rows = rows
-            .into_iter()
-            .map(|(key, value)| (key, value.as_text().to_owned()))
+        push_dialect_layers_summary(&mut rows, "decode", decode.identity.dialects.as_ref())
+            .unwrap();
+        let json_only = rows
+            .iter()
+            .filter_map(|(key, value)| match value {
+                super::SummaryCell::JsonOnly(value) => Some((key.as_str(), value.get())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            json_only,
+            [(
+                "decode_dialects",
+                r#"{"primary":{"format":"f3d","dialect":"f3d:archive-2","declared":{"manifest_version":"2"},"admission":"admitted"},"extra":[{"format":"acis","dialect":"acis:sab-22300","declared":{"save_format":"22300"},"admission":{"unverified":{"using":"acis:sab-22200"}},"instance":"member:model.sab"}]}"#
+            )]
+        );
+        let tsv = rows
+            .iter()
+            .filter(|(_, value)| !matches!(value, super::SummaryCell::JsonOnly(_)))
+            .map(|(key, value)| (key.clone(), value.tsv()))
             .collect::<Vec<_>>();
 
         assert_eq!(
-            rows,
+            tsv,
             [
                 ("decode_dialect_layers".to_owned(), "2".to_owned()),
-                (
-                    "decode_dialects".to_owned(),
-                    r#"{"primary":{"format":"f3d","dialect":"f3d:archive-2","declared":{"manifest_version":"2"},"admission":"admitted"},"extra":[{"format":"acis","dialect":"acis:sab-22300","declared":{"save_format":"22300"},"admission":{"unverified":{"using":"acis:sab-22200"}},"instance":"member:model.sab"}]}"#.to_owned()
-                ),
                 ("decode_dialect_format".to_owned(), "f3d".to_owned()),
                 ("decode_dialect".to_owned(), "f3d:archive-2".to_owned()),
                 ("decode_dialect_admission".to_owned(), "admitted".to_owned()),
                 (
                     "decode_dialect_declared".to_owned(),
-                    r#"{"manifest_version":"2"}"#.to_owned()
+                    "manifest_version=2".to_owned()
+                ),
+                (
+                    "decode_dialect_extra".to_owned(),
+                    "acis:sab-22300".to_owned()
                 ),
             ]
         );
@@ -711,6 +913,7 @@ pub(crate) fn run(
     match view {
         QueryView::Aggregate(view) => run_aggregate(inputs, view),
         QueryView::Item(args) => item::run(inputs, args),
+        QueryView::Group(args) => group::run(inputs, args),
         QueryView::Schema(args) => schema::run(inputs, args),
         QueryView::Graph(args) => graph::run(inputs, args),
         QueryView::Join(args) => join::run(inputs, args),
@@ -736,6 +939,7 @@ fn run_aggregate(
             args,
             "coverage",
             "a command report or a .fidelity.json decode sidecar",
+            "cadmpeg convert FILE --to cadir --dry-run --report - | cadmpeg query coverage -",
             coverage,
         ),
         AggregateView::Findings(args) => run_report(
@@ -743,6 +947,7 @@ fn run_aggregate(
             args,
             "findings",
             "a command report written by `check` or `convert`",
+            "cadmpeg check FILE --json | cadmpeg query findings -",
             findings,
         ),
         AggregateView::Losses(args) => run_report(
@@ -750,6 +955,7 @@ fn run_aggregate(
             args,
             "losses",
             "a command report or a .fidelity.json decode sidecar",
+            "cadmpeg convert FILE --to cadir --dry-run --report - | cadmpeg query losses -",
             losses,
         ),
         AggregateView::Lowering(args) => lowering::run(inputs, args),
@@ -761,10 +967,12 @@ fn run_report(
     args: &QueryArgs,
     view: &str,
     accepts: &str,
+    produce: &str,
     project: fn(&Artifact, bool) -> Result<()>,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
     use crate::application::refusal::ApplicationError;
-    load::refuse_native(inputs, &args.file, view, accepts).map_err(ApplicationError::from)?;
+    load::refuse_native(inputs, &args.file, view, accepts, produce)
+        .map_err(ApplicationError::from)?;
     let bytes = read_input(&args.file).map_err(ApplicationError::from)?;
     let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
     project(&artifact, args.json).map_err(ApplicationError::from)
@@ -961,8 +1169,12 @@ fn gate_ir_version(sniff: &KindProbe, path: &Path) -> Result<()> {
 fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
     match sniff_kind(bytes, path)? {
         ArtifactKind::Report => {
-            let report: ReportProbe = json::from_slice(bytes)
+            let mut report: ReportProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the command report {}", path.display()))?;
+            let mut sections: BTreeMap<String, SectionShape> = json::from_slice(bytes)
+                .with_context(|| format!("parsing the command report {}", path.display()))?;
+            sections.retain(|key, _| !READ_REPORT_KEYS.contains(&key.as_str()));
+            report.other_sections = sections;
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => {
@@ -982,9 +1194,20 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
     }
 }
 
-/// Replaces TSV structure characters in free-form text with spaces.
-fn cell(text: &str) -> String {
-    text.replace(['\t', '\n', '\r'], " ")
+/// One TSV cell: a backslash, tab, newline, and carriage return become
+/// `\\`, `\t`, `\n`, and `\r`, so distinct texts stay distinct.
+pub(crate) fn cell(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn opt(text: Option<&String>) -> String {
@@ -1009,11 +1232,13 @@ fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
 }
 
 /// Text cells retain their display spelling; structured cells retain admitted JSON.
+/// A JSON-only cell repeats flat rows as one value and is left out of the table.
 #[derive(Serialize)]
 #[serde(untagged)]
 enum SummaryCell {
     Text(String),
     Structured(Box<serde_json::value::RawValue>),
+    JsonOnly(Box<serde_json::value::RawValue>),
 }
 
 impl From<String> for SummaryCell {
@@ -1029,11 +1254,33 @@ impl From<Box<serde_json::value::RawValue>> for SummaryCell {
 }
 
 impl SummaryCell {
-    fn as_text(&self) -> &str {
+    /// The TSV cell: text as is, and a structured value flattened to
+    /// comma-separated elements and `key=value` fields. `--json` keeps the
+    /// structure.
+    fn tsv(&self) -> String {
         match self {
-            Self::Text(text) => text,
-            Self::Structured(value) => value.get(),
+            Self::Text(text) => text.clone(),
+            Self::Structured(value) | Self::JsonOnly(value) => {
+                json::from_slice::<serde_json::Value>(value.get().as_bytes())
+                    .map_or_else(|_| cell(value.get()), |value| flat_cell(&value))
+            }
         }
+    }
+}
+
+fn flat_cell(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "null".to_owned(),
+        serde_json::Value::String(text) => cell(text),
+        serde_json::Value::Array(items) => {
+            items.iter().map(flat_cell).collect::<Vec<_>>().join(",")
+        }
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| format!("{}={}", cell(key), flat_cell(value)))
+            .collect::<Vec<_>>()
+            .join(","),
+        other => other.to_string(),
     }
 }
 
@@ -1080,37 +1327,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 )?;
             }
             match &report.decode_report {
-                Some(decode) => {
-                    if let Some(format) = decode.identity.format() {
-                        rows.push(("decode_format".to_owned(), cell(format).into()));
-                    }
-                    if let Some(transfer) = decode
-                        .transfer
-                        .as_ref()
-                        .and_then(|state| state.kind.as_ref())
-                    {
-                        rows.push(("decode_transfer".to_owned(), cell(transfer).into()));
-                    }
-                    if let Some(geometry) = decode
-                        .transfer
-                        .as_ref()
-                        .and_then(|state| state.geometry_transferred)
-                    {
-                        rows.push((
-                            "geometry_transferred".to_owned(),
-                            geometry.to_string().into(),
-                        ));
-                    }
-                    rows.push((
-                        "coverage_rows".to_owned(),
-                        decode.coverage.len().to_string().into(),
-                    ));
-                    rows.push((
-                        "decode_losses".to_owned(),
-                        decode.losses.len().to_string().into(),
-                    ));
-                    push_decode_dialect_summary(&mut rows, decode)?;
-                }
+                Some(decode) => push_decode_summary(&mut rows, decode, true)?,
                 None => rows.push(("decode_report".to_owned(), "null".to_owned().into())),
             }
             match &report.check_report {
@@ -1149,6 +1366,21 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
             }
             if let Some(measure) = &report.measure {
                 push_measure_summary(&mut rows, measure);
+            }
+            if let Some(dry_run) = report.dry_run {
+                rows.push(("dry_run".to_owned(), dry_run.to_string().into()));
+            }
+            if let Some(planned) = &report.planned_outputs {
+                rows.push((
+                    "planned_outputs".to_owned(),
+                    serde_json::value::to_raw_value(planned)?.into(),
+                ));
+            }
+            for (key, shape) in report.edit.iter().flatten() {
+                rows.push((format!("edit.{}", cell(key)), shape.display().into()));
+            }
+            for (key, shape) in &report.other_sections {
+                rows.push((format!("section.{}", cell(key)), shape.display().into()));
             }
             if let Some(export) = &report.export {
                 let (payload, target) = match &export.identity {
@@ -1214,20 +1446,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                 "not_run".to_owned().into(),
             ));
             match &sidecar.report {
-                Some(decode) => {
-                    if let Some(format) = decode.identity.format() {
-                        rows.push(("decode_format".to_owned(), cell(format).into()));
-                    }
-                    rows.push((
-                        "coverage_rows".to_owned(),
-                        decode.coverage.len().to_string().into(),
-                    ));
-                    rows.push((
-                        "decode_losses".to_owned(),
-                        decode.losses.len().to_string().into(),
-                    ));
-                    push_decode_dialect_summary(&mut rows, decode)?;
-                }
+                Some(decode) => push_decode_summary(&mut rows, decode, true)?,
                 None => rows.push(("report".to_owned(), "null".to_owned().into())),
             }
         }
@@ -1252,16 +1471,11 @@ fn summary_document(
         None => rows.push(("source".to_owned(), "null".to_owned().into())),
     }
     if let Some(report) = document.decode_report() {
-        rows.push(("decode_format".to_owned(), cell(report.format()).into()));
-        rows.push((
-            "decode_transfer".to_owned(),
-            report.depth().as_str().to_owned().into(),
-        ));
-        rows.push((
-            "geometry_transferred".to_owned(),
-            report.geometry_transferred().to_string().into(),
-        ));
-        push_dialect_layers_summary(&mut rows, "decode", report.dialects())?;
+        let decode: DecodeReportProbe =
+            json::from_value(json::to_value(report)?).context("reading the decode report")?;
+        let source_dialects = ir.source.as_ref().and_then(SourceMeta::dialects);
+        let distinct = decode.identity.dialects.as_ref() != source_dialects;
+        push_decode_summary(&mut rows, &decode, distinct)?;
     }
     let counts = load::arena_counts(ir);
     for home in cadmpeg_ir::ArenaHome::ALL {
@@ -1297,7 +1511,9 @@ fn emit_summary(rows: Vec<(String, SummaryCell)>, json_output: bool) -> Result<(
     } else {
         println!("field\tvalue");
         for (field, value) in rows {
-            println!("{field}\t{}", value.as_text());
+            if !matches!(value, SummaryCell::JsonOnly(_)) {
+                println!("{field}\t{}", value.tsv());
+            }
         }
     }
     Ok(())
@@ -1365,11 +1581,45 @@ fn push_measure_summary(rows: &mut Vec<(String, SummaryCell)>, measure: &Measure
     }
 }
 
-fn push_decode_dialect_summary(
+/// Decode identity, transfer, coverage, and loss rows. `dialects` is false when
+/// the source rows already name the same dialect layers.
+fn push_decode_summary(
     rows: &mut Vec<(String, SummaryCell)>,
     decode: &DecodeReportProbe,
+    dialects: bool,
 ) -> Result<()> {
-    push_dialect_layers_summary(rows, "decode", decode.identity.dialects.as_ref())
+    if let Some(format) = decode.identity.format() {
+        rows.push(("decode_format".to_owned(), cell(format).into()));
+    }
+    if let Some(transfer) = decode
+        .transfer
+        .as_ref()
+        .and_then(|state| state.kind.as_ref())
+    {
+        rows.push(("decode_transfer".to_owned(), cell(transfer).into()));
+    }
+    if let Some(geometry) = decode
+        .transfer
+        .as_ref()
+        .and_then(|state| state.geometry_transferred)
+    {
+        rows.push((
+            "geometry_transferred".to_owned(),
+            geometry.to_string().into(),
+        ));
+    }
+    rows.push((
+        "coverage_rows".to_owned(),
+        decode.coverage.len().to_string().into(),
+    ));
+    rows.push((
+        "decode_losses".to_owned(),
+        decode.losses.len().to_string().into(),
+    ));
+    if dialects {
+        push_dialect_layers_summary(rows, "decode", decode.identity.dialects.as_ref())?;
+    }
+    Ok(())
 }
 
 struct DialectLayersOutput<'a>(&'a DialectLayers);
@@ -1430,7 +1680,7 @@ fn push_dialect_layers_summary(
     let Some(layers) = layers else {
         rows.push((
             format!("{prefix}_dialects"),
-            serde_json::value::to_raw_value(&())?.into(),
+            SummaryCell::JsonOnly(serde_json::value::to_raw_value(&())?),
         ));
         return push_dialect_summary(rows, prefix, None);
     };
@@ -1440,9 +1690,23 @@ fn push_dialect_layers_summary(
     ));
     rows.push((
         format!("{prefix}_dialects"),
-        serde_json::value::to_raw_value(&DialectLayersOutput(layers))?.into(),
+        SummaryCell::JsonOnly(serde_json::value::to_raw_value(&DialectLayersOutput(
+            layers,
+        ))?),
     ));
-    push_dialect_summary(rows, prefix, Some(layers.primary()))
+    push_dialect_summary(rows, prefix, Some(layers.primary()))?;
+    let extra: Vec<&str> = layers
+        .iter()
+        .skip(1)
+        .map(|layer| layer.dialect().as_str())
+        .collect();
+    if !extra.is_empty() {
+        rows.push((
+            format!("{prefix}_dialect_extra"),
+            cell(&extra.join(",")).into(),
+        ));
+    }
+    Ok(())
 }
 
 fn push_dialect_summary(
@@ -1532,12 +1796,12 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
     let report = match artifact {
         Artifact::Report(report) => report,
         Artifact::Cadir(_) => bail!(
-            "a CADIR document has no findings; run: cadmpeg check FILE -o report.json \
+            "a CADIR document has no findings; run: cadmpeg check FILE --report report.json \
              && cadmpeg query findings report.json"
         ),
         Artifact::Sidecar(_) => bail!(
             "a decode sidecar has no check findings; run: cadmpeg check FILE \
-             -o report.json && cadmpeg query findings report.json \
+             --report report.json && cadmpeg query findings report.json \
              (a sidecar carries `coverage` and `losses`)"
         ),
     };
@@ -1548,8 +1812,10 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
     if json_output {
         let payload = rows
             .iter()
-            .map(|finding| {
+            .enumerate()
+            .map(|(index, finding)| {
                 cadmpeg_core::json!({
+                    "index": index,
                     "check": finding.check,
                     "rule": finding.rule,
                     "severity": finding.severity,
@@ -1560,10 +1826,10 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
             .collect();
         print_json("findings", serde_json::Value::Array(payload))?;
     } else {
-        println!("severity\tcheck\trule\tentity\tmessage");
-        for finding in rows {
+        println!("index\tseverity\tcheck\trule\tentity\tmessage");
+        for (index, finding) in rows.iter().enumerate() {
             println!(
-                "{}\t{}\t{}\t{}\t{}",
+                "{index}\t{}\t{}\t{}\t{}\t{}",
                 opt(finding.severity.as_ref()),
                 opt(finding.check.as_ref()),
                 opt(finding.rule.as_ref()),

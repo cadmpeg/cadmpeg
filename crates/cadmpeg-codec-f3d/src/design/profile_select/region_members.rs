@@ -31,6 +31,34 @@ pub(super) fn resolve(
     )
 }
 
+/// The curve identities that the region members of `profile` name and that
+/// no curve of `sketch` holds.
+pub(super) fn absent_members(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+) -> Vec<u32> {
+    let regions = profile
+        .planar_region_selection()
+        .and_then(crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions);
+    let (Some(regions), Ok(owner)) = (regions, u32::try_from(profile.entity_id.suffix())) else {
+        return Vec::new();
+    };
+    let mut absent = regions
+        .iter()
+        .flat_map(|region| &region.members)
+        .filter(|member| {
+            sketch_profile_member_entity(stream, owner, member, sketch, curves, entities).is_none()
+        })
+        .map(|member| member.curve_primary_id.get())
+        .collect::<Vec<_>>();
+    absent.sort_unstable();
+    absent.dedup();
+    absent
+}
+
 fn resolve_with_bridge(
     stream: &str,
     profile: &DesignSketchProfileOperand,

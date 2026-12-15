@@ -49,6 +49,11 @@ fn cadir_json_accepts_every_cadir_view() {
     success(["query", "summary", file]).stdout(predicate::str::contains("kind\tCADIR document"));
     success(["query", "item", file, "geometry.points", "point#1"])
         .stdout(predicate::str::contains("point#1"));
+    success(["query", "group", file, "geometry.points", "--by", "id"]).stdout(
+        "value\tkind\tcount\n\
+         point#1\tstring\t1\n\
+         point#2\tstring\t1\n",
+    );
     success([
         "query",
         "graph",
@@ -350,4 +355,152 @@ fn report_json_still_summarizes() {
     success(["query", "summary", path.to_str().unwrap()])
         .stdout(predicate::str::contains("kind\tcommand report"));
     success(["query", "findings", path.to_str().unwrap()]).success();
+}
+
+#[cfg(feature = "f3d")]
+mod f3d_corpus {
+    use std::path::PathBuf;
+
+    use crate::binary_support::cadmpeg;
+
+    fn combine_join() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/f3d/combine_join_control.f3d")
+    }
+
+    fn rows(args: &[&str]) -> Vec<(String, String)> {
+        let output = cadmpeg().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (field, value) = line.split_once('\t').expect("two columns");
+                assert!(!value.contains('\t'), "{line}");
+                (field.to_owned(), value.to_owned())
+            })
+            .collect()
+    }
+
+    /// The decode of this file charges warning losses; the dialect of its
+    /// source and of its decode is one Fusion manifest with two ACIS BREP
+    /// layers.
+    #[test]
+    fn native_summary_counts_decode_losses_and_states_dialects_once() {
+        let path = combine_join();
+        let summary = rows(&["query", "summary", path.to_str().unwrap()]);
+        let value = |field: &str| {
+            summary
+                .iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, value)| value.clone())
+        };
+        let losses: u64 = value("decode_losses")
+            .expect("decode_losses row")
+            .parse()
+            .unwrap();
+        assert!(losses > 0);
+        assert!(summary
+            .iter()
+            .all(|(field, _)| !field.ends_with("_dialects")));
+        assert!(
+            summary
+                .iter()
+                .all(|(_, value)| !value.starts_with('{') && !value.starts_with('[')),
+            "{summary:?}"
+        );
+        assert_eq!(
+            summary
+                .iter()
+                .filter(|(field, _)| field.ends_with("_dialect"))
+                .count(),
+            1,
+            "{summary:?}"
+        );
+        assert_eq!(
+            value("source_dialect_extra").as_deref(),
+            Some("acis:asm-binaryfile-4,acis:asm-binaryfile-4")
+        );
+    }
+
+    #[test]
+    fn from_cadir_reads_a_cadir_document_as_json() {
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("doc.cadir.json");
+        let dump = cadmpeg()
+            .args(["dump", combine_join().to_str().unwrap(), "-o"])
+            .arg(&cadir)
+            .output()
+            .unwrap();
+        assert!(dump.status.success());
+        let cadir = cadir.to_str().unwrap();
+        assert_eq!(
+            rows(&["query", "summary", cadir, "--from", "cadir"]),
+            rows(&["query", "summary", cadir])
+        );
+    }
+
+    /// A dry-run edit of `d1` reports the edit section and no planned
+    /// outputs.
+    #[test]
+    fn an_edit_report_summary_shows_the_edit_and_dry_run_sections() {
+        let edit = cadmpeg()
+            .args(["edit", combine_join().to_str().unwrap()])
+            .args([
+                "--set",
+                "d1=12mm",
+                "--to",
+                "cadir",
+                "--dry-run",
+                "--report",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            edit.status.success(),
+            "{}",
+            String::from_utf8_lossy(&edit.stderr)
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let report = directory.path().join("edit.json");
+        std::fs::write(&report, &edit.stdout).unwrap();
+        let summary = rows(&["query", "summary", report.to_str().unwrap()]);
+        let value = |field: &str| {
+            summary
+                .iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("command"), Some("edit"));
+        assert_eq!(value("dry_run"), Some("true"));
+        assert_eq!(value("planned_outputs"), Some(""));
+        assert!(value("edit.applied_edits").is_some_and(|text| text.ends_with(" entries")));
+        assert!(value("edit.affected_features").is_some());
+        assert!(
+            summary
+                .iter()
+                .all(|(_, value)| !value.starts_with('{') && !value.starts_with('[')),
+            "{summary:?}"
+        );
+    }
+
+    #[test]
+    fn losses_on_a_native_file_names_the_producing_command() {
+        let path = combine_join();
+        let output = cadmpeg()
+            .args(["query", "losses", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let produce = format!(
+            "run: cadmpeg convert {} --to cadir --dry-run --report - | cadmpeg query losses -",
+            path.display()
+        );
+        assert!(stderr.contains(&produce), "{stderr}");
+    }
 }

@@ -121,6 +121,7 @@ fn picked(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -269,6 +270,7 @@ impl Projection<'_> {
             Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
         };
         Ok(Sketch {
+            loops: Vec::new(),
             id: id.clone(),
             owner: owner.clone(),
             name: None,

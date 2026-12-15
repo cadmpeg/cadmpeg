@@ -1965,3 +1965,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 }
 
 mod current_body;
+mod geometric_relationship;

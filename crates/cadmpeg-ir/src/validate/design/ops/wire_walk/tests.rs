@@ -85,8 +85,8 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
             sketch: id(sketch),
             region: SketchRegion {
                 outer: vec![BoundaryUse {
-                    entity: id(ent),
-                    fragment: Some(Fragment { index: 0, count: 1 }),
+                    fragment: Some(Fragment::of(0, 1)),
+                    ..BoundaryUse::whole(id(ent))
                 }],
                 holes: Vec::new(),
             },
@@ -96,6 +96,7 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -519,6 +520,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     });
 
     ir.design.sketches.push(Sketch {
+        loops: Vec::new(),
         id: id::<SketchId>("sk1"),
         owner: fid.clone(),
         name: None,

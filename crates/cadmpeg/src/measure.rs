@@ -116,9 +116,14 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        crate::commands::admit_report_destination(command.report, true)?;
+        crate::commands::admit_report_destination(
+            command.report,
+            Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+        )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
-            report.check(command.path)?;
+            report
+                .check(command.path)
+                .map_err(|error| crate::commands::report_destination_refused(&error))?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(
@@ -130,10 +135,20 @@ pub(crate) fn measure(
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
         }
+        if command.history.needs_design() {
+            require_design(&loaded, command.path)?;
+        }
         let selected =
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
-        if let Some(warning) = selected.as_ref().and_then(history::MeasuredState::warning) {
+        let warning = match &selected {
+            Some(state) => state.warning(),
+            None => history::stale_current_warning(&loaded.ir),
+        };
+        if let Some(warning) = warning {
             eprintln!("{warning}");
+        }
+        if let Some(note) = selected.as_ref().and_then(history::MeasuredState::note) {
+            eprintln!("{note}");
         }
         let selection = command.selection.resolve(&loaded.ir)?;
         let geometry_transferred = loaded
@@ -186,13 +201,14 @@ pub(crate) fn measure(
         let mut stdout = io::stdout();
         match command.output {
             Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
-            Output::Tsv => {
-                write!(
+            Output::Tsv => match &mesh_report {
+                Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
+                None => write!(
                     stdout,
                     "{}",
                     render::tsv(&report, command.selection.level())
-                )?;
-            }
+                )?,
+            },
             Output::Text => {
                 if let Some(state) = &selected {
                     writeln!(stdout, "{}", state.line())?;
@@ -229,11 +245,13 @@ impl Session<'_> {
     }
 }
 
-/// Refuse a document that holds no geometry, for `diff --geometry`.
-fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
+/// Refuse a document that holds no geometry, for `diff --geometry`. The
+/// refusal names `path`.
+fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
     if !loaded.ir.scope().model {
         return Err(
             ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+                input: Some(path.display().to_string()),
                 depth: DepthReport {
                     needed: DecodeDepth::Geometry,
                     recorded: DecodeDepth::Container,
@@ -244,6 +262,29 @@ fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
         );
     }
     Ok(())
+}
+
+/// Refuse a document whose recorded scope excludes design, for `diff --design`
+/// and for `measure` with a history selector.
+///
+/// A native file decoded at design depth keeps `scope.design` even when its
+/// design arenas are empty. Only a document that recorded a shallower scope
+/// is refused. The refusal names `path`.
+pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
+    if loaded.ir.scope().design {
+        return Ok(());
+    }
+    Err(
+        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            input: Some(path.display().to_string()),
+            depth: DepthReport {
+                needed: DecodeDepth::Design,
+                recorded: loaded.ir.scope().depth(),
+            },
+            decode_report: loaded.reported_decode().cloned(),
+        })
+        .with_load(loaded),
+    )
 }
 
 /// Measure the loaded document under one session.

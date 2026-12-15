@@ -869,7 +869,7 @@ pub(crate) fn synthetic_framed_deformable_surface_smbh(mode: i64) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_revision_deformable_surface_smbh() -> Vec<u8> {
+pub(crate) fn synthetic_revision_deformable_surface_with_revision_smbh(revision: i64) -> Vec<u8> {
     let mut bytes = synthetic_minimal_deformable_surface_smbh();
     let start = asm_header::record_stream_start(&bytes).unwrap();
     let limit = asm_header::solved_record_limit(&bytes).unwrap();
@@ -889,7 +889,7 @@ pub(crate) fn synthetic_revision_deformable_surface_smbh() -> Vec<u8> {
     t_ref(&mut surface, -1);
     surface.push(0x0f);
     t_ident(&mut surface, "defm_spl_sur");
-    t_long(&mut surface, 22_506);
+    t_long(&mut surface, revision);
     t_ident(&mut surface, "cone");
     t_pos(&mut surface, [0.0, 0.0, 0.0]);
     t_vec(&mut surface, [0.0, 0.0, 1.0]);

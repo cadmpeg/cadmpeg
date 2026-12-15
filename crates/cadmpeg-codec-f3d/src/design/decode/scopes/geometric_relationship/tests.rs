@@ -548,3 +548,31 @@ fn linear_assumptions_preserve_constraints_and_report_reference_pairs() {
         }
     }
 }
+
+#[test]
+fn operand_occurrence_path_is_decoded_from_version_four_operation_tables() {
+    let mut table_a = Vec::new();
+    table_a.extend_from_slice(&3_u32.to_le_bytes());
+    table_a.extend_from_slice(b"300");
+    table_a.extend_from_slice(&u64::from(TABLE_A).to_le_bytes());
+    table_a.extend_from_slice(&4_u32.to_le_bytes());
+    table_a.extend_from_slice(b"Body");
+    table_a.extend_from_slice(&[0_u8; 6]);
+    table_a.extend_from_slice(&0_u32.to_le_bytes()); // deps
+    table_a.extend_from_slice(&2_u32.to_le_bytes()); // path_count = 2
+    for placement_idx in [12_u32, 34_u32] {
+        table_a.push(1);
+        table_a.extend_from_slice(&placement_idx.to_le_bytes());
+        table_a.extend_from_slice(&[0_u8; 6]);
+    }
+    table_a.push(2); // PATH_ORDINAL_FIELD
+    table_a.extend_from_slice(&2_u32.to_le_bytes());
+    table_a.extend_from_slice(&0_u32.to_le_bytes());
+    table_a.extend_from_slice(&1_u32.to_le_bytes());
+    table_a.push(1);
+    table_a.extend_from_slice(&ROOT_TABLE.to_le_bytes());
+    table_a.extend_from_slice(&[0_u8; 6]);
+
+    let relationship = crate::xref::operation_pose::path_record_indices(&table_a);
+    assert_eq!(relationship, Some(vec![12, 34]));
+}

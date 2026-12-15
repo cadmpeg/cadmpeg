@@ -726,20 +726,19 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
     expect_refusal(&source_expression, "Expression::Source");
 
     for (fragment, holes, reason) in [
-        (Some(Fragment { index: 0, count: 2 }), false, "fragmented"),
+        (Some(Fragment::of(0, 2)), false, "fragmented"),
         (None, true, "holes"),
     ] {
         let mut selection = base.clone();
         let boundary = BoundaryUse {
-            entity: design::entity_id("Sketch001-0"),
             fragment,
+            ..BoundaryUse::whole(design::entity_id("Sketch001-0"))
         };
         let inner = if holes {
             append_annulus(&mut selection, 0.0);
-            vec![vec![BoundaryUse {
-                entity: design::entity_id("Sketch001-inner"),
-                fragment: None,
-            }]]
+            vec![vec![BoundaryUse::whole(design::entity_id(
+                "Sketch001-inner",
+            ))]]
         } else {
             Vec::new()
         };

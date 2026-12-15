@@ -1,8 +1,8 @@
 # cadmpeg-protein
 
-Read-only, schema-driven decoder for Autodesk Protein appearance and material asset packages.
+`cadmpeg-protein` provides a read-only, schema-driven decoder for Autodesk Protein appearance and material asset packages.
 
-Reads the ZIP-packaged XML schema definitions and paged `InstanceProperties` binary stream used inside Autodesk Fusion (`.f3d`) and Autodesk Inventor (`.ipt`/`.iam`) files, returning typed asset records (`DecodedRecord`) with preserved connection identifiers. Higher-level container opening, image decoding, and body/face appearance joins are handled by the calling format codec (`cadmpeg-codec-f3d`, `cadmpeg-codec-inventor`).
+The crate reads the ZIP-packaged XML schema definitions and paged `InstanceProperties` binary stream used inside Autodesk Fusion (`.f3d`) and Autodesk Inventor (`.ipt`/`.iam`) files, returning typed asset records (`DecodedRecord`) with preserved connection identifiers. Higher-level container opening, image decoding, and body/face appearance joins are handled by the calling format codec (`cadmpeg-codec-f3d`, `cadmpeg-codec-inventor`).
 
 ## Install
 
@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Reference` | empty value bytes | `Reference` |
 | `TextureURI` | kind `0` list or kind `1` path | `TextureUri(Vec<String>)` |
 
-Multi-value properties (`allowmultiplevalues="true"`, excluding `TextureURI`) decode as `Multiple(Vec<PropertyValue>)`. Connectable properties and `Reference` values carry trailing connection IDs preserved in `DecodedProperty::connections`. Floating-point values must be finite; malformed framing or XML returns `CodecError::Malformed`, and cap violations return `CodecError::ResourceLimit`.
+Multi-value properties (`allowmultiplevalues="true"`, excluding `TextureURI`) decode as `Multiple(Vec<PropertyValue>)`. Connectable properties and `Reference` values include trailing connection IDs preserved in `DecodedProperty::connections`. Floating-point values must be finite; malformed framing or XML returns `CodecError::Malformed`, and cap violations return `CodecError::ResourceLimit`.
 
 ## Documentation
 

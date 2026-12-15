@@ -1060,6 +1060,7 @@ fn whole(sketch: &SketchId) -> Selection<Ordered> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .expect("one pick"),
         ),
