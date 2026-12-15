@@ -30,7 +30,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::Brep;
-use crate::decode::geometry_admission::{self, Note};
+use crate::geometry_admission::{self, Note};
 
 use super::StateRecords;
 

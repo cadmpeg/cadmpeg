@@ -2476,10 +2476,15 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
                 }) else {
                     continue;
                 };
+                let range = edge
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .and_then(ordered_parameter_range)
+                    .unwrap_or_else(|| context.parameter_range().endpoints());
                 (
                     [first_support, second_support],
                     [start_point, end_point],
-                    context.parameter_range().endpoints(),
+                    range,
                     tolerance,
                 )
             }

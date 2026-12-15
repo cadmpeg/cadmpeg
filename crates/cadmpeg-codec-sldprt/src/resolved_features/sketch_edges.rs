@@ -460,6 +460,7 @@ pub(super) fn project_edge(
         Some(other) => cadmpeg_core::text::NonBlankString::new(format!("{other:?}"))
             .map(SketchGeometry::native),
     };
+    let mut start_aligned = true;
     let projected = (|| match curve {
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) => {
             let center = circle_curve.center().get();
@@ -479,27 +480,63 @@ pub(super) fn project_edge(
                     .ok()?,
                 )
             } else {
-                let start_angle = (start.v - center.v).atan2(start.u - center.u);
-                let end_angle = match edge
+                let handedness = projected_handedness(
+                    *circle_curve.frame().axis().as_raw(),
+                    *circle_curve.frame().reference().as_raw(),
+                    u_axis,
+                    v_axis,
+                );
+                let (arc_start_aligned, start_angle, end_angle) = match edge
                     .param_range()
                     .map(cadmpeg_ir::units::FiniteVector::get)
                     .filter(|[start, end]| start != end)
                 {
                     Some([start_parameter, end_parameter]) => {
-                        let handedness = projected_handedness(
-                            *circle_curve.frame().axis().as_raw(),
-                            *circle_curve.frame().reference().as_raw(),
-                            u_axis,
-                            v_axis,
-                        );
-                        let sweep = end_parameter - start_parameter;
-                        nearest_turn(
-                            (end.v - center.v).atan2(end.u - center.u),
-                            start_angle + if handedness < 0.0 { -sweep } else { sweep },
-                        )
+                        let signed_sweep = if handedness < 0.0 {
+                            -(end_parameter - start_parameter)
+                        } else {
+                            end_parameter - start_parameter
+                        };
+                        let arc_start_aligned = signed_sweep >= 0.0;
+                        let (ccw_start, ccw_end) = if arc_start_aligned {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
+                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
+                        let end_nearest = nearest_turn(end_raw, start_angle + signed_sweep.abs());
+                        let end_angle = if end_nearest > start_angle {
+                            end_nearest
+                        } else {
+                            let wrap =
+                                (end_nearest - start_angle).rem_euclid(std::f64::consts::TAU);
+                            start_angle
+                                + if wrap > 0.0 {
+                                    wrap
+                                } else {
+                                    std::f64::consts::TAU
+                                }
+                        };
+                        (arc_start_aligned, start_angle, end_angle)
                     }
-                    None => (end.v - center.v).atan2(end.u - center.u),
+                    None => {
+                        let arc_start_aligned = handedness >= 0.0;
+                        let (ccw_start, ccw_end) = if arc_start_aligned {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
+                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
+                        let sweep = (end_raw - start_angle).rem_euclid(std::f64::consts::TAU);
+                        if sweep <= 0.0 {
+                            return line();
+                        }
+                        (arc_start_aligned, start_angle, start_angle + sweep)
+                    }
                 };
+                start_aligned = arc_start_aligned;
                 Some(
                     SketchGeometry::try_from(SketchGeometryDefinition::Arc {
                         center,
@@ -597,7 +634,7 @@ pub(super) fn project_edge(
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) | None => line(),
         Some(_) => native,
     })();
-    projected.map(|geometry| (geometry, true))
+    projected.map(|geometry| (geometry, start_aligned))
 }
 
 /// The angle congruent to `angle` modulo a full turn that lies nearest `target`.

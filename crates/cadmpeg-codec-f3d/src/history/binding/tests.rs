@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::dense::DenseId;
-use super::{
-    decode_slots, Binder, HistoricalRecordArchive, Slots, Statistics, MAX_HISTORY_BINDING_WORK,
-};
+use super::{decode_slots, Binder, Slots, Statistics, MAX_HISTORY_BINDING_WORK};
+use crate::history_records::archive::HistoricalRecordArchive;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use std::collections::BTreeMap;
@@ -195,7 +194,7 @@ fn compare_step(
         .map(|(&slot, record)| (slot, record.clone()))
         .collect();
     let versions_a: BTreeMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
-    let versions_a_fast: super::FastMap<i64, i64> =
+    let versions_a_fast: crate::history_records::fast_map::FastMap<i64, i64> =
         versions_a.iter().map(|(&k, &v)| (k, v)).collect();
     let mut versions_b = BTreeMap::new();
     for (&slot, record) in b {
@@ -207,7 +206,7 @@ fn compare_step(
         archive.insert(revision, record.clone());
         versions_b.insert(slot, revision);
     }
-    let versions_b_fast: super::FastMap<i64, i64> =
+    let versions_b_fast: crate::history_records::fast_map::FastMap<i64, i64> =
         versions_b.iter().map(|(&k, &v)| (k, v)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, saved_limit, &work);
@@ -976,7 +975,8 @@ fn step_plans_stop_at_the_work_left() {
     let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
     archive.insert(110, b[&10].clone());
     archive.insert(40, b[&40].clone());
-    let older: super::FastMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
+    let older: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&slot| (slot, slot)).collect();
     let mut newer = older.clone();
     newer.extend([(10, 110), (40, 40)]);
     let diff = vec![(10, Some(110)), (40, Some(40))];
@@ -1072,7 +1072,8 @@ fn saved_container_before_later_body_binds_in_key_order() {
     assert_eq!(topology.bodies, vec![1, 40, 100]);
     assert!(super::IndexedTopology::ordered(&topology));
     let versions: BTreeMap<i64, i64> = records.keys().map(|&slot| (slot, slot)).collect();
-    let versions_fast: super::FastMap<i64, i64> = versions.iter().map(|(&k, &v)| (k, v)).collect();
+    let versions_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+        versions.iter().map(|(&k, &v)| (k, v)).collect();
     let snapshot = crate::history_records::AsmStateSnapshot {
         state_id: 1,
         topology: &topology,
@@ -1213,7 +1214,8 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
             .collect::<Vec<_>>(),
         vec![neg_slot, 20, 10, sparse_face]
     );
-    let versions: super::FastMap<i64, i64> = records.keys().map(|&s| (s, s)).collect();
+    let versions: crate::history_records::fast_map::FastMap<i64, i64> =
+        records.keys().map(|&s| (s, s)).collect();
     binder
         .update(&records.keys().copied().collect(), &versions)
         .unwrap();
@@ -1266,7 +1268,8 @@ fn part_slab_reuses_freed_ids_across_rebuilds() {
     archive.insert(1030, b[&30].clone());
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
-    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&s| (s, s)).collect();
     let mut versions_b = versions_a.clone();
     versions_b.insert(30, 1030);
     binder
@@ -1316,7 +1319,8 @@ fn container_unit_merge_diff_and_single_body_borrow() {
 
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
-    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&s| (s, s)).collect();
     let mut versions_b = versions_a.clone();
     versions_b.extend([(10, 1010), (40, 40)]);
     let mut versions_c = versions_b.clone();

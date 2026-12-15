@@ -32,7 +32,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         combine,
         rolled,
     ];
-    let rolled = crate::ids::neutral_feature_id(&scopes[3]);
+    let rolled = crate::record_ids::neutral_feature_id(&scopes[3]);
     let timelines = [
         timeline(STREAM, 0, &[10]),
         timeline(&second, 0, &[20, 30]),
@@ -307,7 +307,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     };
     let sketches = Sketches {
         planar: vec![Sketch {
-            id: crate::ids::neutral_sketch_id(&placement),
+            id: crate::record_ids::neutral_sketch_id(&placement),
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
@@ -327,8 +327,8 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         ),
     ]);
     let expected = [
-        crate::ids::neutral_feature_id(&item),
-        crate::ids::neutral_feature_id(&owner),
+        crate::record_ids::neutral_feature_id(&item),
+        crate::record_ids::neutral_feature_id(&owner),
     ];
     let records = super::super::records::Records {
         design_parameter_scopes: vec![scope(STREAM, DesignFeatureKind::Extrude, 1), item, owner],
@@ -574,9 +574,9 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
             },
         )]);
 
-        let e1_id = crate::ids::neutral_feature_id(&e1);
-        let e2_id = crate::ids::neutral_feature_id(&e2);
-        let e3_id = crate::ids::neutral_feature_id(&e3);
+        let e1_id = crate::record_ids::neutral_feature_id(&e1);
+        let e2_id = crate::record_ids::neutral_feature_id(&e2);
+        let e3_id = crate::record_ids::neutral_feature_id(&e3);
 
         let asm_history = crate::history_records::AsmHistory::new(
             history_id.clone(),

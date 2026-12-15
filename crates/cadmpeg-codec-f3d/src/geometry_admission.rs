@@ -63,7 +63,7 @@ impl Note {
 }
 
 /// Admits the geometry of `ir`, and pushes to `losses` one loss per note.
-pub(super) fn admit(
+pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,

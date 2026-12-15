@@ -4224,7 +4224,7 @@ fn t_spl_sur(
                 ctx,
                 index,
                 table,
-                &mut std::collections::HashSet::new()
+                &mut toks::SmallSeen::default(),
             ))
             .transpose());
     }
@@ -4711,15 +4711,14 @@ fn resolve_t_spline_subtransform(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: usize,
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut toks::SmallSeen,
 ) -> Option<
     Result<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform, cadmpeg_core::CodecError>,
 > {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM t spline subtransform"));
-    if seen.contains(&index) {
+    if !seen.insert(index) {
         return None;
     }
-    seen.insert(index);
     let span = table.span(index)?.tokens();
     let start = usize::from(matches!(span.first(), Some(Token::SubtypeOpen)));
     let decoded = propagate_resource!(t_spline_subtransform(&mut Cur::at(span, start))?);
@@ -4745,58 +4744,227 @@ pub fn procedural_surface_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    procedural_resolving_refs(ctx, toks, table, &mut std::collections::HashSet::new())
+    procedural_resolving_refs(ctx, toks, table, &mut toks::SmallSeen::default())
 }
 
 fn procedural_resolving_refs(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut toks::SmallSeen,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
+    const B_DEFM: u32 = 1 << 0;
+    const B_HELIX: u32 = 1 << 1;
+    const B_TSPLINE: u32 = 1 << 2;
+    const B_EXACT: u32 = 1 << 3;
+    const B_COMP: u32 = 1 << 4;
+    const B_TAPER: u32 = 1 << 5;
+    const B_LOFT: u32 = 1 << 6;
+    const B_CLOFT: u32 = 1 << 7;
+    const B_SCLOFT: u32 = 1 << 8;
+    const B_SUB: u32 = 1 << 9;
+    const B_LAW: u32 = 1 << 10;
+    const B_SKIN: u32 = 1 << 11;
+    const B_NET: u32 = 1 << 12;
+    const B_SWEEP: u32 = 1 << 13;
+    const B_G2: u32 = 1 << 14;
+    const B_RULED: u32 = 1 << 15;
+    const B_SUM: u32 = 1 << 16;
+    const B_ROT: u32 = 1 << 17;
+    const B_OFF: u32 = 1 << 18;
+    const B_CYL: u32 = 1 << 19;
+    const B_VAR_BLEND: u32 = 1 << 20;
+    const B_VBL: u32 = 1 << 21;
+    const B_FULL_RB: u32 = 1 << 22;
+    const B_COMPACT_RB: u32 = 1 << 23;
+
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural surface reference"));
-    if let Some(decoded) = defm_spl_sur(toks)
-        .map(Ok)
-        .or_else(|| helix_spl_sur(toks).map(Ok))
-        .or_else(|| t_spl_sur(ctx, toks, table))
-        .or_else(|| exact_spl_sur(toks).map(Ok))
-        .or_else(|| comp_spl_sur(toks).map(Ok))
-        .or_else(|| taper_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| loft_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| compound_loft_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| scaled_compound_loft_spl_sur(toks).map(Ok))
-        .or_else(|| sub_spl_sur(toks).map(Ok))
-        .or_else(|| law_spl_sur(ctx, toks))
-        .or_else(|| skin_spl_sur(ctx, toks))
-        .or_else(|| net_spl_sur(ctx, toks))
-        .or_else(|| sweep_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| g2_blend_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| ruled_spl_sur(toks).map(Ok))
-        .or_else(|| sum_spl_sur(toks, Some(table)).map(Ok))
-        .or_else(|| rot_spl_sur(toks, Some(table)).map(Ok))
-        .or_else(|| off_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| cyl_spl_sur(toks, Some(table)).map(Ok))
-        .or_else(|| {
-            var_blend_spl_sur(ctx, toks, Some(table), SupportCaches::Resolve)
-                .and_then(|result| result.map(|parsed| parsed.surface).transpose())
-        })
-        .or_else(|| vertex_blend_spl_sur(ctx, toks, Some(table)))
-        .or_else(|| full_rb_blend_spl_sur(ctx, toks, table))
-        .or_else(|| compact_rb_blend_spl_sur(toks).map(Ok))
-    {
-        return Some(decoded);
+    let owned = toks::OwnedDefs::collect(toks)?;
+    let mut present = 0_u32;
+    let mut has_non_ref = false;
+    for &(_, name) in owned.as_slice() {
+        if name != "ref" {
+            has_non_ref = true;
+        }
+        present |= match name {
+            "defm_spl_sur" | "defmsur" => B_DEFM,
+            "helix_spl_circ" | "helix_spl_line" => B_HELIX,
+            "t_spl_sur" => B_TSPLINE,
+            "exact_spl_sur" | "exactsur" => B_EXACT,
+            "comp_spl_sur" => B_COMP,
+            "taper_spl_sur" | "ortho_spl_sur" | "orthosur" | "edge_tpr_spl_sur"
+            | "shadow_tpr_spl_sur" | "shadowtapersur" | "ruled_tpr_spl_sur" | "ruledtapersur"
+            | "swept_tpr_spl_sur" | "swepttapersur" => B_TAPER,
+            "loft_spl_sur" | "loftsur" => B_LOFT,
+            "cl_loft_spl_sur" => B_CLOFT,
+            "scaled_cloft_spl_sur" | "sclclftsur" => B_SCLOFT,
+            "sub_spl_sur" | "subsur" => B_SUB,
+            "law_spl_sur" | "lawsur" => B_LAW,
+            "skin_spl_sur" | "skinsur" => B_SKIN,
+            "net_spl_sur" | "netsur" => B_NET,
+            "sweep_spl_sur" | "sweep_sur" | "sweepsur" => B_SWEEP,
+            "g2_blend_spl_sur" | "g2blnsur" => B_G2,
+            "rule_sur" | "rulesur" => B_RULED,
+            "sum_spl_sur" | "sumsur" => B_SUM,
+            "rot_spl_sur" | "rotsur" => B_ROT,
+            "off_spl_sur" | "offsur" => B_OFF,
+            "cyl_spl_sur" | "cylsur" => B_CYL,
+            "var_blend_spl_sur"
+            | "varblendsplsur"
+            | "srf_srf_v_bl_spl_sur"
+            | "srfsrfblndsur"
+            | "crv_crv_v_bl_spl_sur"
+            | "crvcrvblndsur"
+            | "crv_srf_v_bl_spl_sur"
+            | "crvsrfblndsur"
+            | "sfcv_free_bl_spl_sur"
+            | "sfcvfreeblndsur" => B_VAR_BLEND,
+            "VBL_SURF" | "vertexblendsur" => B_VBL,
+            "rb_blend_spl_sur" | "rbblnsur" | "pipe_spl_sur" | "pipesur" => {
+                B_FULL_RB | B_COMPACT_RB
+            }
+            "sss_blend_spl_sur" | "sssblndsur" => B_FULL_RB,
+            _ => 0,
+        };
+    }
+
+    if present != 0 {
+        let decoded = None
+            .or_else(|| {
+                (present & B_DEFM != 0)
+                    .then(|| defm_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_HELIX != 0)
+                    .then(|| helix_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_TSPLINE != 0)
+                    .then(|| t_spl_sur(ctx, toks, table))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_EXACT != 0)
+                    .then(|| exact_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_COMP != 0)
+                    .then(|| comp_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_TAPER != 0)
+                    .then(|| taper_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_LOFT != 0)
+                    .then(|| loft_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_CLOFT != 0)
+                    .then(|| compound_loft_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_SCLOFT != 0)
+                    .then(|| scaled_compound_loft_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_SUB != 0)
+                    .then(|| sub_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_LAW != 0)
+                    .then(|| law_spl_sur(ctx, toks))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_SKIN != 0)
+                    .then(|| skin_spl_sur(ctx, toks))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_NET != 0)
+                    .then(|| net_spl_sur(ctx, toks))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_SWEEP != 0)
+                    .then(|| sweep_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_G2 != 0)
+                    .then(|| g2_blend_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_RULED != 0)
+                    .then(|| ruled_spl_sur(toks).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_SUM != 0)
+                    .then(|| sum_spl_sur(toks, Some(table)).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_ROT != 0)
+                    .then(|| rot_spl_sur(toks, Some(table)).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_OFF != 0)
+                    .then(|| off_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_CYL != 0)
+                    .then(|| cyl_spl_sur(toks, Some(table)).map(Ok))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_VAR_BLEND != 0)
+                    .then(|| {
+                        var_blend_spl_sur(ctx, toks, Some(table), SupportCaches::Resolve)
+                            .and_then(|result| result.map(|parsed| parsed.surface).transpose())
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_VBL != 0)
+                    .then(|| vertex_blend_spl_sur(ctx, toks, Some(table)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_FULL_RB != 0)
+                    .then(|| full_rb_blend_spl_sur(ctx, toks, table))
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_COMPACT_RB != 0)
+                    .then(|| compact_rb_blend_spl_sur(toks).map(Ok))
+                    .flatten()
+            });
+        if let Some(decoded) = decoded {
+            return Some(decoded);
+        }
     }
     // Follow references for records whose own construction is absent. A record
     // with an undecoded construction keeps its native data; its references
     // belong to that construction's supports.
-    if toks::owned_subtype_defs(toks)?
-        .iter()
-        .any(|(_, name)| *name != "ref")
-    {
+    if has_non_ref {
         return None;
     }
     for index in toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
         // The doc states what the index means. `docs/formats/asm.md`: "A named
@@ -4810,7 +4978,6 @@ fn procedural_resolving_refs(
         // the stream rather than skipping the reference and reading the one
         // behind it.
         let target = table.span(index)?.tokens();
-        seen.insert(index);
         if let Some(decoded) = procedural_resolving_refs(ctx, target, table, seen) {
             return Some(decoded);
         }
@@ -5057,5 +5224,125 @@ mod ellipse_tests {
             assert_eq!(poles[0].x, radius * super::LEN_TO_MM);
             assert_eq!(poles[2].y, 0.5 * radius * super::LEN_TO_MM);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_curve_toks() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    fn minimal_surface_toks() -> Vec<Token> {
+        vec![
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+        ]
+    }
+
+    #[test]
+    fn single_pass_dispatch_matches_priority_on_multi_subtype_and_blends() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+        let table = SubtypeTable::from_records(&[]);
+
+        // Compact `pipe_spl_sur` falls through full_rb_blend_spl_sur to compact_rb_blend_spl_sur.
+        let mut compact_rb = vec![Token::SubtypeOpen, Token::Ident("pipe_spl_sur".into())];
+        compact_rb.extend(minimal_curve_toks());
+        compact_rb.extend([Token::Double(1.0), Token::Double(1.0), Token::Enum(-1)]);
+        compact_rb.extend(minimal_surface_toks());
+        compact_rb.push(Token::SubtypeClose);
+
+        let decoded = procedural_surface_resolving_refs(&ctx, &compact_rb, &table)
+            .expect("compact rolling ball candidate")
+            .expect("compact rolling ball decodes");
+        assert!(matches!(
+            decoded.definition(),
+            DecodedProceduralSurfaceDefinition::Blend { .. }
+        ));
+
+        // Multi-subtype: higher-priority invalid defm_spl_sur + valid `rule_sur` fallback.
+        let mut multi = vec![
+            Token::SubtypeOpen,
+            Token::Ident("defm_spl_sur".into()),
+            Token::SubtypeClose,
+            Token::SubtypeOpen,
+            Token::Ident("rule_sur".into()),
+        ];
+        multi.extend(minimal_curve_toks());
+        multi.extend(minimal_curve_toks());
+        multi.push(Token::SubtypeClose);
+        let multi_decoded = procedural_surface_resolving_refs(&ctx, &multi, &table)
+            .expect("multi-subtype candidate")
+            .expect("multi-subtype decodes ruled");
+        assert!(matches!(
+            multi_decoded.definition(),
+            DecodedProceduralSurfaceDefinition::Ruled { .. }
+        ));
+
+        // Unbalanced stream must return None while leaving nesting headroom intact.
+        let before_headroom = ctx.nesting_headroom();
+        let unbalanced = vec![Token::SubtypeClose];
+        assert!(procedural_surface_resolving_refs(&ctx, &unbalanced, &table).is_none());
+        assert_eq!(ctx.nesting_headroom(), before_headroom);
+
+        // Zero-headroom refuses cleanly via enter_nested BEFORE OwnedDefs check.
+        policy.limits.max_recursion_depth = 0;
+        let zero_arena = cadmpeg_core::decode::DecodeArena::new();
+        let (zero_ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &zero_arena, &policy)
+                .expect("zero ctx");
+        assert!(
+            procedural_surface_resolving_refs(&zero_ctx, &unbalanced, &table)
+                .expect("refusal")
+                .is_err()
+        );
     }
 }

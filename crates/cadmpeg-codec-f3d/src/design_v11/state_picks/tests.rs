@@ -846,7 +846,7 @@ mod tail_bodies {
                 .collect();
             document.records.design_body_bindings = self.pairs;
             let operation = document.stated().operation;
-            let creator_id = crate::ids::neutral_feature_id(&creator);
+            let creator_id = crate::record_ids::neutral_feature_id(&creator);
             let mut held = Topology::default();
             for id in &self.held {
                 let mut body = cadmpeg_ir::examples::unit_cube()
@@ -870,7 +870,7 @@ mod tail_bodies {
                 ));
             }
             features.push(feature(
-                crate::ids::neutral_feature_id(&consumer).as_str(),
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
                 Some(&consumer.id),
                 operation,
             ));
@@ -981,7 +981,7 @@ mod tail_bodies {
         assert_eq!(
             outcome.at,
             Anchor::Pinned(Position::After(Member::Feature(
-                crate::ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR))
+                crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR))
             )))
         );
         assert_eq!(outcome.resolved, [Some(body(6))]);
@@ -1087,6 +1087,7 @@ fn reverse_normal_body_pick(
         Some(&scope.id),
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
             native_options: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("f3d:bodies"),
                 cadmpeg_ir::design::options::NativeOption::Selection(bodies),
@@ -1352,6 +1353,8 @@ mod extrude_extents {
                 .ends_with("the decoded design holds no input state for the feature.")));
     }
 }
+
+mod shell_removed_face_picks;
 
 #[test]
 fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {

@@ -7,10 +7,10 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 use super::shared_frames::marked_record_reference;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::{
     motion_link_rotation_relation as relation, motion_link_rotation_scope as envelope,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::motion_link::{DesignLinkedRotations, ROTATE_Z, SCOPE_TYPE};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 

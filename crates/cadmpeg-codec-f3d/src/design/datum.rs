@@ -119,7 +119,7 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
     matching.next().is_none().then_some(operand)
 }
 
-pub(in crate::design) fn work_point_input_history_state_id(
+pub(crate) fn work_point_input_history_state_id(
     scope: &DesignParameterScope,
     input: &DesignWorkPointInput,
     edge_operands: &[DesignEdgeOperand],
