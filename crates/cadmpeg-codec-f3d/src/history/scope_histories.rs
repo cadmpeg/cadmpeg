@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding.
 
-use super::binding::FastMap;
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::history_states::{insert_scope_history_binding, StateLookup};
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use std::collections::{BTreeMap, HashMap, HashSet};

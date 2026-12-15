@@ -25,14 +25,6 @@ use crate::history::face_boundaries::EdgeBoundaryContext;
 use crate::history::face_boundaries::FaceBoundaryArena;
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
-use crate::history::history_states::bound_history_state_pair;
-use crate::history::history_states::bound_scope_history;
-use crate::history::history_states::effective_scope_previous_history_state_id;
-use crate::history::history_states::header_scope_previous_history_state_id;
-use crate::history::history_states::unique_header_history_state_pair;
-use crate::history::history_states::unique_history_state;
-use crate::history::history_states::unique_history_state_pair;
-use crate::history::history_states::StateLookup;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
@@ -48,6 +40,14 @@ use crate::history::selection::HistoricalIdentityIndex;
 use crate::history::topology_rows::historical_topology;
 use crate::history::treatment_candidates::terminal_edge_recipe_faces;
 use crate::history::treatment_candidates::terminal_edge_recipe_reference_faces;
+use crate::history_records::states::bound_history_state_pair;
+use crate::history_records::states::bound_scope_history;
+use crate::history_records::states::effective_scope_previous_history_state_id;
+use crate::history_records::states::header_scope_previous_history_state_id;
+use crate::history_records::states::unique_header_history_state_pair;
+use crate::history_records::states::unique_history_state;
+use crate::history_records::states::unique_history_state_pair;
+use crate::history_records::states::StateLookup;
 use crate::history_records::AsmDeltaState;
 use crate::history_records::AsmHistoricalCoedge;
 use crate::history_records::AsmHistoricalEdge;
@@ -640,7 +640,7 @@ fn historical_edge_axis_uses_a_unique_incident_surface_axis() {
 
 #[test]
 fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
-    let raw_axes = |axes: Vec<crate::records::feature::patterns::DesignAxis>| {
+    let raw_axes = |axes: Vec<crate::records::recipes::DesignAxis>| {
         axes.into_iter()
             .map(|axis| (axis.origin.get(), *axis.direction.as_raw()))
             .collect::<Vec<_>>()

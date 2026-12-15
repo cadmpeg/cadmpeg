@@ -6,7 +6,7 @@ Measurement acts as an independent oracle on decoded output. Decoders and encode
 
 ## Selected state
 
-By default, `cadmpeg measure` loads at geometry depth and measures the geometry stored in the file. Passing `--evaluation`, `--config`, or `--reject-stale` loads the file at design depth instead.
+By default, `cadmpeg measure` loads at geometry depth and measures the geometry stored in the file. Passing `--evaluation`, `--config`, or `--reject-stale` loads the file at design depth instead. A document that records no design depth refuses these flags with `insufficient_depth` (exit `1`), and the refusal names the input.
 
 | Flag | Meaning | Constraints / Notes |
 | --- | --- | --- |
@@ -22,14 +22,27 @@ When `--evaluation` or `--config` is passed, the JSON report includes `measure.s
 | `kind` | `evaluation` or `configuration`. |
 | `id` | Resolved evaluation ID or configuration ID. |
 | `scope` | Product definition of the state. |
+| `position` | Timeline position of an evaluation, as `query history` prints it; `null` for a configuration and for an evaluation of a tool. |
 | `status` | `current`, `stale`, `failed`, or `none`. |
 
-Text output prints `state: {kind} {id} ({status})` before the measurement, while TSV output preserves its fixed columns. The default measure omits `measure.state`.
+Text output prints `state: {kind} {id} at {position} ({status})` before the measurement, without ` at {position}` where there is no position, while TSV output preserves its fixed columns. The default measure omits `measure.state`.
+
+The selected state replaces the geometry of the document. When it holds fewer bodies than the document, this note goes to standard error:
+
+```
+note: {kind} {id} holds {n} of the {total} bodies of the document; the measurement covers only that state
+```
 
 A status other than `current` prints this warning to standard error and exits `0` (unless `--reject-stale` is set):
 
 ```
 warning: measured state {id} has status {status}; geometry may not reflect the selected state
+```
+
+Without `--evaluation` or `--config`, a scope whose current state is not `current`, such as after `cadmpeg edit`, prints this warning, and the measurement covers the stored geometry:
+
+```
+warning: the current state of {scope} has status {status}; the measured geometry may not reflect the design; pass --reject-stale to refuse it
 ```
 
 ## Value object
@@ -347,7 +360,7 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
 - **Surface distance:** Tessellates each paired body's trimmed faces in model space and compares vertices and triangle centroids in both directions to the nearest triangle:
   - **Tessellation parameters:** Uses chord deviation `0.001` of the larger body-box diagonal (or of `10` when that diagonal is `0`), clamped to `[0.001, 1]`, and angle `0.25` radians.
   - **Tolerance:** Twice the chord, plus both mesh deviations, both linear tolerances, and the relative floor times the larger body-box diagonal.
-  - **Diagnostics:** A refused face, an exhausted refinement, a mesh that cannot be placed, or a mesh with no triangles gives `compare.surface-unverified`. For each refused, exhausted, or unplaceable face, `geometry.surface_diagnostics` lists `a`, `b`, `side`, `body`, `face`, `status`, and `reason`; a mesh that places no triangles triggers `compare.surface-unverified` without a face row. This sampled check can miss differences between sample points.
+  - **Diagnostics:** A refused face, an exhausted refinement, a mesh that cannot be placed, or a mesh with no triangles gives `compare.surface-unverified`. For each refused, exhausted, or unplaceable face, `geometry.surface_diagnostics` lists `a`, `b`, `side`, `face`, `status`, and `reason`. The face is on body `a` when `side` is `a`, else on body `b`. A mesh that places no triangles gives `compare.surface-unverified` without a face row. This sampled check can miss differences between sample points.
 - **Work cap:** Candidate pair evaluations are filtered by signature and box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
 
 ## Tessellation diagnostics
@@ -363,12 +376,12 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
 | `--occurrence` | — | Limits tessellation to bodies in that occurrence. |
 | `--instances` | — | Limits tessellation to bodies placed by the instances pass. |
 | `--face`, `--edge`, `--surface` | — | Leaves all bodies in scope. |
-| `--tsv` | — | Prints the measure table instead of text output. |
+| `--tsv` | — | Prints the measure table instead of text output. With `--mesh`, prints one row per face: `body`, `face`, `status`, `triangles`, `vertices`, `max_boundary_deviation`, `reason`. |
 
 Each face row in `measure.mesh` includes `body`, `face`, `status`, `triangles`, `vertices`, and (when the tessellator returns a mesh) `max_boundary_deviation`:
 
 - `meshed`: tessellation succeeded (no `reason`).
-- `exhausted`: `reason` is `"refinement stopped before the chord or angle limits were verified"`.
+- `exhausted`: `reason` names the limit that stopped refinement before the chord and angle limits were verified: the vertex limit of one face mesh, or a triangle too small to split or an edge at its sample limit.
 - `refused`: `triangles` and `vertices` are `0`, with `reason` set to the tessellator's refusal.
 
 `measure.mesh.summary` reports `total_faces`, `meshed`, `exhausted`, `refused`, `total_triangles`, and `total_vertices`. `measure.mesh.chord` and `measure.mesh.angle` (in radians) record the tolerances used.

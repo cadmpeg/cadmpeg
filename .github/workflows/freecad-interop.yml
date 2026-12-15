@@ -5,10 +5,17 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/freecad-interop.yml'
+      - 'crates/cadmpeg-codec-f3d/**'
       - 'crates/cadmpeg-codec-freecad/**'
+      - 'crates/cadmpeg-codec-solidcraft/**'
       - 'crates/cadmpeg-codec-step/**'
+      - 'crates/cadmpeg-ir/**'
+      - 'crates/cadmpeg/tests/integration/f3d_*.rs'
+      - 'crates/cadmpeg/tests/integration/main.rs'
+      - 'crates/cadmpeg/tests/integration/portable_pad.rs'
       - 'corpus/freecad_fcstd/author_interop_cases.py'
       - 'scripts/run-fcstd-interop.py'
+      - 'scripts/verify-freecad-parametric.py'
       - 'tools/validate_fcstd_*.py'
   workflow_dispatch:
 
@@ -28,7 +35,7 @@ jobs:
   native:
     name: Native FCStd writes and STEP geometry
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/pinned-rust
@@ -52,6 +59,11 @@ jobs:
           echo '4b1c53e7f444a7897875064e059be84c0ebb8848dd58bc034dcdd1ccc407dbc7  FreeCAD.AppImage' | sha256sum --check
           chmod +x FreeCAD.AppImage
           ./FreeCAD.AppImage --appimage-extract > /dev/null
+          cat > freecadcmd <<'EOF'
+          #!/bin/sh
+          exec "$RUNNER_TEMP/freecad/squashfs-root/AppRun" freecadcmd "$@"
+          EOF
+          chmod +x freecadcmd
       - name: Build codec and native regression writers
         run: |
           cargo build -q -p cadmpeg --no-default-features --features fcstd,step
@@ -62,8 +74,10 @@ jobs:
             --cadmpeg target/debug/cadmpeg \
             --writer-example target/debug/examples/interop_outputs \
             --source-less-example target/debug/examples/source_less \
-            --freecad-command "$RUNNER_TEMP/freecad/squashfs-root/AppRun freecadcmd" \
+            --freecad-command "$RUNNER_TEMP/freecad/freecadcmd" \
             --work-dir "$RUNNER_TEMP/freecad-results"
+      - name: Rebuild cache-free parametric documents and edit depth
+        run: python3 scripts/verify-freecad-parametric.py --cli "$RUNNER_TEMP/freecad/freecadcmd"
       - name: Upload native reports and regression documents
         if: always()
         uses: actions/upload-artifact@v7

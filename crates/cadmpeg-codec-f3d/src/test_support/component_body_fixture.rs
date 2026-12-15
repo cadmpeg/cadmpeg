@@ -21,7 +21,7 @@ pub(crate) fn append_body_owners(
         for (target, guid) in [
             (
                 350_u64,
-                crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
             ),
             (*owner, crate::records::body_ownership::COMPONENT_GUID),
         ] {
@@ -48,8 +48,8 @@ pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
 
 pub(crate) fn body_type() -> TypeRegistration<'static> {
     (
-        crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
-        crate::design::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+        crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+        crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
         15,
         "Body",
         &[350],
@@ -242,7 +242,7 @@ pub(crate) fn history_only_pairs_with_consumer(
             .map(|body| {
                 (
                     *body,
-                    crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
             })
             .chain([(COMPONENT, crate::records::body_ownership::COMPONENT_GUID)]);
@@ -284,9 +284,9 @@ pub(crate) fn history_only_pairs_with_consumer(
             &[900][..],
         ),
         (
-            crate::design::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::design::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::design::presentation::BROWSER_NODE_TYPE_VERSION,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
             "Fusion",
             &nodes,
         ),

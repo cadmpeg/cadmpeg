@@ -1,0 +1,804 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
+use crate::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_core::serde_erase::json;
+
+mod inputs;
+
+fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: uuid.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+    }
+}
+
+fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
+    let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
+    DesignParameterScope::empty(&id, kind, record)
+}
+
+fn body(id: &str) -> BodyId {
+    BodyId::mint(format!("test:model:body#{id}")).unwrap()
+}
+
+/// A document of two components, whose naming spaces begin at the records 10
+/// and 30.
+struct Document {
+    native: F3dNative,
+    definitions: Vec<ProductDefinition>,
+    sketches: Sketches,
+    listed: BTreeMap<SketchId, ProductDefinitionId>,
+    implicit_roots: BTreeSet<ProductDefinitionId>,
+}
+
+impl Document {
+    fn new(scopes: impl IntoIterator<Item = (u32, DesignFeatureKind)>) -> Self {
+        let scopes = scopes
+            .into_iter()
+            .map(|(record, kind)| scope(record, kind))
+            .collect::<Vec<_>>();
+        let native = F3dNative {
+            design_component_naming_spaces: vec![
+                space(10, "11111111-1111-1111-1111-111111111111"),
+                space(30, "22222222-2222-2222-2222-222222222222"),
+            ],
+            design_feature_timelines: synthetic_feature_timelines(&scopes),
+            design_parameter_scopes: scopes,
+            ..F3dNative::default()
+        };
+        let definitions = native
+            .design_component_naming_spaces
+            .iter()
+            .map(definition)
+            .collect();
+        Self {
+            native,
+            definitions,
+            sketches: Sketches::default(),
+            listed: BTreeMap::new(),
+            implicit_roots: BTreeSet::new(),
+        }
+    }
+
+    /// An extrusion in each component.
+    fn extrusions() -> Self {
+        Self::new([20, 40].map(|record| (record, DesignFeatureKind::Extrude)))
+    }
+
+    /// The sketch that the Sketch scope `scope` places, whose entity is
+    /// `suffix`.
+    fn place(&mut self, scope: u32, suffix: u64) -> SketchId {
+        let (placement, sketch) = placed_sketch(scope + 1000, scope, suffix);
+        let id = sketch.id.clone();
+        self.native.design_sketch_placements.push(placement);
+        if !self.sketches.planar.contains(&sketch) {
+            self.sketches.planar.push(sketch);
+        }
+        id
+    }
+
+    fn scope(&mut self, record: u32) -> &mut DesignParameterScope {
+        self.native
+            .design_parameter_scopes
+            .iter_mut()
+            .find(|scope| scope.record_index == record)
+            .unwrap()
+    }
+
+    /// Make the extrusion `record` one of a profile of `sketch`.
+    fn extrude(&mut self, record: u32, sketch: &SketchId) {
+        self.scope(record).swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+            ..Default::default()
+        });
+    }
+
+    /// Give the feature `record` a result body of the component at `definition`.
+    fn result(&mut self, record: u32, definition: usize) {
+        let body = body(&record.to_string());
+        self.definitions[definition].bodies.push(body.clone());
+        self.scope(record).output_bodies.push(body);
+    }
+
+    /// Give the feature `scope` a parameter.
+    fn expression(&mut self, scope: u32, name: &str, expression: &str) {
+        use crate::records::parameters::{
+            DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
+            DesignParameterSource,
+        };
+        let record_index = scope * 100;
+        let owner = record_index + 1;
+        let source = DesignParameterSource::new("AlongDistance".into(), Some(owner), None).unwrap();
+        self.native.design_parameters.push(
+            DesignParameter::try_from(DesignParameterDraft {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter#{record_index}"),
+                byte_offset: 0,
+                class_tag: "301".to_owned().try_into().unwrap(),
+                record_index,
+                source_ordinal: 0,
+                source,
+                expression: expression.into(),
+                expression_offset: 40,
+                source_kind_offset: 60,
+                unit: None,
+                name: name.into(),
+                name_offset: 80,
+                evaluated_value: 2.0,
+                evaluated_value_offset: 90,
+            })
+            .unwrap(),
+        );
+        self.native.design_parameter_owners.push(
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{owner}"),
+                byte_offset: 0,
+                frame_length: 99,
+                class_tag: "302".to_owned().try_into().unwrap(),
+                record_index: owner,
+                scope_record_index: scope,
+                local_ordinal: 0,
+                evaluated_value: 2.0,
+                evaluated_value_offset: 40,
+                parameter_record_index: record_index,
+                owned_ordinal: 0,
+                variant: None,
+                companion_record_index: owner + 1,
+            })
+            .unwrap(),
+        );
+    }
+
+    fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
+        let mut losses = Vec::new();
+        let sources = Sources {
+            sketches: &self.sketches,
+            definitions: &self.definitions,
+            bodies: &[],
+            listed: &self.listed,
+            implicit_roots: &self.implicit_roots,
+        };
+        let native = &self.native;
+        let parameters = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+                ordinals: crate::design::features::ordinals(
+                    &native.design_parameter_scopes,
+                    &native.design_feature_timelines,
+                ),
+                annotation_frames: &native.design_dimension_annotation_frames,
+                presentation_frames: &native.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
+        (owned, losses)
+    }
+
+    /// The position of the component that owns the feature `record`.
+    fn owner(&self, record: u32) -> Option<usize> {
+        let (owned, _) = self.read();
+        let owner = self.feature(&owned, record).owner.clone()?;
+        self.definitions
+            .iter()
+            .position(|definition| definition.id == owner)
+    }
+
+    fn feature<'a>(&self, owned: &'a [Owned], record: u32) -> &'a Owned {
+        owned
+            .iter()
+            .find(|row| self.native.design_parameter_scopes[row.scope].record_index == record)
+            .unwrap()
+    }
+}
+
+fn definition(space: &DesignComponentNamingSpace) -> ProductDefinition {
+    json::from_value(cadmpeg_core::json!({
+        "id": crate::record_ids::neutral_component_id(&space.context_uuid), "kind": "part",
+        "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "bodies": []
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_feature_belongs_to_the_component_of_its_naming_space() {
+    let document = Document::extrusions();
+    let (_, losses) = document.read();
+    assert!(losses.is_empty());
+    assert_eq!(document.owner(20), Some(0));
+    assert_eq!(document.owner(40), Some(1));
+}
+
+#[test]
+fn a_naming_space_without_one_definition_is_reported() {
+    let mut document = Document::extrusions();
+    document.definitions.remove(0);
+    let (owned, losses) = document.read();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeOwnerUnresolved.kind());
+    assert!(losses[0].message.contains("missing-definition"));
+    assert!(document.feature(&owned, 20).owner.is_none());
+    let second = space(30, "33333333-3333-3333-3333-333333333333");
+    document.definitions.push(definition(&second));
+    document.native.design_component_naming_spaces.push(second);
+    let (owned, losses) = document.read();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.message.contains("multiple-definitions")));
+    assert!(document.feature(&owned, 40).owner.is_none());
+}
+
+#[test]
+fn a_document_without_a_timeline_has_no_owner_loss() {
+    let (owned, losses) = Document::new([]).read();
+    assert!(owned.is_empty());
+    assert!(losses.is_empty());
+    let mut placed = Document::extrusions();
+    placed.native.design_feature_timelines.clear();
+    placed.definitions.clear();
+    let (owned, losses) = placed.read();
+    assert!(owned.is_empty());
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn a_feature_before_every_naming_space_has_no_owner() {
+    let document = Document::new([(5, DesignFeatureKind::Extrude)]);
+    let (owned, losses) = document.read();
+    assert!(owned[0].owner.is_none());
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn a_component_that_the_document_stands_for_leaves_the_owner_to_the_document() {
+    let mut document = Document::extrusions();
+    document.native.design_component_naming_spaces.truncate(1);
+    let root = document.definitions.remove(0).id;
+    document.implicit_roots.insert(root);
+    let (owned, losses) = document.read();
+    assert!(losses.is_empty());
+    let archive = crate::ids::archive_product_definition_id();
+    assert!(owned.iter().all(|row| row.owner.as_ref() == Some(&archive)));
+}
+
+#[test]
+fn a_feature_keeps_the_outputs_that_its_definition_owns() {
+    let mut document = Document::extrusions();
+    document.result(20, 0);
+    let foreign = body("foreign");
+    document.definitions[1].bodies = vec![foreign.clone()];
+    document.scope(20).output_bodies.push(foreign);
+    let (owned, losses) = document.read();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
+    super::state(&owned, &mut document.native.design_parameter_scopes);
+    assert_eq!(document.scope(20).output_bodies, [body("20")]);
+}
+
+#[test]
+fn a_feature_belongs_to_the_one_definition_that_holds_its_outputs() {
+    let mut document = Document::extrusions();
+    document.result(20, 1);
+    let (owned, losses) = document.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(document.owner(20), Some(1));
+    assert_eq!(document.feature(&owned, 20).outputs, [body("20")]);
+}
+
+#[test]
+fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
+    let mut document = Document::extrusions();
+    let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
+    let unadmitted: BodyId = "f3d:brep/unadmitted.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[0].bodies = vec![owned.clone()];
+    document.definitions[1].bodies = vec![unadmitted.clone()];
+    document.native.design_body_bindings.push(
+        json::from_value(cadmpeg_core::json!({
+            "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
+            "stream": "Design/BulkStream.dat",
+            "pair_count": 1, "pair_ordinal": 0,
+            "asm_body_key": 11, "asm_body_key_offset": 1000,
+            "entity_suffix": 900, "entity_suffix_offset": 1008,
+            "blob_name": "BREP.", "blob_name_offset": 1032,
+            "body": unadmitted,
+        }))
+        .unwrap(),
+    );
+    let outputs = vec![owned, unadmitted];
+    document.scope(20).output_bodies.clone_from(&outputs);
+    let (rows, losses) = document.read();
+    let row = document.feature(&rows, 20);
+    assert_eq!(row.outputs, outputs);
+    assert!(row.owner.is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+}
+
+/// A design body binding at `offset` of `body`, which no component owns.
+fn unadmitted_binding(body: &BodyId, offset: u64) -> crate::records::bodies::DesignBodyBinding {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 2, "pair_ordinal": 0,
+        "asm_body_key": 10, "asm_body_key_offset": offset,
+        "entity_suffix": 275, "entity_suffix_offset": offset + 8,
+        "blob_name": "BREP.", "blob_name_offset": offset + 32,
+        "body": body,
+    }))
+    .unwrap()
+}
+
+/// A visibility of `stream` that binds the browser node `node` to `body`.
+fn visibility(
+    body: &BodyId,
+    stream: &str,
+    node: u64,
+    visible: bool,
+) -> crate::records::bodies::BodyVisibility {
+    use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
+    BodyVisibility::try_from(BodyVisibilityWire {
+        id: format!("f3d:Breps/BREP.owned.smbh:body-visibility#{node}"),
+        body: body.clone(),
+        stream: stream.into(),
+        byte_offset: node,
+        asm_body_key_offset: 1000,
+        asm_body_key: node,
+        entity_suffix: 275,
+        browser_node_entity: node,
+        visible,
+    })
+    .unwrap()
+}
+
+/// Set the ordered-reference table of scope 20 to `table`.
+fn tabulate(document: &mut Document, table: Vec<u32>) {
+    document
+        .scope(20)
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+}
+
+/// A document whose `UnStitch` scope 20 separates face 1001 of face group 329
+/// into the surface body of record 467, and whose source run holds `source`.
+/// A hidden visibility of `stream` binds the browser node `node` to an
+/// unadmitted body, and the history outputs are that body and a body of the
+/// first component.
+fn unstitch(stream: &str, node: u64, source: &[u32]) -> (Document, BodyId, BodyId) {
+    unstitched(stream, node, source, vec![329, 1001], &[467])
+}
+
+/// The document of [`unstitch`] with the ordered-reference table `table` and
+/// the separated bodies `separated`.
+fn unstitched(
+    stream: &str,
+    node: u64,
+    source: &[u32],
+    table: Vec<u32>,
+    separated: &[u32],
+) -> (Document, BodyId, BodyId) {
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::unstitch::DesignUnstitchOperation;
+    use crate::records::identity::Located;
+    let mut document = Document::new([(20, DesignFeatureKind::UnStitch)]);
+    let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#2".try_into().unwrap();
+    let consumed: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[0].bodies = vec![owned.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(unadmitted_binding(&consumed, 1000));
+    document
+        .native
+        .body_visibilities
+        .push(visibility(&consumed, stream, node, false));
+    tabulate(&mut document, table);
+    let located = |value| Located { value, offset: 0 };
+    let scope = document.scope(20);
+    if let DesignScopePayloadMut::UnStitch(slot) = scope.payload_mut() {
+        *slot = Some(DesignUnstitchOperation {
+            chain_selection: Located {
+                value: true,
+                offset: 0,
+            },
+            separated_bodies: separated.iter().copied().map(located).collect(),
+            consumed_bodies: source.iter().copied().map(located).collect(),
+            face_group: located(329),
+        });
+    }
+    scope.output_bodies = vec![consumed.clone(), owned.clone()];
+    (document, owned, consumed)
+}
+
+/// Assert that feature 20 of `document` keeps both outputs and reports its
+/// owner unresolved.
+fn assert_unresolved(document: &Document, owned: BodyId, consumed: BodyId, case: &str) {
+    let (rows, losses) = document.read();
+    let row = document.feature(&rows, 20);
+    assert_eq!(row.outputs, [consumed, owned], "{case}");
+    assert!(row.owner.is_none(), "{case}");
+    assert_eq!(losses.len(), 1, "{case}");
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind(),
+        "{case}"
+    );
+}
+
+#[test]
+fn an_unstitch_feature_takes_its_owner_from_the_bodies_it_keeps() {
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    let (rows, losses) = document.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        document.feature(&rows, 20).outputs,
+        [consumed.clone(), owned.clone()]
+    );
+    assert_eq!(document.owner(20), Some(0));
+    super::state(&rows, &mut document.native.design_parameter_scopes);
+    assert_eq!(document.scope(20).output_bodies, [consumed, owned]);
+}
+
+#[test]
+fn an_unstitch_feature_moves_to_the_definition_that_holds_the_bodies_it_keeps() {
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.definitions[0].bodies.clear();
+    document.definitions[1].bodies = vec![owned.clone()];
+    let (rows, losses) = document.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed, owned]);
+    assert_eq!(document.owner(20), Some(1));
+}
+
+#[test]
+fn an_unstitch_feature_keeps_the_consumed_link_beside_a_foreign_output() {
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    let foreign = body("foreign");
+    document.definitions[1].bodies = vec![foreign.clone()];
+    document.scope(20).output_bodies.push(foreign);
+    let (rows, losses) = document.read();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
+    assert!(
+        losses[0].message.contains(" has 1 output body link(s) "),
+        "{losses:?}"
+    );
+    super::state(&rows, &mut document.native.design_parameter_scopes);
+    assert_eq!(document.scope(20).output_bodies, [consumed, owned]);
+}
+
+#[test]
+fn an_unstitch_feature_counts_a_body_that_its_source_run_does_not_name() {
+    for (stream, node, source) in [
+        ("Design/BulkStream.dat", 282, &[281][..]),
+        ("Other/BulkStream.dat", 281, &[281]),
+        ("Design/BulkStream.dat", 281, &[281, 300]),
+        ("Design/BulkStream.dat", 467, &[467]),
+        ("Design/BulkStream.dat", 329, &[329]),
+        ("Design/BulkStream.dat", 1001, &[1001]),
+    ] {
+        let (document, owned, consumed) = unstitch(stream, node, source);
+        assert_unresolved(
+            &document,
+            owned,
+            consumed,
+            &format!("{stream} {node} {source:?}"),
+        );
+    }
+}
+
+#[test]
+fn an_unstitch_body_selection_takes_its_owner_from_the_bodies_it_keeps() {
+    let (document, owned, consumed) = unstitched(
+        "Design/BulkStream.dat",
+        281,
+        &[281],
+        vec![329, 1001],
+        &[467, 468],
+    );
+    let (rows, losses) = document.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed, owned]);
+    assert_eq!(document.owner(20), Some(0));
+}
+
+#[test]
+fn an_unstitch_feature_counts_the_source_body_when_its_table_differs_from_the_prologue() {
+    for table in [vec![329], vec![330, 1001], vec![329, 1001, 1002]] {
+        let (document, owned, consumed) =
+            unstitched("Design/BulkStream.dat", 281, &[281], table.clone(), &[467]);
+        assert_unresolved(&document, owned, consumed, &format!("{table:?}"));
+    }
+}
+
+#[test]
+fn an_unstitch_feature_counts_a_source_body_that_stays_in_the_product() {
+    let (mut visible, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    visible.native.body_visibilities[0] = visibility(&consumed, "Design/BulkStream.dat", 281, true);
+    assert_unresolved(&visible, owned.clone(), consumed.clone(), "visible");
+
+    let (mut shared, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    shared
+        .native
+        .body_visibilities
+        .push(visibility(&owned, "Design/BulkStream.dat", 281, false));
+    assert_unresolved(&shared, owned.clone(), consumed.clone(), "shared node");
+
+    let (mut admitted, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    admitted.native.design_body_bindings.push(
+        crate::design::feature_project::paste_copy::tests::component_body(
+            276,
+            "f3d:brep/owned.smbh/brep:entity#1",
+            3,
+        ),
+    );
+    assert_unresolved(&admitted, owned.clone(), consumed.clone(), "admitted");
+
+    let (mut ambiguous, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    ambiguous.native.design_body_bindings[0].component_owner_unresolved = true;
+    assert_unresolved(&ambiguous, owned.clone(), consumed.clone(), "ambiguous");
+
+    let (mut unbound, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    unbound.native.design_body_bindings.clear();
+    let (rows, losses) = unbound.read();
+    assert_eq!(
+        unbound.feature(&rows, 20).outputs,
+        std::slice::from_ref(&owned)
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
+
+    let (mut held, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    held.native.design_body_bindings.clear();
+    held.definitions[0].bodies.push(consumed.clone());
+    let (rows, losses) = held.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(held.feature(&rows, 20).outputs, [consumed, owned]);
+    assert_eq!(held.owner(20), Some(0));
+}
+
+#[test]
+fn an_unstitch_feature_counts_a_consumed_body_that_is_its_only_output() {
+    let (mut document, _, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.scope(20).output_bodies = vec![consumed.clone()];
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed]);
+    assert!(document.feature(&rows, 20).owner.is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+}
+
+#[test]
+fn a_listed_sketch_belongs_to_the_definition_whose_collection_lists_it() {
+    let mut document = Document::new([(20, DesignFeatureKind::Sketch)]);
+    let sketch = document.place(20, 7);
+    assert_eq!(document.owner(20), Some(0));
+    let holder = document.definitions[1].id.clone();
+    document.listed.insert(sketch, holder);
+    assert_eq!(document.owner(20), Some(1));
+    assert!(document.read().1.is_empty());
+}
+
+#[test]
+fn the_first_of_two_clusters_keeps_an_unlisted_sketch() {
+    let mut document = Document::new([20, 40].map(|record| (record, DesignFeatureKind::Sketch)));
+    let sketch = document.place(20, 7);
+    assert_eq!(document.place(40, 7), sketch);
+    let (owned, losses) = document.read();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeSketchOwnerMismatch.kind());
+    assert_eq!(document.feature(&owned, 20).sketch, Some(sketch));
+    assert_eq!(document.feature(&owned, 40).sketch, None);
+}
+
+/// An extrusion of the first component whose result the second component
+/// holds, and the sketch that it extrudes.
+fn consumed_sketch() -> (Document, SketchId) {
+    let mut document = Document::new([
+        (15, DesignFeatureKind::Sketch),
+        (20, DesignFeatureKind::Extrude),
+        (25, DesignFeatureKind::Extrude),
+    ]);
+    let sketch = document.place(15, 7);
+    document.extrude(20, &sketch);
+    document.result(20, 1);
+    (document, sketch)
+}
+
+#[test]
+fn a_consumed_sketch_moves_with_its_feature() {
+    let (document, _) = consumed_sketch();
+    assert_eq!(document.owner(15), Some(1));
+    assert_eq!(document.owner(25), Some(0));
+}
+
+#[test]
+fn a_listed_sketch_stays_when_its_consumer_moves() {
+    let (mut document, sketch) = consumed_sketch();
+    let listing = document.definitions[0].id.clone();
+    document.listed.insert(sketch, listing);
+    assert_eq!(document.owner(15), Some(0));
+    assert_eq!(document.owner(20), Some(1));
+}
+
+#[test]
+fn a_sketch_that_its_component_still_consumes_stays() {
+    let (mut document, sketch) = consumed_sketch();
+    document.extrude(25, &sketch);
+    assert_eq!(document.owner(15), Some(0));
+}
+
+/// Put the feature `record` at `state` of the history, after `before`.
+fn history(document: &mut Document, record: u32, state: i64, before: i64) {
+    document
+        .scope(record)
+        .try_edit(|draft| {
+            draft.history_state_id = Some(state);
+            draft.previous_history_state_id = Some(before);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_feature_before_a_moved_one_moves_unless_it_holds_captured_bodies() {
+    for (kind, owner) in [
+        (DesignFeatureKind::Chamfer, 1),
+        (DesignFeatureKind::BaseFeature, 0),
+    ] {
+        let mut document = Document::new([(15, kind), (20, DesignFeatureKind::Extrude)]);
+        history(&mut document, 15, 8, 7);
+        history(&mut document, 20, 9, 8);
+        document.result(20, 1);
+        assert_eq!(document.owner(15), Some(owner));
+    }
+}
+
+/// The selection operand of the feature 20 that names `identity`, or the
+/// entity `part` of it.
+fn selection(
+    identity: u64,
+    part: Option<u64>,
+) -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
+    use crate::records::identity::{DesignSecondaryIdentity, Located};
+    use crate::records::topology::entity_selection::{
+        DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
+    };
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: "f3d:Design/BulkStream.dat:design-entity-selection-operand#112".to_owned(),
+        scope_record_index: 20,
+        group_record_index: 102,
+        group_member_ordinal: 0,
+        record_index: 112,
+        byte_offset: 0,
+        class_tag: "000".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 0,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 0,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: 115,
+        identity_record_offset: 0,
+        primary_identity: identity,
+        primary_identity_offset: 21,
+        secondary: part.map(|value| DesignSecondaryIdentity {
+            identity: Located { value, offset: 29 },
+            curve_identity: None,
+        }),
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: 116,
+        next_byte_offset: if part.is_some() { 37 } else { 29 },
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_feature_moves_what_its_selections_name() {
+    for (kind, input, identity, part, moves) in [
+        (
+            DesignFeatureKind::Split,
+            DesignFeatureKind::WorkPlane,
+            14,
+            None,
+            true,
+        ),
+        (
+            DesignFeatureKind::Split,
+            DesignFeatureKind::Chamfer,
+            14,
+            None,
+            false,
+        ),
+        (
+            DesignFeatureKind::Split,
+            DesignFeatureKind::Sketch,
+            7,
+            Some(1),
+            true,
+        ),
+        (
+            DesignFeatureKind::Split,
+            DesignFeatureKind::Sketch,
+            8,
+            Some(1),
+            false,
+        ),
+        (
+            DesignFeatureKind::Mirror,
+            DesignFeatureKind::Chamfer,
+            15,
+            None,
+            true,
+        ),
+        (
+            DesignFeatureKind::Split,
+            DesignFeatureKind::Chamfer,
+            15,
+            None,
+            false,
+        ),
+    ] {
+        let mut document = Document::new([(15, input.clone()), (20, kind)]);
+        if input == DesignFeatureKind::Sketch {
+            document.place(15, 7);
+        } else {
+            history(&mut document, 15, 8, 7);
+        }
+        document.result(20, 1);
+        document
+            .native
+            .design_entity_selection_operands
+            .push(selection(identity, part));
+        assert_eq!(
+            document.owner(15),
+            Some(usize::from(moves)),
+            "{input:?} {identity}"
+        );
+    }
+}
+
+#[test]
+fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
+    let mut document = Document::extrusions();
+    let (mut owned, _) = document.read();
+    let component = document.definitions[0].id.clone();
+    owned[1].owner = Some(crate::ids::archive_product_definition_id());
+    super::state(&owned, &mut document.native.design_parameter_scopes);
+    assert_eq!(
+        document.scope(20).product_owner,
+        Some(DesignScopeOwner::Component(component))
+    );
+    assert_eq!(
+        document.scope(40).product_owner,
+        Some(DesignScopeOwner::Document)
+    );
+}

@@ -164,10 +164,13 @@ fn written(prepared: &super::Prepared<'_>) -> String {
         .map(|prim| match prim {
             super::super::Geometry::Brep(_) => "brep".to_owned(),
             super::super::Geometry::Mesh(mesh) => format!("mesh {}", mesh.id),
-            super::super::Geometry::Meshed(mesh, triangles, _) => format!(
-                "meshed {} {}",
-                serde_json::to_string(mesh).unwrap(),
-                triangles.len()
+            super::super::Geometry::Meshed(mesh, id, triangles, props) => format!(
+                "meshed {} {} {} {}",
+                id,
+                mesh.as_deref()
+                    .map_or_else(String::new, |m| serde_json::to_string(m).unwrap()),
+                triangles.len(),
+                props.as_deref().map_or(0, |p| p.text.len()),
             ),
             super::super::Geometry::Patch(face, _) => format!("patch {}", face.id),
             super::super::Geometry::Wires(wires) => format!("wires {}", wires.len()),

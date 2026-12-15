@@ -455,7 +455,8 @@ fn id_diff_report_has_no_geometry_member() {
             "ir_version",
             "refusal",
             "source_fidelity",
-            "status"
+            "status",
+            "verdict"
         ]
     );
 }

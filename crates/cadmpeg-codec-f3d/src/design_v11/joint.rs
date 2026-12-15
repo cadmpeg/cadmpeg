@@ -52,6 +52,10 @@ use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
 };
 
+mod geometric_relationship;
+
+pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
+
 /// Millimetres per stored centimetre of a translation lane.
 const MM_PER_CM: f64 = 10.0;
 
@@ -182,6 +186,7 @@ pub(super) struct Inputs<'a> {
     /// Each scope that a joint names, by scope id.
     scopes: HashMap<&'a str, Scope<'a>>,
     pub(super) places: Places<'a>,
+    geometric: GeometricInputs<'a>,
 }
 
 /// A joint's scope record.
@@ -215,7 +220,13 @@ impl<'a> Inputs<'a> {
             joints: joints.iter().map(|joint| (&joint.id, joint)).collect(),
             scopes,
             places,
+            geometric: GeometricInputs::default(),
         }
+    }
+
+    pub(super) fn with_geometric_relationships(mut self, geometric: GeometricInputs<'a>) -> Self {
+        self.geometric = geometric;
+        self
     }
 
     /// The joint that `feature` binds.
@@ -281,7 +292,19 @@ pub(super) fn project(
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
-            if feature.native_ref.is_some() {
+            if let Some(scope) = inputs.geometric.scope(feature) {
+                match geometric_relationship::project_feature(
+                    feature,
+                    scope,
+                    owner,
+                    &inputs.places,
+                    &inputs.geometric,
+                    losses,
+                ) {
+                    Ok(operation) => feature.definition.operation = operation,
+                    Err(reason) => unprojected.push(format!("{} ({reason})", feature.id)),
+                }
+            } else if feature.native_ref.is_some() {
                 unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
             }
             continue;
@@ -671,6 +694,7 @@ impl<'a> Site<'_, 'a> {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -699,6 +723,7 @@ impl<'a> Site<'_, 'a> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         };
         let member_root = connector.member_root.as_ref();
         let (pick, after, resolved) = match (&operand.container, member_root) {
@@ -1217,6 +1242,12 @@ fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeNam
 
 fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)
+}
+
+fn insert_bool(options: &mut NativeOptions, name: &str, value: bool) {
+    if let Some(name) = codec_name(name) {
+        options.insert(name, NativeOption::Bool(Dimension::Literal(value)));
+    }
 }
 
 fn insert_text(options: &mut NativeOptions, name: &str, value: String) {

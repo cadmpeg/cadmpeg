@@ -138,6 +138,7 @@ fn records() -> Records {
         slots: vec![20, 21],
         member_slots: vec![None],
         inferred: true,
+        member_evidence: Vec::new(),
     });
     records.design_construction_operand_groups.push(operands);
     records

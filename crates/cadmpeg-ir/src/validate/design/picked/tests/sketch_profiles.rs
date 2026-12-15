@@ -103,6 +103,7 @@ fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
         .collect();
     Selection {

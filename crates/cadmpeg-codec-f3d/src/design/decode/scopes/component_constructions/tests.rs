@@ -11,7 +11,7 @@ mod typed_insert;
 
 fn tested_component_insert_construction(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<crate::records::feature::assembly_features::DesignComponentInsertConstruction> {
     exact_component_insert_construction(bytes, records, scope).unwrap()

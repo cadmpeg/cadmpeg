@@ -88,8 +88,8 @@ use std::sync::{
 };
 
 use crate::container::ContainerScan;
-use crate::decode::geometry_admission::Note;
 use crate::design::components::HistoryPairOwner;
+use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::loss::F3dLossCode;
@@ -154,23 +154,26 @@ pub(crate) struct Projection {
     pub(crate) marks: Vec<super::exactness::Mark>,
 }
 
-/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
-/// `records` and `walk`, and to `losses` a note for each state it does not
-/// state. Returns the native records that the evaluations reference and the
-/// document does not hold, the number of line endpoints projected in their
-/// stored snapshots, and the exactness of the input faces it resolves.
-/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
-/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
-/// scope.
-pub(crate) fn project(
+pub(crate) struct PreparedScopeProjection {
+    evaluations: Vec<Evaluation>,
+    carried: Vec<UnknownRecord>,
+    projected_ends: usize,
+    losses: Vec<LossNote>,
+}
+
+pub(crate) enum PreparedScope {
+    Projected(PreparedScopeProjection),
+    Unread(LossNote),
+}
+
+pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projection, CodecError> {
+) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
@@ -200,8 +203,34 @@ pub(crate) fn project(
         Ok(Ok(())) if ctx.accept_trace(&local.take_trace()) => Ok(()),
         Ok(Ok(())) => Err(unfit()),
     };
-    match outcome {
-        Ok(()) => {
+    Ok(match outcome {
+        Ok(()) => PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }),
+        Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
+            "scope {}: the states after its timeline items are not stated: {reason}.",
+            scope.definition
+        ))),
+    })
+}
+
+pub(crate) fn commit_projection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    scope: &Scope,
+    prepared: PreparedScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    match prepared {
+        PreparedScope::Projected(PreparedScopeProjection {
+            evaluations,
+            carried,
+            projected_ends,
+            losses: found,
+        }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let mut marks = Vec::new();
@@ -212,14 +241,32 @@ pub(crate) fn project(
                 marks,
             })
         }
-        Err(reason) => {
-            losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
-                "scope {}: the states after its timeline items are not stated: {reason}.",
-                scope.definition
-            )));
+        PreparedScope::Unread(loss) => {
+            losses.push(loss);
             Ok(Projection::default())
         }
     }
+}
+
+/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
+/// `records` and `walk`, and to `losses` a note for each state it does not
+/// state. Returns the native records that the evaluations reference and the
+/// document does not hold, the number of line endpoints projected in their
+/// stored snapshots, and the exactness of the input faces it resolves.
+/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
+/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
+/// scope.
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projection, CodecError> {
+    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    commit_projection(ctx, ir, scope, prepared, losses)
 }
 
 /// The identity prefix of the records of the document whose stored
@@ -310,8 +357,13 @@ fn role(operation: &FeatureOperation) -> Role {
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
             Some(
-                "NewComponent" | "Paste" | "CopyPaste" | "CutPaste" | "BodyToComponent"
-                | "Position",
+                "NewComponent"
+                | "Paste"
+                | "CopyPaste"
+                | "CutPaste"
+                | "BodyToComponent"
+                | "Position"
+                | "GeometricRelationship",
             ) => Role::Assembly,
             _ => Role::Geometry,
         },
@@ -1848,7 +1900,6 @@ impl<'r> Reader<'r, '_> {
                 max_inflight_weight: Some(WINDOW),
             }
             .with_heavy_weight(8 << 20);
-            // The worker count is bounded by the length of the History slice.
             'waves: for end in [2 * workers, 4 * workers, parallel] {
                 let end = end.min(parallel);
                 let start = out.len();
@@ -2726,7 +2777,7 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
     for (mut blob, states) in blobs.into_iter().zip(ids) {
         let basename = blob.stream.rsplit('/').next().unwrap_or(blob.stream);
         if qualified {
-            let Some(namespace) = crate::decode::brep_identity_namespace(blob.stream) else {
+            let Some(namespace) = crate::brep::brep_identity_namespace(blob.stream) else {
                 return Ok(Err(format!(
                     "the model blob {} has no namespace",
                     blob.stream

@@ -28,7 +28,7 @@ use crate::test_support::smbh_surfaces_fixture::{
     synthetic_helix_surface_smbh, synthetic_law_driven_sweep_smbh, synthetic_loft_spl_sur_smbh,
     synthetic_minimal_deformable_surface_smbh, synthetic_net_spl_sur_smbh,
     synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
-    synthetic_referenced_t_spl_sur_smbh, synthetic_revision_deformable_surface_smbh,
+    synthetic_referenced_t_spl_sur_smbh, synthetic_revision_deformable_surface_with_revision_smbh,
     synthetic_revision_text_law_sweep_smbh, synthetic_rot_spl_sur_smbh,
     synthetic_ruled_spl_sur_smbh, synthetic_scaled_compound_loft_smbh, synthetic_skin_spl_sur_smbh,
     synthetic_sum_spl_sur_smbh, synthetic_surface_curve_deformable_smbh,
@@ -293,87 +293,97 @@ fn generated_framed_deformable_surfaces_decode_and_write_source_less() {
 fn generated_revision_deformable_mode3_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_revision_deformable_surface_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("revision deformable surface decode");
-    let ProceduralSurfaceDefinition::Deformable(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected deformable surface")
-    };
-    let construction = &definition_payload.construction().to_raw();
+    for revision in [22_506_i64, 22_800] {
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(f3d_with_smbh(
+                    &synthetic_revision_deformable_surface_with_revision_smbh(revision),
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("revision deformable surface decode");
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::SolvedRecordUntyped.kind()));
+        let ProceduralSurfaceDefinition::Deformable(definition_payload) =
+            &decoded.ir().geometry.procedural_surfaces[0].definition()
+        else {
+            panic!("expected deformable surface")
+        };
+        let construction = &definition_payload.construction().to_raw();
 
-    let revision_form = construction
-        .cache
-        .as_ref()
-        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
-        .expect("revision deformable form");
-    assert_eq!(revision_form.revision.get(), 22_506);
-    assert_eq!(
-        revision_form.support_bounds,
-        [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
-    );
-    let DeformableSurfaceData::RevisionMode3 {
-        leading_parameter,
-        trailing_point,
-        parameters,
-        trailing_value,
-        ..
-    } = &construction.data
-    else {
-        panic!("expected revision mode-3 data")
-    };
-    assert_eq!(*leading_parameter, 2.5);
-    assert_eq!(
-        *trailing_point,
-        cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
-    );
-    assert_eq!(*parameters, [4.5, 5.5, 6.5]);
-    assert_eq!(*trailing_value, 19);
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("revision deformable source-less encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("revision deformable source-less round trip");
-    let ProceduralSurfaceDefinition::Deformable(definition_payload) =
-        &round_trip.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected round-trip deformable surface")
-    };
-    let construction = &definition_payload.construction().to_raw();
-
-    assert_eq!(
-        construction
+        let revision_form = construction
             .cache
             .as_ref()
             .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
-            .expect("round-trip revision form")
-            .support_bounds,
-        [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
-    );
-    assert!(matches!(
-        construction.data,
-        DeformableSurfaceData::RevisionMode3 {
-            trailing_value: 19,
+            .expect("revision deformable form");
+        assert_eq!(revision_form.revision.get(), revision);
+        assert_eq!(
+            revision_form.support_bounds,
+            [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
+        );
+        let DeformableSurfaceData::RevisionMode3 {
+            leading_parameter,
+            trailing_point,
+            parameters,
+            trailing_value,
             ..
-        }
-    ));
+        } = &construction.data
+        else {
+            panic!("expected revision mode-3 data")
+        };
+        assert_eq!(*leading_parameter, 2.5);
+        assert_eq!(
+            *trailing_point,
+            cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
+        );
+        assert_eq!(*parameters, [4.5, 5.5, 6.5]);
+        assert_eq!(*trailing_value, 19);
+
+        let (mut source_less, _, _) = decoded.into_parts();
+        source_less.source = None;
+        source_less
+            .set_native_unknowns(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                "f3d",
+                &[],
+            )
+            .unwrap();
+        let mut encoded = Vec::new();
+        F3dCodec
+            .plan(EncodeInput::new(&source_less, None))
+            .and_then(|plan| plan.write_to(&mut encoded))
+            .expect("revision deformable source-less encode");
+        let round_trip = F3dCodec
+            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+            .expect("revision deformable source-less round trip");
+        let ProceduralSurfaceDefinition::Deformable(definition_payload) =
+            &round_trip.ir().geometry.procedural_surfaces[0].definition()
+        else {
+            panic!("expected round-trip deformable surface")
+        };
+        let construction = &definition_payload.construction().to_raw();
+
+        let round_trip_form = construction
+            .cache
+            .as_ref()
+            .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            .expect("round-trip revision form");
+        assert_eq!(round_trip_form.revision.get(), revision);
+        assert_eq!(
+            round_trip_form.support_bounds,
+            [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
+        );
+        assert!(matches!(
+            construction.data,
+            DeformableSurfaceData::RevisionMode3 {
+                trailing_value: 19,
+                ..
+            }
+        ));
+    }
 }
 
 #[test]

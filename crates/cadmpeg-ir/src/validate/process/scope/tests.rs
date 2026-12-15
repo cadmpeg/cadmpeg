@@ -258,6 +258,7 @@ fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
         domain: None,
         witness: None,
         resolved,
+        resolution: None,
     }
 }
 
@@ -322,6 +323,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
         domain: None,
         witness: None,
         resolved: Some(vec![EntityRef::Body(body)]),
+        resolution: None,
     };
     let selection = |body| Selection {
         at: Anchor::Current,
@@ -404,6 +406,7 @@ fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
         domain: None,
         witness: None,
         resolved: Some(vec![EntityRef::Body(id)]),
+        resolution: None,
     };
     let bodies = |id| Selection {
         at: Anchor::Current,
@@ -496,6 +499,7 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -531,6 +535,7 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
                 domain: None,
                 witness: None,
                 resolved: Some(vec![EntityRef::Body(body)]),
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -659,6 +664,7 @@ fn a_name_that_matches_inside_and_outside_reports_the_outside_body() {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),

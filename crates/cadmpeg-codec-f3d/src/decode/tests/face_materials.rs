@@ -104,13 +104,13 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
 }
 
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
-    use crate::design::presentation::{
+    use crate::records::entity_header::DESIGN_MODULE_BODY;
+    use crate::records::presentation::{
         BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 

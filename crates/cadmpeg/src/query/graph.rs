@@ -89,7 +89,7 @@ pub(super) fn run(
 fn project(args: &GraphArgs, doc: &mut CadirDocument) -> Result<()> {
     let output = args.output.mode();
     let target = ArenaTarget::parse(&args.arena)?;
-    let (start_nodes, errors) = doc.select_records(&target, args.records.selection())?;
+    let (start_nodes, errors) = doc.select_records(&target, args.records.selection(1))?;
     if !args.reverse && args.hops > 0 && args.max_paths > 0 && !start_nodes.is_empty() {
         doc.index_ids();
     }

@@ -341,7 +341,7 @@ pub(crate) fn registered_recipe_selection(registrations: &Registrations<'_>, rec
 /// N+3, with no other indexed record between.
 fn recipe_envelope_end(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     header: &DesignRecordHeader,
 ) -> Option<u64> {
     let headers = records.headers();
@@ -357,7 +357,7 @@ fn recipe_envelope_end(
             .offset
             .checked_add(crate::layout::indexed_design_record_header::LEN)?;
     }
-    crate::design::decode::sketch::next_indexed_record_offset(bytes, position)
+    crate::metastream::next_indexed_record_offset(bytes, position)
         .and_then(|next| u64::try_from(next).ok())
 }
 
@@ -371,7 +371,7 @@ fn recipe_envelope_end(
 /// kind.
 pub(in crate::design::decode) fn work_plane_recipe_input(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     stream: &str,
     header: &DesignRecordHeader,
     (recipes, registrations): (&[ConstructionRecipe], &Registrations<'_>),
@@ -402,9 +402,7 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
                 usize::try_from(parsed.recipe_record_byte_offset)
                     .ok()
                     .and_then(|at| at.checked_add(crate::layout::indexed_design_record_header::LEN))
-                    .and_then(|after| {
-                        crate::design::decode::sketch::next_indexed_record_offset(bytes, after)
-                    })
+                    .and_then(|after| crate::metastream::next_indexed_record_offset(bytes, after))
                     .and_then(|next| u64::try_from(next).ok())
                     == Some(parsed.next_byte_offset)
                     && recipes
