@@ -122,27 +122,38 @@ pub(crate) fn decode_bodies(
     decode_bodies_with_solves(ctx, bodies, stream, None)
 }
 
-/// Decode the transmit that `records` frames, one stored state of a site,
-/// through the shared XT driver, reusing the solves of `solves`.
-///
-/// # Errors
-///
-/// Propagates the driver's resource and semantic refusals.
-pub(crate) fn decode_records_with_solves(
+/// Decode a written state transmit and drop `written` as soon as the XT
+/// driver has built its owned IR and given-up parts, freeing the raw transmit
+/// buffer before boundary completion and support projection.
+pub(crate) fn decode_written_with_solves(
     ctx: &DecodeContext<'_>,
-    records: cadmpeg_parasolid::records::PrimaryRecords<'_>,
-    header: &StreamHeader,
+    written: cadmpeg_parasolid::deltas::replay::Written,
     stream: &StreamName,
     solves: &ReplaySolves,
-) -> Result<Brep, CodecError> {
+) -> Result<Result<Brep, String>, CodecError> {
     solves.with_projections(|| {
-        decode_site(
-            ctx,
-            &[(records.source(), header, stream.clone())],
-            stream,
-            Some(solves),
-            Some(records),
-        )
+        let prefix = {
+            let Ok(records) = written.records() else {
+                return Ok(Err("the state transmit does not frame".to_owned()));
+            };
+            let header = match crate::parasolid::stream_header(records.source()) {
+                Ok(Some(header)) => header,
+                Ok(None) => return Ok(Err("the state transmit has no header".to_owned())),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => return Ok(Err(error.to_string())),
+            };
+            let bodies = [(records.source(), &header, stream.clone())];
+            match decode_site_prefix(ctx, &bodies, stream, Some(solves), Some(records)) {
+                Ok(prefix) => prefix,
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => return Ok(Err(error.to_string())),
+            }
+        };
+        drop(written);
+        match prefix {
+            Ok(prefix) => decode_site_suffix(ctx, stream, Some(solves), prefix).map(Ok),
+            Err(refused) => Ok(Ok(refused)),
+        }
     })
 }
 
@@ -178,6 +189,15 @@ enum SiteRead {
     StoredState,
 }
 
+struct DecodedSitePrefix {
+    decode: cadmpeg_parasolid::xt::XtDecode,
+    extras: HostExtras,
+    notes: Vec<LossNote>,
+    attribute_annotations: Option<AnnotationBuilder>,
+    facts: entity::Facts,
+    face_heads: BTreeMap<u32, BTreeSet<u32>>,
+}
+
 /// Framed records select the stored-state identity and projection rules.
 /// Current sites supply their body streams directly.
 fn decode_site<'a>(
@@ -187,6 +207,19 @@ fn decode_site<'a>(
     solves: Option<&ReplaySolves>,
     records: Option<cadmpeg_parasolid::records::PrimaryRecords<'a>>,
 ) -> Result<Brep, CodecError> {
+    match decode_site_prefix(ctx, bodies, stream, solves, records)? {
+        Ok(prefix) => decode_site_suffix(ctx, stream, solves, prefix),
+        Err(refused) => Ok(refused),
+    }
+}
+
+fn decode_site_prefix<'a>(
+    ctx: &DecodeContext<'_>,
+    bodies: &[BodyStream<'a>],
+    stream: &StreamName,
+    solves: Option<&ReplaySolves>,
+    records: Option<cadmpeg_parasolid::records::PrimaryRecords<'a>>,
+) -> Result<Result<DecodedSitePrefix, Brep>, CodecError> {
     let read = if records.is_some() {
         SiteRead::StoredState
     } else {
@@ -220,6 +253,7 @@ fn decode_site<'a>(
                 part_stream: part_stream.clone(),
             })
             .collect(),
+        solves: records.is_some().then_some(solves).flatten().cloned(),
         ..SldprtXtHost::default()
     };
     let mut xt_host = XtHost {
@@ -251,10 +285,10 @@ fn decode_site<'a>(
                     })
                     .sum();
             }
-            return Ok(Brep {
+            return Ok(Err(Brep {
                 given_up: refused.given_up,
                 ..Brep::from_site(empty_decode(), host.extras, None)
-            });
+            }));
         }
     };
     let mut decode = decode;
@@ -273,6 +307,30 @@ fn decode_site<'a>(
         &mut given_up,
     )?);
     decode.given_up = given_up;
+    Ok(Ok(DecodedSitePrefix {
+        decode,
+        extras,
+        notes: host.notes,
+        attribute_annotations: host.attribute_annotations,
+        facts: host.facts,
+        face_heads: host.face_heads,
+    }))
+}
+
+fn decode_site_suffix(
+    ctx: &DecodeContext<'_>,
+    stream: &StreamName,
+    solves: Option<&ReplaySolves>,
+    prefix: DecodedSitePrefix,
+) -> Result<Brep, CodecError> {
+    let DecodedSitePrefix {
+        mut decode,
+        mut extras,
+        mut notes,
+        mut attribute_annotations,
+        facts,
+        face_heads,
+    } = prefix;
     let body_linear_precision = held_body_linear_precision(&decode);
     release_retained_streams(&mut decode);
     prune_unreferenced_carriers(ctx, &mut decode, &mut extras)?;
@@ -283,9 +341,10 @@ fn decode_site<'a>(
         &mut decode.annotations,
     );
     let cleared =
-        cadmpeg_parasolid::xt::emitted::project::site::clear_off_contract_support_pcurves(
+        cadmpeg_parasolid::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves(
             ctx,
             &mut decode.ir,
+            solves,
         )?;
     if cleared > 0 {
         extras.losses.push(crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(format!(
@@ -298,10 +357,13 @@ fn decode_site<'a>(
         &decode.completed_rail_orders,
         solves,
     )?;
-    let facts = &decode.losses;
-    extras
-        .losses
-        .extend(facts.primary.iter().filter_map(super::xt_loss::xt_loss));
+    let primary_facts = &decode.losses;
+    extras.losses.extend(
+        primary_facts
+            .primary
+            .iter()
+            .filter_map(super::xt_loss::xt_loss),
+    );
     extras.losses.extend(
         decode
             .projection_issues
@@ -309,27 +371,27 @@ fn decode_site<'a>(
             .map(super::xt_loss::project_issue_loss),
     );
     extras.losses.extend(
-        facts
+        primary_facts
             .native
             .iter()
-            .chain(&facts.transfer)
+            .chain(&primary_facts.transfer)
             .filter_map(super::xt_loss::xt_loss),
     );
-    extras.losses.append(&mut host.notes);
+    extras.losses.append(&mut notes);
     extras
         .losses
         .extend(super::xt_loss::budget_loss(&decode.stats));
     extras
         .losses
         .extend(super::xt_loss::intersection_rejection_loss(&decode.stats));
-    if let Some(annotations) = host.attribute_annotations.take() {
+    if let Some(annotations) = attribute_annotations.take() {
         decode.annotations.append(annotations.build())?;
     }
     count_untyped_carriers(&decode.ir.geometry, &mut extras);
     bind_entity_facts(
         &decode.ir.geometry,
         &mut extras,
-        (host.facts, &host.face_heads),
+        (facts, &face_heads),
         stream,
     );
     Ok(Brep::from_site(decode, extras, body_linear_precision))
@@ -473,6 +535,7 @@ struct SldprtXtHost {
     attribute_annotations: Option<AnnotationBuilder>,
     notes: Vec<LossNote>,
     extras: HostExtras,
+    solves: Option<ReplaySolves>,
 }
 
 impl XtHostHooks for SldprtXtHost {
@@ -720,6 +783,15 @@ impl XtHostHooks for SldprtXtHost {
         unknown.retain_data(stream.bytes.to_vec());
         Ok(())
     }
+
+    fn fit_workers(
+        &self,
+        requested: usize,
+    ) -> Option<cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers<'_>> {
+        self.solves
+            .as_ref()
+            .map(|solves| solves.fit_workers(requested))
+    }
 }
 
 /// Leave opaque carriers unbound and drop the driver's whole-stream records.
@@ -915,7 +987,7 @@ fn derive_boundaries(
         .iter()
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
-    extras.approximations.intersection_supports(model)?;
+    extras.approximations.intersection_supports(model, solves)?;
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);
     }
