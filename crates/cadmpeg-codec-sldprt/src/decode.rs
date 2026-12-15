@@ -27,7 +27,9 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{AppearanceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::topology::Color;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
@@ -335,6 +337,7 @@ fn decode_scan(
     };
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
+    append_mesh_body_losses(&ir, &native, &mut report);
     if skipped_deltas {
         report.omit(Product::StoredStates);
     }
@@ -342,12 +345,7 @@ fn decode_scan(
         report.omit(product);
     }
     if ctx.wants(Product::ModelingHistory) {
-        if ctx.wants_native("sldprt") {
-            drop(native);
-            append_design_losses(ctx, &ir, &read, &mut report)?;
-        } else {
-            design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
-        }
+        design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
     }
     let decoded = decode_result(
         ctx,
@@ -389,6 +387,125 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
                  face references."
             )),
         );
+    }
+}
+
+/// Reports native `SolidWorks` graphics-body or mesh-body feature records whose
+/// geometry did not transfer through Parasolid B-rep or Parasolid `MESH` records.
+fn append_mesh_body_losses(
+    ir: &CadIr,
+    native: &crate::native::SldprtNative,
+    report: &mut DecodeBody,
+) {
+    const GRAPHICS_FOLDER_CLASS: &str = "moFeatGraphicsBodyFolder_c";
+    const MESH_CLASSES: &[&str] = &[
+        "moMeshBodyFeatureFolder_c",
+        "moMeshFeatureContainer_c",
+        "moMeshBodyFeature_c",
+        "moCompMeshFeatureFacetVertex_c",
+    ];
+    let has_graphics_folder = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| class.name == GRAPHICS_FOLDER_CLASS)
+    }) || native.feature_histories.iter().any(|history| {
+        history
+            .features
+            .iter()
+            .any(|feature| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+    });
+    let lane_mesh_body_count = native
+        .feature_input_lanes
+        .iter()
+        .flat_map(|lane| &lane.classes)
+        .filter(|class| class.name == "moMeshBodyFeature_c")
+        .count();
+    let history_mesh_body_count = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() == Some("moMeshBodyFeature_c"))
+        .count();
+    let mesh_body_count = lane_mesh_body_count.max(history_mesh_body_count);
+    let has_mesh_feature_class = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| MESH_CLASSES.contains(&class.name.as_str()))
+    }) || native.feature_histories.iter().any(|history| {
+        history.features.iter().any(|feature| {
+            feature
+                .input_class
+                .as_deref()
+                .is_some_and(|class| MESH_CLASSES.contains(&class))
+        })
+    });
+    if !has_graphics_folder && mesh_body_count == 0 && !has_mesh_feature_class {
+        return;
+    }
+
+    let has_polygonal = ir.geometry.surfaces.iter().any(|surface| {
+        matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_))
+        )
+    });
+    if has_polygonal && !has_graphics_folder {
+        return;
+    }
+    if report
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::GeometryMeshBodyNotTransferred.kind())
+    {
+        return;
+    }
+
+    let has_brep_bodies = !ir.geometry.bodies.is_empty();
+    let display_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter(|mesh| {
+            matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Unresolved
+                    | cadmpeg_ir::tessellation::Meshed::Display { .. }
+            )
+        })
+        .count();
+
+    if has_graphics_folder {
+        let message = if display_meshes > 0 && !has_brep_bodies {
+            format!(
+                "SolidWorks graphics body feature(s) do not transfer as B-rep geometry; \
+                 {display_meshes} DisplayLists tessellation mesh(es) remain as display geometry"
+            )
+        } else {
+            "SolidWorks graphics body feature(s) do not transfer as B-rep geometry".to_owned()
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+        return;
+    }
+
+    if !has_polygonal && !has_brep_bodies && (mesh_body_count > 0 || has_mesh_feature_class) {
+        let reported_count = mesh_body_count.max(1);
+        let message = if display_meshes > 0 {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry; {display_meshes} DisplayLists tessellation mesh(es) \
+                 remain as display geometry"
+            )
+        } else {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry"
+            )
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
     }
 }
 
@@ -470,6 +587,7 @@ fn has_incoherent_refs<T: Eq + Hash>(references: &[T], known: &HashSet<&T>) -> b
     false
 }
 
+#[cfg(test)]
 pub(crate) fn append_design_losses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1823,7 +1941,7 @@ fn merge_virtual_component_bodies(
             .iter()
             .filter(|stream| stream.site_key() == site)
             .map(|stream| {
-                (
+                crate::brep::xt_host::BodyStream::new(
                     stream.payload,
                     stream.header,
                     section
@@ -1831,6 +1949,7 @@ fn merge_virtual_component_bodies(
                         .clone()
                         .with_suffix(format_args!("/{}", stream.part_stream().as_str())),
                 )
+                .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
         match decode_bodies(ctx, &bodies, section.source_stream()) {
@@ -1927,6 +2046,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .procedural_curves
         .append(&mut source.procedural_curves);
     target.pcurves.append(&mut source.pcurves);
+    target.tessellations.append(&mut source.tessellations);
     target.attributes.append(&mut source.attributes);
     target.unknowns.append(&mut source.unknowns);
     target.face_colors.append(&mut source.face_colors);
@@ -1982,18 +2102,57 @@ enum ScopedAppearanceOrigin {
     VisualState,
 }
 
+type DisplayAppearanceKey = (String, [u64; 4]);
+
+fn canonical_color_bits(color: Color) -> [u64; 4] {
+    [color.r, color.g, color.b, color.a].map(|component| {
+        let value = component.get();
+        (if value == 0.0 { 0.0 } else { value }).to_bits()
+    })
+}
+
+struct DisplayAppearanceIndex {
+    by_key: HashMap<DisplayAppearanceKey, AppearanceId, FastBuildHasher>,
+}
+
+impl DisplayAppearanceIndex {
+    fn from_ir(ir: &CadIr) -> Self {
+        let mut by_key = HashMap::with_capacity_and_hasher(
+            ir.model.appearances.len(),
+            FastBuildHasher::default(),
+        );
+        for appearance in &ir.model.appearances {
+            if let (Some(name), Some(color)) = (appearance.name.as_deref(), appearance.base_color) {
+                by_key
+                    .entry((name.to_owned(), canonical_color_bits(color)))
+                    .or_insert_with(|| appearance.id.clone());
+            }
+        }
+        Self { by_key }
+    }
+
+    fn record(&mut self, name: &str, color: Color, id: &AppearanceId) {
+        self.by_key
+            .entry((name.to_owned(), canonical_color_bits(color)))
+            .or_insert_with(|| id.clone());
+    }
+
+    fn get(&self, name: &str, color: Color) -> Option<&AppearanceId> {
+        self.by_key
+            .get(&(name.to_owned(), canonical_color_bits(color)))
+    }
+}
+
 fn ensure_display_appearance(
     ir: &mut CadIr,
     definition: &crate::appearance::AppearanceDefinition,
     section_ordinal: usize,
     annotations: &mut Annotations,
     origin: ScopedAppearanceOrigin,
+    index: &mut DisplayAppearanceIndex,
 ) -> Result<AppearanceId, CodecError> {
-    if let Some(existing) = ir.model.appearances.iter().find(|appearance| {
-        appearance.name.as_deref() == Some(definition.name.as_str())
-            && appearance.base_color == Some(definition.color)
-    }) {
-        return Ok(existing.id.clone());
+    if let Some(existing) = index.get(&definition.name, definition.color) {
+        return Ok(existing.clone());
     }
     let (namespace, kind, schema) = match origin {
         ScopedAppearanceOrigin::DisplayList => (
@@ -2019,6 +2178,7 @@ fn ensure_display_appearance(
         kind,
         Exactness::ByteExact,
     )?;
+    index.record(&definition.name, definition.color, &id);
     ir.model.appearances.push(Appearance {
         id: id.clone(),
         name: Some(definition.name.clone()),
@@ -2044,6 +2204,7 @@ struct DisplayPush {
     feature_appearance_sources: BTreeSet<FeatureSourceId>,
     mesh_count: usize,
     withheld_reused_tags: Vec<usize>,
+    display_appearances: DisplayAppearanceIndex,
 }
 
 type CollectedDisplaySections<'s> = Vec<(
@@ -2076,6 +2237,9 @@ fn display_binding_channels(
 fn retain_unresolved_appearance(
     ir: &mut CadIr,
     unresolved: &crate::appearance::UnresolvedAppearanceBinding,
+    appearance_ids: &mut HashSet<AppearanceId, FastBuildHasher>,
+    binding_ids: &mut HashSet<AppearanceBindingId, FastBuildHasher>,
+    display_appearances: &mut DisplayAppearanceIndex,
 ) {
     let Some(hex) = unresolved.packed_hex.as_deref() else {
         return;
@@ -2090,12 +2254,8 @@ fn retain_unresolved_appearance(
         cadmpeg_ir::ids::IdentityKey::from(u64_from_index(unresolved.appearance_index))
             .colon(unresolved.source_offset),
     );
-    if !ir
-        .model
-        .appearances
-        .iter()
-        .any(|appearance| appearance.id == appearance_id)
-    {
+    if appearance_ids.insert(appearance_id.clone()) {
+        display_appearances.record("Unresolved appearance", color, &appearance_id);
         ir.model
             .appearances
             .push(cadmpeg_ir::appearance::Appearance {
@@ -2117,12 +2277,7 @@ fn retain_unresolved_appearance(
         cadmpeg_ir::ids::IdentityKey::from(u64_from_index(unresolved.appearance_index))
             .colon(unresolved.source_offset),
     );
-    if ir
-        .model
-        .appearance_bindings
-        .iter()
-        .any(|binding| binding.id == binding_id)
-    {
+    if !binding_ids.insert(binding_id.clone()) {
         return;
     }
     ir.model.appearance_bindings.push(AppearanceBinding {
@@ -2172,6 +2327,7 @@ fn push_display_meshes(
     unknowns: &mut Vec<UnknownRecord>,
     eligible_features: &BTreeSet<FeatureSourceId>,
 ) -> Result<DisplayPush, CodecError> {
+    let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
     let feature_appearance_sources = crate::appearance::feature_assignments(scan)
         .into_iter()
         .map(|assignment| assignment.feature_source_id)
@@ -2238,15 +2394,16 @@ fn push_display_meshes(
             .any(|face| !face.surface_references.is_empty())
         {
             let classes = crate::tessellation::class_intervals(display.payload());
+            let face_intervals = crate::tessellation::FaceTessIntervals::from_classes(&classes);
             display_faces
                 .iter()
                 .enumerate()
                 .map(|(index, _)| {
-                    crate::tessellation::persistent_join_verdict(
+                    crate::tessellation::persistent_join_verdict_indexed(
                         display.payload(),
                         &display_faces,
                         index,
-                        &classes,
+                        &face_intervals,
                     )
                 })
                 .collect()
@@ -2304,6 +2461,7 @@ fn push_display_meshes(
                     display.ordinal(),
                     annotations,
                     ScopedAppearanceOrigin::DisplayList,
+                    &mut display_appearances,
                 )?;
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -2357,6 +2515,7 @@ fn push_display_meshes(
         feature_appearance_sources,
         mesh_count,
         withheld_reused_tags,
+        display_appearances,
     })
 }
 
@@ -2861,6 +3020,7 @@ fn build_ir(
         .procedural_curves
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
+    ir.model.tessellations.append(&mut brep.tessellations);
     *admitted_entities = brep_entities;
     if let Some(lane_cache) = &lane_cache {
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
@@ -2986,18 +3146,18 @@ fn build_ir(
             ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
         )?;
     }
-    let mut appearance_ids = ir
+    let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
         .model
         .appearances
         .iter()
         .map(|row| row.id.clone())
-        .collect::<HashSet<_>>();
-    let mut binding_ids = ir
+        .collect();
+    let mut binding_ids: HashSet<AppearanceBindingId, FastBuildHasher> = ir
         .model
         .appearance_bindings
         .iter()
         .map(|row| row.id.clone())
-        .collect::<HashSet<_>>();
+        .collect();
     for owned_face_color in brep.face_colors {
         let annotation_source = &owned_face_color.source_stream;
         let site = owned_face_color.site_key.as_deref().or_else(|| {
@@ -3088,6 +3248,7 @@ fn build_ir(
             "moVisualProperties_c",
             Exactness::ByteExact,
         )?;
+        appearance_ids.insert(id.clone());
         ir.model.appearances.push(Appearance {
             id,
             name: Some(definition.name),
@@ -3102,7 +3263,7 @@ fn build_ir(
             properties: BTreeMap::new(),
         });
     }
-    let push = push_display_meshes(
+    let mut push = push_display_meshes(
         ctx,
         scan,
         display_sections,
@@ -3111,6 +3272,12 @@ fn build_ir(
         &mut unknowns,
         &native_appearance_plan.feature_sources,
     )?;
+    for appearance in &ir.model.appearances {
+        appearance_ids.insert(appearance.id.clone());
+    }
+    for binding in &ir.model.appearance_bindings {
+        binding_ids.insert(binding.id.clone());
+    }
     let mut matched_feature_sources = native_appearance_plan.feature_sources.clone();
     for source in &push.matched_feature_sources {
         matched_feature_sources.insert(*source);
@@ -3140,7 +3307,13 @@ fn build_ir(
             unresolved.source_offset,
         );
         pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
-        retain_unresolved_appearance(&mut ir, &unresolved);
+        retain_unresolved_appearance(
+            &mut ir,
+            &unresolved,
+            &mut appearance_ids,
+            &mut binding_ids,
+            &mut push.display_appearances,
+        );
     }
     for unresolved in &native_appearance_plan.unresolved_details {
         let hex = unresolved
@@ -3156,7 +3329,13 @@ fn build_ir(
             unresolved.source_offset,
         );
         pmi_losses.push(SldprtLossCode::NativeAppearanceScopeUnresolved.note(message));
-        retain_unresolved_appearance(&mut ir, unresolved);
+        retain_unresolved_appearance(
+            &mut ir,
+            unresolved,
+            &mut appearance_ids,
+            &mut binding_ids,
+            &mut push.display_appearances,
+        );
     }
     if solid {
         if let Some(message) = appearance_assignment_loss_message(
@@ -3204,13 +3383,19 @@ fn build_ir(
         );
     }
     let mut scoped_color_faces = Vec::new();
+    let mut face_index_by_id: HashMap<FaceId, usize, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
+    for (idx, face) in ir.geometry.faces.iter().enumerate() {
+        face_index_by_id.entry(face.id.clone()).or_insert(idx);
+    }
     for (face_index, (face_id, choice)) in native_appearance_plan.faces.iter().enumerate() {
         let Some(definition) = choice.definition.as_ref() else {
             continue;
         };
-        let Some(face) = ir.geometry.faces.iter().find(|face| &face.id == face_id) else {
+        let Some(&idx) = face_index_by_id.get(face_id) else {
             continue;
         };
+        let face = &ir.geometry.faces[idx];
         if face.color.is_some() && choice.rank < 4 {
             continue;
         }
@@ -3227,16 +3412,10 @@ fn build_ir(
             choice.ordinal,
             &mut annotations,
             ScopedAppearanceOrigin::VisualState,
+            &mut push.display_appearances,
         )?;
-        if let Some(face) = ir
-            .geometry
-            .faces
-            .iter_mut()
-            .find(|face| &face.id == face_id)
-        {
-            face.color = Some(definition.color);
-            scoped_color_faces.push(face_id.clone());
-        }
+        ir.geometry.faces[idx].color = Some(definition.color);
+        scoped_color_faces.push(face_id.clone());
         ir.model.appearance_bindings.push(AppearanceBinding {
             id: cadmpeg_ir::ids::AppearanceBindingId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "native-binding"),
@@ -3366,6 +3545,13 @@ fn build_ir(
         pmi_losses.extend(crate::cam::transfer(ctx, scan, &mut ir)?);
     }
 
+    let mut unknown_index_by_id: HashMap<String, usize, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(unknowns.len(), FastBuildHasher::default());
+    for (idx, record) in unknowns.iter().enumerate() {
+        unknown_index_by_id
+            .entry(record.id().as_str().to_owned())
+            .or_insert(idx);
+    }
     if solid {
         match scan {
             ScannedPart::Owned(scan) => {
@@ -3375,10 +3561,13 @@ fn build_ir(
                         retention.unreplayed_states(member);
                     }
                     let id = member.native_id();
-                    if unknowns.iter().any(|record| record.id() == &id) {
+                    if unknown_index_by_id.contains_key(id.as_str()) {
                         continue;
                     }
                     crate::annotations::note_member_record(&mut annotations, member)?;
+                    unknown_index_by_id
+                        .entry(id.as_str().to_owned())
+                        .or_insert(unknowns.len());
                     unknowns.push(UnknownRecord::retained(
                         id,
                         0,
@@ -3393,6 +3582,9 @@ fn build_ir(
                     }
                     let id = member.native_id();
                     crate::annotations::note_member_record(&mut annotations, member)?;
+                    unknown_index_by_id
+                        .entry(id.as_str().to_owned())
+                        .or_insert(unknowns.len());
                     unknowns.push(UnknownRecord::retained(
                         id,
                         0,
@@ -3408,13 +3600,16 @@ fn build_ir(
                     }
                     let id = member.native_id();
                     if matches!(member, container::Section::Block(_))
-                        && unknowns.iter().any(|record| record.id() == &id)
+                        && unknown_index_by_id.contains_key(id.as_str())
                     {
                         continue;
                     }
                     crate::annotations::note_member_record(&mut annotations, member)?;
                     let bytes =
                         retained_copy(ctx, member.stored_payload(), "retain SLDPRT member")?;
+                    unknown_index_by_id
+                        .entry(id.as_str().to_owned())
+                        .or_insert(unknowns.len());
                     unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
                 }
             }
@@ -3458,15 +3653,12 @@ fn build_ir(
         }
     }
     for (record_id, links) in opaque_links {
-        let Some(source) = unknowns
-            .iter_mut()
-            .find(|record| record.id().as_str() == record_id)
-        else {
+        let Some(&idx) = unknown_index_by_id.get(record_id) else {
             return Err(CodecError::malformed(format_args!(
                 "opaque geometry record {record_id} was not retained"
             )));
         };
-        source.links_mut().extend(links);
+        unknowns[idx].links_mut().extend(links);
     }
     preserve_source_image(ctx, scan, &mut annotations, &mut unknowns)?;
     if geometry_only {
@@ -3548,13 +3740,17 @@ fn has_profile_input(
             let Ok(model) = ctx.run_part(|| {
                 decode_bodies(
                     ctx,
-                    &[(
+                    &[crate::brep::xt_host::BodyStream::new(
                         stream.payload.as_slice(),
                         &stream.header,
                         source
                             .clone()
                             .with_suffix(format_args!("@{}", stream.offset)),
-                    )],
+                    )
+                    .with_mesh_file(crate::parasolid::following_mesh_file(
+                        section.ps_streams(),
+                        stream.offset,
+                    ))],
                     source,
                 )
             })?
@@ -4119,6 +4315,28 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
+    let faces: std::collections::BTreeMap<_, _> = decoded
+        .faces
+        .iter()
+        .map(|face| (&face.id, &face.shell))
+        .collect();
+    let loops: std::collections::BTreeMap<_, _> =
+        decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let mut uses = std::collections::BTreeMap::new();
+    for coedge in &decoded.coedges {
+        if let Some(shell) = loops
+            .get(&coedge.owner_loop)
+            .and_then(|face| faces.get(face))
+        {
+            *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
+        }
+    }
+    let unpaired = uses.values().filter(|count| **count != 2).count();
+    if unpaired != 0 {
+        losses.push(SldprtLossCode::TopologyShellEdgeUnpaired.note(format!(
+            "{unpaired} shell edge(s) have other than two coedge uses; shell closure is not established."
+        )));
+    }
 
     if s.unknown_surface_faces > 0 || s.unknown_procedural_supports > 0 {
         let mut message = Vec::new();

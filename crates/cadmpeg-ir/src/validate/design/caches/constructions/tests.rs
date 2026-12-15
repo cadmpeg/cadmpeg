@@ -70,6 +70,7 @@ fn principal(entity: PrincipalEntity) -> InputReference {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),

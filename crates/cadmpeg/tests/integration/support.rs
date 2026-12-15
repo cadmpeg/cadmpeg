@@ -7,6 +7,19 @@ use std::io::Write;
 
 use cadmpeg_ir::examples::unit_cube;
 
+/// The path of a committed corpus file, from its path below `corpus/`.
+#[cfg(any(
+    feature = "fcstd",
+    feature = "alibre",
+    feature = "sldprt",
+    feature = "step"
+))]
+pub(crate) fn corpus(relative: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus")
+        .join(relative)
+}
+
 pub(crate) fn fixture(
     dir: &std::path::Path,
     name: &str,

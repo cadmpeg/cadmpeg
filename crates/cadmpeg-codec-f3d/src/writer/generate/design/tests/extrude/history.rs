@@ -607,6 +607,7 @@ pub(super) fn with_a_second_extrude(boolean: Boolean) -> (CadIr, FeatureId) {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }])
         .expect("one pick"),
     );

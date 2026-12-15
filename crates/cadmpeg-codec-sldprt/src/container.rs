@@ -1276,9 +1276,16 @@ impl<'a> ActiveParasolidSite<'a> {
             .with_suffix(format_args!("@{}", self.offset))
     }
 
+    /// The `: MESH FILE` stream immediately following this stream in the same
+    /// section, if one is present.
+    pub(crate) fn mesh_file(&self) -> Option<&'a [u8]> {
+        crate::parasolid::following_mesh_file(self.section.ps_streams(), self.offset)
+    }
+
     /// The stream as the shared XT decode reads it.
     pub(crate) fn body_stream(&self) -> crate::brep::xt_host::BodyStream<'a> {
-        (self.payload, self.header, self.part_stream())
+        crate::brep::xt_host::BodyStream::new(self.payload, self.header, self.part_stream())
+            .with_mesh_file(self.mesh_file())
     }
 }
 

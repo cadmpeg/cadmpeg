@@ -122,6 +122,22 @@ impl VersionLayout {
         })
     }
 
+    fn variants(
+        scope: &DesignParameterScope,
+        types: &StreamTypes<'_>,
+    ) -> Option<[Option<Self>; 2]> {
+        let layout = Self::for_scope(scope, types)?;
+        let shorter = types
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(_, version)| *version == 4 && !layout.frame_guid)
+            .then_some(Self {
+                frame_zeros:
+                    crate::layout::assembly_version_four_short_connector_prefix::ZEROS_VALUE.len(),
+                ..layout
+            });
+        Some([Some(layout), shorter])
+    }
+
     fn extra_span(self, stride: usize) -> usize {
         self.prologue_zeros
             + 2 * (self.frame_zeros + usize::from(self.frame_guid) * 76)
@@ -256,7 +272,18 @@ pub(crate) fn parse(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<ScopeGrammar> {
-    let layout = VersionLayout::for_scope(scope, types)?;
+    VersionLayout::variants(scope, types)?
+        .into_iter()
+        .flatten()
+        .find_map(|layout| parse_with_layout(bytes, scope, types, layout))
+}
+
+fn parse_with_layout(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    layout: VersionLayout,
+) -> Option<ScopeGrammar> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.paired_byte_offset()).ok()?;
     if exact_indexed_header_at(bytes, start, scope.record_index)? != scope.class_tag.as_str()
@@ -643,12 +670,23 @@ pub(crate) fn alignment_layout(
     alignment: &DesignAssemblyAlignment,
     types: &StreamTypes<'_>,
 ) -> Option<([usize; 2], usize)> {
+    VersionLayout::variants(scope, types)?
+        .into_iter()
+        .flatten()
+        .find_map(|layout| alignment_layout_with_layout(scope, alignment, types, layout))
+}
+
+fn alignment_layout_with_layout(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+    layout: VersionLayout,
+) -> Option<([usize; 2], usize)> {
     if !registered(scope, types) || alignment.frame_sense.is_none() {
         return None;
     }
     let frames = alignment.operand_frames()?;
     let start = scope.byte_offset();
-    let layout = VersionLayout::for_scope(scope, types)?;
     let first = frames[0]
         .reference_offset
         .checked_sub(start)?

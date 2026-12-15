@@ -409,6 +409,7 @@ fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Some(InputReference::Picks(Selection {
         at: Anchor::Input,

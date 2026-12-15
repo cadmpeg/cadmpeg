@@ -63,7 +63,7 @@ fn project(target: Option<ArenaTarget>, json: bool, doc: &CadirDocument) -> Resu
             row.present,
             entry_count,
             cell(&row.type_label),
-            cell(&row.example),
+            row.example,
             row.relation.map_or("", Relation::as_str)
         );
     }

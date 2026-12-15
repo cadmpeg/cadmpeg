@@ -80,7 +80,7 @@ pub(crate) fn sketches(
                       stream: &crate::parasolid::ExtractedStream| {
             crate::brep::xt_host::decode_bodies(
                 ctx,
-                &[(
+                &[crate::brep::xt_host::BodyStream::new(
                     stream.payload.as_slice(),
                     &stream.header,
                     source_stream

@@ -31,6 +31,7 @@ use super::super::surfaces::cylinders::{
     transfer_cross_section_planes, transfer_hole_cylinders, transfer_positional_cones,
     transfer_positional_cylinders, transfer_split_outline_cylinders,
 };
+use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
     transfer_positional_ruled_arc_z_surfaces, transfer_positional_tori,
@@ -142,6 +143,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?;
+    let _fillet_surface_count =
+        transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     transfer_fc05_cap_circles(ctx, scan, ir, annotations, source_carriers)?;
     transfer_cap_pair_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let saved_spline_curve_count =

@@ -4434,7 +4434,7 @@ pub(super) fn emit_points(
 }
 
 /// The evaluated tolerant-vertex slot, in the normalized record grammar.
-fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
+pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tvertex" {
         return None;
     }
@@ -4565,7 +4565,7 @@ pub(super) fn emit_vertices(
 }
 
 /// Model-space tolerance following a tolerant edge's optional continuity.
-fn edge_tolerance(record: &Record) -> Option<f64> {
+pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tedge" {
         return None;
     }
@@ -4659,6 +4659,35 @@ pub(super) fn emit_edges(
             // parameterization its (reversed) carrier now exposes, so the
             // range transforms identically for both senses; only the carrier
             // link differs when the curve is shared across senses.
+            let edge_id = EdgeId::from(id(format, i));
+            let record_index = u32::try_from(r.index).map_err(|_| {
+                cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
+            })?;
+            if let Some(curve_ref) = r.ref_at(8) {
+                if curve.is_none() && reach.undecoded_carriers.contains(&curve_ref) {
+                    if let Some(curve_record) = by_index.get(&curve_ref) {
+                        out.undecoded_procedural_curve_edges.push(
+                            super::UndecodedProceduralCurveEdge {
+                                edge: edge_id.clone(),
+                                record_index,
+                                kind: curve_record.head().to_owned(),
+                            },
+                        );
+                    }
+                } else if curve.is_some() {
+                    if let Some(&max_residual) =
+                        reach.approximated_procedural_curves.get(&curve_ref)
+                    {
+                        out.approximated_procedural_curve_edges.push(
+                            super::ApproximatedProceduralCurveEdge {
+                                edge: edge_id.clone(),
+                                record_index,
+                                max_residual,
+                            },
+                        );
+                    }
+                }
+            }
             let curve = curve.map(|c| match sense_at(r, 9) {
                 Sense::Reversed => reversed_curve_id(c),
                 Sense::Forward => CurveId::from(id(format, c)),

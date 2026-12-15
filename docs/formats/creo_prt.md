@@ -2259,7 +2259,19 @@ With `R(v) = P(v) - C(v)`, the carrier equation is
 A straight-edge fillet uses a cylinder carrier.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
-`par_v_1`. A complete placed carrier requires all three evaluable splines,
+`par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
+closing `0xe3` precede an inline spline sequence in the order contact spline
+(`pnt_spline`), centre spline (`ctr_spline`), and unit-tangent spline
+(`tan_spline`), followed by `par_v_0`, `par_v_1`, `offset_type` (`0x00`), and
+a closing `0xe3`. Each spline carries its `<id> <type> 0xe2 <flip> <tan_cond>`
+header, an optional `0xfc <n>` point-count override (inheriting `n` from the
+preceding `fillet_srf` instance when omitted), `3*n` control points, endpoint
+or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
+`tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
+parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
+`0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
 The `shrsrf_data` field identifies a separate serialization form; its name
@@ -5802,6 +5814,29 @@ side: negative selects inside and positive selects outside. All magnitudes
 agree with the wall dimension. A missing, conflicting, or nonplanar link
 leaves direction unread.
 
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness; its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness, and the material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees and
+reports `creo/feature.flange-angle-assumed`. Repeated values must agree; an
+unread or conflicting value leaves the angle unread. The attachment, height,
+radius, relief, height datum, and direction remain unread and report
+`creo/feature.flange-operands-unresolved` (DE-49).
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
@@ -7382,26 +7417,3 @@ stated count that the input breaks and that the decoder reads past:
 
 `assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
 field in a `NeuAsmSld` section. It carries no strict floor.
-
-### Flat sheet wall form
-
-A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
-flat sheet wall. All current rows for the feature must agree on this class
-and form. The owner-bound section supplies the wall profile through the same
-unique definition and section-transform join used by section sweeps.
-The unique owner-bound `dim_array` dimension of type `9` stores the signed
-wall thickness. Its absolute value is the thickness in model length units.
-Repeated thickness dimensions must agree in signed value. An unread, zero,
-or conflicting value leaves thickness unread. Other owners and dimension
-types do not supply wall thickness. The signed value is retained separately
-from the positive IR thickness. The material side remains unread (DE-46).
-
-### Flange wall form
-
-A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
-flange wall. All rows for the feature must agree on the class and form.
-The owner-bound type-`10` dimension is read as the bend sweep in degrees.
-This interpretation charges `creo/feature.flange-angle-assumed`. Repeated
-values must agree. An unread or conflicting value leaves the angle unread.
-The attachment, height, radius, relief, height datum, and direction remain
-unread and charge `creo/feature.flange-operands-unresolved` (DE-49).

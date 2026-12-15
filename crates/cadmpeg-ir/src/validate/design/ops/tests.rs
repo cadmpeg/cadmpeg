@@ -90,6 +90,7 @@ fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -1641,6 +1642,7 @@ mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_blocks;
 mod sketch_curves;
 mod sketch_loops;
 mod sketch_names;
