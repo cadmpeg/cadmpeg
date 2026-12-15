@@ -207,7 +207,9 @@ fn side_six_runs_a_through_extent_to_both_sides() {
                 assert_eq!(**start, wanted);
                 assert_eq!(**end, wanted);
             }
-            other => panic!("expected a span between two limits, found {other:?}"),
+            other @ Span::Symmetric { .. } => {
+                panic!("expected a span between two limits, found {other:?}")
+            }
         }
         assert!(is_cut(extrude));
     }

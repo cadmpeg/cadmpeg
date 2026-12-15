@@ -335,7 +335,7 @@ fn a_member_listed_twice_states_one_curve() {
 
 #[test]
 fn a_member_list_that_is_not_the_next_object_is_read() {
-    const LIST: u32 = 300;
+    const LIST: u32 = 900;
     let mut group = profile_group(SET, &XY, 1, 200, &[Member2d::Line([0.0, 0.0, 0.01, 0.0])]);
     for object in &mut group {
         if object.id == SET + 1 {
