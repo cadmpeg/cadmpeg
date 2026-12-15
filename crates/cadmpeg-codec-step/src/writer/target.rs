@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, NativeDispositions, WritePath,
+    EncodeInput, ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
 
 use crate::export::write_step_outcome;
@@ -57,7 +57,42 @@ pub(crate) fn plan(
         )));
     }
     Ok({
-        // STEP holds no native record of any format.
+        let mut native_dispositions =
+            NativeDispositions::dropped("which the STEP writer does not write");
+        native_dispositions.arena(
+            "step",
+            crate::native::LENGTH_UNITS_ARENA,
+            NativeDisposition::Regenerated,
+        );
+        if let Some(arena) = input
+            .ir
+            .native
+            .namespace("step")
+            .and_then(|namespace| namespace.arenas().get(crate::native::LENGTH_UNITS_ARENA))
+        {
+            let dropped: Vec<String> = arena
+                .iter()
+                .filter(|record| {
+                    !cadmpeg_core::serde_erase::json::to_value(record)
+                        .ok()
+                        .and_then(|value| {
+                            cadmpeg_core::serde_erase::json::from_value::<
+                                crate::native::StepLengthUnitRecord,
+                            >(value)
+                            .ok()
+                        })
+                        .is_some_and(|parsed| parsed.is_si_millimetre())
+                })
+                .map(|record| record.id().to_owned())
+                .collect();
+            if !dropped.is_empty() {
+                native_dispositions.drop_records(
+                    "step",
+                    "because the STEP writer normalizes coordinates to millimetres",
+                    dropped,
+                );
+            }
+        }
         let mut body = ExportBody::new(
             bytes,
             outcome.census,
@@ -66,7 +101,7 @@ pub(crate) fn plan(
                 consumption: Consumption::NotConsumed,
             },
             ArenaCoverage::Declared(coverage(schema)),
-            NativeDispositions::dropped("which the STEP writer does not write"),
+            native_dispositions,
         );
         body.losses = losses;
         body.notes = outcome.notes;
