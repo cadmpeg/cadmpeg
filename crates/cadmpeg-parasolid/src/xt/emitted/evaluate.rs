@@ -29,6 +29,24 @@ pub(crate) fn curve_point(
     )?)
 }
 
+/// The derivative vector of a curve carrier at `parameter`, or `None` where
+/// the evaluator has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn curve_tangent(
+    ctx: &DecodeContext<'_>,
+    curve: &CurveGeometry,
+    parameter: f64,
+) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_tangent(
+            ctx, curve, parameter,
+        ))?,
+    )?)
+}
+
 /// A pcurve carrier's surface parameters at `parameter`, absent where the
 /// carrier states none or the evaluation leaves the finite range.
 ///
@@ -157,6 +175,40 @@ pub fn nurbs_surface_partials(
     )?)
 }
 
+/// The point of a B-spline surface carrier nearest `point` and the unit
+/// normal there, or `None` when the surface is not a solved B-spline or the
+/// inversion has no finite normal.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_surface_foot(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+) -> Result<Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)>, CodecError> {
+    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs),
+    ) = surface
+    else {
+        return Ok(None);
+    };
+    let Some(uv) = nurbs_surface_parameter_near_point(ctx, nurbs, point, None)? else {
+        return Ok(None);
+    };
+    let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.get().u, uv.get().v)? else {
+        return Ok(None);
+    };
+    let normal = partials.du.get().cross(partials.dv.get());
+    let length = normal.norm();
+    Ok((length > 0.0 && length.is_finite()).then(|| {
+        (
+            partials.point.get(),
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+        )
+    }))
+}
+
 /// The point and first partials of a surface carrier at `(u, v)`, or `None`
 /// where they have no finite value.
 ///
@@ -173,6 +225,70 @@ pub(crate) fn surface_partials(
     cadmpeg_core::decode::ResourceLimit,
 > {
     cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+        surface,
+        u,
+        v,
+    ))
+}
+
+fn wrap_periodic_surface_uv(
+    mut surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    mut u: f64,
+    mut v: f64,
+) -> (f64, f64) {
+    while let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Transformed(placed) = surface {
+        surface = placed.basis();
+    }
+    if let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs) = surface {
+        let wrap = |periodic: bool, knots: &[f64], degree: u32, count: usize, value: f64| {
+            if !periodic {
+                return value;
+            }
+            let Some(degree) = usize::try_from(degree).ok() else {
+                return value;
+            };
+            let (Some(&start), Some(&end)) = (knots.get(degree), knots.get(count)) else {
+                return value;
+            };
+            cadmpeg_ir::math::wrap_parameter(value, start, end)
+                .map_or(value, cadmpeg_ir::scalar::FiniteReal::get)
+        };
+        u = wrap(
+            nurbs.u_periodic(),
+            nurbs.u_knots(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+            u,
+        );
+        v = wrap(
+            nurbs.v_periodic(),
+            nurbs.v_knots(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+            v,
+        );
+    }
+    (u, v)
+}
+
+/// The point and first partials of a solved surface at `(u, v)`, or `None`
+/// where they have no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn solved_surface_partials(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Result<
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
+    cadmpeg_core::decode::ResourceLimit,
+> {
+    let (u, v) = wrap_periodic_surface_uv(surface, u, v);
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials_solved(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         surface,
         u,
@@ -707,6 +823,26 @@ pub(crate) fn surface_point(
 ) -> Result<Option<FinitePoint3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, surface, u, v,
+        ))?,
+    )?)
+}
+
+/// The point of a solved surface at `(u, v)`, or `None` where the evaluator
+/// has no finite value.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn solved_surface_point(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    let (u, v) = wrap_periodic_surface_uv(surface, u, v);
+    Ok(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point_solved(
             ctx, surface, u, v,
         ))?,
     )?)

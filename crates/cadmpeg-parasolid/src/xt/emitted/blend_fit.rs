@@ -743,7 +743,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         solved_spines: &'a SolvedSpines,
     ) -> Option<Self> {
         let geometry = Self::with_sides(ctx, spine, sides, signed_radius.abs(), solved_spines);
-        (geometry.analytic() && geometry.radius > 0.0 && geometry.radius.is_finite())
+        (geometry.supports_foot() && geometry.radius > 0.0 && geometry.radius.is_finite())
             .then_some(geometry)
     }
 
@@ -790,11 +790,17 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.refusal.borrow_mut().take()
     }
 
-    fn analytic(&self) -> bool {
+    fn supports_foot(&self) -> bool {
         self.sides.iter().all(|side| {
             !side.is_empty()
                 && side.iter().all(|candidate| match candidate {
-                    Side::Surface(surface) => analytic(surface),
+                    Side::Surface(surface) => {
+                        analytic(surface)
+                            || matches!(
+                                surface,
+                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                            )
+                    }
                     Side::Blend(_) | Side::Wedge(_) => true,
                 })
         })
@@ -1169,31 +1175,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         surface: &SurfaceGeometry,
         point: Point3,
     ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
-        let SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs)) =
-            surface
-        else {
-            return None;
-        };
-        let uv = self
-            .held(super::evaluate::nurbs_surface_parameter_near_point(
-                self.ctx, nurbs, point, None,
-            ))?
-            .get();
-        let partials = self.held(super::evaluate::nurbs_surface_partials(
-            self.ctx, nurbs, uv.u, uv.v,
-        ))?;
-        let normal = partials.du.get().cross(partials.dv.get());
-        let length = normal.norm();
-        (length > 0.0 && length.is_finite()).then(|| {
-            (
-                partials.point.get(),
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-            )
-        })
+        self.held(super::evaluate::nurbs_surface_foot(
+            self.ctx, surface, point,
+        ))
     }
 
     /// The point of a wedge nearest `point` and the unit normal there: a
@@ -1279,7 +1263,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     fn fit(&self, vertices: &[Point3]) -> Option<BlendFit> {
         self.failure.set(None);
-        if !(self.radius > 0.0 && self.radius.is_finite() && self.analytic()) {
+        if !(self.radius > 0.0 && self.radius.is_finite() && self.supports_foot()) {
             self.fail(FitFailure::Unsupported);
             return None;
         }

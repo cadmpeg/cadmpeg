@@ -81,10 +81,12 @@ struct Node {
 ///
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn refine(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     chart: &CurveGeometry,
     supports: [Support<'_, '_, '_>; 2],
 ) -> Result<Option<RefinedChart>, CodecError> {
     let refiner = Refiner {
+        ctx,
         supports,
         refusal: RefCell::new(None),
     };
@@ -92,11 +94,64 @@ pub(crate) fn refine(
     finish(refiner, refined)
 }
 
+/// Whether every stored point and chord sample of a degree-one `chart` already
+/// lies within [`REFINED_CHORD_TOLERANCE_MM`] of both `supports`.
+///
+/// # Errors
+///
+/// Propagates an evaluator's resource refusal.
+pub(crate) fn stored_on_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    chart: &CurveGeometry,
+    supports: [Support<'_, '_, '_>; 2],
+) -> Result<bool, CodecError> {
+    let refiner = Refiner {
+        ctx,
+        supports,
+        refusal: RefCell::new(None),
+    };
+    let within = (|| -> Option<bool> {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = chart else {
+            return Some(false);
+        };
+        if nurbs.degree() != 1 || nurbs.periodic() {
+            return Some(false);
+        }
+        let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
+            return Some(false);
+        };
+        if points.len() < 2
+            || supports
+                .iter()
+                .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
+        {
+            return Some(false);
+        }
+        for point in points {
+            if on_supports(&refiner, point.get())? > REFINED_CHORD_TOLERANCE_MM {
+                return Some(false);
+            }
+        }
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0].get(), pair[1].get());
+            for fraction in CHECK_FRACTIONS {
+                let sample = Point3::new(
+                    a.x + (b.x - a.x) * fraction,
+                    a.y + (b.y - a.y) * fraction,
+                    a.z + (b.z - a.z) * fraction,
+                );
+                if on_supports(&refiner, sample)? > REFINED_CHORD_TOLERANCE_MM {
+                    return Some(false);
+                }
+            }
+        }
+        Some(true)
+    })();
+    Ok(finish(refiner, within)?.unwrap_or(false))
+}
+
 /// `result`, or the first refusal the refiner or a rolling-ball support met.
-fn finish(
-    refiner: Refiner<'_, '_>,
-    result: Option<RefinedChart>,
-) -> Result<Option<RefinedChart>, CodecError> {
+fn finish<T>(refiner: Refiner<'_, '_>, result: Option<T>) -> Result<Option<T>, CodecError> {
     for support in refiner.supports {
         if let Support::Pipe(blend) | Support::Track(blend, _) = support {
             if let Some(error) = blend.take_refusal() {
@@ -113,6 +168,7 @@ fn finish(
 /// The evaluation context and supports of one refinement, and the first
 /// resource refusal an evaluation met.
 struct Refiner<'a, 'ctx> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     supports: [Support<'a, 'a, 'ctx>; 2],
     refusal: RefCell<Option<CodecError>>,
 }
@@ -143,7 +199,7 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     };
     if supports
         .iter()
-        .any(|support| matches!(support, Support::Analytic(surface) if !analytic(surface)))
+        .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
     {
         return None;
     }
@@ -318,8 +374,8 @@ fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
     for support in refiner.supports {
         let (foot, _) = match support {
-            Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point)?,
-            Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, support, point)?,
+            Support::Track(blend, _) => blend.pipe_foot(point)?,
         };
         distance = distance.max(foot.distance(point));
     }
@@ -431,7 +487,7 @@ fn hermite_curve(nodes: &[Node]) -> Option<NurbsCurve> {
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
-const fn analytic(surface: &SurfaceGeometry) -> bool {
+const fn supported(surface: &SurfaceGeometry) -> bool {
     matches!(
         surface,
         SurfaceGeometry::Solved(
@@ -440,6 +496,7 @@ const fn analytic(surface: &SurfaceGeometry) -> bool {
                 | SolvedSurfaceGeometry::Cone(_)
                 | SolvedSurfaceGeometry::Sphere(_)
                 | SolvedSurfaceGeometry::Torus(_)
+                | SolvedSurfaceGeometry::Nurbs(_)
         )
     )
 }
@@ -454,8 +511,8 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
     }
     let mut current = point;
     for _ in 0..MAX_NEWTON_STEPS {
-        let (a, na) = support_foot(refiner.supports[0], current)?;
-        let (b, nb) = support_foot(refiner.supports[1], current)?;
+        let (a, na) = support_foot(refiner, refiner.supports[0], current)?;
+        let (b, nb) = support_foot(refiner, refiner.supports[1], current)?;
         let cross = na.cross(nb);
         if cross.dot(cross) < MIN_TRANSVERSALITY {
             return None;
@@ -490,9 +547,20 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
 }
 
 /// The point of `support` at or nearest `point` and its unit normal there.
-fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn support_foot(
+    refiner: &Refiner<'_, '_>,
+    support: Support<'_, '_, '_>,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
     match support {
-        Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point),
+        Support::Analytic(surface) => {
+            evaluate::analytic_surface_foot(surface, point).or_else(|| {
+                evaluate::nurbs_surface_foot(refiner.ctx, surface, point).unwrap_or_else(|limit| {
+                    refiner.refusal.borrow_mut().get_or_insert(limit);
+                    None
+                })
+            })
+        }
         Support::Pipe(blend) => blend.pipe_foot(point),
         Support::Track(..) => None,
     }
