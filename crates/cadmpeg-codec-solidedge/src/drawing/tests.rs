@@ -380,9 +380,6 @@ fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
     for view_id in [4, 5, 6] {
         let mut body = vec![0; 623];
         body[34..38].copy_from_slice(&8_u32.to_le_bytes());
-        if table.is_some() {
-            body[link::TABLE..link::TABLE + 4].copy_from_slice(&5_u32.to_le_bytes());
-        }
         for at in [50, 82, 114] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
@@ -614,15 +611,15 @@ fn transfer_attached_dimension_table(
     let mut objects = vec![sheet, drawing_group(&[1])];
     for &view in views {
         let mut body = vec![0; 623];
-        body[34..38].copy_from_slice(&8_u32.to_le_bytes());
+        body[34..38].copy_from_slice(&28_u32.to_le_bytes());
         if table.is_some() {
             body[link::TABLE..link::TABLE + 4].copy_from_slice(&5_u32.to_le_bytes());
         }
-        for at in [50, 82, 114] {
+        for at in [70, 102, 134] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
         let list = member_list(view_members::FORM_VALUE, &[(10, 5)]);
-        let start = 50 + view_members::FORM;
+        let start = 70 + view_members::FORM;
         body[start..start + list.len()].copy_from_slice(&list);
         objects.push(Object {
             id: view,
