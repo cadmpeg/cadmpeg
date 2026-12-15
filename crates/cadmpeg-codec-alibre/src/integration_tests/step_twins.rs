@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_measure::value::Reading;
+
 use super::*;
 
 // STEP exports round coordinates and approximate spline carriers independently.
@@ -17,6 +19,36 @@ fn solved_surface_kinds(body: &BodyMeasures) -> BTreeMap<SurfaceKind, usize> {
         *kinds.entry(SurfaceKind::Nurbs).or_insert(0) += procedural;
     }
     kinds
+}
+
+/// The volume of a body and its numeric error. A face whose orientation is
+/// unconfirmed leaves the volume unavailable. Its value is still used when the
+/// face-sense and loop-winding readings, which are independent, agree.
+fn stated_volume(body: &BodyMeasures) -> (f64, f64) {
+    let volume = body.volume().as_ref().expect("volume must be stated");
+    if let Some(measured) = volume.measured() {
+        return (measured.value().value.get(), measured.numeric_error().get());
+    }
+    let reading = |wanted: Reading| {
+        volume
+            .candidates()
+            .iter()
+            .find(|candidate| candidate.reading() == wanted)
+            .map(|candidate| {
+                (
+                    candidate.value().value.get(),
+                    candidate.numeric_error().get(),
+                )
+            })
+            .expect("an unconfirmed volume must state both readings")
+    };
+    let (sense, sense_error) = reading(Reading::FaceSense);
+    let (winding, winding_error) = reading(Reading::LoopWinding);
+    assert!(
+        (sense - winding).abs() <= sense_error + winding_error,
+        "face-sense volume {sense} versus loop-winding volume {winding}"
+    );
+    (sense, sense_error)
 }
 
 #[test]
@@ -64,16 +96,8 @@ fn every_corpus_part_matches_its_step_twin() {
                 solved_surface_kinds(&twin),
                 "surface histogram"
             );
-            let volume = |body: &BodyMeasures| {
-                let value = body
-                    .volume()
-                    .as_ref()
-                    .and_then(Quantity::measured)
-                    .expect("volume must be measured");
-                (value.value().value.get(), value.numeric_error().get())
-            };
-            let (actual, actual_error) = volume(&part);
-            let (expected, expected_error) = volume(&twin);
+            let (actual, actual_error) = stated_volume(&part);
+            let (expected, expected_error) = stated_volume(&twin);
             let allowed =
                 actual_error + expected_error + VOLUME_RELATIVE_TOLERANCE * expected.abs();
             assert!(
