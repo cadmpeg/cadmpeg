@@ -31,7 +31,8 @@ type ScanConstructor = fn(
     feature = "ironcad",
     feature = "edrawings",
     feature = "onshape",
-    feature = "solidcraft"
+    feature = "solidcraft",
+    feature = "alibre"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -60,7 +61,8 @@ macro_rules! scan_backend {
     feature = "ironcad",
     feature = "edrawings",
     feature = "onshape",
-    feature = "solidcraft"
+    feature = "solidcraft",
+    feature = "alibre"
 ))]
 macro_rules! zip_scan_probe {
     (FCSTD) => {

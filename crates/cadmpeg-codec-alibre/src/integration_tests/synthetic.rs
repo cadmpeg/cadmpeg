@@ -940,11 +940,14 @@ fn the_occurrence_carries_the_guid_of_its_inclusion() {
 }
 
 #[test]
-fn a_member_guid_is_reported_once_for_all_inclusions() {
-    let synth = Synth::new(vec![
+fn a_member_guid_without_an_inclusion_guid_is_reported_once() {
+    let mut synth = Synth::new(vec![
         Inc::new("a/asm_box", BOX_GUID),
         Inc::new("a/asm_box", BOX_GUID),
     ]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");
@@ -959,7 +962,10 @@ fn a_member_guid_is_reported_once_for_all_inclusions() {
 fn a_nested_member_counts_both_of_its_guids() {
     let mut nested = Inc::new("a/asm_box", BOX_GUID);
     nested.nested = Some(false);
-    let synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    let mut synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    for inclusion in &mut synth.inclusions {
+        inclusion.occurrence_guid = false;
+    }
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
     assert_eq!(losses.len(), 1, "{losses:?}");

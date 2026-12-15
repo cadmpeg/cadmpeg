@@ -24,7 +24,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
@@ -532,6 +532,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let guided = model
         .inclusions
         .iter()
+        .filter(|inclusion| inclusion.guid.is_none())
         .map(|inclusion| {
             inclusion
                 .members
@@ -550,7 +551,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         losses.push(AlibreLossCode::AssemblyMemberGuidUnmapped.note(format!(
             "{inclusions} inclusion(s) list {members} member(s) that state {guids} GUID(s) \
              (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of \
-             a subassembly); the occurrence carries the GUID of its inclusion only"
+             a subassembly); the inclusion has no GUID through which the occurrence can reference a native record"
         )));
     }
     losses
@@ -912,6 +913,18 @@ fn place(
             .map_err(CodecError::malformed)?;
         let mut fields = serde_json::Map::new();
         fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        fields.insert(
+            "members".to_owned(),
+            cadmpeg_core::json!(inclusion
+                .members
+                .iter()
+                .map(|member| cadmpeg_core::json!({
+                    "record": member.id,
+                    "guid": member.guid,
+                    "target": member.target,
+                }))
+                .collect::<Vec<_>>()),
+        );
         let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
         build
             .ir
@@ -1369,7 +1382,16 @@ fn mate(
                 connectors: [first.connector, second.connector],
                 kind,
                 alignment,
-                native_options: NativeOptions::new(),
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:mate-logicals"),
+                    NativeOption::List(
+                        constraint
+                            .flags
+                            .iter()
+                            .map(|flag| NativeOption::Bool(Dimension::Literal(*flag)))
+                            .collect(),
+                    ),
+                )]),
                 source_settings: NativeOptions::new(),
             })),
             assembly: None,
@@ -1402,8 +1424,8 @@ fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
         .map(|flag| if *flag { 'T' } else { 'F' })
         .collect::<String>();
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate \
-         operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
+        "{} constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; \
+         the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
          #{} {:?} states the logicals {flags}",
         constraints.len(),
         first.id,

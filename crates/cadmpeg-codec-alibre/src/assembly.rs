@@ -193,11 +193,10 @@ pub(crate) struct Member {
     pub(crate) id: u32,
     /// The member's own hidden flag.
     pub(crate) hidden: bool,
-    /// The GUID of the member (attribute 5), which no occurrence carries.
+    /// The GUID of the member (attribute 5).
     pub(crate) guid: Option<String>,
     /// The GUID of the member of the subassembly that this member names
-    /// (attribute 6), or `None` for a member of the inclusion itself. No
-    /// occurrence carries it.
+    /// (attribute 6), or `None` for a member of the inclusion itself.
     pub(crate) target: Option<String>,
 }
 
@@ -312,7 +311,7 @@ pub(crate) struct Constraint {
     /// The operands of the list at attribute 2 of the operation.
     pub(crate) others: Vec<Target>,
     /// The logicals at attributes 3 to 6 and 8 of the operation, which the
-    /// joint does not carry.
+    /// joint retains as native options.
     pub(crate) flags: [bool; 5],
     /// The integer at attribute 7 when it is not the one the entity name
     /// states.

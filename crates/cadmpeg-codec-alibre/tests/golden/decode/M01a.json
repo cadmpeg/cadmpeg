@@ -122,7 +122,48 @@
                   "kind": "coincident",
                   "value": {}
                 },
-                "native_options": {},
+                "native_options": {
+                  "alibre:mate-logicals": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": true
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      },
+                      {
+                        "kind": "bool",
+                        "value": {
+                          "kind": "literal",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -3315,11 +3356,25 @@
         "inclusions": [
           {
             "guid": "46C56A27-3BE0-4C88-82E7-1C1A84E0F4D4",
-            "id": "alibre:model:inclusion#46C56A27-3BE0-4C88-82E7-1C1A84E0F4D4"
+            "id": "alibre:model:inclusion#46C56A27-3BE0-4C88-82E7-1C1A84E0F4D4",
+            "members": [
+              {
+                "guid": "4EFA8223-D6C1-4506-B3F7-4639E18B0D83",
+                "record": 106,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "A90C90B7-C190-41CF-A7DA-16CFC5CED8FA",
-            "id": "alibre:model:inclusion#A90C90B7-C190-41CF-A7DA-16CFC5CED8FA"
+            "id": "alibre:model:inclusion#A90C90B7-C190-41CF-A7DA-16CFC5CED8FA",
+            "members": [
+              {
+                "guid": "3B5F4FA2-C845-451D-A6BE-58FE3875128F",
+                "record": 105,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -3415,19 +3470,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "1 constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Mate\" states the logicals FTFFF",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
+        "message": "1 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #110 \"Mate\" states the logicals FTFFF",
         "severity": "warning"
       },
       {
@@ -4298,7 +4341,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8bc12f54163afb0919611c1d800c9a809e040602ce19b9cfcaefa7f75e7e509f",
+    "content_digest": "9d5e3f635b9401cfb3bf7969fb64666ef2c5e280e8e4026ddd730fdcea6fa2b7",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
     "file_digests": {},
     "retained_records": {},

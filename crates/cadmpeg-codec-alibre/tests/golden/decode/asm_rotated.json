@@ -4206,15 +4206,36 @@
         "inclusions": [
           {
             "guid": "476F3137-D5B6-4FD7-AFD0-84AE8F571972",
-            "id": "alibre:model:inclusion#476F3137-D5B6-4FD7-AFD0-84AE8F571972"
+            "id": "alibre:model:inclusion#476F3137-D5B6-4FD7-AFD0-84AE8F571972",
+            "members": [
+              {
+                "guid": "4C17F013-99BB-4D0C-98EA-7B731047E6A8",
+                "record": 102,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "514FEC3B-846C-4702-8A8F-97DCB148F7F5",
-            "id": "alibre:model:inclusion#514FEC3B-846C-4702-8A8F-97DCB148F7F5"
+            "id": "alibre:model:inclusion#514FEC3B-846C-4702-8A8F-97DCB148F7F5",
+            "members": [
+              {
+                "guid": "1B590BFC-F5FF-46DE-99A1-D510F6E50A31",
+                "record": 100,
+                "target": null
+              }
+            ]
           },
           {
             "guid": "A48A34E6-31E9-4AFF-B440-CB6BDE112EC1",
-            "id": "alibre:model:inclusion#A48A34E6-31E9-4AFF-B440-CB6BDE112EC1"
+            "id": "alibre:model:inclusion#A48A34E6-31E9-4AFF-B440-CB6BDE112EC1",
+            "members": [
+              {
+                "guid": "821285F4-0CEA-4260-BF23-296F76CEDA97",
+                "record": 101,
+                "target": null
+              }
+            ]
           }
         ],
         "mesh_surface_sentinels": [],
@@ -4299,18 +4320,6 @@
           }
         },
         "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-guid-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
@@ -5519,7 +5528,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3f53b9f5a31ec32e5fdf3d4a8d554a84e1dd54d09a0d9b6cd7bea86ba56054e6",
+    "content_digest": "333fb3ded32c1e41b7417743c04c4124b04ba55dbaefe9affcc029b778dc887a",
     "decode_digest": "46b9ea6bd6a42c2eadd6c9e1826f5e18a157aaa477ac228bafd49ee70c6392e9",
     "file_digests": {},
     "retained_records": {},
