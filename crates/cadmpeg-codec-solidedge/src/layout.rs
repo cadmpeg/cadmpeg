@@ -828,3 +828,16 @@ pub(crate) mod drawing_view_numeric {
     /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
     pub(crate) const SCALE: usize = 96;
 }
+
+/// Byte offsets for the `drawing_view_orientation` record.
+///
+/// Spec §14.4. Record length 373 B.
+pub(crate) mod drawing_view_orientation {
+    /// Record length in bytes. Spec §14.4.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 373;
+    /// Offset of `numeric_base` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const NUMERIC_BASE: usize = 50;
+    /// Offset of `rotation` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const ROTATION: usize = 365;
+}

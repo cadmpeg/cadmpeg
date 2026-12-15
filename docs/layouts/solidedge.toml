@@ -2643,3 +2643,35 @@ offset = 96
 type = "f64"
 source = "spec"
 anchor = "The numeric base follows"
+
+[[record]]
+name = "drawing_view_orientation"
+kind = "byte"
+size = 373
+section = "14.4"
+anchor = "The unshifted view stores its sheet rotation"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 50
+note = "View prefix."
+
+[[record.field]]
+name = "numeric_base"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "the numeric base is at body offset 50"
+
+[[record.gap]]
+offset = 58
+size = 307
+note = "Numeric prefix and unresolved view fields."
+
+[[record.field]]
+name = "rotation"
+offset = 365
+type = "f64"
+source = "spec"
+anchor = "body offset 365, in radians"
