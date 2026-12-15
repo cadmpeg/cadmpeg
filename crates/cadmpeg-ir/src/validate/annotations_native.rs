@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of borrowed annotations and native product links.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
 use crate::document::CadIr;
 use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::FastBuildHasher;
 use crate::native::view::{NativeEntity, NativeView};
 use crate::report::{
     check::{Check, Finding},
@@ -78,9 +79,9 @@ crate::document::classified_arena_registry!(define_entity_projection);
 /// where it could not be serialized.
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
-    records: std::cell::OnceCell<BTreeSet<&'ir str>>,
-    ids: BTreeSet<(&'ir str, &'ir str)>,
-    projected: BTreeMap<(&'ir str, &'ir str), Option<serde_json::Value>>,
+    records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
+    ids: HashMap<&'ir str, HashSet<&'ir str, FastBuildHasher>, FastBuildHasher>,
+    projected: HashMap<(&'ir str, &'ir str), Option<serde_json::Value>, FastBuildHasher>,
 }
 
 impl<'ir> Unindexed<'ir> {
@@ -94,8 +95,8 @@ impl<'ir> Unindexed<'ir> {
         let mut unindexed = Self {
             ir,
             records: std::cell::OnceCell::new(),
-            ids: BTreeSet::new(),
-            projected: BTreeMap::new(),
+            ids: HashMap::default(),
+            projected: HashMap::default(),
         };
         if !annotations
             .provenance
@@ -105,7 +106,7 @@ impl<'ir> Unindexed<'ir> {
         {
             return Ok(unindexed);
         }
-        unindexed.ids = crate::annotations::delta_records(ir);
+        unindexed.ids = crate::annotations::delta_records_map(ir);
         let wanted = annotations
             .exactness()
             .iter()
@@ -115,7 +116,7 @@ impl<'ir> Unindexed<'ir> {
                 }
                 _ => None,
             })
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_, FastBuildHasher>>();
         for (qualifier, records) in crate::annotations::deltas(ir) {
             for (record, value) in
                 records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
@@ -142,12 +143,13 @@ impl<'ir> Unindexed<'ir> {
                 all_ids.contains(id)
                     || self
                         .records
-                        .get_or_init(|| crate::annotations::design_and_process_records(self.ir))
+                        .get_or_init(|| crate::annotations::design_and_process_records_set(self.ir))
                         .contains(id)
             }
-            AnnotationTarget::Delta { qualifier, record } => {
-                self.ids.contains(&(qualifier, record))
-            }
+            AnnotationTarget::Delta { qualifier, record } => self
+                .ids
+                .get(qualifier)
+                .is_some_and(|records| records.contains(record)),
         }
     }
 }

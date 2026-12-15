@@ -17,6 +17,7 @@
 use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -51,6 +52,7 @@ unsafe fn run_task<F: Fn() + Sync>(data: *const ()) {
 /// One call's task and the copies of it that run.
 struct Call {
     task: Task,
+    ever_taken: AtomicBool,
     progress: Mutex<Progress>,
     finished: Condvar,
 }
@@ -58,6 +60,7 @@ struct Call {
 #[derive(Default)]
 struct Progress {
     running: usize,
+    caller_waiting: bool,
     panic: Option<Panic>,
 }
 
@@ -69,7 +72,7 @@ struct Offer {
 
 /// How long a worker of the process's pool waits for a copy before it
 /// ends.
-const IDLE_EXIT: Duration = Duration::from_millis(50);
+const IDLE_EXIT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Queue {
@@ -163,10 +166,11 @@ impl WorkerPool {
                 data: std::ptr::from_ref(task).cast(),
                 run: run_task::<F>,
             },
+            ever_taken: AtomicBool::new(false),
             progress: Mutex::default(),
             finished: Condvar::new(),
         });
-        let started = {
+        let (started, wake) = {
             let mut queue = lock(&self.shared.queue);
             queue.offers.push_back(Offer {
                 call: Arc::clone(&call),
@@ -177,11 +181,16 @@ impl WorkerPool {
                 .checked_sub(queue.idle)
                 .map_or(0, |short| short.min(self.threads - queue.live));
             queue.live += started;
-            started
+            let wake = helpers.min(queue.idle);
+            (started, wake)
         };
         self.start(started);
-        for _ in 0..helpers {
+        if wake == 1 {
             self.shared.available.notify_one();
+        } else {
+            for _ in 0..wake {
+                self.shared.available.notify_one();
+            }
         }
         let offered = Offered {
             shared: &self.shared,
@@ -189,7 +198,11 @@ impl WorkerPool {
         };
         let result = caller();
         drop(offered);
-        let panic = lock(&call.progress).panic.take();
+        let panic = if call.ever_taken.load(Ordering::Acquire) {
+            lock(&call.progress).panic.take()
+        } else {
+            None
+        };
         if let Some(panic) = panic {
             std::panic::resume_unwind(panic);
         }
@@ -217,13 +230,19 @@ impl Drop for Offered<'_> {
         lock(&self.shared.queue)
             .offers
             .retain(|offer| !Arc::ptr_eq(&offer.call, self.call));
+        if !self.call.ever_taken.load(Ordering::Acquire) {
+            return;
+        }
         let mut progress = lock(&self.call.progress);
-        while progress.running > 0 {
-            progress = self
-                .call
-                .finished
-                .wait(progress)
-                .unwrap_or_else(PoisonError::into_inner);
+        if progress.running > 0 {
+            progress.caller_waiting = true;
+            while progress.running > 0 {
+                progress = self
+                    .call
+                    .finished
+                    .wait(progress)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
         }
     }
 }
@@ -242,6 +261,7 @@ fn serve(shared: &Shared) {
                     if offer.copies == 0 {
                         queue.offers.pop_front();
                     }
+                    call.ever_taken.store(true, Ordering::Release);
                     lock(&call.progress).running += 1;
                     break call;
                 }
@@ -272,8 +292,11 @@ fn serve(shared: &Shared) {
         if let Err(panic) = outcome {
             progress.panic.get_or_insert(panic);
         }
+        let notify = progress.running == 0 && progress.caller_waiting;
         drop(progress);
-        call.finished.notify_all();
+        if notify {
+            call.finished.notify_one();
+        }
     }
 }
 
