@@ -322,6 +322,8 @@ pub(crate) enum SldprtLossCode {
     /// its section records are unreadable or its configurations disagree on
     /// them, or a section names no unique preceding sketch of the design.
     FeatureLoftSectionsUnresolved,
+    /// A loft section component source follows a u32 header word.
+    FeatureLoftSectionHeaderAssumed,
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
@@ -983,6 +985,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
+            Self::FeatureLoftSectionHeaderAssumed => "feature.loft-section-header-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
@@ -1373,6 +1376,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureDraftAddressedRolesAssumed
+            | Self::FeatureLoftSectionHeaderAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1854,6 +1858,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureDraftAddressedRolesAssumed
+            | Self::FeatureLoftSectionHeaderAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -2148,6 +2153,7 @@ mod tests {
                 "feature.sweep-merge-assumed",
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
+                "feature.loft-section-header-assumed",
                 "feature.loft-section-order-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",

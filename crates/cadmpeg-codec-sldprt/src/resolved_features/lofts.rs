@@ -24,16 +24,17 @@ pub(crate) const MIN_SECTIONS: u16 = 2;
 struct Operands {
     /// Section source IDs in stored order.
     sections: Vec<u32>,
+    header_assumed: bool,
     /// The guide-curve count, or why the guide curves do not read.
     guides: Result<usize, &'static str>,
 }
 
 /// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
 /// source ID and the offset after the operand.
-fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
+fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
-    let (source, record_end, _) = component_profile_path_record_at(payload, prefix)?;
+    let (source, record_end, assumed) = component_profile_path_record_at(payload, prefix)?;
     let extended = payload.get(
         record_end + extended_tail::REFERENCE_SENTINEL..record_end + extended_tail::SECOND_ZEROS,
     ) == Some(&extended_tail::REFERENCE_SENTINEL_VALUE);
@@ -63,7 +64,7 @@ fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     (valid_tail
         && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some((source, end))
+        .then_some((source, end, assumed))
 }
 
 /// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
@@ -157,13 +158,16 @@ fn operands_at(
     }
     let mut sections = Vec::new();
     let mut cursor = first;
+    let mut header_assumed = false;
     for _ in 0..count {
-        let (source, next) = section_at(payload, cursor)?;
+        let (source, next, assumed) = section_at(payload, cursor)?;
+        header_assumed |= assumed;
         sections.push(source);
         cursor = next;
     }
     Some(Operands {
         sections,
+        header_assumed,
         guides: guide_count(payload, cursor).ok_or("its guide-curve records are unreadable"),
     })
 }
@@ -254,7 +258,9 @@ fn consensus(
     } else {
         Err("its configurations do not agree on its guide-curve records")
     };
+    let header_assumed = votes.iter().flatten().any(|reading| reading.header_assumed);
     Ok(Operands {
+        header_assumed,
         sections: first.sections,
         guides,
     })
@@ -294,6 +300,7 @@ fn is_loft(feature: &Feature) -> bool {
 /// The operands of a loft that its lanes store.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoftOperands {
+    pub(crate) header_assumed: bool,
     /// For each section in stored order, the record of its sketch or why it
     /// names none; or why the section records do not read.
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
@@ -315,6 +322,7 @@ pub(crate) fn operands(
         Err(Unread::Absent) => return None,
         Err(Unread::Reason(reason)) => {
             return Some(LoftOperands {
+                header_assumed: false,
                 sections: Err(reason.to_owned()),
                 guides: Err(reason),
             })
@@ -326,6 +334,7 @@ pub(crate) fn operands(
         .map(|section| section_producer(*section, record, histories))
         .collect();
     Some(LoftOperands {
+        header_assumed: operands.header_assumed,
         sections: Ok(sections),
         guides: operands.guides,
     })

@@ -246,6 +246,7 @@ const GUIDES_UNREADABLE: &str = "its guide-curve records are unreadable";
 fn sections_name_their_sketches_by_source_in_stored_order() {
     let read = read(&Record::sections(&[12, 11]), &[]);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
+    assert!(!read.header_assumed);
     assert_eq!(guides(&read), Ok(0));
 }
 
@@ -272,6 +273,7 @@ fn sections_with_an_extended_component_header_name_their_sketches() {
         let read = read_lanes(&[history()], &[lane]);
         assert_eq!(sections(&read), Ok(named(&["b", "a"])));
         assert_eq!(guides(&read), Ok(0));
+        assert!(read.header_assumed);
     }
 }
 
