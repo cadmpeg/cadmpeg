@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+import traceback
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -25,10 +26,25 @@ def require(condition, message):
 def check_carriers(document, path):
     with zipfile.ZipFile(path) as archive:
         xml = ET.fromstring(archive.read("Document.xml"))
+    restored = {obj.Name: obj for obj in document.Objects}
+    expected = []
+    for obj in xml.findall("./Objects/Object"):
+        name, kind = obj.attrib["name"], obj.attrib["type"]
+        require(name in restored, f"{path}: FreeCAD did not restore {name} ({kind})")
+        if kind == "Sketcher::SketchObject":
+            expected.append(name)
+    sketches = {name: obj for name, obj in restored.items() if obj.TypeId == "Sketcher::SketchObject"}
+    require(sorted(expected) == sorted(sketches),
+            f"{path}: expected sketches {sorted(expected)}, restored {sorted(sketches)}")
+    checked = set()
     for obj in xml.findall("./ObjectData/Object"):
-        sketch = document.getObject(obj.attrib["name"])
-        if sketch.TypeId != "Sketcher::SketchObject":
+        name = obj.attrib["name"]
+        require(name in restored, f"{path}: missing object {name} from ObjectData")
+        if name not in sketches:
             continue
+        require(name not in checked, f"{path}: duplicate ObjectData for sketch {name}")
+        checked.add(name)
+        sketch = sketches[name]
         geometry = obj.findall("./Properties/Property[@name='Geometry']/GeometryList/Geometry")
         require(len(geometry) == sketch.GeometryCount, f"{sketch.Name} lost geometry")
         for index, item in enumerate(geometry):
@@ -39,6 +55,7 @@ def check_carriers(document, path):
             require(flag in ("0", "1") and (flag == "1") == bool(flags & 2) == actual,
                     f"{sketch.Name} geometry {index} has inconsistent construction flags, "
                     f"getConstruction={actual}")
+    require(checked == sketches.keys(), f"{path}: missing sketch ObjectData for {sketches.keys() - checked}")
 
 
 def check_document(document, case, interop):
@@ -192,6 +209,10 @@ def main():
 
 
 if REQUEST in os.environ:
-    native_check(Path(os.environ[REQUEST]))
+    try:
+        native_check(Path(os.environ[REQUEST]))
+    except Exception:
+        traceback.print_exc()
+        raise
 elif __name__ == "__main__":
     main()

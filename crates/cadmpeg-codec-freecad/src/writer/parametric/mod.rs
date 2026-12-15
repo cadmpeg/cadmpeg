@@ -128,16 +128,8 @@ fn origin(builder: &mut FcstdDocumentBuilder, body: &str, index: usize) -> Resul
         ("XY_Plane", "App::Plane", xy_plane().affine_rows()),
         ("XZ_Plane", "App::Plane", [x, neg_z, y]),
         ("YZ_Plane", "App::Plane", [z, x, y]),
-        ("Origin", "App::Point", [x, y, z]),
     ] {
-        let name = numbered(
-            if role == "Origin" {
-                "OriginPoint"
-            } else {
-                role
-            },
-            index,
-        );
+        let name = numbered(role, index);
         builder
             .add_object(&name, kind)?
             .add_dependency(&origin, &name)?

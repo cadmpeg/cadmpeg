@@ -279,11 +279,29 @@ fn check_document_graph(bytes: &[u8]) {
         expressions[1].attribute("expression"),
         Some("Parameters.p_2")
     );
+    let origin_features = [
+        "X_Axis", "Y_Axis", "Z_Axis", "XY_Plane", "XZ_Plane", "YZ_Plane",
+    ];
+    assert!(!document
+        .descendants()
+        .any(|node| node.has_tag_name("Object") && node.attribute("type") == Some("App::Point")));
+    let links = document
+        .descendants()
+        .find(|node| {
+            object_name(*node) == Some("Origin") && node.attribute("name") == Some("OriginFeatures")
+        })
+        .expect("origin features")
+        .descendants()
+        .filter(|node| node.has_tag_name("Link"))
+        .map(|node| node.attribute("value").expect("origin feature name"))
+        .collect::<Vec<_>>();
+    assert_eq!(links, origin_features);
     for (object, required) in [
         (
             "Body",
             &["Origin", "Sketch", "Pad", "Sketch001", "Pocket"][..],
         ),
+        ("Origin", &origin_features[..]),
         ("Sketch", &["XY_Plane"][..]),
         ("Sketch001", &["XY_Plane", "Parameters"][..]),
         ("Pad", &["Sketch", "Parameters"][..]),
