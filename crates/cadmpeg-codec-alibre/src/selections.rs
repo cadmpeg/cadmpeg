@@ -10,7 +10,7 @@
 //! body, because the fillet replaces it with its own face, so it is named by
 //! the two faces beside it. A face that a later feature split is carried by
 //! several faces of the body, each with the piece records of the split: the
-//! record then names no single face, and each piece is named as a piece of the
+//! record selects a piece only when the cached body distinguishes it. Each piece is named as a piece of the
 //! face it came from.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +58,7 @@ pub(crate) struct Selections {
     /// For each face record that a later feature split: the number of faces
     /// that carry it as the face they were split from.
     split: BTreeMap<u32, usize>,
+    adjacent: BTreeSet<(FaceId, FaceId)>,
 }
 
 /// The records of an `Autograph-Alibre-attrib` value `[#<n>(#<p>)*]`: the face
@@ -254,20 +255,47 @@ impl Selections {
             }
         }
         named.retain(|_, entry| !repeated.contains(&entry.name));
+        let loops: BTreeMap<_, _> = ir.geometry.loops.iter().map(|l| (&l.id, &l.face)).collect();
+        let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
+        for coedge in &ir.geometry.coedges {
+            if let Some(face) = loops.get(&coedge.owner_loop) {
+                edges
+                    .entry(&coedge.edge)
+                    .or_default()
+                    .insert((*face).clone());
+            }
+        }
+        let mut adjacent = BTreeSet::new();
+        for faces in edges.values() {
+            for first in faces {
+                for second in faces {
+                    if first != second {
+                        adjacent.insert((first.clone(), second.clone()));
+                    }
+                }
+            }
+        }
         Self {
             autograph,
             named,
             split,
+            adjacent,
         }
     }
 
-    /// The face that the face record `record` names, where no later feature
-    /// split it.
-    fn whole(&self, record: u32) -> Option<&Named> {
-        if self.split.contains_key(&record) {
-            return None;
+    fn candidates(&self, record: u32) -> Vec<&Named> {
+        let candidates: Vec<_> = self
+            .named
+            .iter()
+            .filter(|(records, _)| records.first() == Some(&record))
+            .map(|(_, entry)| entry)
+            .collect();
+        if let Some(count) = self.split.get(&record) {
+            if candidates.len() != *count {
+                return Vec::new();
+            }
         }
-        self.named.get(&[record][..])
+        candidates
     }
 
     /// The number of faces of the body that the face which `signature` selects
@@ -334,16 +362,25 @@ impl Selections {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
         };
-        let entry = self.whole(record)?;
-        if let Some(frame) = frame {
-            let (origin, normal) = entry.plane?;
-            let distance: f64 = (0..3)
-                .map(|axis| (frame.origin[axis] - origin[axis]) * normal[axis])
-                .sum();
-            let along: f64 = (0..3).map(|axis| frame.z[axis] * normal[axis]).sum();
-            if distance.abs() > PLANE_TOLERANCE || 1.0 - along.abs() > NORMAL_TOLERANCE {
-                return None;
+        let candidates = self.candidates(record);
+        let mut matching = candidates.into_iter().filter(|entry| {
+            if let Some(frame) = frame {
+                let Some((origin, normal)) = entry.plane else {
+                    return false;
+                };
+                let distance: f64 = (0..3)
+                    .map(|axis| (frame.origin[axis] - origin[axis]) * normal[axis])
+                    .sum();
+                let along: f64 = (0..3).map(|axis| frame.z[axis] * normal[axis]).sum();
+                if distance.abs() > PLANE_TOLERANCE || 1.0 - along.abs() > NORMAL_TOLERANCE {
+                    return false;
+                }
             }
+            true
+        });
+        let entry = matching.next()?;
+        if matching.next().is_some() {
+            return None;
         }
         Some(Picked {
             target: PickTarget::Entity(entry.name.clone()),
@@ -362,7 +399,24 @@ impl Selections {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
         };
-        let (first, second) = (self.whole(first)?, self.whole(second)?);
+        let first = self.candidates(first);
+        let second = self.candidates(second);
+        let (first, second) = if let ([first], [second]) = (first.as_slice(), second.as_slice()) {
+            (*first, *second)
+        } else {
+            let mut pairs = first
+                .iter()
+                .flat_map(|first| second.iter().map(move |second| (*first, *second)))
+                .filter(|(first, second)| {
+                    self.adjacent
+                        .contains(&(first.face.clone(), second.face.clone()))
+                });
+            let pair = pairs.next()?;
+            if pairs.next().is_some() {
+                return None;
+            }
+            pair
+        };
         if first.face == second.face {
             return None;
         }
@@ -379,5 +433,73 @@ impl Selections {
             resolved: None,
             resolution: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_core::decode::View;
+
+    #[test]
+    fn split_edge_requires_one_cached_face_pair() {
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let ir = crate::AlibreCodec
+            .decode(
+                &mut std::io::Cursor::new(
+                    include_bytes!("../../../corpus/alibre/T04b.AD_PRT").as_slice(),
+                ),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let faces: Vec<_> = ir
+            .ir()
+            .geometry
+            .faces
+            .iter()
+            .take(3)
+            .map(|face| face.id.clone())
+            .collect();
+        let text = "#0[{513,0,0[#1][#2]}]";
+        let mut bytes = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        let mut selections = Selections {
+            autograph: Autograph::parse(View::over_retained(&bytes)).unwrap(),
+            named: BTreeMap::new(),
+            split: BTreeMap::from([(1, 2)]),
+            adjacent: BTreeSet::from([(faces[0].clone(), faces[2].clone())]),
+        };
+        for (index, records) in [vec![1, 3], vec![1, 4], vec![2]].into_iter().enumerate() {
+            selections.named.insert(
+                records,
+                Named {
+                    face: faces[index].clone(),
+                    name: TopoName::Bounded {
+                        faces: BTreeSet::new(),
+                        ends: BTreeSet::new(),
+                        index: Some(u32::try_from(index).unwrap()),
+                    },
+                    native: format!("#{index}"),
+                    plane: None,
+                },
+            );
+        }
+        let pick = selections.edge("#0").expect("one adjacent pair");
+        let PickTarget::Entity(TopoName::Bounded { faces: names, .. }) = pick.target else {
+            panic!("bounded edge");
+        };
+        assert_eq!(
+            names,
+            BTreeSet::from([
+                selections.named[&vec![1, 3]].name.clone(),
+                selections.named[&vec![2]].name.clone()
+            ])
+        );
+        selections
+            .adjacent
+            .insert((faces[1].clone(), faces[2].clone()));
+        assert!(selections.edge("#0").is_none());
+        selections.adjacent.clear();
+        assert!(selections.edge("#0").is_none());
     }
 }
