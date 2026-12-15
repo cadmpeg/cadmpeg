@@ -193,6 +193,7 @@ fn rotation_that_is_not_orthonormal_states_no_transform() {
     };
     assert_eq!(occurrence.transform, None);
     assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert!(result.ir().design.scopes.is_empty());
 }
 
 #[test]
@@ -475,5 +476,38 @@ fn mirrored_occurrences_keep_proper_placements_about_each_axis() {
         assert!(near(place(occurrence, [3.0, 2.0, 5.0]), expected[axis]));
         assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
         assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    }
+}
+
+#[test]
+fn occurrence_grounding_states_are_transferred() {
+    for (state, expected) in [(2, Some(true)), (4, Some(false)), (8, None)] {
+        let result = single(|spec| spec.state = state);
+        let occurrence = &occurrences(&result)[0];
+        let scopes = &result.ir().design.scopes;
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].occurrences[&occurrence.id].grounded, expected);
+        assert_eq!(
+            count(&result, "assembly.grounding-unread"),
+            usize::from(expected.is_none())
+        );
+    }
+}
+
+#[test]
+fn unread_assembly_storage_keeps_the_decode() {
+    for name in ["PSMspacemap", "PSMtypetable"] {
+        let mut bytes =
+            assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
+        let encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let at = bytes
+            .windows(encoded.len())
+            .position(|window| window == encoded)
+            .unwrap();
+        bytes[at + 116..at + 120].copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
+        let result = decode(bytes);
+        assert_eq!(count(&result, "assembly.storage-unread"), 1);
+        assert!(occurrences(&result).is_empty());
+        assert_eq!(count(&result, "feature.storage-unread"), 1);
     }
 }

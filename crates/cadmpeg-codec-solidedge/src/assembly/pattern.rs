@@ -380,10 +380,11 @@ pub(super) fn project(
         .design
         .scopes
         .iter()
-        .any(|scope| scope.definition == *root)
+        .any(|scope| scope.definition == *root && !scope.roots.is_empty())
     {
         losses.push(note(
-            "the document already states a design scope; its patterns are not transferred".into(),
+            "the document already states a feature history; its patterns are not transferred"
+                .into(),
         ));
         return;
     }
