@@ -293,6 +293,28 @@ fn offset_plane(
         }
         (reference, _) => reference.as_ref(),
     };
+    let base = match reference {
+        Some(OffsetReference::Plane(named)) => read
+            .datums
+            .placed
+            .get(named)
+            .or_else(|| read.document.placed.get(named))
+            .copied(),
+        Some(OffsetReference::Support(frame)) => Some(*frame),
+        _ => None,
+    };
+    let placed = base.map(|(origin, normal, u_axis)| {
+        let distance = offset.distance.get() / normal.norm();
+        (
+            cadmpeg_ir::math::Point3::new(
+                origin.x + normal.x * distance,
+                origin.y + normal.y * distance,
+                origin.z + normal.z * distance,
+            ),
+            normal,
+            u_axis,
+        )
+    });
     let reference = match reference {
         Some(OffsetReference::Plane(plane)) => datum_pick(plane).unwrap_or_else(unread),
         Some(OffsetReference::Face(face)) => face_pick(Some(face)),
@@ -303,19 +325,10 @@ fn offset_plane(
             }),
         None => face_pick(plane.face.as_ref()),
     };
-    let value = matches!(
-        &reference,
-        InputReference::Picks(Selection {
-            picks: Picks::Unread,
-            ..
-        })
-    )
-    .then(|| {
-        plane
-            .frame
-            .and_then(|frame| plane_value(frame, read.angular))
-    })
-    .flatten();
+    let value = placed
+        .or_else(|| read.datums.placed.get(&record.id).copied())
+        .or(plane.frame)
+        .and_then(|frame| plane_value(frame, read.angular));
     Construction {
         inputs: vec![ConstructionInput {
             role: Some(InputRole {
