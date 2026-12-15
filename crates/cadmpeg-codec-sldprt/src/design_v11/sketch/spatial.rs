@@ -95,7 +95,7 @@ pub(super) fn restate(
                 EntityDefinition::Free,
             ),
             roles: Vec::new(),
-            construction: entity.construction.then_some(true),
+            construction: entity.construction,
             centerline: None,
             native: None,
             native_options: NativeOptions::new(),

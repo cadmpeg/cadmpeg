@@ -486,6 +486,12 @@ fn names(
     }))
 }
 
+/// Whether `EdgeInventory` collects corner `generated_sources` for a carrier
+/// schema in a document with a sheet-metal flange.
+const fn corner_names_joined(schema: u32, has_flange: bool) -> bool {
+    has_flange && matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
+}
+
 /// Whether the selector-to-name join runs for a carrier schema. A schema-44
 /// carrier joins in every document; a schema-38, 40, 41, or 42 carrier joins in a
 /// document with a sheet-metal flange.
@@ -644,7 +650,7 @@ pub(super) fn inventory(
             keep
         });
     }
-    let name_corners = has_flange && matches!(carrier.schema, 38 | 40 | 41 | 42 | 44);
+    let name_corners = corner_names_joined(carrier.schema, has_flange);
     if tokens.len() != 1
         || (stored_selectors.is_empty()
             && face_selectors.is_empty()
@@ -1088,14 +1094,19 @@ fn empty_item_losses(
             let Some(Some(expected_family)) = native.get(source_id.as_str()) else {
                 return false;
             };
-            // A corner round reports its own sheet-metal operand loss.
+            // A corner round or corner chamfer reports its own operand loss.
             if labels
                 .get(&(
                     source.identity.segment_token.as_str(),
                     Some(source.identity.record_ordinal),
                 ))
                 .is_some_and(|label| {
-                    label.is_some_and(|label| label.class_id() == super::CORNER_ROUND_CLASS_ID)
+                    label.is_some_and(|label| {
+                        matches!(
+                            label.class_id(),
+                            super::CORNER_ROUND_CLASS_ID | super::CORNER_CHAMFER_CLASS_ID
+                        )
+                    })
                 })
             {
                 return false;

@@ -405,17 +405,41 @@ impl<'ir> NurbsChart<'ir> {
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Partials> {
+        self.partials_with_hint_inner(eval, u, v, span_hint, true)
+    }
+
+    fn partials_with_hint_inner(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        charge: bool,
+    ) -> Measure<Partials> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_with_hint(
-                eval,
-                self.surface,
-                u,
-                v,
-                self.domain,
-                self.placement,
-                span_hint,
-            )? {
+            let fast = if charge {
+                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                    eval,
+                    self.surface,
+                    u,
+                    v,
+                    self.domain,
+                    self.placement,
+                    span_hint,
+                )?
+            } else {
+                super::column::nurbs_surface_partials_fast_in_domain_uncharged_with_hint(
+                    eval,
+                    self.surface,
+                    u,
+                    v,
+                    self.domain,
+                    self.placement,
+                    span_hint,
+                )?
+            };
+            if let Some(fast) = fast {
                 return Ok(fast);
             }
         }
@@ -442,18 +466,53 @@ impl<'ir> NurbsChart<'ir> {
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Point3> {
+        self.point_with_hint_inner(eval, u, v, span_hint, false)
+            .map(|(point, _)| point)
+    }
+
+    fn point_charging_partials_with_hint(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<(Point3, Option<Partials>)> {
+        self.point_with_hint_inner(eval, u, v, span_hint, true)
+    }
+
+    fn point_with_hint_inner(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        charge_as_partials: bool,
+    ) -> Measure<(Point3, Option<Partials>)> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_point_fast_in_domain_with_hint(
-                eval,
-                self.surface,
-                u,
-                v,
-                self.domain,
-                self.placement,
-                span_hint,
-            )? {
-                return Ok(fast);
+            let fast = if charge_as_partials {
+                super::column::nurbs_surface_point_fast_in_domain_charging_partials_with_hint(
+                    eval,
+                    self.surface,
+                    u,
+                    v,
+                    self.domain,
+                    self.placement,
+                    span_hint,
+                )?
+            } else {
+                super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                    eval,
+                    self.surface,
+                    u,
+                    v,
+                    self.domain,
+                    self.placement,
+                    span_hint,
+                )?
+            };
+            if let Some(fast) = fast {
+                return Ok((fast, None));
             }
         }
         let local = eval
@@ -461,12 +520,16 @@ impl<'ir> NurbsChart<'ir> {
             .evaluate(eval.ctx, |admission| match self.evaluation {
                 Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
                     admission, eval.index, surface, u, v,
-                )
-                .map(|partials| partials.point),
-                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v)
-                    .map(|partials| partials.point),
+                ),
+                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
             })?;
-        Ok(self.placement.point(local.get()))
+        let placement = self.placement;
+        let partials = Partials {
+            point: placement.point(local.point.get()),
+            du: placement.vector(local.du.get()),
+            dv: placement.vector(local.dv.get()),
+        };
+        Ok((partials.point, Some(partials)))
     }
 
     /// The point with its first and second partials at `(u, v)`; `None` for
@@ -556,16 +619,28 @@ impl<'ir> NurbsChart<'ir> {
                 }
                 let small_move = moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1];
                 if attempt > 0 && eval.work.remaining() >= 4096 {
-                    let next_point =
-                        self.point_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
+                    let (next_point, fallback_partials) = self.point_charging_partials_with_hint(
+                        eval,
+                        next_uv[0],
+                        next_uv[1],
+                        &mut span_hint,
+                    )?;
                     if !small_move && reject_distance_increase(next_point, point, current_dist) {
                         scale *= 0.5;
                         continue;
                     }
                     let next_dist = next_point.distance(point);
                     if next_dist.is_finite() && (next_dist <= current_dist || small_move) {
-                        let next_partials =
-                            self.partials_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
+                        let next_partials = match fallback_partials {
+                            Some(partials) => partials,
+                            None => self.partials_with_hint_inner(
+                                eval,
+                                next_uv[0],
+                                next_uv[1],
+                                &mut span_hint,
+                                false,
+                            )?,
+                        };
                         accepted = Some((next_uv, moved, next_partials, next_dist));
                         break;
                     }
@@ -607,10 +682,24 @@ impl<'ir> NurbsChart<'ir> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<([f64; 2], Partials)>> {
+        Ok(self
+            .invert_with_partials_and_units(eval, point, seed, tolerance)?
+            .map(|(uv, partials, _)| (uv, partials)))
+    }
+
+    fn invert_with_partials_and_units(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+    ) -> Measure<Option<([f64; 2], Partials, usize)>> {
         if let Some(seed) = seed {
             if self.evaluation.is_none() {
-                if let Some(fast) = self.refine_from_seed(eval, point, seed, tolerance)? {
-                    return Ok(Some(fast));
+                let before = eval.work.slice().consumed();
+                if let Some((uv, partials)) = self.refine_from_seed(eval, point, seed, tolerance)? {
+                    let units = eval.consumed_since(before)?;
+                    return Ok(Some((uv, partials, units)));
                 }
             }
         }
@@ -637,7 +726,9 @@ impl<'ir> NurbsChart<'ir> {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
         let mut span_hint: Option<(usize, usize)> = None;
+        let mut before = eval.work.slice().consumed();
         let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
+        let mut last_units = eval.consumed_since(before)?;
         for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
             let (Some(du), Some(dv)) = (
                 FiniteVector3::new(partials.du),
@@ -662,12 +753,14 @@ impl<'ir> NurbsChart<'ir> {
                 moved[axis] = next - uv[axis];
                 uv[axis] = next;
             }
+            before = eval.work.slice().consumed();
             partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
+            last_units = eval.consumed_since(before)?;
             if moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1] {
                 break;
             }
         }
-        Ok(Some((uv, partials)))
+        Ok(Some((uv, partials, last_units)))
     }
 
     fn invert(
@@ -999,6 +1092,23 @@ impl Chart<'_> {
         }
     }
 
+    /// [`Self::point_with_hint`] charging full partials work units for budget parity with
+    /// callers that previously invoked [`Self::partials`].
+    pub(crate) fn point_charging_partials_with_hint(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<Point3> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs
+                .point_charging_partials_with_hint(eval, u, v, span_hint)
+                .map(|(point, _)| point),
+            _ => Ok(self.partials_with_hint(eval, u, v, span_hint)?.point),
+        }
+    }
+
     /// The parameters of a model point: the closed form on an analytic
     /// chart, with periodic parameters in `(−π, π]` for the caller to lift;
     /// a refined inversion within `tolerance` near `seed` on a NURBS chart.
@@ -1037,6 +1147,31 @@ impl Chart<'_> {
                 .invert(eval, self, point, seed, tolerance)?
                 .map(|uv| (uv, None))),
             analytic => Ok(analytic.closed_invert(point).map(|uv| (uv, None))),
+        }
+    }
+
+    /// [`Self::invert_with_partials`] charging the extra partials evaluation work
+    /// for parity with callers that previously invoked `invert` followed by `partials`.
+    pub(crate) fn invert_with_partials_charged(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+    ) -> Measure<Option<([f64; 2], Option<Partials>)>> {
+        match self {
+            Self::Nurbs(nurbs) => {
+                let Some((uv, partials, units)) =
+                    nurbs.invert_with_partials_and_units(eval, point, seed, tolerance)?
+                else {
+                    return Ok(None);
+                };
+                if units > 0 {
+                    eval.charge(units)?;
+                }
+                Ok(Some((uv, Some(partials))))
+            }
+            _ => self.invert_with_partials(eval, point, seed, tolerance),
         }
     }
 

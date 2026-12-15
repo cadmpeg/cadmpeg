@@ -220,3 +220,45 @@ fn nested_join_starts_workers_for_all_pending_offers() {
         pool.join(2, &rendezvous, rendezvous);
     });
 }
+
+#[test]
+fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
+    let pool = pool(4);
+    let warmup = Barrier::new(5);
+    pool.join(
+        4,
+        &|| {
+            warmup.wait();
+        },
+        || {
+            warmup.wait();
+        },
+    );
+    while super::lock(&pool.shared.queue).idle < 4 {
+        std::thread::yield_now();
+    }
+    let single = Barrier::new(2);
+    pool.join(
+        1,
+        &|| {
+            single.wait();
+        },
+        || {
+            single.wait();
+        },
+    );
+    assert_eq!(super::lock(&pool.shared.queue).live, 4);
+
+    let runs = AtomicUsize::new(0);
+    for _ in 0..50 {
+        let outer = || {
+            let inner = || {
+                runs.fetch_add(1, Ordering::Relaxed);
+            };
+            pool.join(6, &inner, inner);
+        };
+        pool.join(6, &outer, outer);
+    }
+    assert!(runs.into_inner() >= 50);
+    assert!(super::lock(&pool.shared.queue).live <= 4);
+}

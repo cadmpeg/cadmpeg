@@ -795,6 +795,7 @@ mod solidcraft_export {
         ir.model.product_definitions[0].bodies = vec![body.clone()];
         ir.design.features[0].definition.operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
+            marker: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         };

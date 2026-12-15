@@ -20,8 +20,7 @@ use serde::Deserialize;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
 use crate::bytes::utf16::Utf16View;
@@ -30,7 +29,6 @@ use crate::bytes::{
     lp_utf16_bounded_view, take_owned_reference, take_reference, Reference,
 };
 use crate::container::ContainerScan;
-use crate::design::decode::components::ROOT_INSTANCE_NAME;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
 use crate::layout::legacy_attributed_external_placement_attributes as legacy_attributes;
 use crate::layout::legacy_attributed_external_placement_empty_attributes as legacy_empty_attributes;
@@ -40,13 +38,14 @@ use crate::layout::legacy_attributed_external_placement_matrix_tail as legacy_ma
 use crate::layout::legacy_attributed_external_placement_members as legacy_members;
 use crate::layout::legacy_attributed_external_placement_prefix as legacy_prefix;
 use crate::layout::root_instance_prefix as root_instance;
+use crate::records::scene::ROOT_INSTANCE_NAME;
 use crate::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
     xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
 };
 
 /// Top-level container entry holding the external-reference table.
-pub(crate) const REDIRECTIONS_ENTRY: &str = "RedirectionsStream.dat";
+pub(crate) use crate::container::REDIRECTIONS_ENTRY;
 /// Top-level container entry holding the document-properties slot.
 const PROPERTIES_ENTRY: &str = "Properties.dat";
 /// Top-level JSON document carrying component-reference extension data.
@@ -335,7 +334,7 @@ impl XrefFailure {
         scan: &ContainerScan<'_>,
     ) -> Result<Option<GivenUpPart>, CodecError> {
         let cause = Cause::Unreadable.of(&self.error);
-        let error = crate::design::decode::record::give_up_error(
+        let error = crate::loss::give_up_error(
             cause,
             format_args!("F3D external-reference table: {}", self.error),
         );
@@ -412,7 +411,7 @@ fn reference_data(
                         // Only an absent table is replaced by identity; a listed but
                         // unreadable table keeps the manifest paths.
                         if !scan.lists_entry(REDIRECTIONS_ENTRY) {
-                            if let Some(index) = &scan.lineage_members {
+                            if let Some(index) = scan.lineage_members::<lineage::LineageMembers>() {
                                 lineage::resolve(&mut table, index);
                             }
                         }
@@ -658,219 +657,6 @@ pub(crate) fn is_document_definition(definition: &cadmpeg_ir::ids::ProductDefini
     definition.as_str().contains("xref:document#")
 }
 
-/// Repeat external placements below each instance of their local owner.
-pub(crate) fn project_occurrences(
-    table: &XrefTable,
-    sources: &crate::design::components::LocalComponentSources<'_>,
-    local: &[Occurrence],
-) -> Result<ExternalOccurrenceProjection, CodecError> {
-    use crate::loss::F3dLossCode;
-    use std::collections::BTreeMap;
-
-    let carriers = sources
-        .occurrences
-        .iter()
-        .map(|carrier| (carrier.id.as_str(), carrier))
-        .collect::<BTreeMap<_, _>>();
-    let mut instances = BTreeMap::<(&str, u64), Vec<_>>::new();
-    for occurrence in local {
-        let Some(carrier) = occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| carriers.get(id))
-        else {
-            continue;
-        };
-        let Some(stream) = crate::ids::native_stream(&carrier.id) else {
-            continue;
-        };
-        let Some(definition) = sources
-            .components
-            .get(stream)
-            .and_then(|components| components.roots.get(&carrier.component_record_index))
-        else {
-            continue;
-        };
-        instances
-            .entry((stream, definition.root_entity))
-            .or_default()
-            .push(&occurrence.id);
-    }
-    let mut projection = ExternalOccurrenceProjection {
-        definitions: Vec::new(),
-        occurrences: Vec::new(),
-        placements: Vec::new(),
-        losses: table.identity_losses.clone(),
-    };
-    for reference in &table.references {
-        let path = reference.relative_path.as_str();
-        let id = document_definition_id(path);
-        if projection
-            .definitions
-            .iter()
-            .all(|definition| definition.id != id)
-        {
-            projection.definitions.push(ProductDefinition::new(
-                id,
-                Storage::External(ExternalDocument {
-                    path: cadmpeg_core::text::NonBlankString::new(path),
-                    ..table.documents.get(path).cloned().unwrap_or_else(|| {
-                        design_for(table, reference)
-                            .map_or_else(ExternalDocument::default, document_identity)
-                    })
-                }),
-            ));
-        }
-    }
-    // An occurrence at the document root takes its current pose: the world
-    // transform its component-path carrier stores.
-    let mut current_poses = 0usize;
-    let mut native_poses = 0usize;
-    let at_root = |mut occurrence: Occurrence,
-                   reference: &XrefReference,
-                   current_poses: &mut usize|
-     -> Result<Occurrence, CodecError> {
-        if let Some(pose) = &reference.current_pose {
-            occurrence.transform = Some(crate::design::components::neutral_transform(
-                pose.transform.map_or(
-                    IDENTITY_ROWS,
-                    crate::records::xref::XrefPlacementTransform::rows,
-                ),
-            )?);
-            *current_poses += 1;
-        }
-        Ok(occurrence)
-    };
-    for (reference, occurrence) in table.references.iter().zip(root_occurrences(table)?) {
-        if !has_decoded_placement(reference) {
-            // Mixed tables have no earlier placement to keep: main refused the complete table.
-            if !table.derived_references.is_empty() {
-                projection.losses.push(F3dLossCode::XrefOccurrenceUnplaced.note(format!(
-                    "xref {}: member {} stays native because its occurrence placement did not decode; its occurrence and member subtree are omitted",
-                    reference.id, reference.relative_path.as_str()
-                )));
-                continue;
-            }
-            projection.losses.push(F3dLossCode::XrefPlacementIdentityAssumed.note(format!(
-                "xref {}: member {} occurrence placement did not decode; it was placed at the identity without proof",
-                reference.id, reference.relative_path.as_str()
-            )));
-        }
-        let owner = reference
-            .placement_source
-            .as_ref()
-            .and_then(|source| source.owner.as_ref().map(|owner| (source, owner)));
-        let Some((source, owner)) = owner else {
-            let occurrence = at_root(occurrence, reference, &mut current_poses)?;
-            projection.placements.push((occurrence.id.clone(), None));
-            projection.occurrences.push(occurrence);
-            continue;
-        };
-        let components = sources.components.get(&source.stream);
-        let root = components.and_then(|components| {
-            components
-                .root_component
-                .and_then(|record| components.roots.get(&record))
-        });
-        if root.is_some_and(|root| root.root_entity == owner.target) {
-            let occurrence = at_root(occurrence, reference, &mut current_poses)?;
-            projection.placements.push((occurrence.id.clone(), None));
-            projection.occurrences.push(occurrence);
-            continue;
-        }
-        let unique = components.is_some_and(|components| {
-            components
-                .roots
-                .values()
-                .filter(|definition| definition.root_entity == owner.target)
-                .count()
-                == 1
-        });
-        let parents = instances
-            .get(&(source.stream.as_str(), owner.target))
-            .filter(|_| unique);
-        let Some(parents) = parents else {
-            if reference.current_pose.is_some() {
-                projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
-                    "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
-                    source.carrier_record_index, source.stream, owner.target
-                )));
-                let occurrence = at_root(occurrence, reference, &mut current_poses)?;
-                projection.placements.push((occurrence.id.clone(), None));
-                projection.occurrences.push(occurrence);
-            } else if let Some(owner_world) =
-                crate::design::components::owners::placement(sources, &source.stream, owner.target)
-            {
-                let mut occurrence = occurrence;
-                occurrence.transform = Some(
-                    owner_world
-                        .compose(occurrence.transform.unwrap_or_default())
-                        .map_err(|error| {
-                            CodecError::malformed(format!(
-                                "external owner placement composition: {error}"
-                            ))
-                        })?,
-                );
-                projection.placements.push((occurrence.id.clone(), None));
-                projection.occurrences.push(occurrence);
-            } else {
-                projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
-                    "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; placement remains at the document root",
-                    source.carrier_record_index, source.stream, owner.target
-                )));
-                projection.placements.push((occurrence.id.clone(), None));
-                projection.occurrences.push(occurrence);
-            }
-            continue;
-        };
-        if reference.current_pose.is_some() {
-            native_poses += 1;
-        }
-        for parent in parents {
-            let used = cadmpeg_core::decode::u64_from_index(local.len())
-                + cadmpeg_core::decode::u64_from_index(projection.occurrences.len());
-            if used >= sources.limits.max_entities {
-                return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-                    cadmpeg_core::decode::ResourceDimension::Entities,
-                    sources.limits.max_entities,
-                    used,
-                    1,
-                    "expand F3D external occurrences",
-                )
-                .into());
-            }
-            let mut child = occurrence.clone();
-            child.id = crate::ids::nested_xref_occurrence_id(
-                parent,
-                reference.ordinal,
-                reference.occurrence_ordinal,
-            );
-            projection
-                .placements
-                .push((child.id.clone(), Some((*parent).clone())));
-            projection.occurrences.push(child);
-        }
-    }
-    if current_poses != 0 {
-        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note(format!(
-            "{current_poses} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames"
-        )));
-    }
-    if native_poses != 0 {
-        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note(format!(
-            "{native_poses} external placement(s) below a local owner keep their occurrence-placement matrix in every projected instance; the world pose of their component-path carrier stays native"
-        )));
-    }
-    Ok(projection)
-}
-
-fn has_decoded_placement(reference: &XrefReference) -> bool {
-    reference.placement_source.is_some()
-        || reference.transform.is_some()
-        || reference.current_pose.is_some()
-}
-
 pub(crate) fn has_projected_placement(
     reference: &XrefReference,
     occurrences: &[Occurrence],
@@ -890,31 +676,6 @@ pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 0.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-
-/// Construct document-frame placements before local owner expansion.
-fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::CodecError> {
-    let mut occurrences = Vec::new();
-    for reference in &table.references {
-        let path = reference.relative_path.as_str().to_owned();
-        let transform = reference.transform.map_or(
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            crate::records::xref::XrefPlacementTransform::rows,
-        );
-        let mut occurrence = Occurrence::new(
-            crate::ids::neutral_xref_occurrence_id(reference.ordinal, reference.occurrence_ordinal),
-            document_definition_id(&path),
-            Some(crate::design::components::neutral_transform(transform)?),
-        );
-        occurrence.native_ref = native_record_id(reference.id.as_str().to_owned());
-        occurrences.push(occurrence);
-    }
-    Ok(occurrences)
-}
 
 /// The container reference that places the `Component Insert` `scope`: the one
 /// its construction selects, else the one whose placement source is the

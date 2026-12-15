@@ -696,6 +696,13 @@ fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
     for schema in [0, 37, 39, 43, 45] {
         assert!(!names_joined(schema, true));
     }
+    for schema in [38, 40, 41, 42, 43, 44] {
+        assert!(!corner_names_joined(schema, false));
+        assert!(corner_names_joined(schema, true));
+    }
+    for schema in [0, 37, 39, 45] {
+        assert!(!corner_names_joined(schema, true));
+    }
 }
 
 /// The version-19 layout: no flags extension word and no qualifier word.

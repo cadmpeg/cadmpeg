@@ -301,9 +301,20 @@ impl<'ir> CurveChart<'ir> {
         eval: &Eval<'_, '_>,
         t: f64,
     ) -> Measure<(Point3, Vector3)> {
+        self.point_and_tangent_with_fast_units(eval, t)
+            .map(|(point, tangent, _)| (point, tangent))
+    }
+
+    /// [`Self::point_and_tangent`], also returning the fast NURBS work charge
+    /// when both point and tangent were fused into one evaluation.
+    pub(crate) fn point_and_tangent_with_fast_units(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+    ) -> Measure<(Point3, Vector3, usize)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
-                Ok((offset(*origin, direction.scale(t)), *direction))
+                Ok((offset(*origin, direction.scale(t)), *direction, 0))
             }
             CurveShape::Conic {
                 center,
@@ -319,21 +330,26 @@ impl<'ir> CurveChart<'ir> {
                         combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
                     ),
                     combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
+                    0,
                 ))
             }
-            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0), 0)),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some(pair) = super::column::nurbs_curve_point_and_tangent_fast(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                    )? {
-                        return Ok(pair);
+                    let before = eval.work.slice().consumed();
+                    if let Some((point, tangent)) =
+                        super::column::nurbs_curve_point_and_tangent_fast(
+                            eval,
+                            nurbs,
+                            t,
+                            self.placement,
+                        )?
+                    {
+                        let units = eval.consumed_since(before)?;
+                        return Ok((point, tangent, units));
                     }
                 }
-                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?, 0))
             }
             CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
                 *reason,
