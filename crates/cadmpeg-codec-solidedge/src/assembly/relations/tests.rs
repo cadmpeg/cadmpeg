@@ -91,7 +91,7 @@ fn decode_with(
 ) -> DecodeResult {
     let listed: Vec<u32> = relations
         .iter()
-        .filter(|r| !matches!(r, RelationSpec::Raw { form: 13, .. }))
+        .filter(|r| !matches!(r, RelationSpec::Raw { form: 16, .. }))
         .map(RelationSpec::id)
         .collect();
     let bytes = assembly_document_with_relations(occurrences, &sites(), &listed, relations, picks);
@@ -297,6 +297,7 @@ fn axial_and_tangent_relations_keep_their_flags() {
             operands: [SECOND, FIRST],
             picks: PICKS,
             flags: 0x8000_3000,
+            offset: 0.0,
         },
         RelationSpec::Tangent {
             id: 33,
@@ -600,6 +601,7 @@ fn a_bad_entry_mark_skips_that_entry_and_continues() {
         operands: [SECOND, FIRST],
         picks: PICKS,
         flags: 0x8000_3000,
+        offset: 0.0,
     };
     let relations = [ground_first(), planar(0x3002, 0.0), axial];
     let mut list = relation_list_body(&[30, 31, 32]);
@@ -672,11 +674,40 @@ fn point_connect_keeps_operand_selectors() {
         },
     ]);
     let records = records(&result);
-    assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(records[1]["kind"], "point");
     assert_eq!(records[1]["selectors"], cadmpeg_core::json!([7, 9]));
     assert_eq!(records[1]["operands"][0]["reference"], SECOND);
     assert_eq!(records[1]["operands"][1]["pick"], PICKS[1]);
+}
+
+#[test]
+fn point_range_reads_the_high_flag_byte_under_a_loss() {
+    for (flags, range) in [
+        (0x0000_1234, false),
+        (0x0100_1234, true),
+        (0x8000_0000, true),
+    ] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Point {
+                id: 35,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                selectors: [7, 9],
+                flags,
+            },
+        ]);
+        let records = records(&result);
+        assert_eq!(records[1]["range"], range);
+        assert_eq!(records[1]["flags"], flags);
+        assert_eq!(count(&result, "assembly.relation-unread"), 1);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("range switch")));
+    }
 }
 
 #[test]
@@ -732,6 +763,7 @@ fn suppressed_placement_relations_keep_their_operands() {
                 operands: [SECOND, FIRST],
                 picks: PICKS,
                 flags: 0x8000_3008,
+                offset: 0.0,
             },
             32,
             "axial",
@@ -924,7 +956,7 @@ fn reference_plane_pick_keeps_the_assembly_frame_reference() {
         &[
             RelationSpec::Raw {
                 id: PICKS[0],
-                form: 13,
+                form: 16,
                 bytes: Vec::new(),
             },
             RelationSpec::Planar {
@@ -945,4 +977,170 @@ fn reference_plane_pick_keeps_the_assembly_frame_reference() {
     assert!(rows[0]["operands"][0].get("occurrence").is_none());
     assert_eq!(rows[0]["operands"][1]["reference"], FIRST);
     assert_eq!(count(&result, "assembly.ref-plane-pick-assumed"), 1);
+}
+
+#[test]
+fn axial_parallel_offsets_use_millimetres() {
+    for (offset, expected) in [(0.0, 0.0), (0.013, 13.0), (0.027, 27.0)] {
+        let result = decode(&[RelationSpec::Axial {
+            id: 32,
+            operands: [SECOND, FIRST],
+            picks: PICKS,
+            flags: 0x3000,
+            offset,
+        }]);
+        let records = records(&result);
+        let axial = records.iter().find(|r| r["kind"] == "axial").unwrap();
+        assert!((axial["offset"].as_f64().unwrap() - expected).abs() <= EPS_VALUE);
+        assert_eq!(axial["operands"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn further_relation_operand_slots_keep_order_and_repeats() {
+    for (form, len, kind, groups) in [
+        (13, 28, "rigid-set", vec![(20, None, 2)]),
+        (
+            14,
+            180,
+            "coordinate-system",
+            vec![(8, Some(16), 2), (60, Some(68), 2), (124, Some(132), 2)],
+        ),
+        (15, 52, "centre-plane", vec![(8, Some(24), 4)]),
+    ] {
+        let mut words = Vec::new();
+        let mut expected = Vec::new();
+        for (references, picks, count) in groups {
+            for slot in 0..count {
+                let reference = if slot % 2 == 0 { SECOND } else { FIRST };
+                words.push((references + slot * 4, reference));
+                let picked = picks.map(|at| {
+                    let id = PICKS[1 - slot % 2];
+                    words.push((at + slot * 4, id));
+                    id
+                });
+                expected.push((reference, picked));
+            }
+        }
+        let result = decode(&[RelationSpec::OperandSlots {
+            id: 30,
+            form,
+            len,
+            words,
+        }]);
+        let records = records(&result);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["kind"], kind);
+        let operands = records[0]["operands"].as_array().unwrap();
+        assert_eq!(operands.len(), expected.len());
+        for (operand, (reference, picked)) in operands.iter().zip(expected) {
+            assert_eq!(operand["reference"], reference);
+            if let Some(pick) = picked {
+                assert_eq!(operand["pick"], pick);
+            } else {
+                assert!(operand.get("pick").is_none());
+            }
+        }
+        assert!(count(&result, "assembly.relation-unread") > 0);
+    }
+}
+
+#[test]
+fn further_relation_states_use_the_placement_values() {
+    for (form, len, state, words) in [
+        (13, 28, 8, vec![(20, SECOND), (24, FIRST)]),
+        (
+            14,
+            180,
+            24,
+            vec![
+                (8, SECOND),
+                (12, FIRST),
+                (16, PICKS[0]),
+                (20, PICKS[1]),
+                (60, SECOND),
+                (64, FIRST),
+                (68, PICKS[0]),
+                (72, PICKS[1]),
+                (124, SECOND),
+                (128, FIRST),
+                (132, PICKS[0]),
+                (136, PICKS[1]),
+            ],
+        ),
+        (
+            15,
+            52,
+            40,
+            vec![
+                (8, SECOND),
+                (12, SECOND),
+                (16, FIRST),
+                (20, FIRST),
+                (24, PICKS[0]),
+                (28, PICKS[1]),
+                (32, PICKS[0]),
+                (36, PICKS[1]),
+            ],
+        ),
+    ] {
+        for (value, suppressed) in [(1, Some(false)), (0x8000_0200, Some(true)), (0x200, None)] {
+            let mut words = words.clone();
+            words.push((state, value));
+            let result = decode(&[RelationSpec::OperandSlots {
+                id: 30,
+                form,
+                len,
+                words,
+            }]);
+            let records = records(&result);
+            assert_eq!(records.len(), 1);
+            match suppressed {
+                Some(suppressed) => assert_eq!(records[0]["suppressed"], suppressed),
+                None => assert!(records[0].get("suppressed").is_none()),
+            }
+            let messages = messages(&result, "assembly.relation-unread");
+            assert!(messages.iter().any(|message| message.contains(&format!(
+                "the word at offset {state} is read as the relation state"
+            ))));
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("is unknown")),
+                suppressed.is_none()
+            );
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("pick slots are associated")),
+                form == 14 || form == 15
+            );
+        }
+    }
+}
+
+#[test]
+fn gear_mode_byte_is_kept_apart_from_the_flags() {
+    for mode in [0_u8, 1, 2, 0xff] {
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Patched {
+                spec: Box::new(RelationSpec::Gear {
+                    id: 35,
+                    operands: [SECOND, FIRST],
+                    picks: PICKS,
+                    values: [7.0, 11.0],
+                    flags: 0x4321,
+                }),
+                at: 40,
+                bytes: vec![mode],
+            },
+        ]);
+        let records = records(&result);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+        assert_eq!(records[1]["kind"], "gear");
+        assert_eq!(records[1]["mode"], mode);
+        assert_eq!(records[1]["flags"], 0x4321);
+        assert_eq!(records[1]["ratio_values"], cadmpeg_core::json!([7.0, 11.0]));
+    }
 }

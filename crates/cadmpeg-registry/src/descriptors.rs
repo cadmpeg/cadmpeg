@@ -25,11 +25,13 @@ type ScanConstructor = fn(
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -54,11 +56,13 @@ macro_rules! scan_backend {
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -407,7 +411,7 @@ writable!(
 reader!(
     SOLIDEDGE,
     FormatId::new("solidedge"),
-    &["par", "psm", "asm"],
+    &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
 #[cfg(feature = "ironcad")]

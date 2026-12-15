@@ -4,7 +4,7 @@
 use super::{cluster_and_map, document, put_reals, put_words, type_table, Object};
 
 /// The class names of an assembly document, by form.
-const ASSEMBLY_CLASSES: [&str; 14] = [
+const ASSEMBLY_CLASSES: [&str; 17] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -18,6 +18,9 @@ const ASSEMBLY_CLASSES: [&str; 14] = [
     "CLSID_JAsmPointConstraint",
     "CLSID_JAsmGearConstraint",
     "CLSID_JDoubleValue",
+    "CLSID_SEAssemblyRigidSetConstraint",
+    "CLSID_JAsmCoordinateSystemConstraint",
+    "CLSID_SECenterPlaneConstraint",
     "CLSID_JAsmRefPlane",
 ];
 const COLLECTION_FORM: u16 = 0;
@@ -51,6 +54,7 @@ pub(crate) struct OccurrenceSpec {
     /// The translation in metres.
     pub(crate) translation: [f64; 3],
     pub(crate) unit: f64,
+    pub(crate) early_tail: bool,
     /// The object length to keep, the frame included, or `None` for all of it.
     pub(crate) keep: Option<usize>,
 }
@@ -65,6 +69,7 @@ impl OccurrenceSpec {
             rotation: IDENTITY,
             translation: [0.0; 3],
             unit: 1.0,
+            early_tail: false,
             keep: None,
         }
     }
@@ -124,10 +129,15 @@ pub(crate) fn link_stream(links: [&str; 2], long: [Option<&str>; 2]) -> Vec<u8> 
 fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     let mut body = vec![0_u8; OCCURRENCE_LEN - 8];
     put_words(&mut body, 16, &[spec.state]);
-    put_words(&mut body, 113, &[spec.site]);
-    put_reals(&mut body, 125, &spec.rotation);
-    put_reals(&mut body, 197, &spec.translation);
-    put_reals(&mut body, 221, &[spec.unit]);
+    let (site, rotation, translation, unit) = if spec.early_tail {
+        (101, 113, 185, 209)
+    } else {
+        (113, 125, 197, 221)
+    };
+    put_words(&mut body, site, &[spec.site]);
+    put_reals(&mut body, rotation, &spec.rotation);
+    put_reals(&mut body, translation, &spec.translation);
+    put_reals(&mut body, unit, &[spec.unit]);
     if let Some(keep) = spec.keep {
         body.truncate(keep.checked_sub(8).unwrap());
     }
@@ -177,6 +187,12 @@ pub(crate) enum RelationSpec {
         form: u16,
         bytes: Vec<u8>,
     },
+    OperandSlots {
+        id: u32,
+        form: u16,
+        len: usize,
+        words: Vec<(usize, u32)>,
+    },
     Point {
         id: u32,
         operands: [u32; 2],
@@ -212,6 +228,7 @@ pub(crate) enum RelationSpec {
         operands: [u32; 2],
         picks: [u32; 2],
         flags: u32,
+        offset: f64,
     },
     Tangent {
         id: u32,
@@ -247,6 +264,7 @@ impl RelationSpec {
     pub(crate) fn id(&self) -> u32 {
         match self {
             Self::Raw { id, .. }
+            | Self::OperandSlots { id, .. }
             | Self::Point { id, .. }
             | Self::Gear { id, .. }
             | Self::Ground { id, .. }
@@ -271,6 +289,15 @@ impl RelationSpec {
     fn object(&self) -> Object {
         let (form, body) = match self {
             Self::Raw { form, bytes, .. } => (*form, bytes.clone()),
+            Self::OperandSlots {
+                form, len, words, ..
+            } => {
+                let mut body = vec![0; len - 8];
+                for &(at, value) in words {
+                    put_words(&mut body, at, &[value]);
+                }
+                (*form, body)
+            }
             Self::Point {
                 operands,
                 picks,
@@ -327,10 +354,12 @@ impl RelationSpec {
                 operands,
                 picks,
                 flags,
+                offset,
                 ..
             } => {
                 let mut body = Self::pair_body(64, *operands, *picks);
                 put_words(&mut body, 32, &[1, *flags]);
+                put_reals(&mut body, 40, &[*offset]);
                 put_words(&mut body, 52, &[1]);
                 (AXIAL_FORM, body)
             }
@@ -463,6 +492,10 @@ pub(crate) fn assembly_document_with_relation_classes(
         .collect();
     extra.extend(relations.iter().map(RelationSpec::object));
     for relation in relations {
+        let mut relation = relation;
+        while let RelationSpec::Patched { spec, .. } = relation {
+            relation = spec.as_ref();
+        }
         if let RelationSpec::Gear { id, values, .. } = relation {
             for (index, value) in values.iter().enumerate() {
                 let mut body = vec![0; 8];
@@ -502,6 +535,17 @@ fn assembly_document_full(
         extra,
         &ASSEMBLY_CLASSES,
     )
+}
+
+pub(crate) fn assembly_document_unprefixed(
+    listed: &[u32],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+) -> Vec<u8> {
+    let mut classes = ASSEMBLY_CLASSES;
+    classes[1] = "JAsmReference";
+    classes[2] = "JSite";
+    assembly_document_with_classes(listed, occurrences, sites, None, Vec::new(), &classes)
 }
 
 fn assembly_document_with_classes(

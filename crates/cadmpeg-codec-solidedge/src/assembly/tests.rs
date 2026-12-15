@@ -10,8 +10,9 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use super::link_path;
 use crate::layout::file_moniker;
 use crate::test_support::{
-    assembly_document, assembly_document_with_structure, break_stream, link_stream,
-    mirror_document, structure_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
+    break_stream, link_stream, mirror_document, structure_stream, MirrorSpec, OccurrenceSpec,
+    SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -243,14 +244,20 @@ fn truncated_occurrence_is_not_transferred() {
 }
 
 #[test]
-fn listed_object_that_is_absent_is_not_transferred() {
+fn unresolved_collection_uses_reference_objects() {
     let result = decode(assembly_document(
-        &[20, 99],
-        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[22, 99],
+        &[
+            OccurrenceSpec::at_identity(20, SITE),
+            OccurrenceSpec::at_identity(22, SITE),
+        ],
         &[site()],
     ));
-    assert_eq!(occurrences(&result).len(), 1);
-    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(occurrences(&result).len(), 2);
+    assert_eq!(occurrences(&result)[0].id, super::occurrence_id(20));
+    assert_eq!(occurrences(&result)[1].id, super::occurrence_id(22));
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
 }
 
 #[test]
@@ -415,6 +422,116 @@ fn a_path_count_past_the_stream_reads_no_path() {
     bytes[base + file_moniker_extension::SIZE..][..4].copy_from_slice(&(count + 6).to_le_bytes());
     bytes[base + file_moniker_extension::PATH_BYTES..][..4].copy_from_slice(&count.to_le_bytes());
     assert!(super::unicode_path(&bytes, 0).is_none());
+}
+
+#[test]
+fn sites_without_declared_occurrences_charge_a_warning() {
+    let result = decode(assembly_document(&[], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "assembly.occurrence-unread")
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(losses[0].message.contains("1 site object(s)"));
+}
+
+#[test]
+fn unresolved_collection_without_reference_objects_charges_the_assumption() {
+    let result = decode(assembly_document(&[99, 100], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+}
+
+#[test]
+fn unprefixed_reference_and_site_classes_read_occurrences() {
+    let result = decode(assembly_document_unprefixed(
+        &[20],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(place(occurrence, [1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
+}
+
+#[test]
+fn earlier_tail_reads_site_and_placement_with_assumption() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.translation = [0.01, 0.02, 0.03];
+        spec.rotation = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        spec.keep = Some(217);
+    });
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(path(&result, occurrence), Some(ABSOLUTE));
+    assert!(near(
+        place(occurrence, [40.0, 0.0, 0.0]),
+        [10.0, 60.0, 30.0]
+    ));
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+}
+
+#[test]
+fn missing_site_in_both_tails_keeps_occurrence_error() {
+    let result = single(|spec| spec.site = 99);
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("the site object 0x63 is not in the cluster")));
+}
+
+#[test]
+fn invalid_earlier_placement_keeps_occurrence_error() {
+    let result = single(|spec| {
+        spec.early_tail = true;
+        spec.unit = 2.0;
+    });
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert_eq!(count(&result, "assembly.reference-tail-shifted"), 0);
+}
+
+#[test]
+fn absent_space_map_with_site_storage_charges_loss() {
+    let result = decode(crate::test_support::document(&[
+        ("PSMcluster0", vec![0; 40]),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("the space map stream is absent")));
+}
+
+#[test]
+fn absent_space_map_without_assembly_evidence_stays_silent() {
+    let result = decode(crate::test_support::document(&[(
+        "PSMcluster0",
+        vec![0; 40],
+    )]));
+    assert!(codes(&result)
+        .iter()
+        .all(|code| !code.starts_with("assembly.")));
 }
 
 #[test]

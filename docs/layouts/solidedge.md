@@ -529,7 +529,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 16 | 4 | `state` | `u32` | little | spec | \| 16 \| `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded \| |
-| 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` object of the referenced document \| |
+| 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document \| |
 | 125 | 72 | `rotation` | `f64[9]` | little | spec | \| 125 \| nine `f64`: the rotation `R`, row-major \| |
 | 197 | 24 | `translation` | `f64[3]` | little | spec | \| 197 \| three `f64`: the translation `t`, in metres \| |
 | 221 | 8 | `unit` | `f64` | little | spec | \| 221 \| `f64` `1` \| · value `1.0` |
@@ -539,6 +539,27 @@ Unstated regions:
 - `0..16` (16 B): §9.2 states no field before the state word.
 - `20..113` (93 B): §9.2 states no other field between the state word and the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
+
+## `assembly_reference_early_tail`
+
+Spec §9.2 · layout: byte offsets · size: 217 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `state` | `u32` | little | spec | The earlier tail starts at offset 101. |
+| 101 | 4 | `site` | `u32` | little | spec | The earlier tail starts at offset 101. |
+| 113 | 72 | `rotation` | `f64[9]` | little | spec | The earlier tail starts at offset 101. |
+| 185 | 24 | `translation` | `f64[3]` | little | spec | The earlier tail starts at offset 101. |
+| 209 | 8 | `unit` | `f64` | little | spec | The earlier tail starts at offset 101. · value `1.0` |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.2 states no field before the state word.
+- `20..101` (81 B): §9.2 states no other field between the state word and the site identifier.
+- `105..113` (8 B): §9.2 states no field between the site identifier and the rotation.
 
 ## `occurrence_structure_header`
 
@@ -670,13 +691,14 @@ Parsed by:
 | 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
 | 32 | 4 | `one` | `u32` | little | spec | \| 32 \| `u32` relation state \| |
 | 36 | 4 | `flags` | `u32` | little | spec | \| 36 \| `u32` flags \| |
+| 40 | 8 | `offset` | `f64` | little | spec | \| 40 \| `f64` parallel-axis offset, in metres \| |
 | 52 | 4 | `tail` | `u32` | little | spec | \| 52 \| `u32` `1` \| · value `1` |
 
 Unstated regions:
 
 - `0..8` (8 B): §9.7 states no field before the first operand.
 - `24..32` (8 B): §9.7 states no field between the pick identifiers and offset 32.
-- `40..52` (12 B): §9.7 states these bytes as zero.
+- `48..52` (4 B): §9.7 states these bytes as zero.
 - `56..64` (8 B): §9.7 states these bytes as zero.
 
 ## `assembly_tangent`
@@ -844,11 +866,11 @@ Parsed by:
 | 28 | 4 | `ratio_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 | 32 | 4 | `one` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 | 36 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 40 | 1 | `mode` | `u8` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `40..41` (1 B): No field is stated in this range.
 
 ## `assembly_ratio_value`
 
@@ -866,6 +888,220 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
+
+## `assembly_rigid_set`
+
+Spec §9.11 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `state` | `u32` | little | spec | A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long. |
+| 20 | 8 | `references` | `u32[2]` | little | spec | A `CLSID_SEAssemblyRigidSetConstraint` object is 28 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `12..20` (8 B): No field is stated in this range.
+
+## `assembly_coordinate_system`
+
+Spec §9.11 · layout: byte offsets · size: 180 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `references_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 16 | 8 | `picks_first` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 24 | 4 | `state` | `u32` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 60 | 8 | `references_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 68 | 8 | `picks_second` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 124 | 8 | `references_third` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+| 132 | 8 | `picks_third` | `u32[2]` | little | spec | A `CLSID_JAsmCoordinateSystemConstraint` object is 180 bytes long. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `28..60` (32 B): No field is stated in this range.
+- `76..124` (48 B): No field is stated in this range.
+- `140..180` (40 B): No field is stated in this range.
+
+## `assembly_center_plane`
+
+Spec §9.11 · layout: byte offsets · size: 52 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 16 | `references` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
+| 24 | 16 | `picks` | `u32[4]` | little | spec | A `CLSID_SECenterPlaneConstraint` object is 52 bytes long. |
+| 40 | 4 | `state` | `u32` | little | spec | The `u32` at offset 40 holds the relation state. |
+
+Unstated regions:
+
+- `0..8` (8 B): No field is stated in this range.
+- `44..52` (8 B): No field is stated in this range.
+
+## `sheet_dimension_pair`
+
+Spec §14.2 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 8 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+## `sheet_name_header`
+
+Spec §14.2 · layout: byte offsets · size: 4 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `code_units` | `u32` | little | spec | the count is at offset 0 and the text starts |
+
+## `working_sheet_reference_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 12 B
+
+The size ends after the first reference. Further references follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first_reference` | `u32` | little | spec | sheet, the initial sequence of four-byte object references starts at object |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM object frame.
+
+## `sheet_collection_prefix`
+
+Spec §14.3 · layout: byte offsets · size: 36 B
+
+Prefix through the view-section count; variable view-section references follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `background_count` | `u32` | little | spec | The background count is at object offset 12; |
+| 16 | 16 | `background_references` | `u32[4]` | little | spec | its four references start at offset 16. |
+| 32 | 4 | `view_section_count` | `u32` | little | spec | The view-section count is at offset 32; |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and unresolved prefix.
+
+## `sheet_collection_entry`
+
+Spec §14.3 · layout: byte offsets · size: 5 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `sheet` | `u32` | little | spec | `u32` sheet reference at offset 0 |
+| 4 | 1 | `reserved` | `u8` | little | spec | and a zero byte at offset 4. |
+
+## `working_sheet_group_prefix`
+
+Spec §14.3 · layout: byte offsets · size: 12 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `count` | `u32` | little | spec | `u32` count is at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM frame or unresolved prefix.
+
+## `drawing_view_set`
+
+Spec §14.3 · layout: byte offsets · size: 24 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `identity` | `u32` | little | spec | its own object identity at offset 4 |
+| 8 | 4 | `sheet` | `u32` | little | spec | a sheet reference at offset 8 |
+| 12 | 4 | `reserved` | `u32` | little | spec | a zero word at offset 12 |
+| 16 | 4 | `count` | `u32` | little | spec | 1 at offset 16 |
+| 20 | 4 | `sheet_view` | `u32` | little | spec | a `SheetView` reference at offset 20 |
+
+Unstated regions:
+
+- `0..4` (4 B): PSM frame or unresolved prefix.
+
+## `sheet_reference_end`
+
+Spec §14.2 · layout: byte offsets · size: 8 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `terminator` | `u32` | little | spec | The reference sequence ends with a zero `u32` at `E`. |
+| 4 | 4 | `form` | `u32` | little | spec | The word at |
+
+## `sheet_name_locator`
+
+Spec §14.2 · layout: byte offsets · size: 49 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `extension` | `u8` | little | spec | A byte at `D + 48` selects the |
+
+Unstated regions:
+
+- `0..48` (48 B): Dimension pair and unresolved properties. Relative to D.
+
+## `sheet_short_dimension_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 36 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 28 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+Unstated regions:
+
+- `0..20` (20 B): Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E.
+
+## `sheet_long_dimension_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 126 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 110 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 118 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+Unstated regions:
+
+- `0..110` (110 B): Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E.
+
+## `sheet_short_name_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 61 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 57 | 4 | `name_count` | `u32` | little | spec | Zero puts the name count at `D + 57` |
+
+Unstated regions:
+
+- `0..57` (57 B): Dimension pair, name-prefix selector, and unresolved properties. Relative to D.
+
+## `sheet_long_name_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 79 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 75 | 4 | `name_count` | `u32` | little | spec | puts the name count at `D + 75` |
+
+Unstated regions:
+
+- `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.
 
 ## `assembly_planar_short`
 

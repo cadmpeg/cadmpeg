@@ -48,14 +48,20 @@ use serde::Serialize;
 
 use crate::extents::MM_PER_M;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_gear, assembly_ground,
-    assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_tangent,
-    constraint_entry, constraints_collection, old_constraint_entry, old_constraints_collection,
+    assembly_angular, assembly_angular_operand, assembly_axial, assembly_center_plane,
+    assembly_coordinate_system, assembly_gear, assembly_ground, assembly_planar,
+    assembly_plane_pick, assembly_point, assembly_ratio_value, assembly_rigid_set,
+    assembly_tangent, constraint_entry, constraints_collection, old_constraint_entry,
+    old_constraints_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The class of the object that lists the relations.
+/// Operand slots of one relation group: the offset of its first occurrence
+/// reference, the offset of its first pick identifier, and the slot count.
+type OperandGroup = (usize, Option<usize>, usize);
+
 const COLLECTION_CLASS: &str = "Constraints Collection Object";
 /// The class of a pick object.
 const PICK_CLASS: &str = "CLSID_JMembassy";
@@ -65,6 +71,9 @@ const AXIAL_CLASS: &str = "CLSID_JAsmAxialConstraint";
 const TANGENT_CLASS: &str = "CLSID_JAsmTangentConstraint";
 const POINT_CLASS: &str = "CLSID_JAsmPointConstraint";
 const GEAR_CLASS: &str = "CLSID_JAsmGearConstraint";
+const RIGID_CLASS: &str = "CLSID_SEAssemblyRigidSetConstraint";
+const COORDINATE_CLASS: &str = "CLSID_JAsmCoordinateSystemConstraint";
+const CENTER_CLASS: &str = "CLSID_SECenterPlaneConstraint";
 const ANGULAR_CLASS: &str = "CLSID_JAsmAngularConstraint";
 const RELATION_CLASSES: &[&str] = &[
     GROUND_CLASS,
@@ -95,6 +104,8 @@ const TANGENT_TAIL: u32 = 4;
 const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
+/// High byte of a point relation's flags, the byte a range limit changes (§9.9).
+const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
 /// Largest deviation of a stored `1` from `1`.
 const EPS_UNIT: f64 = 1e-9;
 /// Largest deviation of a ground relation's placement from the occurrence's.
@@ -191,6 +202,12 @@ struct RelationRecord {
     ratio_values: Option<[Option<f64>; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     suppressed: Option<bool>,
+    /// The gear mode byte; each gear mode stores another value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<u32>,
+    /// Whether a point relation has a range limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range: Option<bool>,
 }
 
 /// A relation read from its object.
@@ -601,6 +618,75 @@ fn placement(
         });
     }
     match class {
+        RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
+            let (len, kind, state, groups): (usize, &str, Option<usize>, &[OperandGroup]) =
+                match class {
+                    RIGID_CLASS => (
+                        assembly_rigid_set::LEN,
+                        "rigid-set",
+                        Some(assembly_rigid_set::STATE),
+                        &[(assembly_rigid_set::REFERENCES, None, 2)],
+                    ),
+                    CENTER_CLASS => (
+                        assembly_center_plane::LEN,
+                        "centre-plane",
+                        Some(assembly_center_plane::STATE),
+                        &[(
+                            assembly_center_plane::REFERENCES,
+                            Some(assembly_center_plane::PICKS),
+                            4,
+                        )],
+                    ),
+                    _ => (
+                        assembly_coordinate_system::LEN,
+                        "coordinate-system",
+                        Some(assembly_coordinate_system::STATE),
+                        &[
+                            (
+                                assembly_coordinate_system::REFERENCES_FIRST,
+                                Some(assembly_coordinate_system::PICKS_FIRST),
+                                2,
+                            ),
+                            (
+                                assembly_coordinate_system::REFERENCES_SECOND,
+                                Some(assembly_coordinate_system::PICKS_SECOND),
+                                2,
+                            ),
+                            (
+                                assembly_coordinate_system::REFERENCES_THIRD,
+                                Some(assembly_coordinate_system::PICKS_THIRD),
+                                2,
+                            ),
+                        ],
+                    ),
+                };
+            check_len(bytes, len, kind)?;
+            record.kind = kind;
+            for &(references, picks, count) in groups {
+                for slot in 0..count {
+                    let picked = picks
+                        .map(|at| pick(cluster, types, word(bytes, at + slot * 4)?))
+                        .transpose()?;
+                    record.operands.push(operand_record(
+                        placements,
+                        word(bytes, references + slot * 4)?,
+                        picked,
+                    )?);
+                }
+            }
+            if let Some(at) = state {
+                record.suppressed = relation_suppressed(bytes, at, &mut notes)?;
+                notes.push(format!(
+                    "the word at offset {at} is read as the relation state with the values of \
+                     placement relations; the other controls are unread"
+                ));
+            } else {
+                notes.push("relation controls are unread".into());
+            }
+            if groups.iter().any(|&(_, picks, _)| picks.is_some()) {
+                notes.push("pick slots are associated with reference slots in stored order".into());
+            }
+        }
         POINT_CLASS => {
             check_len(bytes, assembly_point::LEN, "point relation")?;
             record.kind = "point";
@@ -621,7 +707,14 @@ fn placement(
                 u32::from(bytes[assembly_point::SELECTOR_FIRST]),
                 u32::from(bytes[assembly_point::SELECTOR_SECOND]),
             ]);
-            record.flags = Some(word(bytes, assembly_point::FLAGS)?);
+            let flags = word(bytes, assembly_point::FLAGS)?;
+            record.range = Some(flags & POINT_RANGE_BYTE != 0);
+            record.flags = Some(flags);
+            notes.push(
+                "the high byte of the flags is read as the range switch, set when nonzero; \
+                 its stored values are not settled"
+                    .into(),
+            );
         }
         GEAR_CLASS => {
             check_len(bytes, assembly_gear::LEN, "gear relation")?;
@@ -650,6 +743,7 @@ fn placement(
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_gear::FLAGS)?);
+            record.mode = Some(u32::from(bytes[assembly_gear::MODE]));
         }
         PLANAR_CLASS => {
             check_len(bytes, assembly_planar::LEN, "planar relation")?;
@@ -666,6 +760,7 @@ fn placement(
             check_len(bytes, assembly_axial::LEN, "axial relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "axial";
+            record.offset = Some(real(bytes, assembly_axial::OFFSET)? * MM_PER_M);
             record.suppressed = relation_suppressed(bytes, assembly_axial::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_axial::FLAGS)?);
             expect_word(bytes, assembly_axial::TAIL, ONE, &mut notes)?;
@@ -791,9 +886,10 @@ fn read_relation(
     let class = types.class_name(object.form, object.flags);
     match class.and_then(relation_class) {
         Some(GROUND_CLASS) => ground(placements, &object),
-        Some(class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS)) => {
-            placement(cluster, types, placements, &object, class)
-        }
+        Some(
+            class @ (PLANAR_CLASS | AXIAL_CLASS | TANGENT_CLASS | POINT_CLASS | GEAR_CLASS
+            | RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS),
+        ) => placement(cluster, types, placements, &object, class),
         Some(ANGULAR_CLASS) => angular(cluster, types, placements, &object),
         _ => Err(match class {
             Some(other) => format!("the object is of class {other}"),
