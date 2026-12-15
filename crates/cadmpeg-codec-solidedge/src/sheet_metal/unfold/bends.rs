@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The bends proxy of an unfold (`docs/formats/solidedge.md` §10.6): a
+//! The bends proxy of an unfold (`docs/formats/solidedge.md` §15.6): a
 //! `CLSID_JMTopologyProxy` of 1410 bytes that selects the two cylindrical layer
 //! faces of one bend. Each layer face is a group of four edge records: arc,
 //! straight edge, arc, straight edge.

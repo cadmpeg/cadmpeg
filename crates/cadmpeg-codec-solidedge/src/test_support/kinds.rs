@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic hem, contour flange, unfold, refold and close-corner documents
-//! (`docs/formats/solidedge.md` §10.4 to §10.7).
+//! (`docs/formats/solidedge.md` §15.4 to §15.7).
 
 use super::{
     feature_with_streams, part_body, profile_group, put_reals, put_words, slot_object, Member2d,
@@ -70,7 +70,7 @@ pub(crate) enum Operand<'a> {
     Proxy(&'a [u8], usize),
 }
 
-/// A bends proxy of an unfold that is not flat (§10.6), in metres.
+/// A bends proxy of an unfold that is not flat (§15.6), in metres.
 #[derive(Clone, Copy)]
 pub(crate) struct BendSpec {
     /// The radius of the arcs of the first and of the second layer face.

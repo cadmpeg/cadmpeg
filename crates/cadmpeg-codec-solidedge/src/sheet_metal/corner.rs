@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Close corners (`docs/formats/solidedge.md` §10.7): the IR holds no
+//! Close corners (`docs/formats/solidedge.md` §15.7): the IR holds no
 //! operation that closes the corner between two flanges, so a
 //! `JMCloseCornerAssocFunction` feature stays a native operation and the
 //! stored closure code, relief code, relief size, corner gap and overlap ratio
@@ -20,7 +20,7 @@ use crate::psm::{Cluster, TypeTable};
 /// The function of a close corner.
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
 
-/// Bytes after the function name of each slot (§10.7).
+/// Bytes after the function name of each slot (§15.7).
 const CLOSURE_AFTER_NAME: usize = 124;
 const RELIEF_AFTER_NAME: usize = 152;
 const SIZE_AFTER_NAME: usize = 180;

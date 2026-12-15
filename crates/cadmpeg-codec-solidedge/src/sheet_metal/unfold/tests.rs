@@ -16,7 +16,7 @@ use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
-/// Bytes after the function name of the bends proxy of an unfold (§10.6).
+/// Bytes after the function name of the bends proxy of an unfold (§15.6).
 const UNFOLD_BENDS: usize = 96;
 
 fn decode(function: &str) -> DecodeResult {
@@ -210,7 +210,7 @@ fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
 
 #[test]
 fn the_flat_length_of_a_bend_follows_the_neutral_factor_and_setback() {
-    // Section 10.6: L1 + L2 - 2 (r + t) tan(a / 2) + (r + K t) a.
+    // Section 15.6: L1 + L2 - 2 (r + t) tan(a / 2) + (r + K t) a.
     let developed = |l1: f64, l2: f64, r: f64, t: f64, k: f64, a: f64| {
         l1 + l2 - 2.0 * (r + t) * (a / 2.0).tan() + (r + k * t) * a
     };

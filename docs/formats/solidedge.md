@@ -789,7 +789,7 @@ references collection are the same as for an active occurrence. A hidden
 occurrence keeps its entry. The entry also holds a `u32` at offset 4,
 `u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
 
-### 9.5 Occurrence visibility
+### 9.12 Occurrence visibility
 
 The stream `IOT/Default` of an assembly states which occurrences are hidden.
 It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
@@ -808,9 +808,247 @@ occurrence has `m` `0`. Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
 
-## 10. Sheet metal
+## 10. Kernel stream map
 
-### 10.1 Variable table
+The `PARASOLID` storage contains binary kernel streams. A primary partition
+has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
+more ASCII decimal digits. Its paired delta stream has the path
+`PARASOLID/STREAM<n>.D_B`. Path components compare without regard to ASCII
+case. No other path is a primary partition: a stream below a deeper storage,
+a leaf with a non-digit in the index, and a leaf with another extension are
+not. Each stream has its own transmit header and node-index space.
+
+`JSitesList` also names document sites. Site storages use the name pattern
+`JSite<n>`. Assembly sites carry reference and physical-property streams,
+including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
+
+## 11. Transmit envelope
+
+A kernel stream starts with the Parasolid text header. Header lines end with
+LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
+and `**PART3;` sections. The final line starts with `**END_OF_HEADER` and has
+star padding. The binary transmit payload starts immediately after that
+line's LF. The text header has variable length.
+
+The `FORMAT` declaration is `binary`. The primary partition's `GUISE` is
+`transmit_partition`; the delta stream's `GUISE` is `transmit_deltas`.
+`KEY` names the stream index as `STREAM<n>`, and `FILE` names the stream leaf.
+`SCH` declares the kernel schema. `USFLD_SIZE` declares the user-field size.
+
+The binary payload starts with `PS`. The description and schema token are
+length-prefixed byte strings. Each length is an unsigned big-endian `u32`.
+The description identifies `(partition)` or `(deltas)` and carries a modeller
+version declaration. The schema token selects the Parasolid field grammar.
+The binary header and node grammar are specified in
+[`parasolid.md`](parasolid.md). An embedded-schema token names its base schema
+and is followed by the maximum node type and the user-field size.
+
+The decoder gives up a primary partition (CADIR §3.3) whose stream does not
+open, whose text header or binary signature is absent, or whose node framing
+does not read, with `record.unreadable`. It gives up a partition whose header
+names a schema version that it does not read, or whose projected topology does
+not validate, with `record.undecoded`. A direct schema token whose schema has
+no established field lists frames with the field lists that open item "Field
+lists of a direct schema without established lists" in
+[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
+charges `kernel.schema-fields-assumed`.
+
+## 12. Geometry
+
+Primary partition node indices identify bodies, regions, shells, faces,
+loops, fins, edges, vertices, and their carriers. References are local to
+the partition. Topology ownership and carrier fields use the Parasolid
+schema named in the binary header. Kernel model-space lengths are in metres.
+Direction vectors are dimensionless. A line's distance
+parameter has the model-space length unit. A body's `res_linear` field is
+its positive linear resolution in metres. The part's linear and angular
+tolerances follow [`parasolid.md`](parasolid.md) §8 over
+the bodies of every primary partition.
+
+A REGION node has a `type` character, `S` for a solid region or `V` for a
+void region, a `body` pointer, and a `shell` pointer that heads the region's
+shells, chained through `SHELL.next`. A SHELL names its `region`, and its
+`face` pointer heads its faces, chained through `FACE.next`. A void region that
+owns no face has its boundary in the shell of the neighbouring region, and it
+transfers no neutral region when its body also has a solid region or a region
+that owns a face. A void region that owns a face transfers as its own region,
+which holds those faces. A body that has no region records its shells through
+the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
+`ref_instance` is null in a primary partition: the partition holds the body in
+its own coordinates.
+
+An edge's `halfedge` names one fin of the edge's radial ring, which the fins
+link through `other`. The named fin can lie outside every loop, with null
+`backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
+carry the edge's topology.
+
+A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
+boundary. The face is stated partial with the loss
+`topology.face-boundary-unstated`.
+
+The decoder gives up a face that states no orientation, and a face whose loop
+chain names a node that does not resolve or repeats a loop. The loss of the
+face lists as dropped its loops and their fins. The decoder gives up a loop
+that it cannot read, such as a loop whose fins do not form a ring or a loop
+that uses an edge that it cannot read. The loss of the loop lists as dropped
+its fins, its face, and the other loops of that face with their fins. These
+give-ups charge `record.unreadable`. A loop that uses a vertexless edge with a
+null `curve` whose fins state no SP-curve, and a vertexless edge whose
+SP-curve does not sample to a model-space carrier, give up with
+`record.undecoded`. When the node framing of the partition stops before its
+terminator, a face or loop give-up whose defect is a reference to a node that
+does not resolve charges `record.undecoded`: the node can lie past the stop.
+
+A swept surface (type 67) is the linear extrusion of its `section` curve
+along its unit `sweep` direction. The surface does not store the extent along
+the sweep; the face loops bound it. A null `scale` makes the sweep parameter
+the distance along the direction. When `scale` is finite and non-null, the
+decoder reads the same linear extrusion along `sweep` and charges
+`surface.swept-scale-assumed` (DR-1053; [`parasolid.md`](parasolid.md) §6.1).
+A swept surface with a non-finite or unreadable `scale` keeps an unknown
+carrier with `surface.swept-scale-unsupported`; one with a missing,
+unresolved, or unsupported `section` curve keeps an unknown carrier with
+`surface.swept-section-unsupported`; one with an unreadable, non-unit, or
+degenerate `sweep` vector keeps an unknown carrier with
+`surface.swept-vector-unsupported`.
+
+An intersection record references two support surfaces, a chart, and start
+and end limits. A chart carries a counted array of model-space points, a
+base parameter, a nonzero parameter scale, and a repeated point count.
+The parameter increment between successive points is their distance in
+metres times the scale. `chordal_error` is a model-space length; the null
+real denotes an unstated fit bound. The chart polyline approximates the
+exact intersection of the two supports, which is the edge carrier. The
+polyline can depart from the supports by more than the body's linear
+resolution. Each vertex of an edge lies on that intersection within the
+stated tolerances of the vertex and the edge, and so can lie off the polyline
+by the polyline's departure. The chart may stop short of a vertex or run past
+it. Limit records carry a type character and a counted
+point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
+that array.
+
+### 12.1 Body role
+
+A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
+The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
+characters of that KEY node are the definition name. A CHAR_VALUES node in the
+`fields` list of the ATTRIBUTE holds the role string. The role string is ASCII
+`SE `, a build number, one space, `Type`, and a decimal role number. Role
+number 86 marks a design body. Role number 96 marks a construction body.
+
+The role number does not depend on the body type. A construction body is a
+solid body (type 1) when its faces enclose a volume, a sheet body (type 3)
+when they do not, and a wire body (type 2) when it holds only edges. Converting
+a closed construction body to a design body changes the role number from 96 to
+86 and leaves the body type 1.
+
+The `fields` list of the attribute holds one REAL_VALUES node of two values.
+The first value is a whole number, the body identifier. The second value is
+the entry ordinal of §12.2.
+
+The feature that creates a construction body is an object of class
+`CLSID_JMConstruction`. The object stays in the document when the body is
+converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
+added. The class of the object does not state the role of the body.
+
+### 12.2 Body entries of PartsLiteData
+
+The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
+bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
+are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `QQQQ` |
+| 4 | `u32` `8` |
+| 8 | `u32` flag word |
+| 12 | `u32` |
+| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |
+| 20 | `u32` body identifier |
+| 24 | `u32` entry ordinal |
+| 28 | `u32` feature name count `n` |
+| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The feature name is the name of the feature that created the body. The
+entry continues after the feature name. Offsets below count from the end of
+the feature name, `32 + 2n`.
+
+| Offset | Field |
+| ---: | --- |
+| 76 | `u32` body name count `k` |
+| 80 | body name: `k` UTF-16LE code units, without a NUL code unit |
+
+The body name changes when the body is renamed; the feature name does not.
+
+The entry kind agrees with the role number of §12.1: kinds 1 and 15 for role
+number 86 and kind 2 for role number 96. A sheet-metal body is a design
+body. The body identifier equals the first value
+of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
+the second value of that node. An entry of another kind, and an entry whose
+feature name does not fit in the stream, is not a body entry.
+
+Bit `0x0800` of the flag word is set while the body is displayed and clear
+while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
+features are all suppressed; that entry has no ordinal field, its name count
+is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
+state. The state is the same for a construction body and for a design body.
+
+### 12.3 Body records of CLSID_JMPartOwner
+
+A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
+offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
+feature object identifier, the bytes `2c 04 02 01`, the owner object
+identifier, and the feature object identifier again. The `u32` body record
+count `c` is at offset `60 + 16N + 399`, and the first body record starts at
+offset `60 + 16N + 403`. The records follow one another; the `u32` value 15
+follows the last record.
+
+A record whose byte 3 is `0x84` has this layout. All integers are
+little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u8` flags: bit `0x01` set while the body is displayed |
+| 1 | `u8` `0` |
+| 2 | `u8` kind: `1` design body, `2` construction body |
+| 3 | `u8` `0x84` |
+| 4 | `u32` record form, with bit 31 set |
+| 8 | 8 zero bytes |
+| 16 | `u32` body identifier |
+| 20 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
+| 24 | `u8` `1` |
+| 25 | `u32` identifier of the feature object |
+| 29 | `u32` feature count `m` |
+| 33 | `m` `u32` feature object identifiers |
+| 33 + 4m | `u32` tail value `x` |
+
+The low byte of the record form is `0x0c` for the first design body and for a
+closed construction body, `0x0d` for a design body added after the first,
+`0x14` for an open construction body, and `0x10` for the record of the base
+coordinate system. When bit 0 of the record form is clear, `x` is 1 and the
+record ends. When it is set, `x` is the length of the body name, and `x`
+UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
+
+Bit `0x20` of the flags byte is set in the first record of a document with
+two or more design bodies. The display bit and bit `0x0800` of the flag word
+of the §12.2 entry with the same body identifier hold the same state. The
+feature object is the object that created the body: of class
+`CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
+document with `k` construction bodies holds `k` such objects. A sheet-metal
+body is a design body. The body ordinal of a named record equals the number
+in its default name.
+
+## 13. Document version declarations
+
+The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
+version declarations. These declarations and the kernel schema token occupy
+separate streams. The kernel token declares the embedded node grammar.
+
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
 
 The stream `CustomPropertyVariableInfo` lists the document variables that
 the software defines. It starts with a `u32` record count `n` and a `u32`
@@ -870,17 +1108,17 @@ two outer surfaces. The flat length `L` along the bend direction is
 | 1 | `2 * (r + t) - D`, with `D` the bend deduction |
 | 2 | the bend allowance |
 
-### 10.2 Base tab
+### 15.2 Base tab
 
 A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
 profile at the §5.3 position, the identifier of the material-thickness
-variable object (§10.1) 100 bytes after the end of its function name, and a
+variable object (§15.1) 100 bytes after the end of its function name, and a
 side `Double Value Object` 128 bytes after the end of its function name.
 The base tab is a flat sheet of the material thickness over the region of
 its profile. Side `2` puts the material along the profile normal `A`
 (§5.1) and side `1` against it.
 
-### 10.3 Flange
+### 15.3 Flange
 
 A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores these
 object identifiers after the end of its function name (§4.2):
@@ -891,7 +1129,7 @@ object identifiers after the end of its function name (§4.2):
 | 72 | the `CLSID_JMTopologyProxy` edge selection (§7.6) |
 | 100 | `CLSID_JDim` flange length |
 | 128 | `CLSID_JDim` entered angle |
-| 156 | `Double Value Object` material thickness, the document variable of §10.1 index 4 |
+| 156 | `Double Value Object` material thickness, the document variable of §15.1 index 4 |
 | 184 | `Double Value Object` extent kind |
 | 212 | `Double Value Object` material side |
 | 240 | `Double Value Object` side |
@@ -908,9 +1146,9 @@ object identifiers after the end of its function name (§4.2):
 | 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |
 | 520 | `Double Value Object` relief type, where the extent kind is `135` |
 | 540 | `Double Value Object` relief type, where the extent kind is `138`, `139` or `140` |
-| 832 | `Double Value Object` bend method, the document variable of §10.1 index 13 |
-| 860 | `Double Value Object` bend deduction, the document variable of §10.1 index 11 |
-| 888 | `Double Value Object` bend allowance, the document variable of §10.1 index 12 |
+| 832 | `Double Value Object` bend method, the document variable of §15.1 index 13 |
+| 860 | `Double Value Object` bend deduction, the document variable of §15.1 index 11 |
+| 888 | `Double Value Object` bend allowance, the document variable of §15.1 index 12 |
 
 The slots from offset 492 on are 24 bytes later where the extent kind is
 `135` than where it is `134`, and 44 bytes later where the extent kind is
@@ -983,17 +1221,17 @@ that bounds the edge.
 The values at offsets 296, 324, 380, 408, 832, 860 and 888 are variable
 objects of the flange, each a `Double Value Object` that holds the value of the
 flange. A flange variable follows the document variable of the same name
-(§10.1) when the two are related by one `Assoc subsystem Standard
+(§15.1) when the two are related by one `Assoc subsystem Standard
 Relation implementation` object of 161 bytes. The `u32` at object offset 99
 is the identifier of the flange object. The `u32` at object offset 127 is
-the identifier of the document variable object (§10.1). A variable that has a
+the identifier of the document variable object (§15.1). A variable that has a
 relation follows the document variable and holds its value. A variable that
 has no relation is set on the flange and holds its own number. The `u16` at
 object offset 18 of the objects at offsets 296, 324, 380 and 408 is `149`
 where a relation binds the object and `157` where none does.
 
 The bend-method object at offset 832 stores the same UTF-16 text as the
-document bend-method object (§10.1). A flange with its own bend method has no
+document bend-method object (§15.1). A flange with its own bend method has no
 relation object for its bend-method variable and none for the variable of that
 method (neutral factor, bend deduction or bend allowance); the relation
 objects of its other variables remain. Its variable of the selected method
@@ -1003,7 +1241,7 @@ A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
 record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
 and the `f64` at object offset 382 + 93`k` is the bend angle pi - `a`.
 
-### 10.4 Hem
+### 15.4 Hem
 
 A `CLSID_JMPart` feature with function `JMHemAssocFunction` stores these
 object identifiers after the end of its function name (§4.2):
@@ -1043,7 +1281,7 @@ are zero. Offset 320 is zero for forms
 The edge proxy selects the free edge of the wall on the picked face of the
 sheet. The side code does not change the edge proxy.
 
-### 10.5 Base contour flange
+### 15.5 Base contour flange
 
 A `CLSID_JMPart` feature with function `JMBaseContourFlangeFunction` stores
 these object identifiers after the end of its function name:
@@ -1070,7 +1308,7 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
-### 10.6 Unfold and refold
+### 15.6 Unfold and refold
 
 A `CLSID_JMPart` feature with function `JMUnfoldFunction` stores a
 `CLSID_JMTopologyProxy` face selection at 68 bytes after the end of its
@@ -1155,7 +1393,7 @@ stationary face is three consecutive unfold features. The unfold features of
 two stationary faces store the same edge values for a bend that has the same
 model state before the feature.
 
-### 10.7 Close corner
+### 15.7 Close corner
 
 A `CLSID_JMPart` feature with function `JMCloseCornerAssocFunction` stores
 these object identifiers after the end of its function name:
@@ -1185,241 +1423,3 @@ close-corner parameter layout as right-angle bends. The selected topology
 states the corner geometry.
 
 Lengths are metres.
-
-## 11. Kernel stream map
-
-The `PARASOLID` storage contains binary kernel streams. A primary partition
-has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
-more ASCII decimal digits. Its paired delta stream has the path
-`PARASOLID/STREAM<n>.D_B`. Path components compare without regard to ASCII
-case. No other path is a primary partition: a stream below a deeper storage,
-a leaf with a non-digit in the index, and a leaf with another extension are
-not. Each stream has its own transmit header and node-index space.
-
-`JSitesList` also names document sites. Site storages use the name pattern
-`JSite<n>`. Assembly sites carry reference and physical-property streams,
-including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
-
-## 12. Transmit envelope
-
-A kernel stream starts with the Parasolid text header. Header lines end with
-LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
-and `**PART3;` sections. The final line starts with `**END_OF_HEADER` and has
-star padding. The binary transmit payload starts immediately after that
-line's LF. The text header has variable length.
-
-The `FORMAT` declaration is `binary`. The primary partition's `GUISE` is
-`transmit_partition`; the delta stream's `GUISE` is `transmit_deltas`.
-`KEY` names the stream index as `STREAM<n>`, and `FILE` names the stream leaf.
-`SCH` declares the kernel schema. `USFLD_SIZE` declares the user-field size.
-
-The binary payload starts with `PS`. The description and schema token are
-length-prefixed byte strings. Each length is an unsigned big-endian `u32`.
-The description identifies `(partition)` or `(deltas)` and carries a modeller
-version declaration. The schema token selects the Parasolid field grammar.
-The binary header and node grammar are specified in
-[`parasolid.md`](parasolid.md). An embedded-schema token names its base schema
-and is followed by the maximum node type and the user-field size.
-
-The decoder gives up a primary partition (CADIR §3.3) whose stream does not
-open, whose text header or binary signature is absent, or whose node framing
-does not read, with `record.unreadable`. It gives up a partition whose header
-names a schema version that it does not read, or whose projected topology does
-not validate, with `record.undecoded`. A direct schema token whose schema has
-no established field lists frames with the field lists that open item "Field
-lists of a direct schema without established lists" in
-[`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
-charges `kernel.schema-fields-assumed`.
-
-## 13. Geometry
-
-Primary partition node indices identify bodies, regions, shells, faces,
-loops, fins, edges, vertices, and their carriers. References are local to
-the partition. Topology ownership and carrier fields use the Parasolid
-schema named in the binary header. Kernel model-space lengths are in metres.
-Direction vectors are dimensionless. A line's distance
-parameter has the model-space length unit. A body's `res_linear` field is
-its positive linear resolution in metres. The part's linear and angular
-tolerances follow [`parasolid.md`](parasolid.md) §8 over
-the bodies of every primary partition.
-
-A REGION node has a `type` character, `S` for a solid region or `V` for a
-void region, a `body` pointer, and a `shell` pointer that heads the region's
-shells, chained through `SHELL.next`. A SHELL names its `region`, and its
-`face` pointer heads its faces, chained through `FACE.next`. A void region that
-owns no face has its boundary in the shell of the neighbouring region, and it
-transfers no neutral region when its body also has a solid region or a region
-that owns a face. A void region that owns a face transfers as its own region,
-which holds those faces. A body that has no region records its shells through
-the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
-`ref_instance` is null in a primary partition: the partition holds the body in
-its own coordinates.
-
-An edge's `halfedge` names one fin of the edge's radial ring, which the fins
-link through `other`. The named fin can lie outside every loop, with null
-`backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
-carry the edge's topology.
-
-A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
-boundary. The face is stated partial with the loss
-`topology.face-boundary-unstated`.
-
-The decoder gives up a face that states no orientation, and a face whose loop
-chain names a node that does not resolve or repeats a loop. The loss of the
-face lists as dropped its loops and their fins. The decoder gives up a loop
-that it cannot read, such as a loop whose fins do not form a ring or a loop
-that uses an edge that it cannot read. The loss of the loop lists as dropped
-its fins, its face, and the other loops of that face with their fins. These
-give-ups charge `record.unreadable`. A loop that uses a vertexless edge with a
-null `curve` whose fins state no SP-curve, and a vertexless edge whose
-SP-curve does not sample to a model-space carrier, give up with
-`record.undecoded`. When the node framing of the partition stops before its
-terminator, a face or loop give-up whose defect is a reference to a node that
-does not resolve charges `record.undecoded`: the node can lie past the stop.
-
-A swept surface (type 67) is the linear extrusion of its `section` curve
-along its unit `sweep` direction. The surface does not store the extent along
-the sweep; the face loops bound it. A null `scale` makes the sweep parameter
-the distance along the direction. When `scale` is finite and non-null, the
-decoder reads the same linear extrusion along `sweep` and charges
-`surface.swept-scale-assumed` (DR-1053; [`parasolid.md`](parasolid.md) §6.1).
-A swept surface with a non-finite or unreadable `scale` keeps an unknown
-carrier with `surface.swept-scale-unsupported`; one with a missing,
-unresolved, or unsupported `section` curve keeps an unknown carrier with
-`surface.swept-section-unsupported`; one with an unreadable, non-unit, or
-degenerate `sweep` vector keeps an unknown carrier with
-`surface.swept-vector-unsupported`.
-
-An intersection record references two support surfaces, a chart, and start
-and end limits. A chart carries a counted array of model-space points, a
-base parameter, a nonzero parameter scale, and a repeated point count.
-The parameter increment between successive points is their distance in
-metres times the scale. `chordal_error` is a model-space length; the null
-real denotes an unstated fit bound. The chart polyline approximates the
-exact intersection of the two supports, which is the edge carrier. The
-polyline can depart from the supports by more than the body's linear
-resolution. Each vertex of an edge lies on that intersection within the
-stated tolerances of the vertex and the edge, and so can lie off the polyline
-by the polyline's departure. The chart may stop short of a vertex or run past
-it. Limit records carry a type character and a counted
-point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
-that array.
-
-### 13.1 Body role
-
-A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
-The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
-characters of that KEY node are the definition name. A CHAR_VALUES node in the
-`fields` list of the ATTRIBUTE holds the role string. The role string is ASCII
-`SE `, a build number, one space, `Type`, and a decimal role number. Role
-number 86 marks a design body. Role number 96 marks a construction body.
-
-The role number does not depend on the body type. A construction body is a
-solid body (type 1) when its faces enclose a volume, a sheet body (type 3)
-when they do not, and a wire body (type 2) when it holds only edges. Converting
-a closed construction body to a design body changes the role number from 96 to
-86 and leaves the body type 1.
-
-The `fields` list of the attribute holds one REAL_VALUES node of two values.
-The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §13.2.
-
-The feature that creates a construction body is an object of class
-`CLSID_JMConstruction`. The object stays in the document when the body is
-converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
-added. The class of the object does not state the role of the body.
-
-### 13.2 Body entries of PartsLiteData
-
-The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
-bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
-are little-endian.
-
-| Offset | Field |
-| ---: | --- |
-| 0 | ASCII `QQQQ` |
-| 4 | `u32` `8` |
-| 8 | `u32` flag word |
-| 12 | `u32` |
-| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |
-| 20 | `u32` body identifier |
-| 24 | `u32` entry ordinal |
-| 28 | `u32` feature name count `n` |
-| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
-
-The feature name is the name of the feature that created the body. The
-entry continues after the feature name. Offsets below count from the end of
-the feature name, `32 + 2n`.
-
-| Offset | Field |
-| ---: | --- |
-| 76 | `u32` body name count `k` |
-| 80 | body name: `k` UTF-16LE code units, without a NUL code unit |
-
-The body name changes when the body is renamed; the feature name does not.
-
-The entry kind agrees with the role number of §13.1: kinds 1 and 15 for role
-number 86 and kind 2 for role number 96. A sheet-metal body is a design
-body. The body identifier equals the first value
-of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
-the second value of that node. An entry of another kind, and an entry whose
-feature name does not fit in the stream, is not a body entry.
-
-Bit `0x0800` of the flag word is set while the body is displayed and clear
-while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
-features are all suppressed; that entry has no ordinal field, its name count
-is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
-state. The state is the same for a construction body and for a design body.
-
-### 13.3 Body records of CLSID_JMPartOwner
-
-A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
-offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
-feature object identifier, the bytes `2c 04 02 01`, the owner object
-identifier, and the feature object identifier again. The `u32` body record
-count `c` is at offset `60 + 16N + 399`, and the first body record starts at
-offset `60 + 16N + 403`. The records follow one another; the `u32` value 15
-follows the last record.
-
-A record whose byte 3 is `0x84` has this layout. All integers are
-little-endian.
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u8` flags: bit `0x01` set while the body is displayed |
-| 1 | `u8` `0` |
-| 2 | `u8` kind: `1` design body, `2` construction body |
-| 3 | `u8` `0x84` |
-| 4 | `u32` record form, with bit 31 set |
-| 8 | 8 zero bytes |
-| 16 | `u32` body identifier |
-| 20 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
-| 24 | `u8` `1` |
-| 25 | `u32` identifier of the feature object |
-| 29 | `u32` feature count `m` |
-| 33 | `m` `u32` feature object identifiers |
-| 33 + 4m | `u32` tail value `x` |
-
-The low byte of the record form is `0x0c` for the first design body and for a
-closed construction body, `0x0d` for a design body added after the first,
-`0x14` for an open construction body, and `0x10` for the record of the base
-coordinate system. When bit 0 of the record form is clear, `x` is 1 and the
-record ends. When it is set, `x` is the length of the body name, and `x`
-UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
-
-Bit `0x20` of the flags byte is set in the first record of a document with
-two or more design bodies. The display bit and bit `0x0800` of the flag word
-of the §13.2 entry with the same body identifier hold the same state. The
-feature object is the object that created the body: of class
-`CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
-document with `k` construction bodies holds `k` such objects. A sheet-metal
-body is a design body. The body ordinal of a named record equals the number
-in its default name.
-
-## 14. Document version declarations
-
-The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
-version declarations. These declarations and the kernel schema token occupy
-separate streams. The kernel token declares the embedded node grammar.
-
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §13.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.

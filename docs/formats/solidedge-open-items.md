@@ -44,9 +44,9 @@
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §13.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §13.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`.
 
 **Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion.
 
@@ -124,7 +124,7 @@
 
 **Question.** Which controls set the remaining flange constants, the zero dimension and the edge-proxy header extension?
 
-**Known.** For a full-edge flange, the `Double Value Object` at offset 352 after the function name holds `57`. The objects at offsets 552, 580, 608, 636, 664 and 720 hold `175`, `0.00254`, `0`, `0.001`, `44` and `44`. The dimension side, relief-extension kind, corner-relief kind and option mask are defined in §10.3. The zero-valued `CLSID_JDim` after the relief fields and the selector for the 8-byte header extension of a 563-byte edge proxy remain unresolved.
+**Known.** For a full-edge flange, the `Double Value Object` at offset 352 after the function name holds `57`. The objects at offsets 552, 580, 608, 636, 664 and 720 hold `175`, `0.00254`, `0`, `0.001`, `44` and `44`. The dimension side, relief-extension kind, corner-relief kind and option mask are defined in §15.3. The zero-valued `CLSID_JDim` after the relief fields and the selector for the 8-byte header extension of a 563-byte edge proxy remain unresolved.
 
 **Need.** A flange with an active offset and a changed offset value; a flange of each alternate Flange-command kind; and an edge selection with a changed proxy header extension. Compare the remaining constants and zero dimension against equal-construction controls.
 
@@ -132,7 +132,7 @@
 
 ### DR-1056. Base contour flange corner relief
 
-**Question.** Which slot of §10.5 states the corner relief of a base contour flange?
+**Question.** Which slot of §15.5 states the corner relief of a base contour flange?
 
 **Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
 

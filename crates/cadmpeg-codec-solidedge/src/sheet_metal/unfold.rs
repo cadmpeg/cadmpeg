@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Unfold and refold (`docs/formats/solidedge.md` §10.6): a
+//! Unfold and refold (`docs/formats/solidedge.md` §15.6): a
 //! `JMUnfoldFunction` feature states an unfold and a `JMRefoldFunction`
 //! feature a refold. The bends and the fixed face are `CLSID_JMTopologyProxy`
-//! face selections whose roles §10.6 states by function name. The decoder does
+//! face selections whose roles §15.6 states by function name. The decoder does
 //! not resolve them to faces, so the operands are unstated and each
 //! feature adds `sheet-metal.bend-operand-unread`.
 //!
@@ -33,7 +33,7 @@ const REFOLD_FUNCTION: &str = "JMRefoldFunction";
 
 /// The class of a topology proxy.
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
-/// Bytes after the function name of the bends proxy of an unfold (§10.6).
+/// Bytes after the function name of the bends proxy of an unfold (§15.6).
 const UNFOLD_BENDS_AFTER_NAME: usize = 96;
 
 /// The native options the bends proxy of an unfold states. Empty where the

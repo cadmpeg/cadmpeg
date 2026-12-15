@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Base contour flanges (`docs/formats/solidedge.md` §10.5): a
+//! Base contour flanges (`docs/formats/solidedge.md` §15.5): a
 //! `JMBaseContourFlangeFunction` feature states its open profile, its inside
 //! bend radius, its thickness side, its projection side and its extent
 //! distance as native options.
@@ -24,7 +24,7 @@ use crate::psm::{Cluster, TypeTable};
 /// The function of a base contour flange.
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
 
-/// Bytes after the function name of each slot (§10.5).
+/// Bytes after the function name of each slot (§15.5).
 const THICKNESS_SIDE_AFTER_NAME: usize = 124;
 const KIND_AFTER_NAME: usize = 152;
 const PROJECTION_SIDE_AFTER_NAME: usize = 180;

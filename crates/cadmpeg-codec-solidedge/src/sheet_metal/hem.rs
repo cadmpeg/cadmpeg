@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Hems (`docs/formats/solidedge.md` §10.4): a `JMHemAssocFunction` feature
+//! Hems (`docs/formats/solidedge.md` §15.4): a `JMHemAssocFunction` feature
 //! states the edge it folds and its form. The form is native: the length the
 //! stored straight length gives depends on the sheet thickness and is not
 //! stated.
@@ -33,7 +33,7 @@ const FUNCTION: &str = "JMHemAssocFunction";
 /// The class of an edge selection.
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
-/// Bytes after the function name of each slot (§10.4).
+/// Bytes after the function name of each slot (§15.4).
 const EDGE_AFTER_NAME: usize = 68;
 const FORM_AFTER_NAME: usize = 96;
 const RADIUS_AFTER_NAME: usize = 208;

@@ -619,7 +619,7 @@ Parsed by:
 
 ## `variable_table_header`
 
-Spec §10.1 · layout: byte offsets · size: 8 B
+Spec §15.1 · layout: byte offsets · size: 8 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
@@ -631,7 +631,7 @@ Parsed by:
 
 ## `variable_record`
 
-Spec §10.1 · layout: byte offsets · size: 24 B
+Spec §15.1 · layout: byte offsets · size: 24 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
@@ -647,7 +647,7 @@ Parsed by:
 
 ## `standard_relation`
 
-Spec §10.3 · layout: byte offsets · size: 161 B
+Spec §15.3 · layout: byte offsets · size: 161 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal.rs`
@@ -659,13 +659,13 @@ Parsed by:
 
 Unstated regions:
 
-- `0..99` (99 B): §10.3 states no field before the flange object identifier.
-- `103..127` (24 B): §10.3 states no field between the flange object identifier and the document variable identifier.
-- `131..161` (30 B): §10.3 states no field after the document variable identifier.
+- `0..99` (99 B): §15.3 states no field before the flange object identifier.
+- `103..127` (24 B): §15.3 states no field between the flange object identifier and the document variable identifier.
+- `131..161` (30 B): §15.3 states no field after the document variable identifier.
 
 ## `parts_lite_body_entry`
 
-Spec §13.2 · layout: byte offsets · size: 32 B
+Spec §12.2 · layout: byte offsets · size: 32 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
@@ -683,7 +683,7 @@ Parsed by:
 
 ## `parts_lite_body_name`
 
-Spec §13.2 · layout: byte offsets · size: 80 B
+Spec §12.2 · layout: byte offsets · size: 80 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
@@ -694,11 +694,11 @@ Parsed by:
 
 Unstated regions:
 
-- `0..76` (76 B): §13.2 states no field between the end of the feature name and the body name count.
+- `0..76` (76 B): §12.2 states no field between the end of the feature name and the body name count.
 
 ## `hem_loop_slots`
 
-Spec §10.4 · layout: byte offsets · size: 324 B
+Spec §15.4 · layout: byte offsets · size: 324 B
 
 Offsets start after the function name. Fields name Double Value Objects.
 
@@ -716,7 +716,7 @@ Unstated regions:
 
 ## `close_corner_overlap_slot`
 
-Spec §10.7 · layout: byte offsets · size: 276 B
+Spec §15.7 · layout: byte offsets · size: 276 B
 
 Offsets start after the function name. Fields name Double Value Objects.
 
@@ -730,7 +730,7 @@ Unstated regions:
 
 ## `flange_dimension_side_slot`
 
-Spec §10.3 · layout: byte offsets · size: 272 B
+Spec §15.3 · layout: byte offsets · size: 272 B
 
 Offsets start after the function name.
 
@@ -747,7 +747,7 @@ Unstated regions:
 
 ## `flange_option_slots`
 
-Spec §10.3 · layout: byte offsets · size: 528 B
+Spec §15.3 · layout: byte offsets · size: 528 B
 
 Offsets start after the function name; extent kind 134.
 
