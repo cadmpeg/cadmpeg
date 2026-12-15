@@ -32,7 +32,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
-use crate::decode::geometry_admission::Note;
+use crate::geometry_admission::Note;
 use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -170,12 +170,14 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("cut") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
+            marker: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
         _ if name.starts_with("component") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
                 .expect("a codec name"),
+            marker: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -1512,6 +1514,7 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 fn a_grounding_and_a_rigid_group_change_no_state() {
     let native = |kind| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
@@ -1965,3 +1968,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 }
 
 mod current_body;
+mod geometric_relationship;

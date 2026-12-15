@@ -6,9 +6,9 @@ use cadmpeg_core::serde_erase::json;
 use crate::design::decode::scopes::base_feature::{
     exact_base_feature_construction, exact_base_feature_construction_flagged,
 };
-use crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 const OTHER_TYPE_GUID: &str = "11111111-2222-3333-4444-555555555555";
 const REFERENCE_COUNT_OFFSET: usize = 600;

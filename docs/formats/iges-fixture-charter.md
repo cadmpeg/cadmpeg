@@ -26,7 +26,7 @@ The current evidence set contains two producer outputs that are not written by t
 - An Autodesk Inventor 2019 IGES sample from the LGPL-2.1 `occt-import-js` project: [Cube 10x10 IGES sample](https://raw.githubusercontent.com/kovacsv/occt-import-js/main/test/testfiles/cube-10x10mm/Cube%2010x10.igs), SHA-256 `8bcbc86a044f592ba2a1a18f89a905358a85aa5093c0dd0756771b1b022b4c6f`. The reader decoded 36 source entities, produced 379 retained/model entities, and `cadmpeg check` reported zero findings and zero losses.
 - A FreeCAD 1.1.1 export using the Open CASCADE IGES processor 7.8, generated from a 10 × 20 × 30 millimetre box, SHA-256 `0f55a6e5321716ef4b33c873b513c98493f8ad76b6bfb5bd0baacf607b4effc7`. The reader decoded 49 source entities, produced 502 retained/model entities, and `cadmpeg check` reported zero findings. One Type 402 Form 1 projection warning was retained as a source loss; model validation remained successful.
 
-Both files were decoded with the service resource profile on 2026-08-15. Source bytes remain outside the repository.
+Both files pass validation under the service resource profile; their source bytes remain outside the repository.
 
 ## Machine-checkable gates
 
@@ -40,4 +40,9 @@ Both files were decoded with the service resource profile on 2026-08-15. Source 
 - L7: typed definition, occurrence, group, placement, external-reference, and persistent-identity graphs pass; the accepted mates inapplicability decision is present.
 - L8: every admitted presentation and application row is typed or deliberately retained with identity, every relationship validates, and each fixture ledger covers exactly the source length with zero gaps and overlaps.
 
-The independent FreeCAD gate passed on the same profile in [GitHub Actions run 31923613047](https://github.com/cadmpeg/cadmpeg/actions/runs/31923613047) for [pull request 129](https://github.com/cadmpeg/cadmpeg/pull/129). The exact manifest passed 11 of 11 files with its topology and measure assertions. The broad writer pass imported 37 of 37 files with valid shape-bearing objects, including edited point outputs at `(11, 22, 33)` for targets 5.1, 5.2, and 5.3. Artifact `iges-freecad-report-31923613047` (ID `9257189947`) retains both JSON reports. Their SHA-256 digests are `526a203bbd1435a647c469ff0380c42fad84181272f949b2fb0a0b51248d6cc9` for the exact report and `e7fe30ac62f2b834fe54a799c2d6c0e6bf19a7bc305701a924a44a52c2a15881` for the broad report.
+The independent FreeCAD interoperability gate passes under the same resource profile ([GitHub Actions run 31923613047](https://github.com/cadmpeg/cadmpeg/actions/runs/31923613047)):
+
+- **Exact manifest:** 11 of 11 files pass topology and measurement assertions (report SHA-256 `526a203bbd1435a647c469ff0380c42fad84181272f949b2fb0a0b51248d6cc9`).
+- **Broad writer pass:** 37 of 37 files import with valid shape-bearing objects, including edited point outputs at `(11, 22, 33)` for targets `5.1`, `5.2`, and `5.3` (report SHA-256 `e7fe30ac62f2b834fe54a799c2d6c0e6bf19a7bc305701a924a44a52c2a15881`).
+
+Artifact `iges-freecad-report-31923613047` (ID `9257189947`) retains both JSON reports.

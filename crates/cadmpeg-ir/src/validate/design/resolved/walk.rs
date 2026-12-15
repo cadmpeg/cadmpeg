@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::super::records::PositionKey;
@@ -219,7 +218,6 @@ impl<'a> Forest<'a> {
     /// with the deltas of its last chain applied.
     pub(super) fn walk(
         &self,
-        ctx: &DecodeContext<'_>,
         mut bottom: impl FnMut(Bottom<'a>) -> Result<Option<State<'a>>, CodecError>,
         mut visit: impl FnMut(usize, Stored<'a>, &mut State<'a>) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
@@ -228,7 +226,7 @@ impl<'a> Forest<'a> {
             let Some(state) = bottom(below)? else {
                 continue;
             };
-            self.walk_roots(ctx, state, &roots, &children, true, &mut visit)?;
+            self.walk_roots(state, &roots, &children, true, &mut visit)?;
         }
         Ok(())
     }
@@ -268,7 +266,6 @@ impl<'a> Forest<'a> {
 
     pub(super) fn walk_roots(
         &self,
-        ctx: &DecodeContext<'_>,
         mut state: State<'a>,
         roots: &[usize],
         children: &[Vec<usize>],
@@ -279,8 +276,7 @@ impl<'a> Forest<'a> {
             Enter(usize),
             Leave(usize),
         }
-        let independent =
-            state.records.is_empty() && state.poses.is_empty() && state.names.is_empty();
+        let independent = state.is_empty() && state.poses.is_empty() && state.names.is_empty();
         let mut entering = roots.len();
         let mut steps: Vec<Step> = roots.iter().copied().rev().map(Step::Enter).collect();
         while let Some(step) = steps.pop() {
@@ -295,8 +291,8 @@ impl<'a> Forest<'a> {
                 // Restore a shared bottom at a batch boundary just as a single
                 // walk would, including the cost of visiting its references.
                 Step::Leave(_) if entering == 0 && (last_batch || independent) => break,
-                Step::Leave(0) if independent => state = State::default(),
-                Step::Leave(mark) => state.undo(ctx, mark)?,
+                Step::Leave(0) if independent => state = state.emptied(),
+                Step::Leave(mark) => state.undo(mark),
             }
         }
         Ok(())

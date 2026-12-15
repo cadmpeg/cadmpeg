@@ -21,7 +21,8 @@ use crate::design::decode::sketch::{
     parse_genesis_entity_header, parse_settled_entity_header, NamedEntityHeader,
 };
 
-use crate::design::presentation::{
+use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
+use crate::records::presentation::{
     is_physical_material_token, APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
     BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
@@ -29,7 +30,6 @@ use crate::design::presentation::{
     BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS,
     PHYSICAL_MATERIAL_LIBRARY_ID,
 };
-use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
 
 // resource-cap: MAX_ENVELOPE_GAP = 1
 const MAX_ENVELOPE_GAP: usize = 8;
@@ -938,7 +938,9 @@ mod tests {
         BodyPresentationOwner, SCENE_NODE_TAIL,
     };
     use crate::bytes::lp_utf16_bytes;
-    use crate::design::presentation::{
+    use crate::design::test_support::{design_type, primary_record};
+    use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
+    use crate::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
         BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
@@ -946,8 +948,6 @@ mod tests {
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
     fn bare_presentation_material(

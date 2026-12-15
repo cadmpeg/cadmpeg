@@ -258,7 +258,12 @@ fn type_scalars_from_archive(
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
     let (map, confirmed) = match crate::carchive::configuration_map(ctx, config, resolved, version)?
     {
-        Some(Ok(map)) => map,
+        Some(Ok((map, confirmed))) => {
+            for assumption in map.assumptions {
+                losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+            }
+            (map.classes, confirmed)
+        }
         Some(Err(reached)) => {
             losses.push(
                 SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
@@ -317,6 +322,14 @@ fn type_scalars_from_archive(
         losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
             "{} bounding-box body lists retain their component pointers, identifiers and trailing words in the native stream; their selection role is unresolved",
             walk.native_body_lists.len()
+        )));
+    }
+    if !walk.macro_meshes.is_empty() {
+        let vertices: u64 = walk.macro_meshes.iter().map(|&(v, _)| u64::from(v)).sum();
+        let faces: u64 = walk.macro_meshes.iter().map(|&(_, f)| u64::from(f)).sum();
+        losses.push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(format!(
+            "{} macro-feature mesh body/bodies ({vertices} vertices, {faces} triangles) in {config_name} do not transfer to neutral geometry",
+            walk.macro_meshes.len(),
         )));
     }
     for assumption in std::mem::take(&mut walk.layout_assumptions) {

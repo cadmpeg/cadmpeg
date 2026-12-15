@@ -129,7 +129,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     assert_eq!(compact.frame_length(), u64_from_index(paired_at) - 1);
     assert_eq!(compact.previous_history_state_id(), Some(2));
     assert!(
-        !crate::design::decode::scopes::parameter_scope::parameter_scope_tail_length_is_valid(
+        !crate::records::feature::scope_layout::parameter_scope_tail_length_is_valid(
             "CopyPasteBodies",
             78,
         )

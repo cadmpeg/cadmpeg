@@ -230,7 +230,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
 /// The sketch of [`over_face`], with the one entity `rim`.
 pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = crate::record_ids::neutral_sketch_id(placement);
     document.sketches.records = vec![Sketch {
         loops: Vec::new(),
         id: sketch.clone(),
@@ -520,6 +520,7 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
         member_slots: vec![None],
         slots: vec![7],
         inferred: false,
+        member_evidence: Vec::new(),
     });
     let stated = document.groups([body]).stated();
     let (faces, _) = target(limits(&stated).1);
