@@ -9,7 +9,7 @@ use crate::records::feature::scope::DesignParameterScope;
 
 fn rectangular_instance_fixture() -> (
     Vec<u8>,
-    crate::design::decode::sketch::IndexedRecordOffsets,
+    crate::metastream::IndexedRecordOffsets,
     DesignParameterScope,
     crate::records::feature::patterns::DesignRectangularPatternConstruction,
 ) {

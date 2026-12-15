@@ -154,3 +154,128 @@ fn rational_patch_support_projection_measures_normal_offset() {
     assert!(measured.complete);
     assert!((measured.maximum - 0.01).abs() < 1.0e-9);
 }
+
+#[test]
+fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
+    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PcurveId, ProceduralCurveId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
+    use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
+    let mut model = Topology::default();
+    let p_id = ProceduralCurveId::mint("sldprt:brep:proc#1").unwrap();
+    let c_id = CurveId::mint("sldprt:brep:crv#1").unwrap();
+    let e_id = EdgeId::mint("sldprt:brep:edge#1").unwrap();
+    let l_id = LoopId::mint("sldprt:brep:loop#1").unwrap();
+    let ce_id = CoedgeId::mint("sldprt:brep:coedge#1").unwrap();
+    let pc_exceeds = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:1").unwrap();
+    let pc_covered = PcurveId::mint("sldprt:brep:pcurve#intersection-pcurve-completed:2").unwrap();
+    let pc_cylinder = PcurveId::mint("sldprt:brep:pcurve#cylinder:3").unwrap();
+
+    model.procedural_curves.push(ProceduralCurve::new(
+        p_id.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context: IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    },
+                    IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    },
+                ],
+                [0.0, 1.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap(),
+            asm: None,
+            cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
+        },
+    ));
+    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = test_curve() else {
+        panic!("test curve");
+    };
+    model.curves.push(Curve {
+        id: c_id.clone(),
+        source_object: None,
+        geometry: CurveGeometry::Procedural {
+            construction: p_id,
+            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+        },
+        parameter_range: None,
+    });
+    model.edges.push(Edge {
+        id: e_id.clone(),
+        carrier: EdgeCarrier::new(Some(c_id), None).unwrap(),
+        ends: None,
+        tolerance: None,
+    });
+    let line = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+    );
+    model.pcurves.push(Pcurve {
+        id: pc_exceeds.clone(),
+        geometry: line.clone(),
+        metadata: PcurveMetadata::general(None, None, Some(FitTolerance::try_new(0.05).unwrap())),
+    });
+    model.pcurves.push(Pcurve {
+        id: pc_covered.clone(),
+        geometry: line.clone(),
+        metadata: PcurveMetadata::general(
+            None,
+            None,
+            Some(FitTolerance::try_new(FIT_TOLERANCE_MM).unwrap()),
+        ),
+    });
+    model.pcurves.push(Pcurve {
+        id: pc_cylinder.clone(),
+        geometry: line,
+        metadata: PcurveMetadata::general(None, None, Some(FitTolerance::try_new(0.25).unwrap())),
+    });
+    model.coedges.push(Coedge {
+        id: ce_id.clone(),
+        owner_loop: l_id,
+        edge: e_id,
+        radial_next: ce_id,
+        sense: Sense::Forward,
+        pcurves: vec![
+            PcurveUse {
+                pcurve: pc_exceeds,
+                isoparametric: None,
+                parameter_range: None,
+            },
+            PcurveUse {
+                pcurve: pc_covered,
+                isoparametric: None,
+                parameter_range: None,
+            },
+            PcurveUse {
+                pcurve: pc_cylinder,
+                isoparametric: None,
+                parameter_range: None,
+            },
+        ],
+        use_curve: None,
+    });
+
+    let mut counts = ApproximationCounts::default();
+    counts.boundary_pcurves(&model);
+    let notes = counts.take_notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code,
+        SldprtLossCode::GeometryCarrierApproximated.kind()
+    );
+    assert_eq!(
+        notes[0].message,
+        "1 boundary pcurve(s) use approximate carriers; largest fit tolerance 0.05 mm."
+    );
+}

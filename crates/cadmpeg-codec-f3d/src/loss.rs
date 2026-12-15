@@ -3696,6 +3696,20 @@ impl F3dLossCode {
     }
 }
 
+pub(crate) fn give_up_error(
+    cause: cadmpeg_ir::unknown::part::Cause,
+    message: impl std::fmt::Display,
+) -> cadmpeg_core::CodecError {
+    match cause {
+        cadmpeg_ir::unknown::part::Cause::Unreadable => {
+            cadmpeg_core::CodecError::malformed(message)
+        }
+        cadmpeg_ir::unknown::part::Cause::Undecoded => {
+            cadmpeg_core::CodecError::NotImplemented(message.to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::F3dLossCode;

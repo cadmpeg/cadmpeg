@@ -3,7 +3,6 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
@@ -12,6 +11,7 @@ use crate::layout::{
     derived_instance_source_entry_prefix as entry_layout,
     derived_instance_suffix_prefix as suffix_layout, indexed_design_record_header as header_layout,
 };
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceAuxiliaryPair, DesignDerivedInstanceCarrier,
     DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,

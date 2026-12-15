@@ -74,17 +74,21 @@ impl<'a> Columns<'a> {
         history: Vec<(FeatureId, Option<&str>, OwnFeature)>,
     ) -> Self {
         let parameters = linked(
-            records
-                .parameters
-                .iter()
-                .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
+            records.parameters.iter().map(|record| {
+                (
+                    record.id.as_str(),
+                    crate::record_ids::neutral_parameter_id(record),
+                )
+            }),
             own.iter().map(|(id, record, _)| (id, *record)),
         );
         let features = linked(
-            records
-                .scopes
-                .iter()
-                .map(|scope| (scope.id.as_str(), crate::ids::neutral_feature_id(scope))),
+            records.scopes.iter().map(|scope| {
+                (
+                    scope.id.as_str(),
+                    crate::record_ids::neutral_feature_id(scope),
+                )
+            }),
             history.iter().map(|(id, record, _)| (id, *record)),
         );
         Self {
