@@ -79,7 +79,6 @@ use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -90,13 +89,13 @@ use crate::layout::canvas_scope_typed_tail as typed_canvas_tail;
 use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
-use crate::layout::thread_hole_companion_tail as thread_companion_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
-use crate::records::feature::assembly;
-use crate::records::feature::coil;
-use crate::records::feature::direct_face;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::metastream::IndexedRecordOffsets;
+use crate::records::feature::scope_layout::{
+    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid,
+    typed_scope_previous_history_offset, OrdinaryRigidGroupTail, RigidGroupLayout,
+};
+use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -1515,13 +1514,13 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             };
             let Some(previous_state_id) =
-                crate::history::history_states::header_scope_previous_history_state_id(
+                crate::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 )
             else {
                 continue;
             };
-            if crate::history::history_states::unique_header_history_state_pair(
+            if crate::history_records::states::unique_header_history_state_pair(
                 histories,
                 state_id,
                 previous_state_id,
@@ -1789,7 +1788,7 @@ fn envelopes_differing_from(
         histories.map(|histories| {
             (
                 scope.history_state_id(),
-                crate::history::history_states::header_scope_previous_history_state_id(
+                crate::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 ),
             )
@@ -2090,68 +2089,7 @@ fn scope_reference_table_ends_at(
 /// `Assemble` scope tail longer than the 88-byte fixed form: each associated
 /// reference adds eleven bytes, and a closing reference to the scope adds ten
 /// (its eleven bytes replace one of the two closing zero bytes).
-pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)> {
-    let extra = tail_length.checked_sub(88)?;
-    match (extra / 11, extra % 11) {
-        (associated @ 1.., 0) => Some((associated, false)),
-        (associated, 10) => Some((associated, true)),
-        _ => None,
-    }
-}
-
-pub(crate) fn parameter_scope_tail_length_is_valid(
-    kind: impl AsRef<str>,
-    tail_length: usize,
-) -> bool {
-    let kind = kind.as_ref();
-    if (80..=590).contains(&tail_length) && tail_length.is_multiple_of(2) {
-        return true;
-    }
-    match kind {
-        "Assemble" => {
-            matches!(tail_length, 72 | 76 | 77 | 78 | 87)
-                || assemble_extended_tail(tail_length).is_some()
-        }
-        "CopyPasteBodies" => tail_length == 110,
-        "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
-        "CoilPrimitive" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 88),
-        _ => matches!(tail_length, 72 | 76 | 77 | 78 | 87),
-    }
-}
-
-/// Tail byte that begins the second marked reference of an 87- or 88-byte fixed tail.
 pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
-
-pub(crate) fn parameter_scope_previous_history_offset(
-    kind: impl AsRef<str>,
-    tail_length: usize,
-    second_tail_reference: bool,
-) -> Option<usize> {
-    if kind.as_ref() == "Thread"
-        && tail_length == thread_companion_tail::LEN
-        && !second_tail_reference
-    {
-        return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
-    }
-    match (kind.as_ref(), tail_length) {
-        ("Hole", 110) => Some(53),
-        ("Hole", 120) => Some(63),
-        (kind, _) => fixed_tail_previous_history_offset(kind, tail_length, second_tail_reference),
-    }
-}
-
-pub(crate) fn named_reciprocal_hole_previous_history_offset(
-    tail_length: usize,
-    label_units: usize,
-) -> Option<usize> {
-    let label_bytes = label_units.checked_mul(2)?;
-    let relative = match tail_length.checked_sub(label_bytes)? {
-        110 => 53,
-        120 => 63,
-        _ => return None,
-    };
-    label_bytes.checked_add(relative)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeTailForm {
@@ -2178,7 +2116,7 @@ fn unparsed_rigid_group_frame(
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
     let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
         - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
-    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+    let known_tail = OrdinaryRigidGroupTail::lengths()
         .chain([typed_tail])
         .find_map(|tail_length| {
             let kind_end = paired.checked_sub(tail_length)?;
@@ -2334,45 +2272,6 @@ fn typed_scope_tail(
             state: typed_tail::STATE_BYTES + label,
             flags: typed_tail::NO_RESULT_FLAG + shift,
         })
-}
-
-pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize) -> Option<usize> {
-    if tail_length == typed_tail::LEN {
-        Some(typed_tail::PREVIOUS_HISTORY_STATE_ID)
-    } else if kind == "Assemble"
-        && tail_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-    {
-        Some(typed_tail::PREVIOUS_HISTORY_STATE_ID + crate::bytes::TYPED_LOCAL_REFERENCE_LEN)
-    } else {
-        None
-    }
-}
-
-fn fixed_tail_previous_history_offset(
-    kind: &str,
-    tail_length: usize,
-    second_tail_reference: bool,
-) -> Option<usize> {
-    if kind == "Assemble" {
-        if let Some((associated, _)) = assemble_extended_tail(tail_length) {
-            return associated.checked_mul(11)?.checked_add(41);
-        }
-    }
-    match (kind, tail_length) {
-        ("As-built", crate::layout::ordinary_rigid_group_tail_88::LEN) => {
-            Some(crate::layout::ordinary_rigid_group_tail_88::PREVIOUS_HISTORY_STATE_ID)
-        }
-        ("Hole", 98) => Some(42),
-        ("Hole", 108) => Some(52),
-        ("CopyPasteBodies", 110) | ("Hole", 109) => Some(53),
-        ("Hole", 119) => Some(63),
-        ("CoilPrimitive", 88) => None,
-        (_, 72 | 76) => Some(30),
-        (_, 77 | 78) => Some(31),
-        (_, 87 | 88) if second_tail_reference => Some(41),
-        (_, 87) => Some(31),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -2648,17 +2547,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             use crate::layout::assembly_rigid_as_built_scope as ordinary;
             let guid_padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
             let frame_length = u64::try_from(paired_at.checked_sub(start)?).ok()?;
-            let layout = crate::design::assembly::RigidGroupLayout::new(
-                frame_length,
-                u64::try_from(tail_length).ok()?,
-            )?;
+            let layout = RigidGroupLayout::new(frame_length, u64::try_from(tail_length).ok()?)?;
             let typed = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
-            if !typed
-                && crate::design::assembly::OrdinaryRigidGroupTail::read(
-                    bytes.get(kind_end..paired_at)?,
-                )
-                .is_none()
-            {
+            if !typed && OrdinaryRigidGroupTail::read(bytes.get(kind_end..paired_at)?).is_none() {
                 return None;
             }
             let target = |at| {
@@ -2728,8 +2619,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     if kind == scope::DesignFeatureKind::AsBuilt
                         && reference_members.is_empty() =>
                 {
-                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
-                        .map(|tail| tail.previous_history)
+                    OrdinaryRigidGroupTail::read(tail).map(|tail| tail.previous_history)
                 }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
@@ -2751,7 +2641,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             ScopeTailForm::Fixed
                 if kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty() =>
             {
-                crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                OrdinaryRigidGroupTail::read(tail)
                     .map(|layout| {
                         let (state, flags) = layout.state_and_flags();
                         TailStateAt { state, flags }
@@ -3593,7 +3483,7 @@ pub(super) fn end_anchored_scope_tail(
 
 /// Type a scope from its class type GUID when that GUID is listed. A
 /// `PathPattern` scope is selected only by its class GUID.
-fn scope_feature_kind(
+pub(in crate::design) fn scope_feature_kind(
     stored: &str,
     type_family: Option<&scope::DesignFeatureKind>,
 ) -> Option<scope::DesignFeatureKind> {

@@ -46,8 +46,8 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_eq!(
         named.sketch,
         Some((
-            crate::ids::neutral_sketch_id(&placement),
-            crate::ids::neutral_spatial_sketch_id(&placement),
+            crate::record_ids::neutral_sketch_id(&placement),
+            crate::record_ids::neutral_spatial_sketch_id(&placement),
         ))
     );
     assert_eq!(other.sketch, None);

@@ -2,17 +2,21 @@
 //! The edges that an operand group selects in the state before its feature.
 
 use super::{
-    edge_flange_edges, fillet_scope_groups, hem_edges, native_stream, resolved_edge_operand,
-    surface_patch_edges, treatment_group, DesignConstructionOperandGroup,
-    DesignEdgeIdentityOperand, DesignEdgeOperand, DesignParameterScope, EdgeTreatmentInputs,
-    ScopeTreatmentGroup, ScopeTreatmentInputs,
+    edge_flange_edges, edge_group_assignment_candidates, edge_operand_reference_edge_sets,
+    fillet_scope_groups, hem_edges, native_stream, resolved_edge_operand, surface_patch_edges,
+    treatment_group, DesignConstructionOperandGroup, DesignEdgeIdentityOperand, DesignEdgeOperand,
+    DesignParameterScope, EdgeAssignmentCandidates, EdgeTreatmentInputs, ScopeTreatmentGroup,
+    ScopeTreatmentInputs,
 };
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
+use crate::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence, DesignUnresolvedMember,
+    DesignUnresolvedMemberReason,
+};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::historical_context::AsmFaceBoundary;
@@ -311,7 +315,7 @@ pub(crate) fn resolve<'a>(
                         sources.groups,
                         sources.operands,
                         sources.identities,
-                        crate::history::history_states::effective_scope_previous_history_state_id(
+                        crate::history_records::states::effective_scope_previous_history_state_id(
                             scope, histories,
                         ),
                         ctx,
@@ -347,7 +351,7 @@ fn treatment<'a>(
 ) -> Result<Option<Treatment<'a>>, CodecError> {
     let ScopeRecords { index, scope } = *records;
     let sources = index.sources;
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
     let (fillet, sets) = match scope.payload() {
         DesignScopePayload::Fillet(stored) => {
@@ -452,48 +456,279 @@ impl Resolved<'_> {
     }
 }
 
+/// Inputs required to bind resolved edges and member evidence to groups.
+pub(crate) struct BindInputs<'a> {
+    pub(crate) scopes: &'a [DesignParameterScope],
+    pub(crate) histories: &'a [AsmHistory],
+    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) selected: &'a HashMap<String, GroupEdges>,
+    pub(crate) operands: &'a [DesignEdgeOperand],
+    pub(crate) identities: &'a [DesignEdgeIdentityOperand],
+    pub(crate) equal_radius_blend_groups: &'a HashSet<String>,
+}
+
 /// State the edges that each group selects.
 pub(crate) fn bind(
     groups: &mut [DesignConstructionOperandGroup],
-    selected: &HashMap<String, GroupEdges>,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
-    equal_radius_blend_groups: &HashSet<String>,
+    inputs: &BindInputs<'_>,
     losses: &mut Vec<LossNote>,
 ) {
+    let BindInputs {
+        scopes,
+        histories,
+        scope_histories,
+        selected,
+        operands,
+        identities,
+        equal_radius_blend_groups,
+    } = *inputs;
     for group in groups {
-        if let Some(GroupEdges::State {
-            state_id,
-            slots,
-            unresolved,
-            inferred,
-        }) = selected.get(&group.id)
-        {
-            let members = members(group, operands, identities);
-            let whole = unresolved.is_empty();
-            let assumed = if whole && equal_radius_blend_groups.contains(&group.id) {
-                blend_member_slots(&members, slots)
-            } else {
-                None
-            };
-            if assumed.is_some() {
-                losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
-                    format!(
-                        "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order. The member order is assumed.",
-                        group.id
-                    ),
-                ));
+        let stream = native_stream(&group.id);
+        let scope = scopes.iter().find(|scope| {
+            native_stream(&scope.id) == stream && scope.record_index == group.scope_record_index
+        });
+        let is_treatment = scope.is_some_and(|scope| {
+            matches!(
+                scope.payload(),
+                DesignScopePayload::Fillet(_) | DesignScopePayload::Chamfer(_)
+            )
+        });
+        match selected.get(&group.id) {
+            Some(GroupEdges::State {
+                state_id,
+                slots,
+                unresolved,
+                inferred,
+            }) => {
+                let members = members(group, operands, identities);
+                let whole = unresolved.is_empty();
+                let assumed = if whole && equal_radius_blend_groups.contains(&group.id) {
+                    blend_member_slots(&members, slots)
+                } else {
+                    None
+                };
+                if assumed.is_some() {
+                    losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
+                        format!(
+                            "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order. The member order is assumed.",
+                            group.id
+                        ),
+                    ));
+                }
+                let member_order_assumed = assumed.is_some();
+                let member_slots = assumed.unwrap_or_else(|| member_slots(&members, slots, whole));
+                let member_evidence =
+                    member_evidence(group, *state_id, &member_slots, whole, operands, identities);
+                group.selected = Some(DesignGroupSelection {
+                    entity: DesignGroupEntity::Edge,
+                    state_id: *state_id,
+                    member_slots,
+                    slots: if whole { slots.clone() } else { Vec::new() },
+                    inferred: *inferred || member_order_assumed,
+                    member_evidence,
+                });
             }
-            let member_order_assumed = assumed.is_some();
-            let member_slots = assumed.unwrap_or_else(|| member_slots(&members, slots, whole));
-            group.selected = Some(DesignGroupSelection {
-                entity: DesignGroupEntity::Edge,
-                state_id: *state_id,
-                member_slots,
-                slots: if whole { slots.clone() } else { Vec::new() },
-                inferred: *inferred || member_order_assumed,
-            });
+            None | Some(GroupEdges::Unread | GroupEdges::Unresolved)
+                if is_treatment
+                    && !group.members().is_empty()
+                    && group.role() != DesignOperandRole::ROLE_0X10
+                    && has_edge_evidence_members(group, operands, identities) =>
+            {
+                let Some(scope) = scope else {
+                    continue;
+                };
+                let Some(state_id) = scope
+                    .previous_history_state_id()
+                    .or_else(|| fallback_recipe_state_id(group, operands))
+                else {
+                    continue;
+                };
+                let bound_history = scope_histories.get(&scope.id).map(String::as_str);
+                let matching_histories = histories
+                    .iter()
+                    .filter(|history| {
+                        bound_history.is_none_or(|id| history.id == id)
+                            && history
+                                .states()
+                                .iter()
+                                .any(|state| state.state_id == state_id)
+                    })
+                    .count();
+                if matching_histories != 1 {
+                    continue;
+                }
+                let member_slots = group.members().iter().map(|_| None).collect::<Vec<_>>();
+                let member_evidence =
+                    member_evidence(group, state_id, &member_slots, false, operands, identities);
+                if member_evidence.iter().any(Option::is_some) {
+                    group.selected = Some(DesignGroupSelection {
+                        entity: DesignGroupEntity::Edge,
+                        state_id,
+                        member_slots,
+                        slots: Vec::new(),
+                        inferred: false,
+                        member_evidence,
+                    });
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+fn find_group_operand<'a>(
+    group: &DesignConstructionOperandGroup,
+    member_value: u32,
+    operands: &'a [DesignEdgeOperand],
+) -> Option<&'a DesignEdgeOperand> {
+    let stream = native_stream(&group.id);
+    operands.iter().find(|operand| {
+        native_stream(&operand.id) == stream
+            && operand.scope_record_index == group.scope_record_index
+            && operand.record_index() == member_value
+    })
+}
+
+fn find_group_identity<'a>(
+    group: &DesignConstructionOperandGroup,
+    member_value: u32,
+    identities: &'a [DesignEdgeIdentityOperand],
+) -> Option<&'a DesignEdgeIdentityOperand> {
+    let stream = native_stream(&group.id);
+    identities.iter().find(|identity| {
+        native_stream(&identity.id) == stream
+            && identity.scope_record_index == group.scope_record_index
+            && identity.group_record_index == group.record_index
+            && identity.record_index() == member_value
+    })
+}
+
+fn has_edge_evidence_members(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+) -> bool {
+    !group.lost_edge_references.is_empty()
+        || group.members().iter().any(|member| {
+            find_group_operand(group, member.value, operands).is_some()
+                || find_group_identity(group, member.value, identities).is_some()
+        })
+}
+
+fn fallback_recipe_state_id(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+) -> Option<i64> {
+    let mut states = group
+        .members()
+        .iter()
+        .filter_map(|member| find_group_operand(group, member.value, operands))
+        .filter_map(|operand| operand.recipe_state_id);
+    let state = states.next()?;
+    states.all(|other| other == state).then_some(state)
+}
+
+fn member_evidence(
+    group: &DesignConstructionOperandGroup,
+    state_id: i64,
+    member_slots: &[Option<i64>],
+    whole: bool,
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+) -> Vec<Option<DesignMemberEvidence>> {
+    let mut seen_slots = HashSet::new();
+    let mut out = Vec::with_capacity(group.members().len());
+    for (member, resolved_slot) in group.members().iter().zip(member_slots) {
+        if let Some(slot) = *resolved_slot {
+            if seen_slots.insert(slot) {
+                out.push(None);
+            } else {
+                out.push(Some(DesignMemberEvidence::Alias));
+            }
+            continue;
+        }
+        if whole {
+            out.push(None);
+            continue;
+        }
+        let operand = find_group_operand(group, member.value, operands);
+        let identity = find_group_identity(group, member.value, identities);
+        let recipe = operand.and_then(resolved_edge_operand);
+        let identity_slot = identity.and_then(|identity| {
+            identity.resolved_edge_slot.or_else(|| {
+                (identity.resolved_edge_slots.len() == 1).then(|| identity.resolved_edge_slots[0])
+            })
+        });
+        let unresolved = match (recipe, identity_slot) {
+            (Some(recipe), Some(identity)) if recipe != identity => {
+                let mut candidate_slots = vec![recipe, identity];
+                candidate_slots.sort_unstable();
+                candidate_slots.dedup();
+                DesignUnresolvedMember {
+                    reason: DesignUnresolvedMemberReason::ConflictingIdentities,
+                    candidate_slots,
+                }
+            }
+            _ => {
+                let different_eval_identity = identity.is_some_and(|identity| {
+                    identity.resolved_edge_slot.is_none()
+                        && identity.resolved_edge_slots.is_empty()
+                        && identity
+                            .historical
+                            .as_ref()
+                            .is_some_and(|binding| !binding.state_ids.contains(&state_id))
+                });
+                let different_eval_recipe = operand.is_some_and(|operand| {
+                    recipe.is_none()
+                        && operand
+                            .recipe_state_id
+                            .is_some_and(|operand_state| operand_state != state_id)
+                });
+                if different_eval_identity || different_eval_recipe {
+                    DesignUnresolvedMember {
+                        reason: DesignUnresolvedMemberReason::DifferentEvaluation,
+                        candidate_slots: Vec::new(),
+                    }
+                } else {
+                    let identity_candidates = identity
+                        .filter(|identity| {
+                            identity.resolved_edge_slot.is_none()
+                                && identity.resolved_edge_slots.len() > 1
+                        })
+                        .map(|identity| identity.resolved_edge_slots.clone());
+                    let recipe_candidates = operand.and_then(|operand| {
+                        match edge_group_assignment_candidates(
+                            &operand.recipe_selectors,
+                            edge_operand_reference_edge_sets(operand),
+                        ) {
+                            Some(EdgeAssignmentCandidates::Edges(cands)) if cands.len() > 1 => {
+                                Some(cands)
+                            }
+                            _ => None,
+                        }
+                    });
+                    if let Some(mut candidate_slots) = identity_candidates.or(recipe_candidates) {
+                        candidate_slots.sort_unstable();
+                        candidate_slots.dedup();
+                        DesignUnresolvedMember {
+                            reason: DesignUnresolvedMemberReason::MultipleCandidates,
+                            candidate_slots,
+                        }
+                    } else {
+                        DesignUnresolvedMember {
+                            reason: DesignUnresolvedMemberReason::NotFound,
+                            candidate_slots: Vec::new(),
+                        }
+                    }
+                }
+            }
+        };
+        out.push(Some(DesignMemberEvidence::Unresolved(unresolved)));
+    }
+    if out.iter().any(Option::is_some) {
+        out
+    } else {
+        Vec::new()
     }
 }
 

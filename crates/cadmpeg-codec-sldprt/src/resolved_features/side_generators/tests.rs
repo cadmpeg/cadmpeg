@@ -764,7 +764,14 @@ fn zero_tail_generators(
         .collect();
     let refs = entities.iter().collect::<Vec<_>>();
     let mut generators = SideGenerators::default();
-    generators.extrusion(45, &refs, &markers, tags);
+    generators.extrusion(
+        45,
+        &refs,
+        &markers,
+        tags,
+        &[],
+        &std::collections::HashSet::new(),
+    );
     let ids = entities.iter().map(|entity| entity.id().clone()).collect();
     (generators, ids)
 }
@@ -808,4 +815,430 @@ fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_cl
     ]);
     let (generators, _) = zero_tail_generators(extra, &unnamed);
     assert!(generators.into_stated(|_| true).is_empty());
+}
+
+fn push_head(buf: &mut Vec<u8>, current: bool, locus: [u8; 4], state: u16, selector: u16) {
+    buf.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
+    buf.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    buf.extend_from_slice(&[0; 6]);
+    buf.extend_from_slice(&locus);
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&state.to_le_bytes());
+    buf.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&selector.to_le_bytes());
+    buf.extend_from_slice(&[0; 17]);
+    if current {
+        buf.extend_from_slice(&[0; 8]);
+    }
+}
+
+fn push_planar_point(buf: &mut Vec<u8>, current: bool, [u, v]: [f64; 2]) -> u64 {
+    let offset = u64::try_from(buf.len()).unwrap();
+    push_head(buf, current, [0x04, 0x00, 0x02, 0x00], 1, 4);
+    buf.extend_from_slice(&0x1eu16.to_le_bytes());
+    buf.extend_from_slice(&u.to_le_bytes());
+    buf.extend_from_slice(&v.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 70]);
+    offset
+}
+
+fn push_list_header_14(buf: &mut Vec<u8>, count: u32, w4: u16, w6: u32, w10: u32) {
+    buf.extend_from_slice(&count.to_le_bytes());
+    buf.extend_from_slice(&w4.to_le_bytes());
+    buf.extend_from_slice(&w6.to_le_bytes());
+    buf.extend_from_slice(&w10.to_le_bytes());
+}
+
+fn push_line_record(
+    buf: &mut Vec<u8>,
+    current: bool,
+    locus: [u8; 4],
+    sketch_state: u16,
+    endpoints: [u16; 2],
+    tail: Option<(u32, u32)>,
+) -> u64 {
+    let offset = u64::try_from(buf.len()).unwrap();
+    push_head(buf, current, locus, sketch_state, 4);
+    buf.extend_from_slice(&endpoints[0].to_le_bytes());
+    buf.extend_from_slice(&endpoints[1].to_le_bytes());
+    buf.extend_from_slice(&1u32.to_le_bytes());
+    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    match tail {
+        Some((next_side, identity)) => {
+            buf.extend_from_slice(&next_side.to_le_bytes());
+            buf.extend_from_slice(&identity.to_le_bytes());
+        }
+        None => {
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+        }
+    }
+    offset
+}
+
+fn push_arc_record(
+    buf: &mut Vec<u8>,
+    current: bool,
+    endpoints: [u16; 2],
+    center: u16,
+    sense: i32,
+    next_side: u32,
+    identity: u32,
+) -> u64 {
+    let offset = u64::try_from(buf.len()).unwrap();
+    push_head(buf, current, [0x04, 0x00, 0x02, 0x00], 1, 4);
+    buf.extend_from_slice(&endpoints[0].to_le_bytes());
+    buf.extend_from_slice(&endpoints[1].to_le_bytes());
+    buf.extend_from_slice(&1u32.to_le_bytes());
+    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
+    buf.extend_from_slice(&sense.to_le_bytes());
+    buf.extend_from_slice(&center.to_le_bytes());
+    for _ in 0..4 {
+        buf.extend_from_slice(&(-2i32).to_le_bytes());
+    }
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&next_side.to_le_bytes());
+    buf.extend_from_slice(&identity.to_le_bytes());
+    offset
+}
+
+#[test]
+fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
+    use std::collections::HashSet;
+
+    let mut lane = surface_lane(0x8120, 0x8110);
+    lane.generated_surface_identities = vec![
+        identity(128, None, 0),
+        identity(231, None, 1),
+        identity(300, Some(0x8120), 1),
+        identity(320, Some(0x8120), 2),
+        identity(340, Some(0x8120), 3),
+        identity(360, Some(0x8120), 4),
+        identity(400, Some(0x8110), 0),
+    ];
+    let corners = [[0.0, 0.0], [0.01, 0.0], [0.01, 0.01], [0.0, 0.01]];
+    let mut payload = Vec::new();
+    push_list_header_14(&mut payload, 4, 0, 0, 0);
+    for point in corners {
+        push_planar_point(&mut payload, false, point);
+    }
+    push_list_header_14(&mut payload, 4, 0, 3, 1);
+    let offs = [
+        push_line_record(
+            &mut payload,
+            false,
+            [0x05, 0x00, 0x01, 0x00],
+            1,
+            [0, 1],
+            Some((2, 2)),
+        ),
+        push_line_record(
+            &mut payload,
+            false,
+            [0x05, 0x00, 0x01, 0x00],
+            1,
+            [1, 2],
+            Some((1, 3)),
+        ),
+        push_line_record(
+            &mut payload,
+            false,
+            [0x05, 0x00, 0x01, 0x00],
+            1,
+            [2, 3],
+            Some((4, 4)),
+        ),
+        push_line_record(
+            &mut payload,
+            false,
+            [0x05, 0x00, 0x01, 0x00],
+            1,
+            [3, 0],
+            Some((0, 0)),
+        ),
+    ];
+    lane.native_payload = payload.into();
+    let sketch = SketchId::mint("synthetic:test:sketch#legacy").unwrap();
+    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let mut entities = Vec::new();
+    for (index, ((offset, start), end)) in offs
+        .into_iter()
+        .zip(corners)
+        .zip(corners.iter().cycle().skip(1).copied())
+        .enumerate()
+    {
+        let name = format!("legacy-line-{index}");
+        let mut marker = SketchInputEntity::new(
+            name.clone(),
+            "lane",
+            0,
+            offset,
+            SketchInputKind::LineOrCircle,
+        );
+        marker.feature_ref = Some("profile".into());
+        lane.sketch_entities.push(marker);
+        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+            start: point(start),
+            end: point(end),
+        })
+        .unwrap();
+        entities.push(
+            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
+        );
+    }
+    let markers = lane
+        .sketch_entities
+        .iter()
+        .map(|marker| (marker.id(), (&lane, marker)))
+        .collect();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let mut generators = SideGenerators::default();
+    generators.extrusion(
+        45,
+        &refs,
+        &markers,
+        &super::LaneTagClasses::new(),
+        &[],
+        &HashSet::new(),
+    );
+    assert_eq!(generators.generator(45, 3), Some(entities[0].id()));
+    assert_eq!(generators.generator(45, 2), Some(entities[1].id()));
+    assert_eq!(generators.generator(45, 1), Some(entities[2].id()));
+    assert_eq!(generators.generator(45, 4), Some(entities[3].id()));
+}
+
+#[test]
+fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::{
+        math::Point2,
+        scalar::{Angle, PositiveLength},
+        units::FinitePoint2,
+    };
+    use std::collections::HashSet;
+
+    let mut lane = surface_lane(0x8120, 0x8110);
+    lane.generated_surface_identities = vec![
+        identity(128, None, 0),
+        identity(231, None, 1),
+        identity(300, Some(0x8120), 1),
+        identity(320, Some(0x8120), 2),
+        identity(340, Some(0x8120), 3),
+        identity(360, Some(0x8120), 4),
+        identity(380, Some(0x8120), 5),
+        identity(400, Some(0x8110), 0),
+    ];
+    let mut payload = Vec::new();
+    push_list_header_14(&mut payload, 5, 0, 0, 0);
+    for p in [
+        [0.0, 0.0],
+        [0.02, 0.0],
+        [0.02, 0.01],
+        [0.0, 0.01],
+        [0.02, 0.005],
+    ] {
+        push_planar_point(&mut payload, true, p);
+    }
+    push_list_header_14(&mut payload, 4, 0, 0, 0);
+    let outside_off = push_line_record(
+        &mut payload,
+        true,
+        [0x04, 0x00, 0x02, 0x00],
+        0,
+        [0, 1],
+        Some((2, 9)),
+    );
+    let l0_off = push_line_record(
+        &mut payload,
+        true,
+        [0x05, 0x00, 0x01, 0x00],
+        1,
+        [0, 1],
+        Some((4, 3)),
+    );
+    let l1_off = push_line_record(
+        &mut payload,
+        true,
+        [0x05, 0x00, 0x01, 0x00],
+        1,
+        [2, 3],
+        Some((1, 4)),
+    );
+    let l2_off = push_line_record(
+        &mut payload,
+        true,
+        [0x04, 0x00, 0x02, 0x00],
+        1,
+        [3, 0],
+        None,
+    );
+    push_list_header_14(&mut payload, 2, 0, 3, 1);
+    let a0_off = push_arc_record(&mut payload, true, [1, 2], 4, 1, 5, 2);
+    let a1_off = push_arc_record(&mut payload, true, [3, 0], 4, -1, 0, 0);
+    lane.native_payload = payload.into();
+
+    let sketch = SketchId::mint("synthetic:test:sketch#mixed").unwrap();
+    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let line = |name: &str, offset: u64, start, end| {
+        let marker = SketchInputEntity::new(
+            name.to_owned(),
+            "lane",
+            0,
+            offset,
+            SketchInputKind::LineOrCircle,
+        );
+        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+            start: point(start),
+            end: point(end),
+        })
+        .unwrap();
+        (
+            marker,
+            SketchEntity::new(entity(name), sketch.clone(), geometry)
+                .with_native_ref(Some(name.to_owned())),
+        )
+    };
+    let arc = |name: &str, offset: u64, start_rad: f64, end_rad: f64| {
+        let marker =
+            SketchInputEntity::new(name.to_owned(), "lane", 0, offset, SketchInputKind::Arc);
+        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
+            center: point([20.0, 5.0]),
+            radius: PositiveLength::new(5.0).unwrap(),
+            start_angle: Angle::new(start_rad).unwrap(),
+            end_angle: Angle::new(end_rad).unwrap(),
+        })
+        .unwrap();
+        (
+            marker,
+            SketchEntity::new(entity(name), sketch.clone(), geometry)
+                .with_native_ref(Some(name.to_owned())),
+        )
+    };
+    let mut items = vec![
+        line("outside", outside_off, [0.0, 0.0], [20.0, 0.0]),
+        line("l0", l0_off, [0.0, 0.0], [20.0, 0.0]),
+        line("l1", l1_off, [20.0, 10.0], [0.0, 10.0]),
+        line("l2", l2_off, [0.0, 10.0], [0.0, 0.0]),
+        arc(
+            "a0",
+            a0_off,
+            -std::f64::consts::FRAC_PI_2,
+            std::f64::consts::FRAC_PI_2,
+        ),
+        arc(
+            "a1",
+            a1_off,
+            std::f64::consts::FRAC_PI_2,
+            -std::f64::consts::FRAC_PI_2,
+        ),
+    ];
+    for (marker, _) in &mut items {
+        marker.feature_ref = Some("profile".into());
+        lane.sketch_entities.push(marker.clone());
+    }
+    let entities = items.iter().map(|(_, entity)| entity).collect::<Vec<_>>();
+    let outside_profile = HashSet::from([entity("outside")]);
+    let markers = lane
+        .sketch_entities
+        .iter()
+        .map(|marker| (marker.id(), (&lane, marker)))
+        .collect();
+    let mut generators = SideGenerators::default();
+    generators.extrusion(
+        45,
+        &entities,
+        &markers,
+        &super::LaneTagClasses::new(),
+        &[],
+        &outside_profile,
+    );
+    assert_eq!(generators.generator(45, 2), Some(&entity("l0")));
+    assert_eq!(generators.generator(45, 4), Some(&entity("l1")));
+    assert_eq!(generators.generator(45, 1), Some(&entity("l2")));
+    assert_eq!(generators.generator(45, 3), Some(&entity("a0")));
+    assert_eq!(generators.generator(45, 5), Some(&entity("a1")));
+}
+
+#[test]
+fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
+    use std::collections::HashSet;
+
+    let mut lane = surface_lane(0x8120, 0x8110);
+    lane.generated_surface_identities = vec![
+        identity(128, None, 0),
+        identity(231, None, 1),
+        identity(300, Some(0x8120), 2),
+        identity(320, Some(0x8120), 3),
+        identity(400, Some(0x8110), 0),
+    ];
+    let mut payload = Vec::new();
+    push_list_header_14(&mut payload, 2, 0, 0, 0);
+    push_planar_point(&mut payload, true, [0.0, 0.0]);
+    push_planar_point(&mut payload, true, [0.01, 0.0]);
+    push_list_header_14(&mut payload, 2, 0, 2, 1);
+    let first = push_line_record(
+        &mut payload,
+        true,
+        [0x04, 0x00, 0x02, 0x00],
+        1,
+        [0, 1],
+        Some((2, 2)),
+    );
+    let second = push_line_record(
+        &mut payload,
+        true,
+        [0x04, 0x00, 0x02, 0x00],
+        1,
+        [1, 0],
+        Some((0, 0)),
+    );
+    lane.native_payload = payload.into();
+    let sketch = SketchId::mint("synthetic:test:sketch#dup").unwrap();
+    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let mut entities = Vec::new();
+    for (index, offset) in [first, second].into_iter().enumerate() {
+        let name = format!("dup-{index}");
+        let mut marker = SketchInputEntity::new(
+            name.clone(),
+            "lane",
+            0,
+            offset,
+            SketchInputKind::LineOrCircle,
+        );
+        marker.feature_ref = Some("profile".into());
+        lane.sketch_entities.push(marker);
+        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+            start: point([0.0, 0.0]),
+            end: point([10.0, 0.0]),
+        })
+        .unwrap();
+        entities.push(
+            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
+        );
+    }
+    let markers = lane
+        .sketch_entities
+        .iter()
+        .map(|marker| (marker.id(), (&lane, marker)))
+        .collect();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let mut generators = SideGenerators::default();
+    generators.extrusion(
+        45,
+        &refs,
+        &markers,
+        &super::LaneTagClasses::new(),
+        &[],
+        &HashSet::new(),
+    );
+    assert_eq!(generators.generator(45, 2), None);
 }

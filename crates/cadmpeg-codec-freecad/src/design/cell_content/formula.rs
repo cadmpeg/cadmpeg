@@ -13,7 +13,7 @@ const MAX_TOKENS: usize = 1024;
 
 /// The deepest nesting of parentheses, calls, and signs the reader parses.
 // resource-cap: MAX_NESTING = 2
-pub(super) const MAX_NESTING: usize = 64;
+pub(crate) const MAX_NESTING: usize = 64;
 
 /// The distance from an integer within which `FreeCAD` takes an exponent
 /// of a unit as that integer.

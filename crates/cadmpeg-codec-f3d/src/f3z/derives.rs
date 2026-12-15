@@ -238,6 +238,7 @@ fn source_selection(
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         });
     }
     let mut seen_sketches = Vec::new();
@@ -253,6 +254,7 @@ fn source_selection(
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         });
     }
     if picks.is_empty() {
@@ -299,6 +301,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
             kind,
             native_options,
             source_settings,
+            ..
         } = &feature.definition.operation
         else {
             continue;
