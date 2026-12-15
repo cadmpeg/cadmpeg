@@ -1,14 +1,14 @@
 //! Compact body, edge and surface selection decoding.
 
 use super::component_paths::{
-    component_path_input_features, component_path_terminal_feature,
+    component_path_consumer, component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
 use super::endpoints::{
     legacy_wide_profile_roster_curve, marker_profile_curve_role,
     wide_indexed_curve_endpoint_indices,
 };
-use super::feature_sources::{lane_added_source, FeatureSources};
+use super::feature_sources::{lane_added_source, FeatureSources, SourcedFeature};
 use super::markers::{
     linked_profile_point, marker_coordinates, marker_is_geometry_locus, marker_native_code,
 };
@@ -360,6 +360,8 @@ pub(super) fn compact_edge_selections(
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
+        let consumer_source = component_path_consumer(&selection_features, &feature.id)
+            .and_then(SourcedFeature::source_value);
         let mut feature_selections = Vec::new();
         for (offset, local_edge_ids) in selections {
             let owner_features = owner_features
@@ -377,6 +379,9 @@ pub(super) fn compact_edge_selections(
             // roster fallback retained the reference itself.
             let components = compact_edge_component_path_at(ctx, &lane.native_payload, offset)?
                 .unwrap_or_default();
+            if names_consumer_first(&components, consumer_source) {
+                continue;
+            }
             let terminal_feature_ref = compact_edge_owner_feature_at(
                 ctx,
                 &lane.native_payload,
@@ -420,6 +425,22 @@ pub(super) fn compact_edge_selections(
         }
     }
     Ok(result)
+}
+
+/// Whether the first entry of `components` names the consuming feature, whose
+/// native object id is `consumer`: such a vector lists faces that the feature
+/// made, and it is no operand of the feature.
+fn names_consumer_first(
+    components: &[FeatureInputComponentPathEntry],
+    consumer: Option<u32>,
+) -> bool {
+    let first = components.first().and_then(|first| {
+        View::u32_le_at(
+            first.type_signature.as_ref(),
+            crate::layout::component_edge_type_signature::NATIVE_FEATURE_OBJECT_ID,
+        )
+    });
+    consumer.is_some() && first == consumer
 }
 
 fn fillet_edge_roster_end(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {

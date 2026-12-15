@@ -29,6 +29,7 @@ use crate::resolved_features::selections::declared_general_curve_profile_prefix;
 use crate::resolved_features::selections::fillet_edge_roster_end;
 use crate::resolved_features::selections::is_component_vector_selector;
 use crate::resolved_features::selections::marker_local_links;
+use crate::resolved_features::selections::names_consumer_first;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
 use crate::resolved_features::selections::surface_reference_matches_at;
 use crate::resolved_features::selections::unique_marker_candidate;
@@ -1585,4 +1586,26 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
         .unwrap(),
         None
     );
+}
+
+#[test]
+fn an_edge_vector_whose_first_entry_names_the_blend_is_no_operand() {
+    let entry = |producer: u32, local| {
+        let mut signature = [0_u8; 12];
+        signature[..4].copy_from_slice(&[0x18, 0x81, 0x01, 0x00]);
+        signature[4..8].copy_from_slice(&producer.to_le_bytes());
+        signature[8..].copy_from_slice(&0x5507_93fb_u32.to_le_bytes());
+        FeatureInputComponentPathEntry {
+            instance: Some(0x8118),
+            type_signature: signature.into(),
+            local_id: Some(local),
+        }
+    };
+    // A blend with object id 90 over an extrusion with object id 20.
+    let output = [entry(90, 1), entry(20, 3), entry(20, 4), entry(20, 5)];
+    let operand = [entry(20, 3), entry(90, 1), entry(20, 4), entry(20, 5)];
+    assert!(names_consumer_first(&output, Some(90)));
+    assert!(!names_consumer_first(&operand, Some(90)));
+    assert!(!names_consumer_first(&output, None));
+    assert!(!names_consumer_first(&[], Some(90)));
 }

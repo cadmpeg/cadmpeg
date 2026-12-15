@@ -300,10 +300,6 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
-    /// Every edge vector of a fillet or chamfer lies inside a
-    /// `moPMarkRecord_c`; the selection takes the record's edge references as
-    /// the feature's edge list.
-    FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
     /// Sweep controls remain in the native feature record.
@@ -976,7 +972,6 @@ impl SldprtLossCode {
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
-            Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
             Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
@@ -1366,7 +1361,6 @@ impl SldprtLossCode {
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
@@ -1847,7 +1841,6 @@ impl SldprtLossCode {
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
@@ -2140,7 +2133,6 @@ mod tests {
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",
-                "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
