@@ -424,7 +424,10 @@ mod tests {
                 };
                 assert_eq!(role(&record, &operation), expected);
                 record.kind = EXTRUSION_KIND;
-                assert!(matches!(role(&record, &operation), GenerationRole::Other(_)));
+                assert!(matches!(
+                    role(&record, &operation),
+                    GenerationRole::Other(_)
+                ));
             }
         }
     }
