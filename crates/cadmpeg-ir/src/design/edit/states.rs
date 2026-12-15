@@ -388,7 +388,8 @@ fn reach_in_blocks<'t>(
         };
     }
     topology_arenas!(index);
-    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
+    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(count / 2, FastBuildHasher::default());
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
@@ -482,7 +483,7 @@ fn reach_in_blocks<'t>(
 }
 
 /// Records of the reach index whose names one task reads.
-const REACH_BLOCK: usize = 4096;
+const REACH_BLOCK: usize = 512;
 
 /// The ids each record of one block of the reach index names, in record
 /// order: the names of record `at` end at `ends[at]`. `failed` holds the
