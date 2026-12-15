@@ -87,13 +87,51 @@ struct Job<'a> {
 }
 
 /// What a worker read of one job, with the context operations it made:
-/// none where the rules failed or panicked.
-struct Done<'a> {
+/// none where the rules stopped at their work limit, failed, or panicked.
+struct Done {
     sent: usize,
     at: usize,
-    holder: &'a str,
-    compared: Option<Compared>,
+    findings: Option<Vec<Finding>>,
     trace: DecodeTrace,
+}
+
+fn run_job(
+    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
+    document: NativeView<'_>,
+    job: Job<'_>,
+) -> Done {
+    let arena = DecodeArena::new();
+    let ctx = checkpoint.resume(&arena);
+    let serial_schedule = cadmpeg_core::parallelism::Schedule {
+        workers: 1,
+        ..cadmpeg_core::parallelism::Schedule::default()
+    };
+    let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        Compared::of(
+            &ctx,
+            document,
+            job.region.topologies(),
+            job.caches,
+            Some(serial_schedule),
+        )
+    }))
+    .ok()
+    .and_then(Result::ok);
+    let findings = compared.and_then(|compared| {
+        if compared.limited() {
+            None
+        } else {
+            let mut reported = Vec::new();
+            compared.report(job.holder, &mut reported);
+            Some(reported)
+        }
+    });
+    Done {
+        sent: job.sent,
+        at: job.at,
+        findings,
+        trace: ctx.take_trace(),
+    }
 }
 
 #[derive(Default)]
@@ -161,41 +199,10 @@ impl Drop for CloseOnDrop<'_, '_> {
     }
 }
 
-fn run_job<'a>(
-    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
-    document: NativeView<'_>,
-    job: Job<'a>,
-) -> Done<'a> {
-    let arena = DecodeArena::new();
-    let ctx = checkpoint.resume(&arena);
-    let serial_schedule = cadmpeg_core::parallelism::Schedule {
-        workers: 1,
-        ..cadmpeg_core::parallelism::Schedule::default()
-    };
-    let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of(
-            &ctx,
-            document,
-            job.region.topologies(),
-            job.caches,
-            Some(serial_schedule),
-        )
-    }))
-    .ok()
-    .and_then(Result::ok);
-    Done {
-        sent: job.sent,
-        at: job.at,
-        holder: job.holder,
-        compared,
-        trace: ctx.take_trace(),
-    }
-}
-
 struct WorkerQueue<'q, 'a> {
     shared: &'q SharedQueue<'a>,
     checkpoint: &'q cadmpeg_core::decode::DecodeCheckpoint,
-    inline_done: Vec<Done<'a>>,
+    inline_done: Vec<Done>,
 }
 
 /// Where a walk sends the change of each record it checks.
@@ -230,8 +237,17 @@ impl<'a> Checks<'_, '_, '_, 'a> {
         let rules = self.rules;
         let region = state.region_records(applied);
         let Some(worker_queue) = &mut self.queue else {
-            let mut compared =
-                Compared::of(rules.ctx, rules.document, region.topologies(), caches, None)?;
+            let serial_schedule = cadmpeg_core::parallelism::Schedule {
+                workers: 1,
+                ..cadmpeg_core::parallelism::Schedule::default()
+            };
+            let mut compared = Compared::of(
+                rules.ctx,
+                rules.document,
+                region.topologies(),
+                caches,
+                Some(serial_schedule),
+            )?;
             if compared.limited() {
                 let whole = state.whole_topologies(applied);
                 compared = Compared::of(rules.ctx, rules.document, whole, caches, None)?;
@@ -273,7 +289,9 @@ impl<'c, 'd> StateRules<'c, 'd> {
         found: &mut [Vec<Finding>],
         mut walk: impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let workers = workers.min(found.len());
+        // resource-cap: MAX_WORKERS = N
+        const MAX_WORKERS: usize = 2;
+        let workers = workers.min(MAX_WORKERS).min(found.len());
         if workers >= 2 {
             if let Some(walked) = self.on_workers(workers, found, &mut walk) {
                 return Ok(walked);
@@ -348,10 +366,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
         let mut done = all_done
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        if done
-            .iter()
-            .any(|done| done.compared.as_ref().is_none_or(Compared::limited))
-        {
+        if done.iter().any(|done| done.findings.is_none()) {
             return None;
         }
         done.sort_by_key(|done| done.sent);
@@ -359,8 +374,8 @@ impl<'c, 'd> StateRules<'c, 'd> {
             return None;
         }
         for done in done {
-            if let Some(compared) = done.compared {
-                compared.report(done.holder, &mut found[done.at]);
+            if let Some(mut reported) = done.findings {
+                found[done.at].append(&mut reported);
             }
         }
         Some(walked)

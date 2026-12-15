@@ -4,7 +4,7 @@
 use crate::eval::nurbs_projection::SupportFeet;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::eval::{
@@ -26,7 +26,7 @@ use crate::math::{Point2, Point3};
 use crate::topology::{Edge, Face};
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeContext, ForkOptions, Forked, ResourceLimit, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit, WorkBudget};
 
 /// Largest patch count along one parameter axis.
 // resource-cap: MAX_PATCHES = N
@@ -90,6 +90,7 @@ struct Drawn<'p> {
     item: usize,
     /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [Cell<usize>; 3],
+    exhausted_by_settle: [Cell<bool>; 3],
     samples: Cell<usize>,
     strict_interrupted: Cell<bool>,
     hard_interrupted: Cell<bool>,
@@ -129,14 +130,20 @@ impl<'c> FitEvaluation<'c> {
             .samples
             .through(drawn.item)
             .is_none_or(|total| total > pools.start.samples);
-        for (at, (((counter, drawn_work), sums), start)) in self
+        for (at, ((((counter, drawn_work), exhausted_here), sums), start)) in self
             .counters()
             .into_iter()
             .zip(&drawn.work)
+            .zip(&drawn.exhausted_by_settle)
             .zip(&pools.work)
             .zip(pools.start_work)
             .enumerate()
         {
+            // Once `settle` exhausted this counter, `counter.consumed()` includes the forfeited
+            // remainder (`self.limit`) rather than real work spent by this item.
+            if exhausted_here.get() {
+                continue;
+            }
             let spent = counter.consumed();
             // A counter's consumption only grows.
             if let Some(added) = spent.checked_sub(drawn_work.replace(spent)) {
@@ -145,18 +152,17 @@ impl<'c> FitEvaluation<'c> {
             let over = sums.through(drawn.item).is_none_or(|work| work > start);
             if starved {
                 drawn.hard_interrupted.set(true);
-                pools.samples_interrupted.store(true, Ordering::Relaxed);
                 if spent > 0 {
+                    exhausted_here.set(true);
                     counter.exhaust();
                 }
             } else if spent > 0 && over {
                 if at == 2 {
                     drawn.strict_interrupted.set(true);
-                    pools.strict_interrupted.store(true, Ordering::Relaxed);
                 } else {
                     drawn.hard_interrupted.set(true);
-                    pools.work_interrupted[at].store(true, Ordering::Relaxed);
                 }
+                exhausted_here.set(true);
                 counter.exhaust();
             }
         }
@@ -244,10 +250,6 @@ struct AheadPools {
     /// The export's work and budgets when the fits started, which each fit is allowed.
     start_work: [usize; 3],
     strict_initially_exhausted: bool,
-    work_interrupted: [AtomicBool; 2],
-    samples_interrupted: AtomicBool,
-    poles_interrupted: AtomicBool,
-    strict_interrupted: AtomicBool,
     start: FitBudget,
 }
 
@@ -309,10 +311,6 @@ impl AheadPools {
             poles: PrefixSums::new(items),
             start_work: work,
             strict_initially_exhausted,
-            work_interrupted: [AtomicBool::new(false), AtomicBool::new(false)],
-            samples_interrupted: AtomicBool::new(false),
-            poles_interrupted: AtomicBool::new(false),
-            strict_interrupted: AtomicBool::new(false),
             start: FitBudget::new(budget.samples, budget.poles),
         }
     }
@@ -337,10 +335,10 @@ impl AheadPools {
         mut fit: impl FnMut(&FitEvaluation<'_>, &mut FitBudget) -> T,
     ) -> Option<AheadFit<T>> {
         let (work, start) = (self.start_work, self.start);
-        if (work[required_work_counter] > 0
-            && self.work[required_work_counter]
+        if work[required_work_counter] == 0
+            || self.work[required_work_counter]
                 .through(item)
-                .is_none_or(|spent| spent >= work[required_work_counter]))
+                .is_none_or(|spent| spent >= work[required_work_counter])
             || self
                 .samples
                 .through(item)
@@ -372,6 +370,7 @@ impl AheadPools {
                     pools: self,
                     item,
                     work: Default::default(),
+                    exhausted_by_settle: Default::default(),
                     samples: Cell::new(0),
                     strict_interrupted: Cell::new(false),
                     hard_interrupted: Cell::new(false),
@@ -402,18 +401,6 @@ impl AheadPools {
                 return None;
             }
             let poles = start.poles - budget.poles;
-            if budget.samples_ran_out {
-                self.samples_interrupted.store(true, Ordering::Relaxed);
-            }
-            if budget.largest_grid > start.poles {
-                self.poles_interrupted.store(true, Ordering::Relaxed);
-            }
-            if evaluation.work.exhausted() {
-                self.work_interrupted[0].store(true, Ordering::Relaxed);
-            }
-            if evaluation.exact_curve_work.exhausted() {
-                self.work_interrupted[1].store(true, Ordering::Relaxed);
-            }
             let whole = !budget.samples_ran_out
                 && budget.largest_grid <= start.poles
                 && evaluation.refusal.get().is_none()
@@ -424,7 +411,6 @@ impl AheadPools {
                     || (!drawn.strict_interrupted.get()
                         && (!evaluation.strict_curve_work.exhausted() || relaxed(&fitted))));
             if !whole {
-                self.samples.sub(item, drawn.samples.replace(0));
                 return None;
             }
             self.poles.add(item, poles);
@@ -433,9 +419,7 @@ impl AheadPools {
                 .through(item)
                 .is_none_or(|total| total > start.poles)
             {
-                self.poles_interrupted.store(true, Ordering::Relaxed);
                 self.poles.sub(item, poles);
-                self.samples.sub(item, drawn.samples.replace(0));
                 return None;
             }
             return Some(AheadFit {
@@ -677,7 +661,7 @@ impl<'a> Approximator<'a> {
     }
 
     /// Fits `requests`, in the order they are expected to be asked for, on up to `workers`
-    /// worker threads in bounded waves, stopping once `samples` or `poles` are exhausted.
+    /// worker threads without wave barriers, sharing [`AheadPools`] prefix budgets.
     pub fn fit_requests_ahead_with_workers(
         &mut self,
         requests: &[AheadRequest<'_>],
@@ -691,6 +675,13 @@ impl<'a> Approximator<'a> {
         if workers < 2 || self.evaluation.context.resource_refusal().is_some() {
             return;
         }
+        let rem_work = self.evaluation.counters().map(WorkBudget::remaining);
+        if self.budget.samples == 0
+            || self.budget.poles == 0
+            || (rem_work[0] == 0 && rem_work[1] == 0)
+        {
+            return;
+        }
         let mut seen_surfaces = HashSet::new();
         let mut seen_exact = HashSet::new();
         let mut seen_sampled = HashSet::new();
@@ -699,18 +690,21 @@ impl<'a> Approximator<'a> {
             .copied()
             .filter(|request| match *request {
                 AheadRequest::Surface(surface) => {
-                    !self.failed_surfaces.contains(surface)
+                    rem_work[0] > 0
+                        && !self.failed_surfaces.contains(surface)
                         && !self.ahead.contains_key(surface)
                         && seen_surfaces.insert(surface)
                 }
                 AheadRequest::ExactIntersection(curve) => {
-                    !self.exact_intersections.contains_key(curve)
+                    rem_work[1] > 0
+                        && !self.exact_intersections.contains_key(curve)
                         && !self.exact_ahead.contains_key(curve)
                         && exact_intersection_chart(index, curve).is_some()
                         && seen_exact.insert(curve)
                 }
                 AheadRequest::Sampled(curve) => {
-                    !self.curves.contains_key(curve)
+                    rem_work[0] > 0
+                        && !self.curves.contains_key(curve)
                         && !self.sampled_ahead.contains_key(curve)
                         && index
                             .procedural_curves_for_curve(curve, StandardIndex)
@@ -725,60 +719,21 @@ impl<'a> Approximator<'a> {
                 }
             })
             .collect();
-
-        let wave_size = (2 * workers).max(16);
-        let mut ledger = AheadLedger {
-            rem_work: self.evaluation.counters().map(WorkBudget::remaining),
-            rem_samples: self.budget.samples,
-            rem_poles: self.budget.poles,
-            strict_exhausted: self.evaluation.strict_curve_work.exhausted(),
-        };
+        if filtered.len() < 2 {
+            return;
+        }
+        let pools = AheadPools::new(
+            filtered.len(),
+            rem_work,
+            self.evaluation.strict_curve_work.exhausted(),
+            self.budget,
+        );
         let (faces, edges) = (&self.faces, &self.edges);
-
-        for chunk in filtered.chunks(wave_size) {
-            if ledger.rem_samples == 0 || ledger.rem_poles == 0 {
-                break;
-            }
-            let wave: Vec<AheadRequest<'_>> = chunk
-                .iter()
-                .copied()
-                .filter(|request| match *request {
-                    AheadRequest::Surface(_) | AheadRequest::Sampled(_) => ledger.rem_work[0] > 0,
-                    AheadRequest::ExactIntersection(_) => ledger.rem_work[1] > 0,
-                })
-                .collect();
-            if wave.is_empty() {
-                if ledger.rem_work[0] == 0 && ledger.rem_work[1] == 0 {
-                    break;
-                }
-                continue;
-            }
-            if wave.len() < 2 {
-                continue;
-            }
-            let pools = AheadPools::new(
-                wave.len(),
-                ledger.rem_work,
-                ledger.strict_exhausted,
-                FitBudget::new(ledger.rem_samples, ledger.rem_poles),
-            );
-            let items: Vec<(usize, AheadRequest<'_>)> = wave.iter().copied().enumerate().collect();
-            let weights: Vec<u64> = wave
-                .iter()
-                .map(|&request| match request {
-                    AheadRequest::Surface(surface) => surface_ahead_weight(index, faces, surface),
-                    AheadRequest::ExactIntersection(_) => 5_000,
-                    AheadRequest::Sampled(_) => 2_000,
-                })
-                .collect();
-            let forks = self.evaluation.context.fork_each_with(
-                ForkOptions {
-                    workers,
-                    max_inflight_weight: None,
-                },
-                &items,
-                |&(item, _)| weights[item],
-                |context, &(item, request)| match request {
+        let items: Vec<(usize, AheadRequest<'_>)> = filtered.iter().copied().enumerate().collect();
+        let forks =
+            self.evaluation
+                .context
+                .fork_each(workers, &items, |context, &(item, request)| match request {
                     AheadRequest::Surface(surface) => Some(AheadResult::Surface(pools.run(
                         context,
                         item,
@@ -813,42 +768,33 @@ impl<'a> Approximator<'a> {
                             })
                         },
                     ))),
-                },
-            );
-            let mut ledger_broken = false;
-            for ((item, request), forked) in wave.into_iter().enumerate().zip(forks) {
-                match request {
-                    AheadRequest::Surface(surface) => {
-                        let forked = forked.map(|result| match result {
-                            AheadResult::Surface(value) => value,
-                            AheadResult::Curve(_) => None,
-                        });
-                        if !ledger_broken {
-                            ledger_broken =
-                                !ledger.advance(forked.value.as_ref(), &pools, item, false);
-                        }
+                });
+        for (request, forked) in filtered.into_iter().zip(forks) {
+            match request {
+                AheadRequest::Surface(surface) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Surface(value) => value,
+                        AheadResult::Curve(_) => None,
+                    });
+                    if forked.value.is_some() {
                         self.ahead.insert(surface.to_owned(), forked);
                     }
-                    AheadRequest::ExactIntersection(curve) => {
-                        let forked = forked.map(|result| match result {
-                            AheadResult::Curve(value) => value,
-                            AheadResult::Surface(_) => None,
-                        });
-                        if !ledger_broken {
-                            ledger_broken =
-                                !ledger.advance(forked.value.as_ref(), &pools, item, true);
-                        }
+                }
+                AheadRequest::ExactIntersection(curve) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Curve(value) => value,
+                        AheadResult::Surface(_) => None,
+                    });
+                    if forked.value.is_some() {
                         self.exact_ahead.insert(curve.to_owned(), forked);
                     }
-                    AheadRequest::Sampled(curve) => {
-                        let forked = forked.map(|result| match result {
-                            AheadResult::Curve(value) => value,
-                            AheadResult::Surface(_) => None,
-                        });
-                        if !ledger_broken {
-                            ledger_broken =
-                                !ledger.advance(forked.value.as_ref(), &pools, item, false);
-                        }
+                }
+                AheadRequest::Sampled(curve) => {
+                    let forked = forked.map(|result| match result {
+                        AheadResult::Curve(value) => value,
+                        AheadResult::Surface(_) => None,
+                    });
+                    if forked.value.is_some() {
                         self.sampled_ahead.insert(curve.to_owned(), forked);
                     }
                 }
@@ -890,98 +836,6 @@ impl<'a> Approximator<'a> {
         self.budget.samples -= ahead.samples;
         self.budget.poles -= ahead.poles;
         Some(ahead)
-    }
-}
-
-struct AheadLedger {
-    rem_work: [usize; 3],
-    rem_samples: usize,
-    rem_poles: usize,
-    strict_exhausted: bool,
-}
-
-impl AheadLedger {
-    fn mark_exhausted<T>(
-        &mut self,
-        ahead: Option<&AheadFit<T>>,
-        pools: &AheadPools,
-        item: usize,
-        is_exact_intersection: bool,
-    ) {
-        if pools.samples_interrupted.load(Ordering::Relaxed)
-            || ahead.is_some_and(|fit| fit.samples > self.rem_samples)
-        {
-            self.rem_samples = 0;
-        }
-        if pools.poles_interrupted.load(Ordering::Relaxed)
-            || ahead.is_some_and(|fit| fit.largest_grid > self.rem_poles)
-        {
-            self.rem_poles = 0;
-        }
-        for (at, interrupted) in pools.work_interrupted.iter().enumerate() {
-            if interrupted.load(Ordering::Relaxed)
-                || ahead.is_some_and(|fit| fit.work[at] > self.rem_work[at])
-                || (pools.start_work[at] > 0
-                    && pools.work[at]
-                        .through(item)
-                        .is_none_or(|spent| spent >= pools.start_work[at]))
-            {
-                self.rem_work[at] = 0;
-            }
-        }
-        if !self.strict_exhausted
-            && is_exact_intersection
-            && (ahead.is_some_and(|fit| {
-                fit.strict_exhausted || (pools.start_work[2] > 0 && fit.work[2] > self.rem_work[2])
-            }) || (pools.start_work[2] > 0
-                && (pools.strict_interrupted.load(Ordering::Relaxed)
-                    || pools.work[2]
-                        .through(item)
-                        .is_none_or(|spent| spent >= pools.start_work[2]))))
-        {
-            self.strict_exhausted = true;
-            self.rem_work[2] = 0;
-        }
-    }
-
-    fn advance<T>(
-        &mut self,
-        value: Option<&AheadFit<T>>,
-        pools: &AheadPools,
-        item: usize,
-        is_exact_intersection: bool,
-    ) -> bool {
-        let Some(ahead) = value else {
-            self.mark_exhausted::<T>(None, pools, item, is_exact_intersection);
-            return false;
-        };
-        let strict_matches = if ahead.assumed_strict_exhausted {
-            self.strict_exhausted
-        } else if ahead.used_strict || ahead.strict_exhausted || ahead.work[2] > 0 {
-            !self.strict_exhausted
-        } else {
-            true
-        };
-        let affordable = strict_matches
-            && ahead.work.iter().enumerate().all(|(at, &work)| {
-                work == 0 || ((at != 2 || !self.strict_exhausted) && work <= self.rem_work[at])
-            })
-            && ahead.samples <= self.rem_samples
-            && ahead.largest_grid <= self.rem_poles;
-        if !affordable {
-            self.mark_exhausted(Some(ahead), pools, item, is_exact_intersection);
-            return false;
-        }
-        for (rem, work) in self.rem_work.iter_mut().zip(ahead.work) {
-            *rem -= work;
-        }
-        if ahead.strict_exhausted {
-            self.strict_exhausted = true;
-            self.rem_work[2] = 0;
-        }
-        self.rem_samples -= ahead.samples;
-        self.rem_poles -= ahead.poles;
-        true
     }
 }
 
@@ -1159,6 +1013,26 @@ impl Approximator<'_> {
         let (owner, chart, cache) = exact_intersection_chart(index, curve)?;
         chart_ending_on_edge_vertices(index, self.edges.get(owner), chart, cache)
             .map(SolvedCurveGeometry::Nurbs)
+    }
+
+    /// Fit a carrier with the edge's residual limit in model length units.
+    pub fn curve_with_residual_limit(
+        &mut self,
+        curve: &str,
+        tolerance: crate::scalar::PositiveLength,
+    ) -> Option<SolvedCurveGeometry> {
+        let ir = self.ir;
+        let index = &*self
+            .index
+            .get_or_insert_with(|| ModelIndex::new_model_only(ir));
+        sample_curve_with_limit(
+            index,
+            &self.edges,
+            &self.evaluation,
+            &mut self.budget,
+            curve,
+            tolerance.get(),
+        )
     }
 
     /// A sampled B-spline carrier for a procedural curve, sampled once.
@@ -1341,7 +1215,24 @@ fn sample_curve(
     budget: &mut FitBudget,
     curve: &str,
 ) -> Option<SolvedCurveGeometry> {
-    let tolerance = ir.tolerances.linear.get() * TOLERANCE_FRACTION;
+    sample_curve_with_limit(
+        index,
+        edges,
+        evaluation,
+        budget,
+        curve,
+        ir.tolerances.linear.get() * TOLERANCE_FRACTION,
+    )
+}
+
+fn sample_curve_with_limit(
+    index: &ModelIndex<'_>,
+    edges: &CurveEdges<'_>,
+    evaluation: &FitEvaluation<'_>,
+    budget: &mut FitBudget,
+    curve: &str,
+    tolerance: f64,
+) -> Option<SolvedCurveGeometry> {
     let procedural = index
         .procedural_curves_for_curve(curve, StandardIndex)?
         .first()?;
@@ -2003,44 +1894,6 @@ fn chart_ending_on_edge_vertices(
             .min_by(|a, b| a.distance(point).total_cmp(&b.distance(point)))
             .unwrap_or(point)
     })
-}
-
-/// Deterministic static weight for scheduling `surface` in [`Approximator::fit_ahead_with_workers`].
-fn surface_ahead_weight(index: &ModelIndex<'_>, faces: &SurfaceFaces<'_>, surface: &str) -> u64 {
-    let Some(procedural) = index.procedural_surface_for_surface(surface, StandardIndex) else {
-        return 100;
-    };
-    let face_count = index
-        .surfaces(surface, StandardIndex)
-        .and_then(|owner| u64::try_from(faces.get(&owner.id).len()).ok())
-        .unwrap_or(0);
-    let base: u64 = match procedural.definition() {
-        ProceduralSurfaceDefinition::Blend(_)
-            if blend_has_free_form_support(index, procedural.definition()) =>
-        {
-            100_000
-        }
-        ProceduralSurfaceDefinition::Blend(_) if is_spine_blend(procedural.definition()) => 50_000,
-        ProceduralSurfaceDefinition::Blend(_)
-        | ProceduralSurfaceDefinition::G2Blend(_)
-        | ProceduralSurfaceDefinition::RevisionG2Blend { .. }
-        | ProceduralSurfaceDefinition::VariableBlend(_) => 20_000,
-        ProceduralSurfaceDefinition::Offset(_)
-        | ProceduralSurfaceDefinition::Loft(_)
-        | ProceduralSurfaceDefinition::CompoundLoft(_)
-        | ProceduralSurfaceDefinition::RevisionCompoundLoft { .. }
-        | ProceduralSurfaceDefinition::ScaledCompoundLoft(_)
-        | ProceduralSurfaceDefinition::Skin(_)
-        | ProceduralSurfaceDefinition::Net(_) => 10_000,
-        ProceduralSurfaceDefinition::LinearSweep(_)
-        | ProceduralSurfaceDefinition::Ruled { .. }
-        | ProceduralSurfaceDefinition::Sum(_) => 1_000,
-        _ => 500,
-    };
-    face_count
-        .checked_mul(64)
-        .and_then(|extra| base.checked_add(extra))
-        .unwrap_or(base)
 }
 
 /// Whether a surface is a blend without a stored section cache.

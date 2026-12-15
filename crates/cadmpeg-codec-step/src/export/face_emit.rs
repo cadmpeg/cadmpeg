@@ -311,21 +311,22 @@ impl<'a> ModelTables<'a> {
         if jobs.len() < 2 {
             return;
         }
+        let support_feet =
+            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
         let forks = context.fork_each(workers, &jobs, |fork_ctx, job| {
-            let value =
-                std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default()
-                    .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| {
-                            self.directed_use_range(
-                                fork_ctx,
-                                job.pcurve,
-                                job.parameter_range,
-                                job.surface,
-                                job.edge,
-                            )
-                        })
+            let value = support_feet
+                .scope(|| {
+                    cadmpeg_ir::eval::with_section_memo(|| {
+                        self.directed_use_range(
+                            fork_ctx,
+                            job.pcurve,
+                            job.parameter_range,
+                            job.surface,
+                            job.edge,
+                        )
                     })
-                    .ok()?;
+                })
+                .ok()?;
             Some(value)
         });
         self.precomputed_directed_ranges

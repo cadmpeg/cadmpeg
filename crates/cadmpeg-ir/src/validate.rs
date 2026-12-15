@@ -320,7 +320,7 @@ fn run_passes(
 /// The most worker threads one run of passes starts. One pass bounds a run's
 /// wall time, so more workers would only hold more passes' working memory at
 /// once.
-const WORKERS: usize = 8;
+const WORKERS: usize = 4;
 
 /// The records of a document from which its passes start on worker threads
 /// without a serial span. The first pass of a larger document runs past the
@@ -433,13 +433,16 @@ fn run_passes_on(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append(&mut ran);
     };
+    let run_local_in_join = matches!(scope, Scope::Verdict(_));
     cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
-        for (at, pass) in rest.iter().enumerate() {
-            if let Work::Local(run) = &pass.work {
-                if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
-                    results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
-                        run(ctx, findings)
-                    }));
+        if run_local_in_join {
+            for (at, pass) in rest.iter().enumerate() {
+                if let Work::Local(run) = &pass.work {
+                    if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
+                        results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
+                            run(ctx, findings)
+                        }));
+                    }
                 }
             }
         }
@@ -453,6 +456,11 @@ fn run_passes_on(
     }
     for (at, result) in results.into_iter().enumerate() {
         match result {
+            None if matches!(rest[at].work, Work::Local(_)) && !run_local_in_join => {
+                if run_serial(ctx, scope, &rest[at], findings)? {
+                    return Ok(());
+                }
+            }
             Some(_) if rest[at].reads_any(findings) => {
                 if run_serial(ctx, scope, &rest[at], findings)? {
                     return Ok(());
@@ -547,7 +555,19 @@ fn validate_model_with_index<'ir>(
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
-            check_topology_rules(ctx, ids, ids.native_view(), true, scope, None, findings)
+            let nested_schedule = cadmpeg_core::parallelism::Schedule {
+                workers: cadmpeg_core::parallelism().min(2),
+                ..cadmpeg_core::parallelism::Schedule::default()
+            };
+            check_topology_rules(
+                ctx,
+                ids,
+                ids.native_view(),
+                true,
+                scope,
+                Some(nested_schedule),
+                findings,
+            )
         })
         .first(),
         Pass::plain(&["annotations_native"], |findings| {
@@ -638,6 +658,9 @@ fn check_topology_rules(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir();
+    let item_workers = schedule
+        .is_some_and(cadmpeg_core::parallelism::Schedule::runs_serially)
+        .then_some(1);
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
             check_coedge_pairing(ir, findings)
@@ -685,14 +708,14 @@ fn check_topology_rules(
             check_surface_curve_fit_home(ir, findings);
         }),
         Pass::new(&["geometry_consistency"], move |ctx, findings| {
-            check_edge_endpoint_consistency(ctx, index, findings)
+            check_edge_endpoint_consistency(ctx, index, findings, item_workers)
         })
         .first(),
         // The pcurve and procedural support comparisons share one allowance
         // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
             let evaluations = crate::eval::admission::ModelEvaluationPass::new();
-            check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
+            check_pcurve_surface_consistency(ctx, index, &evaluations, findings, item_workers)?;
             if caches && !superseded() {
                 check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
             }
@@ -773,48 +796,8 @@ fn validate_with_annotations<'a>(
     additional: impl IntoIterator<Item = &'a str>,
     model: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
 ) -> Result<ValidationReport, CodecError> {
-    let additional: Vec<&str> = additional.into_iter().collect();
-    let check = |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
-        validate_annotations(ctx, ids, annotations, additional.iter().copied(), findings)
-    };
-    if cadmpeg_core::parallelism::Schedule::default().runs_serially()
-        || record_count(ids.ir()) < EAGER_RECORDS
-    {
-        let mut report = model(ctx)?;
-        check(ctx, &mut report.findings)?;
-        return Ok(report);
-    }
-    let checkpoint = ctx.checkpoint();
-    let claimed = std::sync::atomic::AtomicBool::new(false);
-    let worker_result = std::sync::Mutex::new(None);
-    #[cfg(test)]
-    let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-    let run_check_once = || {
-        if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return;
-        }
-        #[cfg(test)]
-        let _restore_cap = EvaluationCapGuard::install(cap);
-        let detached = run_detached(&checkpoint, check);
-        *worker_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
-    };
-    let report = cadmpeg_core::parallelism::join_pool(1, &run_check_once, || model(ctx));
-    let mut report = report?;
-    if let Some(detached) = worker_result
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
-        match detached {
-            (Ok(()), mut found, trace) if ctx.accept_trace(&trace) => {
-                report.findings.append(&mut found);
-            }
-            _ => check(ctx, &mut report.findings)?,
-        }
-    } else {
-        check(ctx, &mut report.findings)?;
-    }
+    let mut report = model(ctx)?;
+    validate_annotations(ctx, ids, annotations, additional, &mut report.findings)?;
     Ok(report)
 }
 
@@ -850,7 +833,6 @@ fn validate_model_with_annotations(
     scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    index.warm_procedural();
     validate_with_annotations(ctx, &index, annotations, std::iter::empty(), |ctx| {
         validate_model_with_index(ctx, ir, &index, scope)
     })
@@ -863,7 +845,6 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        index.warm_procedural();
         validate_model_with_index(ctx, ir, &index, Scope::All)
     })
 }
@@ -879,7 +860,6 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    index.warm_procedural();
     validate_model_with_index(ctx, ir, &index, Scope::All)
 }
 
@@ -908,7 +888,6 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     source_fidelity: &SourceFidelity,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    index.warm_procedural();
     let mut report = validate_with_annotations(
         ctx,
         &index,
