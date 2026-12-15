@@ -28,7 +28,11 @@ pub(crate) fn is_drawing<'a>(
     let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
         return Ok(false);
     };
-    let bytes = snapshot.open(ctx, entry)?;
+    let bytes = match snapshot.open(ctx, entry) {
+        Ok(bytes) => bytes,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(false),
+    };
     Ok(TypeTable::parse(bytes.window()).is_some_and(|types| {
         (0..=u16::MAX).any(|form| types.class_name(form, 0) == Some("JSheets Object"))
     }))
@@ -50,7 +54,17 @@ pub(crate) fn project<'a>(
             losses.push(Loss::DrawingSheetPrefixUnread.note(format!("missing {path}")));
             return Ok(());
         };
-        streams.push(snapshot.open(ctx, entry)?);
+        match snapshot.open(ctx, entry) {
+            Ok(stream) => streams.push(stream),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                losses.push(
+                    Loss::DrawingSheetPrefixUnread
+                        .note(format!("the {path} stream could not be read: {error}")),
+                );
+                return Ok(());
+            }
+        }
     }
     let (Some(map), Some(types)) = (
         SpaceMap::parse(streams[0].window()),
