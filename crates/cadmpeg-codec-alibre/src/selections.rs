@@ -384,9 +384,8 @@ impl Selections {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
+            target: PickTarget::Entity(TopoName::Meeting {
                 faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
-                ends: BTreeSet::new(),
                 index: None,
             }),
             context: None,

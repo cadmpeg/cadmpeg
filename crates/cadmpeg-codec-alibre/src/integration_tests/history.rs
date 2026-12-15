@@ -1441,3 +1441,61 @@ mod synthetic {
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
     }
 }
+
+#[test]
+fn variable_fillet_start_resolves_to_one_sketch_plane_vertex() {
+    let mut unresolved = Vec::new();
+    for (file, bytes) in super::specimens().into_iter().filter(|(file, _)| {
+        matches!(
+            *file,
+            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed"
+        )
+    }) {
+        let result = decode(bytes);
+        let ir = result.ir();
+        let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+            panic!("fillet");
+        };
+        let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+            panic!("one edge set");
+        };
+        let Some(FilletSize::Variable(stations)) = &section.size else {
+            panic!("variable radius");
+        };
+        let start = stations.chain_start.as_ref().expect("chain start");
+        let Picks::Named(picks) = &start.picks else {
+            panic!("named chain start");
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("one chain start pick");
+        };
+        let PickTarget::Entity(name @ TopoName::Meeting { faces, index: None }) = &pick.target
+        else {
+            panic!("vertex named by meeting faces");
+        };
+        assert_eq!(faces.len(), 3);
+        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+        assert!(report
+            .findings
+            .iter()
+            .all(|finding| !finding.rule.as_str().contains("chain")));
+        let vertices = cadmpeg_ir::validate::named_vertices(ir, name);
+        eprintln!("{file}: {} vertices: {vertices:?}", vertices.len());
+        if vertices.len() != 1 {
+            unresolved.push(file);
+            continue;
+        }
+        let vertex = vertices[0];
+        let point = ir
+            .geometry
+            .points
+            .iter()
+            .find(|p| p.id == vertex.point)
+            .unwrap();
+        close(point.position().get().z, 0.0);
+    }
+    assert!(
+        unresolved.is_empty(),
+        "unresolved chain starts: {unresolved:?}"
+    );
+}

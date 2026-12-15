@@ -456,9 +456,8 @@
                                   "target": {
                                     "kind": "entity",
                                     "value": {
-                                      "kind": "bounded",
+                                      "kind": "meeting",
                                       "value": {
-                                        "ends": [],
                                         "faces": [
                                           {
                                             "kind": "generated",
@@ -6241,7 +6240,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "9ea79e175c0944669fcc0a6265ccf52aef43a1f2765a618109934df5b0b9bb0e",
+    "content_digest": "d0a9f13e6c723c7996c56298531b531a42e301f48eac2fd9f5d4a55ec25a5062",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},
