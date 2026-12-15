@@ -1190,10 +1190,17 @@ offset = 15
 size = 1
 note = "§9.2 states no field between the pattern role and the state word."
 
-[[record.gap]]
+[[record.field]]
+name = "state"
 offset = 16
-size = 97
-note = "The state word of §9.2 is not decoded into a field; §9.2 states no other field before the site identifier."
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |"
+
+[[record.gap]]
+offset = 20
+size = 93
+note = "§9.2 states no other field between the state word and the site identifier."
 
 [[record.field]]
 name = "site"

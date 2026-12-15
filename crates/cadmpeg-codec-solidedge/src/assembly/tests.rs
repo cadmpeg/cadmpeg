@@ -502,7 +502,7 @@ fn occurrence_grounding_states_are_transferred() {
 
 #[test]
 fn unread_assembly_storage_keeps_the_decode() {
-    for name in ["PSMspacemap", "PSMtypetable"] {
+    for name in ["0x00000000", "PSMtypetable"] {
         let mut bytes =
             assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
         let encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
