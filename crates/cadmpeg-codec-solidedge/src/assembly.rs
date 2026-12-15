@@ -10,7 +10,7 @@
 //! assembly's own folder, which the decode does not know. A moniker that does
 //! not read leaves the definition without a path. An occurrence that does not
 //! read adds `assembly.occurrence-unread`, a site whose link does not read adds
-//! `assembly.reference-unread`, and a document whose visibility table (§9.4)
+//! `assembly.reference-unread`, and a document whose visibility table (§9.12)
 //! is absent or does not read adds `assembly.visibility-unread` once. A
 //! document with no references collection adds nothing.
 //!
@@ -51,13 +51,13 @@ const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;
 /// The word that follows a moniker path (§9.3).
 const PATH_END: u16 = 0xFFFF;
-/// The stream that lists the hidden occurrences (§9.4).
+/// The stream that lists the hidden occurrences (§9.12).
 const VISIBILITY_STREAM: &str = "IOT/Default";
-/// Offset of the record count of the visibility table, after its header (§9.4).
+/// Offset of the record count of the visibility table, after its header (§9.12).
 const VISIBILITY_COUNT_AT: usize = 104;
-/// Length of one hidden-occurrence record (§9.4).
+/// Length of one hidden-occurrence record (§9.12).
 const VISIBILITY_RECORD_LEN: usize = 12;
-/// Offset of the occurrence identifier within a record (§9.4).
+/// Offset of the occurrence identifier within a record (§9.12).
 const VISIBILITY_ID_AT: usize = 8;
 
 /// Largest deviation of a rotation entry from an orthonormal matrix.

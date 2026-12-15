@@ -869,7 +869,7 @@ A second file moniker of the same layout follows in the stream. Its up-level
 count is `1` and its path is relative to the folder of the assembly
 document.
 
-### 9.4 Occurrence visibility
+### 9.12 Occurrence visibility
 
 The stream `IOT/Default` of an assembly states which occurrences are hidden.
 It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
@@ -893,183 +893,7 @@ clear for a shown one. Hiding an occurrence does not change its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` or `PSMroots`. The
 stream `JVisibleData` does not state visibility.
 
-## 10. Sheet metal
-
-### 10.1 Variable table
-
-The stream `CustomPropertyVariableInfo` lists the document variables that
-the software defines. It starts with a `u32` record count `n` and a `u32`
-version `1`. `n` records of 24 bytes follow:
-
-| Offset | Field |
-| ---: | --- |
-| 0 | `u32` key |
-| 4 | `u32` index |
-| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
-| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
-| 14 | `u16` zero |
-| 16 | `f64` value, equal to the value of the referenced object |
-
-The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
-other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
-document (`.psm`) lists indices 2 to 13. An assembly document lists no
-record. The indices are:
-
-| Index | Variable |
-| ---: | --- |
-| 2 | density |
-| 3 | accuracy |
-| 4 | material thickness |
-| 5 | bend radius |
-| 6 | relief width |
-| 7 | relief length |
-| 8 | neutral factor |
-| 9 | minimum arc length |
-| 10 | deviational tolerance |
-| 11 | bend deduction |
-| 12 | bend allowance |
-| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
-
-The referenced object of a variable also stores the variable name as
-UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
-surface from the inside of a bend, as a fraction of the thickness.
-
-The bend method selects the variable that sets the flat length of a bend:
-method `0` the neutral factor, method `1` the bend deduction and method `2`
-the bend allowance. The three variables keep their values under every
-method. The bend method and the three values do not depend on a flange angle
-or the material thickness. The referenced object of the bend method stores the
-UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
-
-A bend of inside radius `r` in material of thickness `t` and bend sweep
-angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
-The bend sweep angle is 180 degrees minus the flange angle, the angle between
-the flange and the tab. Let `a` and `b` be the lengths of the two faces that
-meet at the bend, each measured on the outer surface to the intersection of the
-two outer surfaces. The flat length `L` along the bend direction is
-`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
-
-| Method | `B` |
-| ---: | --- |
-| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
-| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
-| 2 | the bend allowance |
-
-### 10.2 Base tab
-
-A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
-profile at the §5.3 position, the identifier of the material-thickness
-variable object (§10.1) 100 bytes after the end of its function name, and a
-side `Double Value Object` 128 bytes after the end of its function name.
-The base tab is a flat sheet of the material thickness over the region of
-its profile. Side `2` puts the material along the profile normal `A`
-(§5.1) and side `1` against it.
-
-### 10.3 Flange
-
-A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores these
-object identifiers after the end of its function name (§4.2):
-
-| Bytes after the name | Object |
-| ---: | --- |
-| 40 | the `CLSID_JMPart` feature that precedes this flange in the part |
-| 72 | the `CLSID_JMTopologyProxy` edge selection (§7.6) |
-| 100 | `CLSID_JDim` flange length |
-| 128 | `CLSID_JDim` entered angle |
-| 156 | `Double Value Object` material thickness, the document variable of §10.1 index 4 |
-| 184 | `Double Value Object` extent kind |
-| 212 | `Double Value Object` material side |
-| 240 | `Double Value Object` side |
-| 296 | `Double Value Object` inside bend radius |
-| 324 | `Double Value Object` neutral factor |
-| 380 | `Double Value Object` relief width |
-| 408 | `Double Value Object` relief length |
-| 440 | `Double Value Object` offset kind, `44` |
-| 492 | `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` |
-| 496 | `Double Value Object` relief type, where the extent kind is `134` |
-| 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |
-| 520 | `Double Value Object` relief type, where the extent kind is `135` |
-| 540 | `Double Value Object` relief type, where the extent kind is `138`, `139` or `140` |
-| 832 | `Double Value Object` bend method, the document variable of §10.1 index 13 |
-| 860 | `Double Value Object` bend deduction, the document variable of §10.1 index 11 |
-| 888 | `Double Value Object` bend allowance, the document variable of §10.1 index 12 |
-
-The slots from offset 492 on are 24 bytes later where the extent kind is
-`135` than where it is `134`, and 44 bytes later where the extent kind is
-`138`, `139` or `140`. The slots at offsets 832, 860 and 888 are
-those of the extent kind `134` layout; where the extent kind is `138`, `139`
-or `140` the bend method, bend deduction and bend allowance slots lie at
-offsets 876, 904 and 932. The feature holds one edge. A flange
-that follows another flange in the part names that flange at offset 40.
-
-The extent kind is `134` for the full length of the edge and `135` for a
-width centred on the edge. The partial width is the stored whole-edge proxy
-and a `CLSID_JDim` at offset 492; the file stores no offset from either end
-of the edge. The side value `2` turns the flange towards the normal of the
-base face and the side value `1` turns it against that normal. The material
-side is `1` for material inside, `2` for material outside and `9` for bend
-outside. The flange stores no thickness side. The relief type is `53` for no
-relief, `51` for a square relief and `52` for a round relief.
-
-The extent kind `140` is the part of the edge that remains after a setback
-from each end. The `CLSID_JDim` at offset 492 stores the setback from the
-start of the edge and the `CLSID_JDim` at offset 512 stores the setback from
-the end of the edge. The start of the edge is the end that the edge proxy
-(§7.6) names as its start point. The flange spans the edge length less both
-setbacks. A setback is not negative. The stored edge proxy is the whole edge.
-
-The extent kinds `138` and `139` are a width along the edge that starts at an
-offset from one end of the edge. The `CLSID_JDim` at offset 492 stores the
-offset and the `CLSID_JDim` at offset 512 stores the width. The stored edge
-proxy is the whole edge. The offset of the extent kind `138` counts from the
-start of the edge (§7.6) and the width runs towards the end of the edge. The
-offset of the extent kind `139` counts from the end of the edge and the width
-runs towards the start of the edge. The offset and the width are independent
-of the edge length: the setback from the other end is the edge length less the
-offset and the width.
-
-The relief width and the relief length dimension the notch that the relief
-cuts in the base at each end of the flange width. The notch lies outside the
-flange width along the edge and cuts the full thickness. The relief width is
-the extent of the notch along the edge, from the end of the flange width away
-from the flange. The relief length is the extent of the notch across the edge,
-from the line where the bend meets the base face, away from the edge, to the
-far line of the notch. The notch also removes the bend and the base between
-that line and the edge. A relief length of zero ends the notch at that line.
-A square relief ends the notch at the far line. A round relief adds to the
-notch a half-round end of diameter equal to the relief width, centred on the
-far line and lying beyond it.
-
-The length `CLSID_JDim` stores the flange length. The length runs from the
-outer sharp, the intersection of the outer faces of the base and the flange,
-to the top of the flange. The angle `CLSID_JDim` stores the entered angle
-`a`; the flange turns through the angle pi - `a` from the plane of the face
-that bounds the edge.
-
-The values at offsets 296, 324, 380, 408, 832, 860 and 888 are variable
-objects of the flange, each a `Double Value Object` that holds the value of the
-flange. A flange variable follows the document variable of the same name
-(§10.1) when the two are related by one `Assoc subsystem Standard
-Relation implementation` object of 161 bytes. The `u32` at object offset 99
-is the identifier of the flange object. The `u32` at object offset 127 is
-the identifier of the document variable object (§10.1). A variable that has a
-relation follows the document variable and holds its value. A variable that
-has no relation is set on the flange and holds its own number. The `u16` at
-object offset 18 of the objects at offsets 296, 324, 380 and 408 is `149`
-where a relation binds the object and `157` where none does.
-
-The bend-method object at offset 832 stores the same UTF-16 text as the
-document bend-method object (§10.1). A flange with its own bend method has no
-relation object for its bend-method variable and none for the variable of that
-method (neutral factor, bend deduction or bend allowance); the relation
-objects of its other variables remain. Its variable of the selected method
-holds the value of the flange, and the document variable keeps its own value.
-
-A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
-record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
-and the `f64` at object offset 382 + 93`k` is the bend angle pi - `a`.
-
-## 11. Kernel stream map
+## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
 has the path `PARASOLID/STREAM<n>.P_B`, where `<n>` is a stream index of one or
@@ -1083,7 +907,7 @@ not. Each stream has its own transmit header and node-index space.
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
 including `JAsmRefAttr` and `JAsmPhysicalPropertiesAttr`.
 
-## 12. Transmit envelope
+## 11. Transmit envelope
 
 A kernel stream starts with the Parasolid text header. Header lines end with
 LF. Named text fields use `KEY=VALUE;`. The header has `**PART1;`, `**PART2;`,
@@ -1114,7 +938,7 @@ lists of a direct schema without established lists" in
 [`parasolid-open-items.md`](parasolid-open-items.md) states, and the partition
 charges `kernel.schema-fields-assumed`.
 
-## 13. Geometry
+## 12. Geometry
 
 Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
@@ -1188,7 +1012,7 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-### 13.1 Body role
+### 12.1 Body role
 
 A BODY owns one ATTRIBUTE whose definition is named `MONIKER/BODY_ID_ATTRIB`.
 The `identifier` pointer of the ATTRIB_DEF node names a KEY node, and the
@@ -1205,14 +1029,14 @@ a closed construction body to a design body changes the role number from 96 to
 
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
-the entry ordinal of §13.2.
+the entry ordinal of §12.2.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
 
-### 13.2 Body entries of PartsLiteData
+### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
 bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
@@ -1241,7 +1065,7 @@ the feature name, `32 + 2n`.
 
 The body name changes when the body is renamed; the feature name does not.
 
-The entry kind agrees with the role number of §13.1: kinds 1 and 15 for role
+The entry kind agrees with the role number of §12.1: kinds 1 and 15 for role
 number 86 and kind 2 for role number 96. A sheet-metal body is a design
 body. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
@@ -1254,7 +1078,7 @@ features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
-### 13.3 Body records of CLSID_JMPartOwner
+### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
 offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
@@ -1292,14 +1116,14 @@ UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
 
 Bit `0x20` of the flags byte is set in the first record of a document with
 two or more design bodies. The display bit and bit `0x0800` of the flag word
-of the §13.2 entry with the same body identifier hold the same state. The
+of the §12.2 entry with the same body identifier hold the same state. The
 feature object is the object that created the body: of class
 `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
 document with `k` construction bodies holds `k` such objects. A sheet-metal
 body is a design body. The body ordinal of a named record equals the number
 in its default name.
 
-## 14. Document version declarations
+## 13. Document version declarations
 
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
@@ -1309,6 +1133,182 @@ A navigator that lists items but states no feature charges
 `feature.storage-unread`. Unknown body role numbers retain design geometry
 and charge `body.role-assumed` with the number. A present empty or unreadable
 `PartsLiteData` stream charges `body.display-unread`. The decoder states the body name
-of §13.2 as the name of the body with the same identifier and charges
+of §12.2 as the name of the body with the same identifier and charges
 `body.name-assumed`: the body name and the display name agree in every
 document read, so the entry does not separate them.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
+
+The stream `CustomPropertyVariableInfo` lists the document variables that
+the software defines. It starts with a `u32` record count `n` and a `u32`
+version `1`. `n` records of 24 bytes follow:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` key |
+| 4 | `u32` index |
+| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
+| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
+| 14 | `u16` zero |
+| 16 | `f64` value, equal to the value of the referenced object |
+
+The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
+other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
+document (`.psm`) lists indices 2 to 13. An assembly document lists no
+record. The indices are:
+
+| Index | Variable |
+| ---: | --- |
+| 2 | density |
+| 3 | accuracy |
+| 4 | material thickness |
+| 5 | bend radius |
+| 6 | relief width |
+| 7 | relief length |
+| 8 | neutral factor |
+| 9 | minimum arc length |
+| 10 | deviational tolerance |
+| 11 | bend deduction |
+| 12 | bend allowance |
+| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+
+The referenced object of a variable also stores the variable name as
+UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
+surface from the inside of a bend, as a fraction of the thickness.
+
+The bend method selects the variable that sets the flat length of a bend:
+method `0` the neutral factor, method `1` the bend deduction and method `2`
+the bend allowance. The three variables keep their values under every
+method. The bend method and the three values do not depend on a flange angle
+or the material thickness. The referenced object of the bend method stores the
+UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
+
+A bend of inside radius `r` in material of thickness `t` and bend sweep
+angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
+The bend sweep angle is 180 degrees minus the flange angle, the angle between
+the flange and the tab. Let `a` and `b` be the lengths of the two faces that
+meet at the bend, each measured on the outer surface to the intersection of the
+two outer surfaces. The flat length `L` along the bend direction is
+`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
+
+| Method | `B` |
+| ---: | --- |
+| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
+| 2 | the bend allowance |
+
+### 15.2 Base tab
+
+A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
+profile at the §5.3 position, the identifier of the material-thickness
+variable object (§15.1) 100 bytes after the end of its function name, and a
+side `Double Value Object` 128 bytes after the end of its function name.
+The base tab is a flat sheet of the material thickness over the region of
+its profile. Side `2` puts the material along the profile normal `A`
+(§5.1) and side `1` against it.
+
+### 15.3 Flange
+
+A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores these
+object identifiers after the end of its function name (§4.2):
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 40 | the `CLSID_JMPart` feature that precedes this flange in the part |
+| 72 | the `CLSID_JMTopologyProxy` edge selection (§7.6) |
+| 100 | `CLSID_JDim` flange length |
+| 128 | `CLSID_JDim` entered angle |
+| 156 | `Double Value Object` material thickness, the document variable of §15.1 index 4 |
+| 184 | `Double Value Object` extent kind |
+| 212 | `Double Value Object` material side |
+| 240 | `Double Value Object` side |
+| 296 | `Double Value Object` inside bend radius |
+| 324 | `Double Value Object` neutral factor |
+| 380 | `Double Value Object` relief width |
+| 408 | `Double Value Object` relief length |
+| 440 | `Double Value Object` offset kind, `44` |
+| 492 | `CLSID_JDim` partial width where the extent kind is `135`; offset where the extent kind is `138` or `139`; setback from the start of the edge where the extent kind is `140` |
+| 496 | `Double Value Object` relief type, where the extent kind is `134` |
+| 512 | `CLSID_JDim` width where the extent kind is `138` or `139`; setback from the end of the edge where the extent kind is `140` |
+| 520 | `Double Value Object` relief type, where the extent kind is `135` |
+| 540 | `Double Value Object` relief type, where the extent kind is `138`, `139` or `140` |
+| 832 | `Double Value Object` bend method, the document variable of §15.1 index 13 |
+| 860 | `Double Value Object` bend deduction, the document variable of §15.1 index 11 |
+| 888 | `Double Value Object` bend allowance, the document variable of §15.1 index 12 |
+
+The slots from offset 492 on are 24 bytes later where the extent kind is
+`135` than where it is `134`, and 44 bytes later where the extent kind is
+`138`, `139` or `140`. The slots at offsets 832, 860 and 888 are
+those of the extent kind `134` layout; where the extent kind is `138`, `139`
+or `140` the bend method, bend deduction and bend allowance slots lie at
+offsets 876, 904 and 932. The feature holds one edge. A flange
+that follows another flange in the part names that flange at offset 40.
+
+The extent kind is `134` for the full length of the edge and `135` for a
+width centred on the edge. The partial width is the stored whole-edge proxy
+and a `CLSID_JDim` at offset 492; the file stores no offset from either end
+of the edge. The side value `2` turns the flange towards the normal of the
+base face and the side value `1` turns it against that normal. The material
+side is `1` for material inside, `2` for material outside and `9` for bend
+outside. The flange stores no thickness side. The relief type is `53` for no
+relief, `51` for a square relief and `52` for a round relief.
+
+The extent kind `140` is the part of the edge that remains after a setback
+from each end. The `CLSID_JDim` at offset 492 stores the setback from the
+start of the edge and the `CLSID_JDim` at offset 512 stores the setback from
+the end of the edge. The start of the edge is the end that the edge proxy
+(§7.6) names as its start point. The flange spans the edge length less both
+setbacks. A setback is not negative. The stored edge proxy is the whole edge.
+
+The extent kinds `138` and `139` are a width along the edge that starts at an
+offset from one end of the edge. The `CLSID_JDim` at offset 492 stores the
+offset and the `CLSID_JDim` at offset 512 stores the width. The stored edge
+proxy is the whole edge. The offset of the extent kind `138` counts from the
+start of the edge (§7.6) and the width runs towards the end of the edge. The
+offset of the extent kind `139` counts from the end of the edge and the width
+runs towards the start of the edge. The offset and the width are independent
+of the edge length: the setback from the other end is the edge length less the
+offset and the width.
+
+The relief width and the relief length dimension the notch that the relief
+cuts in the base at each end of the flange width. The notch lies outside the
+flange width along the edge and cuts the full thickness. The relief width is
+the extent of the notch along the edge, from the end of the flange width away
+from the flange. The relief length is the extent of the notch across the edge,
+from the line where the bend meets the base face, away from the edge, to the
+far line of the notch. The notch also removes the bend and the base between
+that line and the edge. A relief length of zero ends the notch at that line.
+A square relief ends the notch at the far line. A round relief adds to the
+notch a half-round end of diameter equal to the relief width, centred on the
+far line and lying beyond it.
+
+The length `CLSID_JDim` stores the flange length. The length runs from the
+outer sharp, the intersection of the outer faces of the base and the flange,
+to the top of the flange. The angle `CLSID_JDim` stores the entered angle
+`a`; the flange turns through the angle pi - `a` from the plane of the face
+that bounds the edge.
+
+The values at offsets 296, 324, 380, 408, 832, 860 and 888 are variable
+objects of the flange, each a `Double Value Object` that holds the value of the
+flange. A flange variable follows the document variable of the same name
+(§15.1) when the two are related by one `Assoc subsystem Standard
+Relation implementation` object of 161 bytes. The `u32` at object offset 99
+is the identifier of the flange object. The `u32` at object offset 127 is
+the identifier of the document variable object (§15.1). A variable that has a
+relation follows the document variable and holds its value. A variable that
+has no relation is set on the flange and holds its own number. The `u16` at
+object offset 18 of the objects at offsets 296, 324, 380 and 408 is `149`
+where a relation binds the object and `157` where none does.
+
+The bend-method object at offset 832 stores the same UTF-16 text as the
+document bend-method object (§15.1). A flange with its own bend method has no
+relation object for its bend-method variable and none for the variable of that
+method (neutral factor, bend deduction or bend allowance); the relation
+objects of its other variables remain. Its variable of the selected method
+holds the value of the flange, and the document variable keeps its own value.
+
+A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
+record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
+and the `f64` at object offset 382 + 93`k` is the bend angle pi - `a`.

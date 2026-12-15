@@ -1030,7 +1030,7 @@ pub(crate) fn extent_document_with_streams(
 }
 
 /// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
-/// value) pairs (§10.1). The table states `count` records.
+/// value) pairs (§15.1). The table states `count` records.
 pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&count.to_le_bytes());
@@ -1440,7 +1440,7 @@ pub(crate) fn role_partition_with_identifier(
     bytes
 }
 
-/// A `PartsLiteData` body entry (`solidedge.md` §13.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
 /// word, entry kind, body identifier and body name.
 pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
     let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();

@@ -1156,7 +1156,7 @@ anchor = "| 18 | `u32` byte count `n` |"
 name = "variable_table_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
-section = "10.1"
+section = "15.1"
 anchor = "It starts with a `u32` record count `n` and a `u32`"
 size = 8
 
@@ -1179,7 +1179,7 @@ anchor = "version `1`. `n` records of 24 bytes follow:"
 name = "variable_record"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
-section = "10.1"
+section = "15.1"
 anchor = "version `1`. `n` records of 24 bytes follow:"
 size = 24
 
@@ -1230,14 +1230,14 @@ anchor = "| 16 | `f64` value, equal to the value of the referenced object |"
 name = "standard_relation"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal.rs"
-section = "10.3"
+section = "15.3"
 anchor = "Relation implementation` object of 161 bytes."
 size = 161
 
 [[record.gap]]
 offset = 0
 size = 99
-note = "§10.3 states no field before the flange object identifier."
+note = "§15.3 states no field before the flange object identifier."
 
 [[record.field]]
 name = "own_object"
@@ -1249,7 +1249,7 @@ anchor = "Relation implementation` object of 161 bytes. The `u32` at object offs
 [[record.gap]]
 offset = 103
 size = 24
-note = "§10.3 states no field between the flange object identifier and the document variable identifier."
+note = "§15.3 states no field between the flange object identifier and the document variable identifier."
 
 [[record.field]]
 name = "variable_object"
@@ -1261,13 +1261,13 @@ anchor = "is the identifier of the flange object. The `u32` at object offset 127
 [[record.gap]]
 offset = 131
 size = 30
-note = "§10.3 states no field after the document variable identifier."
+note = "§15.3 states no field after the document variable identifier."
 
 [[record]]
 name = "parts_lite_body_entry"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
-section = "13.2"
+section = "12.2"
 anchor = "A body entry has this layout."
 size = 32
 
@@ -1333,14 +1333,14 @@ anchor = "| 28 | `u32` feature name count `n` |"
 name = "parts_lite_body_name"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
-section = "13.2"
+section = "12.2"
 anchor = "Offsets below count from the end of"
 size = 80
 
 [[record.gap]]
 offset = 0
 size = 76
-note = "§13.2 states no field between the end of the feature name and the body name count."
+note = "§12.2 states no field between the end of the feature name and the body name count."
 
 [[record.field]]
 name = "count"

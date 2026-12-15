@@ -420,7 +420,7 @@ fn unreadable_edge_adds_a_loss_and_states_an_unread_edge() {
 
 #[test]
 fn values_bound_to_document_variables_follow_the_rule() {
-    // §10.3: a value that has a relation follows the document variable. With
+    // §15.3: a value that has a relation follows the document variable. With
     // a rule stated, the feature leaves those fields `None` (the rule's value)
     // and states only the values set on the flange.
     let records: Vec<(u32, f64)> = (2..=13).map(|index| (index, 0.001)).collect();
