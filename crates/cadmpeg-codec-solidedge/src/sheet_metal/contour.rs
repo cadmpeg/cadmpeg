@@ -169,6 +169,7 @@ pub(crate) fn project(
             if let Some(kind) = option_key(FUNCTION) {
                 feature.definition.operation = FeatureOperation::Native {
                     kind,
+                    marker: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 };
