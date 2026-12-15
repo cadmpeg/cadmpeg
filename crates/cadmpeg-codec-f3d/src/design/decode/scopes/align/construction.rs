@@ -2,8 +2,8 @@
 //! Read the complete fixed Align constructor without assigning operand roles.
 
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::align_constructor as layout;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::align::{DesignAlignConstruction, DesignAlignEnvelope};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;

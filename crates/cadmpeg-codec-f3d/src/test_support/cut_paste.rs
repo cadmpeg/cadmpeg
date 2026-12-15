@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::{occurrence_transfer, parameter_scope};
-use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::records::feature::occurrence_transfer::{COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE};
 use crate::records::feature::scope::DesignParameterScope;

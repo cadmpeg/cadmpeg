@@ -13,6 +13,7 @@ use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_tessellate::{FaceMesh, Options, Refusal, Tessellator};
 use serde::Serialize;
 
+use super::mesh::MeshStatus;
 use crate::application::document::LoadedDocument;
 
 struct Mesh {
@@ -39,15 +40,32 @@ pub(super) struct SurfaceDiagnostic {
     pub(super) a: String,
     pub(super) b: String,
     pub(super) side: &'static str,
-    pub(super) body: String,
     pub(super) face: String,
     pub(super) status: &'static str,
     pub(super) reason: String,
 }
 
-/// Refinement stopped before the chord or angle limits were verified.
-pub(super) const REFINEMENT_EXHAUSTED: &str =
-    "refinement stopped before the chord or angle limits were verified";
+/// Why refinement of `mesh` stopped before the chord and angle limits of
+/// `options` were verified: the vertex limit of one face mesh, or a triangle
+/// too small to split or an edge at its sample limit.
+pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
+    let limits = format!(
+        "the chord {} and angle {} rad limits",
+        super::render::number(options.chord),
+        super::render::number(options.angle)
+    );
+    if mesh.positions.len() >= options.max_vertices {
+        format!(
+            "refinement reached the {}-vertex limit of one face mesh before {limits} were verified",
+            options.max_vertices
+        )
+    } else {
+        format!(
+            "refinement stopped at a triangle too small to split or at an edge sample limit \
+             before {limits} were verified"
+        )
+    }
+}
 
 const PLACEMENT_UNMAPPED: &str = "the body placement does not map a mesh vertex";
 const CORNER_OUTSIDE: &str = "a triangle corner is outside the face mesh";
@@ -128,7 +146,11 @@ fn mesh(
     for (&face_id, result) in faces.iter().zip(results) {
         match result {
             Err(ref refusal) => faults.push(refused(face_id, refusal)),
-            Ok(face) if face.refinement_exhausted => faults.push(exhausted(face_id)),
+            Ok(face) if face.refinement_exhausted => faults.push(FaceFault {
+                face: face_id.as_str().to_owned(),
+                status: MeshStatus::Exhausted.as_str(),
+                reason: exhaustion_reason(&face, &options),
+            }),
             Ok(face) => {
                 if let Err(fault) = absorb_face(&mut output, body, face_id, face) {
                     faults.push(fault);
@@ -146,16 +168,8 @@ fn mesh(
 fn refused(face: &FaceId, refusal: &Refusal) -> FaceFault {
     FaceFault {
         face: face.as_str().to_owned(),
-        status: "refused",
+        status: MeshStatus::Refused.as_str(),
         reason: refusal.reason().to_owned(),
-    }
-}
-
-fn exhausted(face: &FaceId) -> FaceFault {
-    FaceFault {
-        face: face.as_str().to_owned(),
-        status: "exhausted",
-        reason: REFINEMENT_EXHAUSTED.to_owned(),
     }
 }
 
@@ -312,22 +326,8 @@ pub(super) fn compare_surfaces(
         let pair_b = pair.b().to_owned();
         let mesh_a = mesh(&left.ir, body_a.body, &body_a.faces, tessellation);
         let mesh_b = mesh(&right.ir, body_b.body, &body_b.faces, tessellation);
-        record_faults(
-            &mut diagnostics,
-            &pair_a,
-            &pair_b,
-            "a",
-            body_a.body.id.as_str(),
-            &mesh_a,
-        );
-        record_faults(
-            &mut diagnostics,
-            &pair_a,
-            &pair_b,
-            "b",
-            body_b.body.id.as_str(),
-            &mesh_b,
-        );
+        record_faults(&mut diagnostics, &pair_a, &pair_b, "a", &mesh_a);
+        record_faults(&mut diagnostics, &pair_a, &pair_b, "b", &mesh_b);
         let (Ok(mesh_a), Ok(mesh_b)) = (&mesh_a, &mesh_b) else {
             comparison.add_inconclusive_cause(CompareCause::SurfaceUnverified);
             continue;
@@ -353,7 +353,6 @@ fn record_faults(
     pair_a: &str,
     pair_b: &str,
     side: &'static str,
-    body: &str,
     result: &Result<Mesh, Vec<FaceFault>>,
 ) {
     let Err(faults) = result else {
@@ -364,7 +363,6 @@ fn record_faults(
             a: pair_a.to_owned(),
             b: pair_b.to_owned(),
             side,
-            body: body.to_owned(),
             face: fault.face.clone(),
             status: fault.status,
             reason: fault.reason.clone(),
@@ -374,7 +372,35 @@ fn record_faults(
 
 #[cfg(test)]
 mod tests {
-    use super::{directed, triangle_distance, Mesh, Point3};
+    use super::{directed, exhaustion_reason, triangle_distance, FaceMesh, Mesh, Options, Point3};
+
+    #[test]
+    fn an_exhausted_face_names_the_limit_that_stopped_refinement() {
+        let options = Options {
+            chord: 0.01,
+            angle: 0.25,
+            max_vertices: 4,
+            ..Options::default()
+        };
+        let mesh = |vertices: usize| FaceMesh {
+            positions: vec![Point3::new(0.0, 0.0, 0.0); vertices],
+            normals: Vec::new(),
+            triangles: Vec::new(),
+            coedges: Vec::new(),
+            deviation: 0.0,
+            refinement_exhausted: true,
+        };
+        assert_eq!(
+            exhaustion_reason(&mesh(4), &options),
+            "refinement reached the 4-vertex limit of one face mesh before the chord 0.01 \
+             and angle 0.25 rad limits were verified"
+        );
+        assert_eq!(
+            exhaustion_reason(&mesh(3), &options),
+            "refinement stopped at a triangle too small to split or at an edge sample limit \
+             before the chord 0.01 and angle 0.25 rad limits were verified"
+        );
+    }
 
     #[test]
     fn directed_distance_matches_exhaustive_nearest_distances() {

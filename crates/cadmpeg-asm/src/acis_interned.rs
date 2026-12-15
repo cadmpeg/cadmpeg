@@ -123,11 +123,19 @@ pub fn frame(
             .map_err(StreamFailure::from_operation)?;
     }
     let mut names: Vec<String> = Vec::new();
+    if let Some(avail) = limit.checked_sub(pos) {
+        if let Some(cap) = declared_entities.and_then(|c| usize::try_from(c).ok()) {
+            stream.records.reserve(cap.min(avail / 4));
+        }
+    }
+    let mut name_parts: Vec<String> = Vec::with_capacity(8);
+    let mut tokens: Vec<Token> = Vec::with_capacity(32);
+    let mut max_guards = Vec::new();
     while pos < limit {
         let record_start = pos;
-        let mut name_parts = Vec::new();
-        let mut tokens = Vec::new();
-        let mut depth = Vec::new();
+        name_parts.clear();
+        tokens.clear();
+        let mut depth = 0usize;
         let mut name_done = false;
         loop {
             let token_offset = pos;
@@ -152,7 +160,7 @@ pub fn frame(
             pos = next;
             name_done = true;
             match lexed {
-                Lexed::Terminator if depth.is_empty() => break,
+                Lexed::Terminator if depth == 0 => break,
                 Lexed::Terminator => {
                     return Err(error(
                         token_offset,
@@ -160,19 +168,23 @@ pub fn frame(
                     ))
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
-                    depth.push(
-                        ctx.enter_nested("frame interned SAB subtype")
-                            .map_err(StreamFailure::from_operation)?,
-                    );
+                    depth += 1;
+                    if depth > max_guards.len() {
+                        max_guards.push(
+                            ctx.enter_nested("frame interned SAB subtype")
+                                .map_err(StreamFailure::from_operation)?,
+                        );
+                    }
                     tokens.push(Token::SubtypeOpen);
                 }
                 Lexed::Value(Token::SubtypeClose) => {
-                    if depth.pop().is_none() {
+                    let Some(next_depth) = depth.checked_sub(1) else {
                         return Err(error(
                             token_offset,
                             "record closes an unopened subtype scope".to_owned(),
                         ));
-                    }
+                    };
+                    depth = next_depth;
                     tokens.push(Token::SubtypeClose);
                 }
                 Lexed::Value(token) => tokens.push(token),
@@ -180,11 +192,14 @@ pub fn frame(
                 Lexed::Ident(_) | Lexed::SubIdent(_) => {}
             }
         }
-        let name = name_parts.join("-");
         if name_parts.first().is_some_and(|part| part == "delta_state") {
             stream.unread = Some(record_start);
             return Ok(stream);
         }
+        let name = match name_parts.as_slice() {
+            [single] => single.clone(),
+            parts => parts.join("-"),
+        };
         if reduce_prefix(&name, &mut tokens) {
             stream.reduced_records += 1;
         }
@@ -194,10 +209,17 @@ pub fn frame(
             ctx.admit_entities(population, &mut admitted, "admit interned SAB record")
                 .map_err(StreamFailure::from_operation)?;
         }
+        let record_tokens: Arc<[Token]> = tokens.drain(..).collect();
+        if tokens.capacity() > 4096 {
+            tokens = Vec::with_capacity(32);
+        }
+        if name_parts.capacity() > 64 {
+            name_parts = Vec::with_capacity(8);
+        }
         stream.records.push(Record {
             index,
             name,
-            tokens: Arc::from(tokens),
+            tokens: record_tokens,
             offset: record_start,
             len: pos - record_start,
         });

@@ -5,7 +5,6 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
 use crate::bytes::f64s_at;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::joint_origin_legacy_class_337_266_frame as joint_origin_class_337_266;
 use crate::layout::work_plane_direct_352_matrix_frame as work_plane_direct_352;
 use crate::layout::work_plane_direct_363_matrix_frame as work_plane_direct_363;
@@ -18,6 +17,7 @@ use crate::layout::work_plane_legacy_class_290_matrix_frame as work_plane_class_
 use crate::layout::work_plane_legacy_class_322_332_matrix_frame as work_plane_class_322_332;
 use crate::layout::work_plane_legacy_class_337_325_matrix_frame as work_plane_class_337_325;
 use crate::layout::work_plane_legacy_class_400_matrix_frame as work_plane_legacy;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::joint_origin::{

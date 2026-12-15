@@ -358,3 +358,64 @@ pub(crate) fn compact_mirror_plane_component() -> Vec<u8> {
     bytes.extend(compact_mirror_plane_tail());
     bytes
 }
+
+pub(crate) fn chooser_with_unheld_reference() -> Vec<u8> {
+    use crate::layout::identity_reference_header as header;
+    let mut body = vec![0; header::LEN];
+    body[header::FORM..header::FORM + 4].copy_from_slice(&header::FORM_VALUE.to_le_bytes());
+    body[header::MARKER..header::MARKER + header::MARKER_VALUE.len()]
+        .copy_from_slice(&header::MARKER_VALUE);
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend((0x8000_u16 | 0x012c).to_le_bytes());
+    bytes.extend(body);
+    bytes.extend([0; 8]);
+    bytes.extend([0, 0, 1, 0]);
+    bytes
+}
+
+/// `zeros` zero bytes, the turn block with `reverse` at +2 and `word` at +5,
+/// and a declared `suObList`.
+pub(crate) fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.extend([0, 0, reverse, 0, 0]);
+    bytes.extend(word.to_le_bytes());
+    bytes.extend(declaration("suObList"));
+    bytes.extend([0, 0]);
+    bytes
+}
+
+/// A handle block's version `version`, twenty zero bytes, the seven f64 of an
+/// axis tail (a value, a point and a direction) and its zero byte, with the
+/// offset of the first f64.
+pub(crate) fn axis_tail(version: u32) -> (Vec<u8>, usize) {
+    let mut bytes = version.to_le_bytes().to_vec();
+    bytes.extend([0; 20]);
+    let start = bytes.len();
+    for value in [0.005, 0.0375, 0.0025, 0.0, 0.0, -1.0, 0.0] {
+        bytes.extend(f64::to_le_bytes(value));
+    }
+    bytes.push(0);
+    bytes.extend([0xaa; 4]);
+    (bytes, start)
+}
+
+pub(crate) fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
+    let mut bytes = count.to_le_bytes().to_vec();
+    bytes.extend(count.to_le_bytes());
+    for index in 0..actual {
+        if index == 0 {
+            bytes.extend(declaration("moSketchChain_c"));
+        } else {
+            bytes.extend(0x8000_u16.to_le_bytes());
+        }
+        bytes.extend([0; 2 + 2 + 6 * 4]);
+        bytes.extend([0xff, 0xfe, 0xff, 0]);
+        bytes.extend([0; 2 + 4 + 20]);
+    }
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend([0; 4 + 2 + 4]);
+    bytes.extend(100_000_u32.to_le_bytes());
+    bytes.extend([0; 2 + 2 + 2]);
+    bytes
+}

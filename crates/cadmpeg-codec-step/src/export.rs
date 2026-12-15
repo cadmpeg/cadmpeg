@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
+use std::ops::Deref;
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
@@ -12,16 +13,12 @@ use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbs
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, EdgeId, LayerId, LoopId, OccurrenceId, ProductDefinitionId,
-    ShellId, VertexId,
+    AppearanceBindingId, AppearanceId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId, ShellId,
+    VertexId,
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
@@ -30,10 +27,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{
-    Body, BodyKind, ChildLists, Coedge, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Point,
-    Sense, Shell, Vertex,
-};
+use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 
 use crate::geometry;
@@ -44,11 +38,13 @@ use crate::writer::{refs, string, Emitter, Ref};
 mod closed_surfaces;
 mod drawing;
 mod edge_split;
+mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
 mod non_manifold;
 mod ownership;
+mod parallel;
 mod pmi;
 mod representations;
 mod validation_properties;
@@ -101,6 +97,19 @@ pub(crate) struct StepWriteOutcome {
 /// `occurrence.no-local-product`. A real the writer computes that is not
 /// finite is left out with the instances that need it
 /// (`export:value.unwritable`): Part 21 states no such number.
+#[cfg(test)]
+pub(crate) fn write_step_outcome_with_workers(
+    ir: &CadIr,
+    w: &mut (impl Write + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    recovered_edges: HashSet<EdgeId>,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+    workers: usize,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_inner(ir, w, schema, opts, recovered_edges, context, workers)
+}
+
 pub(crate) fn write_step_outcome(
     ir: &CadIr,
     w: &mut (impl Write + ?Sized),
@@ -108,6 +117,26 @@ pub(crate) fn write_step_outcome(
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_inner(
+        ir,
+        w,
+        schema,
+        opts,
+        recovered_edges,
+        context,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+fn write_step_outcome_inner(
+    ir: &CadIr,
+    w: &mut (impl Write + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    recovered_edges: HashSet<EdgeId>,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+    workers: usize,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     // STEP holds no cage, so a cage body is not written as an empty shell
     // either (§5.6); the cage's `geometry.subd-omitted` loss names both.
@@ -122,7 +151,7 @@ pub(crate) fn write_step_outcome(
     if let Some(note) = dangling {
         b.losses.push(note);
     }
-    b.build();
+    b.build_with_workers(workers);
     if let Some(error) = b.edge_split_error.take() {
         return Err(error);
     }
@@ -266,12 +295,6 @@ fn equivalent_style_spec(left: ColorSpec<'_>, right: ColorSpec<'_>) -> bool {
                 .and_then(|appearance| appearance.name.as_deref())
 }
 
-struct LoopSegment {
-    coedge_id: String,
-    start_vertex: String,
-    end_vertex: String,
-}
-
 /// An analytic surface record in the emitted file, held as the IR carrier whose
 /// values that record carries. The export census counts these, so it states
 /// what the file holds and not what the document holds.
@@ -303,6 +326,7 @@ type PcurveEnds = ([f64; 2], [f64; 2]);
 #[derive(Clone, Copy)]
 struct PcurveUse<'a> {
     use_: &'a cadmpeg_ir::topology::PcurveUse,
+    use_index: usize,
     coedge: &'a str,
     surface: &'a str,
     face: &'a str,
@@ -354,9 +378,7 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
 }
 
 pub(crate) struct Builder<'a> {
-    ir: &'a CadIr,
-    schema: StepSchema,
-    recovered_edges: HashSet<EdgeId>,
+    tables: face_emit::ModelTables<'a>,
     model_name: &'a str,
     preserve_source_product_ids: bool,
     /// The bodies of the input that hold only the omitted cages.
@@ -364,52 +386,20 @@ pub(crate) struct Builder<'a> {
     emitter: Emitter,
     losses: Vec<LossNote>,
 
-    points: FastMap<&'a str, &'a Point>,
-    bodies: FastMap<&'a str, &'a Body>,
-    shells: FastMap<&'a str, &'a Shell>,
-    children: ChildLists<'a>,
-    faces: FastMap<&'a str, &'a Face>,
-    loops: FastMap<&'a str, &'a Loop>,
-    vertices: FastMap<&'a str, &'a Vertex>,
-    edges: FastMap<&'a str, &'a Edge>,
-    coedges: FastMap<&'a str, &'a Coedge>,
-    surfaces: FastMap<&'a str, &'a Surface>,
-    curves: FastMap<&'a str, &'a Curve>,
-    pcurves: FastMap<&'a str, &'a Pcurve>,
-    procedural_surfaces: FastMap<&'a str, &'a ProceduralSurface>,
-    procedural_curves: FastMap<&'a str, &'a ProceduralCurve>,
-    edge_coedges: FastMap<&'a str, Vec<PcurveUse<'a>>>,
-    coedge_faces: FastMap<&'a str, (&'a str, &'a str)>,
-
-    surface_refs: FastMap<String, WrittenSurface>,
-    curve_refs: FastMap<String, Ref>,
-    edge_refs: FastMap<String, Vec<Ref>>,
-    edge_midpoints: FastMap<String, Ref>,
-    model_index: cadmpeg_ir::index::ModelIndex<'a>,
+    surface_refs: FastMap<&'a str, WrittenSurface>,
+    curve_refs: FastMap<&'a str, Ref>,
+    edge_refs: FastMap<&'a str, Vec<Ref>>,
+    edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
-    /// Written edge occurrence of each coedge whose edge a closed shell uses
-    /// more than twice. A STEP closed shell admits two uses per edge, so each
-    /// forward and reversed use pair gets its own `EDGE_CURVE`.
-    coedge_edge_occurrences: FastMap<&'a str, usize>,
-    /// Pcurve uses of each split edge occurrence.
-    edge_occurrence_pcurves: FastMap<(&'a str, usize), Vec<PcurveUse<'a>>>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
-    split_edges: BTreeSet<&'a str>,
-    vertex_refs: FastMap<String, Ref>,
-    point_refs: FastMap<String, Ref>,
-    pcurve_context: Option<Ref>,
-    active_surfaces: BTreeSet<String>,
-    pub(crate) active_curves: BTreeSet<String>,
+    vertex_refs: FastMap<&'a str, Ref>,
+    point_refs: FastMap<&'a str, Ref>,
+    active_surfaces: BTreeSet<&'a str>,
+    pub(crate) active_curves: BTreeSet<&'a str>,
     written_procedural_surfaces: BTreeSet<String>,
     written_procedural_curves: BTreeSet<String>,
-    /// Whole-period parameter-space shift per coedge that joins its pcurve to
-    /// the previous pcurve of its loop, computed once over every face.
-    pcurve_period_shifts: FastMap<&'a str, [f64; 2]>,
-    /// The outer bound of each face whose outer boundary is implicit,
-    /// computed once over every face.
-    implicit_outer_bounds: FastMap<&'a str, implicit_outer::OuterBound>,
     /// Helix constructions written as fitted B-splines because they carry no
     /// solved carrier.
     fitted_helix_curves: BTreeSet<String>,
@@ -449,13 +439,6 @@ pub(crate) struct Builder<'a> {
     /// their boundary curves imply.
     boundary_points: BTreeSet<String>,
 
-    /// Rings that are only a seam and edges collapsed at its poles, by loop.
-    seam_rings: FastMap<&'a str, SeamRing<'a>>,
-
-    /// Coedges of edges with no 3D curve whose pcurves lift to the edge's
-    /// one vertex: collapsed edges a loop with extent leaves out.
-    collapsed_curveless_coedges: BTreeSet<&'a str>,
-
     /// Faces skipped because their surface geometry is unknown (opaque), so no
     /// STEP surface exists to build an `ADVANCED_FACE` on. Deduplicated (a face
     /// is reached once per shell) and aggregated into a single counted loss.
@@ -472,8 +455,9 @@ pub(crate) struct Builder<'a> {
 
     /// Individual enclosing topology relations that could not be emitted.
     topology_relation_losses: BTreeSet<String>,
+    has_loop_omission_loss: bool,
 
-    face_step_refs: FastMap<String, Ref>,
+    face_step_refs: FastMap<&'a str, Ref>,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
@@ -481,9 +465,6 @@ pub(crate) struct Builder<'a> {
     /// The representation of each product definition shape.
     shape_representations: FastMap<Ref, Ref>,
     body_shape_refs: FastMap<String, Ref>,
-    /// Bodies of definitions that only split instances placed and that no
-    /// written definition shows: charged once, and written nowhere.
-    omitted_prototype_bodies: FastSet<cadmpeg_ir::ids::BodyId>,
     pub(crate) body_item_refs: FastMap<String, Vec<Ref>>,
     advanced_brep_items: FastSet<Ref>,
     /// Geometric sets of bounded surfaces that stand for sheet bodies.
@@ -758,6 +739,14 @@ fn neutral_product_ids(
     result
 }
 
+impl<'a> Deref for Builder<'a> {
+    type Target = face_emit::ModelTables<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.tables
+    }
+}
+
 impl<'a> Builder<'a> {
     pub(crate) fn new(
         ir: &'a CadIr,
@@ -767,159 +756,301 @@ impl<'a> Builder<'a> {
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let construction_supports = ownership::construction_supports(ir, context)?;
         let construction_only = ownership::ConstructionOnly::new(ir, context)?;
-        let loop_faces = ir
-            .geometry
-            .faces
-            .iter()
-            .flat_map(|face| {
-                face.loops
-                    .stated()
-                    .map(move |loop_id| (loop_id.as_str(), face))
-            })
-            .collect::<HashMap<_, _>>();
-        let coedge_faces: FastMap<&str, (&str, &str)> =
-            ir.geometry
-                .loops
-                .iter()
-                .filter_map(|loop_| loop_faces.get(loop_.id.as_str()).map(|face| (loop_, *face)))
-                .flat_map(|(loop_, face)| {
-                    loop_.coedges().iter().map(move |coedge| {
-                        (coedge.as_str(), (face.surface.as_str(), face.id.as_str()))
-                    })
-                })
-                .collect();
-        let mut edge_coedges = FastMap::<&str, Vec<PcurveUse<'_>>>::default();
-        for coedge in &ir.geometry.coedges {
-            let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
-                continue;
-            };
-            for pcurve in &coedge.pcurves {
-                edge_coedges
-                    .entry(coedge.edge.as_str())
-                    .or_default()
-                    .push(PcurveUse {
-                        use_: pcurve,
-                        coedge: coedge.id.as_str(),
-                        surface,
-                        face,
-                    });
+        let geom = &ir.geometry;
+        let use_parallel_tables =
+            cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
+
+        let build_coedge_maps = || {
+            let mut loop_faces =
+                FastMap::with_capacity_and_hasher(geom.loops.len(), FastBuildHasher::default());
+            for face in &geom.faces {
+                for loop_id in face.loops.stated() {
+                    loop_faces.insert(loop_id.as_str(), face);
+                }
             }
-        }
-        let surface_owners = ir.geometry.procedural_surface_owners();
-        let curve_owners = ir.geometry.procedural_curve_owners();
-        let mut builder = Builder {
-            approximations: approximation::Approximator::new(ir, context),
+            let mut coedge_faces =
+                FastMap::with_capacity_and_hasher(geom.coedges.len(), FastBuildHasher::default());
+            for loop_ in &geom.loops {
+                let Some(face) = loop_faces.get(loop_.id.as_str()).copied() else {
+                    continue;
+                };
+                for coedge in loop_.coedges() {
+                    coedge_faces.insert(coedge.as_str(), (face.surface.as_str(), face.id.as_str()));
+                }
+            }
+            let mut edge_coedges = FastMap::<&'a str, Vec<PcurveUse<'a>>>::with_capacity_and_hasher(
+                geom.edges.len(),
+                FastBuildHasher::default(),
+            );
+            for coedge in &geom.coedges {
+                let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
+                    continue;
+                };
+                for (use_index, pcurve) in coedge.pcurves.iter().enumerate() {
+                    edge_coedges
+                        .entry(coedge.edge.as_str())
+                        .or_default()
+                        .push(PcurveUse {
+                            use_: pcurve,
+                            use_index,
+                            coedge: coedge.id.as_str(),
+                            surface,
+                            face,
+                        });
+                }
+            }
+            (coedge_faces, edge_coedges)
+        };
+
+        let (
+            (coedge_faces, edge_coedges),
+            points,
+            bodies,
+            shells,
+            children,
+            faces,
+            loops,
+            vertices,
+            edges,
+            coedges,
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves,
+            model_index,
+        ) = if use_parallel_tables {
+            let mut slot_coedges = None;
+            let mut slot_topo_a = None;
+            let mut slot_topo_b = None;
+            let mut slot_geom = None;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    slot_coedges = Some(build_coedge_maps());
+                });
+                scope.spawn(|| {
+                    slot_topo_a = Some((
+                        face_emit::ArenaMap::from_slice(&geom.points, |p| p.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.bodies, |b| b.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.shells, |s| s.id.as_str()),
+                        geom.child_lists(),
+                        face_emit::ArenaMap::from_slice(&geom.faces, |f| f.id.as_str()),
+                    ));
+                });
+                scope.spawn(|| {
+                    slot_topo_b = Some((
+                        face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                    ));
+                });
+                scope.spawn(|| {
+                    let surface_owners = geom.procedural_surface_owners();
+                    let curve_owners = geom.procedural_curve_owners();
+                    let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
+                        geom.procedural_surfaces.len(),
+                        FastBuildHasher::default(),
+                    );
+                    for surface in &geom.procedural_surfaces {
+                        if let Some(owner) = surface_owners.get(surface.id.as_str()) {
+                            procedural_surfaces.insert(owner.as_str(), surface);
+                        }
+                    }
+                    let mut procedural_curves = FastMap::with_capacity_and_hasher(
+                        geom.procedural_curves.len(),
+                        FastBuildHasher::default(),
+                    );
+                    for curve in &geom.procedural_curves {
+                        if let Some(owner) = curve_owners.get(curve.id.as_str()) {
+                            procedural_curves.insert(owner.as_str(), curve);
+                        }
+                    }
+                    slot_geom = Some((
+                        face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
+                        procedural_surfaces,
+                        procedural_curves,
+                    ));
+                });
+            });
+            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
+            let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
+                (
+                    face_emit::ArenaMap::from_slice(&geom.points, |p| p.id.as_str()),
+                    face_emit::ArenaMap::from_slice(&geom.bodies, |b| b.id.as_str()),
+                    face_emit::ArenaMap::from_slice(&geom.shells, |s| s.id.as_str()),
+                    geom.child_lists(),
+                    face_emit::ArenaMap::from_slice(&geom.faces, |f| f.id.as_str()),
+                )
+            });
+            let (loops, vertices, edges, coedges) = slot_topo_b.unwrap_or_else(|| {
+                (
+                    face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
+                    face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
+                    face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
+                    face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                )
+            });
+            let (surfaces, curves, pcurves, procedural_surfaces, procedural_curves) = slot_geom
+                .unwrap_or_else(|| {
+                    let surface_owners = geom.procedural_surface_owners();
+                    let curve_owners = geom.procedural_curve_owners();
+                    let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
+                        geom.procedural_surfaces.len(),
+                        FastBuildHasher::default(),
+                    );
+                    for surface in &geom.procedural_surfaces {
+                        if let Some(owner) = surface_owners.get(surface.id.as_str()) {
+                            procedural_surfaces.insert(owner.as_str(), surface);
+                        }
+                    }
+                    let mut procedural_curves = FastMap::with_capacity_and_hasher(
+                        geom.procedural_curves.len(),
+                        FastBuildHasher::default(),
+                    );
+                    for curve in &geom.procedural_curves {
+                        if let Some(owner) = curve_owners.get(curve.id.as_str()) {
+                            procedural_curves.insert(owner.as_str(), curve);
+                        }
+                    }
+                    (
+                        face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                        face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
+                        procedural_surfaces,
+                        procedural_curves,
+                    )
+                });
+            (
+                (coedge_faces, edge_coedges),
+                points,
+                bodies,
+                shells,
+                children,
+                faces,
+                loops,
+                vertices,
+                edges,
+                coedges,
+                surfaces,
+                curves,
+                pcurves,
+                procedural_surfaces,
+                procedural_curves,
+                model_index,
+            )
+        } else {
+            let (coedge_faces, edge_coedges) = build_coedge_maps();
+            let surface_owners = geom.procedural_surface_owners();
+            let curve_owners = geom.procedural_curve_owners();
+            let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
+                geom.procedural_surfaces.len(),
+                FastBuildHasher::default(),
+            );
+            for surface in &geom.procedural_surfaces {
+                if let Some(owner) = surface_owners.get(surface.id.as_str()) {
+                    procedural_surfaces.insert(owner.as_str(), surface);
+                }
+            }
+            let mut procedural_curves = FastMap::with_capacity_and_hasher(
+                geom.procedural_curves.len(),
+                FastBuildHasher::default(),
+            );
+            for curve in &geom.procedural_curves {
+                if let Some(owner) = curve_owners.get(curve.id.as_str()) {
+                    procedural_curves.insert(owner.as_str(), curve);
+                }
+            }
+            (
+                (coedge_faces, edge_coedges),
+                face_emit::ArenaMap::from_slice(&geom.points, |p| p.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.bodies, |b| b.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.shells, |s| s.id.as_str()),
+                geom.child_lists(),
+                face_emit::ArenaMap::from_slice(&geom.faces, |f| f.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.loops, |l| l.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.vertices, |v| v.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.edges, |e| e.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.coedges, |c| c.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.curves, |c| c.id.as_str()),
+                face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
+                procedural_surfaces,
+                procedural_curves,
+                cadmpeg_ir::index::ModelIndex::new_model_only(ir),
+            )
+        };
+
+        let tables = face_emit::ModelTables {
             ir,
             schema,
             recovered_edges,
+            points,
+            bodies,
+            shells,
+            children,
+            faces,
+            loops,
+            vertices,
+            edges,
+            coedges,
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves,
+            edge_coedges,
+            coedge_faces,
+            model_index,
+            coedge_edge_occurrences: FastMap::default(),
+            edge_occurrence_pcurves: FastMap::default(),
+            split_edges: BTreeSet::new(),
+            pcurve_period_shifts: FastMap::default(),
+            implicit_outer_bounds: FastMap::default(),
+            seam_rings: FastMap::default(),
+            collapsed_curveless_coedges: BTreeSet::new(),
+            omitted_prototype_bodies: FastSet::default(),
+            precomputed_directed_ranges: FastMap::default(),
+        };
+        let mut builder = Builder {
+            tables,
+            approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
             preserve_source_product_ids: false,
             cage_bodies: Vec::new(),
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
-            points: ir
-                .geometry
-                .points
-                .iter()
-                .map(|p| (p.id.as_str(), p))
-                .collect(),
-            bodies: ir
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| (body.id.as_str(), body))
-                .collect(),
-            shells: ir
-                .geometry
-                .shells
-                .iter()
-                .map(|shell| (shell.id.as_str(), shell))
-                .collect(),
-            children: ir.geometry.child_lists(),
-            faces: ir
-                .geometry
-                .faces
-                .iter()
-                .map(|face| (face.id.as_str(), face))
-                .collect(),
-            loops: ir
-                .geometry
-                .loops
-                .iter()
-                .map(|loop_| (loop_.id.as_str(), loop_))
-                .collect(),
-            vertices: ir
-                .geometry
-                .vertices
-                .iter()
-                .map(|v| (v.id.as_str(), v))
-                .collect(),
-            edges: ir
-                .geometry
-                .edges
-                .iter()
-                .map(|e| (e.id.as_str(), e))
-                .collect(),
-            coedges: ir
-                .geometry
-                .coedges
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-            surfaces: ir
-                .geometry
-                .surfaces
-                .iter()
-                .map(|s| (s.id.as_str(), s))
-                .collect(),
-            curves: ir
-                .geometry
-                .curves
-                .iter()
-                .map(|c| (c.id.as_str(), c))
-                .collect(),
-            pcurves: ir
-                .geometry
-                .pcurves
-                .iter()
-                .map(|p| (p.id.as_str(), p))
-                .collect(),
-            procedural_surfaces: ir
-                .geometry
-                .procedural_surfaces
-                .iter()
-                .filter_map(|surface| {
-                    Some((surface_owners.get(surface.id.as_str())?.as_str(), surface))
-                })
-                .collect(),
-            procedural_curves: ir
-                .geometry
-                .procedural_curves
-                .iter()
-                .filter_map(|curve| Some((curve_owners.get(curve.id.as_str())?.as_str(), curve)))
-                .collect(),
-            edge_coedges,
-            coedge_faces,
-            surface_refs: FastMap::default(),
-            curve_refs: FastMap::default(),
-            edge_refs: FastMap::default(),
+            surface_refs: FastMap::with_capacity_and_hasher(
+                geom.surfaces.len(),
+                FastBuildHasher::default(),
+            ),
+            curve_refs: FastMap::with_capacity_and_hasher(
+                geom.curves.len(),
+                FastBuildHasher::default(),
+            ),
+            edge_refs: FastMap::with_capacity_and_hasher(
+                geom.edges.len(),
+                FastBuildHasher::default(),
+            ),
             edge_midpoints: FastMap::default(),
-            model_index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             context,
             edge_split_error: None,
-            coedge_edge_occurrences: FastMap::default(),
-            edge_occurrence_pcurves: FastMap::default(),
             edge_occurrence_refs: FastMap::default(),
-            split_edges: BTreeSet::new(),
-            vertex_refs: FastMap::default(),
-            point_refs: FastMap::default(),
-            pcurve_context: None,
+            vertex_refs: FastMap::with_capacity_and_hasher(
+                geom.vertices.len(),
+                FastBuildHasher::default(),
+            ),
+            point_refs: FastMap::with_capacity_and_hasher(
+                geom.points.len(),
+                FastBuildHasher::default(),
+            ),
             active_surfaces: BTreeSet::new(),
             active_curves: BTreeSet::new(),
             written_procedural_surfaces: BTreeSet::new(),
             written_procedural_curves: BTreeSet::new(),
-            pcurve_period_shifts: FastMap::default(),
-            implicit_outer_bounds: FastMap::default(),
             fitted_helix_curves: BTreeSet::new(),
             helix_curves: Helices::new(),
             helix_surfaces: Helices::new(),
@@ -933,26 +1064,39 @@ impl<'a> Builder<'a> {
             point_loop_curves: BTreeSet::new(),
             point_loop_points: BTreeSet::new(),
             boundary_points: BTreeSet::new(),
-            collapsed_curveless_coedges: BTreeSet::new(),
-            seam_rings: FastMap::default(),
             unknown_surface_faces: BTreeSet::new(),
             non_finite_carriers: BTreeSet::new(),
             unsplit_open_edges: BTreeSet::new(),
             non_finite_constructions: BTreeSet::new(),
             topology_relation_losses: BTreeSet::new(),
-            face_step_refs: FastMap::default(),
-            body_step_refs: FastMap::default(),
+            has_loop_omission_loss: false,
+            face_step_refs: FastMap::with_capacity_and_hasher(
+                geom.faces.len(),
+                FastBuildHasher::default(),
+            ),
+            body_step_refs: FastMap::with_capacity_and_hasher(
+                geom.bodies.len(),
+                FastBuildHasher::default(),
+            ),
             default_product_definition_shape: None,
             definition_shapes: FastMap::default(),
             shape_representations: FastMap::default(),
-            body_shape_refs: FastMap::default(),
-            omitted_prototype_bodies: FastSet::default(),
-            body_item_refs: FastMap::default(),
+            body_shape_refs: FastMap::with_capacity_and_hasher(
+                geom.bodies.len(),
+                FastBuildHasher::default(),
+            ),
+            body_item_refs: FastMap::with_capacity_and_hasher(
+                geom.bodies.len(),
+                FastBuildHasher::default(),
+            ),
             advanced_brep_items: FastSet::default(),
             surface_set_items: FastSet::default(),
             item_representations: FastMap::default(),
             region_recovery_items: FastSet::default(),
-            body_step_item_refs: FastMap::default(),
+            body_step_item_refs: FastMap::with_capacity_and_hasher(
+                geom.bodies.len(),
+                FastBuildHasher::default(),
+            ),
             product_step_refs: FastMap::default(),
             occurrence_step_refs: FastMap::default(),
             occurrence_prototypes: FastMap::default(),
@@ -990,10 +1134,11 @@ impl<'a> Builder<'a> {
             construction_supports,
             construction_only,
         };
-        builder.pcurve_period_shifts = builder.loop_pcurve_period_shifts()?;
-        builder.implicit_outer_bounds = builder.implicit_outer_bounds()?;
-        builder.seam_rings = builder.seam_rings()?;
-        builder.collapsed_curveless_coedges = builder.collapsed_curveless_coedges()?;
+        builder.tables.pcurve_period_shifts = builder.tables.loop_pcurve_period_shifts(context)?;
+        builder.tables.implicit_outer_bounds = builder.implicit_outer_bounds()?;
+        builder.tables.seam_rings = builder.tables.seam_rings(context)?;
+        builder.tables.collapsed_curveless_coedges =
+            builder.tables.collapsed_curveless_coedges(context)?;
         Ok(builder)
     }
 
@@ -1002,14 +1147,33 @@ impl<'a> Builder<'a> {
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
+        if matches!(
+            code,
+            StepLossCode::FaceOmittedOuterLoop
+                | StepLossCode::FaceOmittedInnerLoop
+                | StepLossCode::FaceOmittedUnclassifiedLoop
+        ) {
+            self.has_loop_omission_loss = true;
+        }
         if self.topology_relation_losses.insert(identity) {
             self.loss(code, message);
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn build(&mut self) {
-        self.fit_sampled_surfaces_ahead();
-        self.fit_curves_ahead();
+        self.build_with_workers(cadmpeg_core::parallelism());
+    }
+
+    fn build_with_workers(&mut self, workers: usize) {
+        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
+            .omitted
+            .into_iter()
+            .flat_map(|(_, bodies)| bodies)
+            .collect();
+        self.fit_ahead(workers);
+        self.tables
+            .precompute_directed_ranges(self.context, workers);
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -1041,13 +1205,8 @@ impl<'a> Builder<'a> {
         }
         let context = self.emit_context();
 
-        self.omitted_prototype_bodies = instances::lower(self.ir)
-            .omitted
-            .into_iter()
-            .flat_map(|(_, bodies)| bodies)
-            .collect();
         self.drawn = pmi::Drawn::of(self.ir, self.schema);
-        let mut emitted_items = self.emit_shape_items(context);
+        let mut emitted_items = self.emit_shape_items(context, workers);
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
@@ -1298,19 +1457,19 @@ impl<'a> Builder<'a> {
         // the shape carrier for whole-body color.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
-        let mut faces: Vec<(String, Ref)> = self
+        let mut faces: Vec<(&str, Ref)> = self
             .face_step_refs
             .iter()
-            .map(|(id, r)| (id.clone(), *r))
+            .map(|(id, r)| (*id, *r))
             .collect();
-        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        faces.sort_by(|a, b| a.0.cmp(b.0));
         let mut styled_bodies: BTreeSet<&str> = BTreeSet::new();
         for (face_id, face) in &faces {
-            if conflicting_face_targets.contains(face_id) {
+            if conflicting_face_targets.contains(*face_id) {
                 continue;
             }
-            let own = face_colors.get(face_id.as_str()).copied();
-            let body = face_body.get(face_id.as_str()).copied();
+            let own = face_colors.get(*face_id).copied();
+            let body = face_body.get(*face_id).copied();
             let inherited = body.and_then(|b| body_colors.get(b).copied());
             let Some(spec) = own.or(inherited) else {
                 continue;
@@ -1323,7 +1482,7 @@ impl<'a> Builder<'a> {
                 }
             }
             if own.is_some() {
-                if let Some(binding_ids) = face_candidates.get(face_id.as_str()) {
+                if let Some(binding_ids) = face_candidates.get(*face_id) {
                     self.written_appearance_bindings
                         .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
                 }
@@ -1482,7 +1641,7 @@ impl<'a> Builder<'a> {
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let emitted: BTreeSet<&str> = self.face_step_refs.keys().map(String::as_str).collect();
+        let emitted: BTreeSet<&str> = self.face_step_refs.keys().copied().collect();
         let mut unstyled_targets = face_colors
             .keys()
             .filter(|id| !emitted.contains(*id))
@@ -2381,7 +2540,11 @@ impl<'a> Builder<'a> {
 
     /// Emit one shape item per region; visibility is represented separately
     /// when the target application protocol supports `INVISIBILITY`.
-    fn emit_shape_items(&mut self, context: Ref) -> Vec<Ref> {
+    fn emit_shape_items(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
+        self.emit_shape_items_parallel(context, workers)
+    }
+
+    fn emit_shape_items_serial(&mut self, context: Ref) -> Vec<Ref> {
         let mut items = Vec::new();
         let ir = self.ir;
         for region in &ir.geometry.regions {
@@ -2393,7 +2556,6 @@ impl<'a> Builder<'a> {
             // a partial face, is written as its stated shells and never as a
             // solid.
             let complete = self.children.complete_shells(region);
-            let partial = complete.is_none();
             let stated: Vec<ShellId>;
             let region_shells = match complete {
                 Some(shells) => shells,
@@ -2477,144 +2639,213 @@ impl<'a> Builder<'a> {
                     .push(item);
                 continue;
             }
-            let Some((outer_id, void_ids)) = region_shells.split_first() else {
-                self.empty_regions.insert(region.id.as_str().to_owned());
-                continue;
-            };
-            if let (true, Some(shells)) = (closed, complete) {
-                self.split_non_manifold_edges(shells);
-            }
-            let outer = self.emit_shell(outer_id.as_str(), closed, false);
-            if outer.is_none() {
-                self.topology_relation_loss(
-                    format!("region:{}:outer-shell:{}", region.id, outer_id),
-                    StepLossCode::RegionNoWritableOuterShell,
-                    format!("region {} has no writable outer shell", region.id),
-                );
-            }
-            let mut voids = Vec::new();
-            // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL`
-            // with orientation false, so its base faces carry the reverse of
-            // the CADIR face use.
-            let void_reversed = closed;
-            for sid in void_ids {
-                if let Some(void) = self.emit_shell(sid.as_str(), closed, void_reversed) {
-                    voids.push(void);
-                } else {
-                    self.topology_relation_loss(
-                        format!("region:{}:void-shell:{}", region.id, sid),
-                        StepLossCode::RegionOmittedVoidShell,
-                        format!(
-                            "region {} omitted void shell {} because it has no writable faces",
-                            region.id, sid
-                        ),
-                    );
-                }
-            }
-            let solid = closed
-                && !partial
-                && outer.is_some_and(|(_, shell_closed)| shell_closed)
-                && voids.len() == void_ids.len()
-                && voids.iter().all(|(_, shell_closed)| *shell_closed);
-            let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
-            shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
-            let Some(first_shell) = shell_refs.first().copied() else {
-                self.emit_region_fallback_geometry(
-                    region,
-                    region_shells,
-                    context,
-                    false,
-                    &mut items,
-                );
-                continue;
-            };
-            if closed && !solid && !partial {
-                self.loss(
-                    StepLossCode::RegionSolidReducedToSheet,
-                    format!("region {} was written as a surface model because its solid shells are incomplete or open", region.id),
-                );
-            }
-            let name = string(
-                self.bodies
-                    .get(region.body.as_str())
-                    .and_then(|body| body.name.as_deref())
-                    .unwrap_or(""),
-            );
-            let item = if !solid {
-                self.emitter.emit(
-                    "SHELL_BASED_SURFACE_MODEL",
-                    &format!("{name},{}", refs(&shell_refs)),
-                )
-            } else if voids.is_empty() {
-                self.emitter
-                    .emit("MANIFOLD_SOLID_BREP", &format!("{name},{first_shell}"))
-            } else {
-                let void_refs: Vec<Ref> = voids
-                    .iter()
-                    .map(|(s, _)| {
-                        self.emitter
-                            .emit("ORIENTED_CLOSED_SHELL", &format!("'',*,{s},.F."))
-                    })
-                    .collect();
-                self.emitter.emit(
-                    "BREP_WITH_VOIDS",
-                    &format!("{name},{first_shell},{}", refs(&void_refs)),
-                )
-            };
-            if solid {
-                self.advanced_brep_items.insert(item);
-            }
-            let shape_item = self.place_body_item(&region.body, item, context);
-            items.push(shape_item);
-            self.body_shape_refs
-                .entry(region.body.as_str().to_owned())
-                .or_insert(shape_item);
-            self.body_item_refs
-                .entry(region.body.as_str().to_owned())
-                .or_default()
-                .push(shape_item);
-            self.body_step_item_refs
-                .entry(region.body.as_str().to_owned())
-                .or_default()
-                .push(item);
-            self.body_step_refs
-                .entry(region.body.as_str().to_owned())
-                .or_insert(if solid { item } else { first_shell });
-            let mut wire_written = false;
-            if mixed_wire {
-                if let Some(item) = self.emit_wire_region(region, region_shells) {
-                    let shape_item = self.place_body_item(&region.body, item, context);
-                    items.push(shape_item);
-                    self.body_shape_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(shape_item);
-                    self.body_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(shape_item);
-                    self.body_step_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(item);
-                    self.body_step_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(item);
-                    wire_written = true;
-                } else {
-                    self.empty_wire_regions
-                        .insert(region.id.as_str().to_owned());
-                }
-            }
-            self.emit_region_fallback_geometry(
-                region,
-                region_shells,
-                context,
-                wire_written,
-                &mut items,
-            );
+            self.emit_brep_region_serial(region, region_shells, context, &mut items);
         }
         self.emitter.write_for(None);
         items
+    }
+
+    pub(super) fn emit_brep_region_serial(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        region_shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) {
+        let complete = self.children.complete_shells(region);
+        let partial = complete.is_none();
+        let body_kind = self
+            .bodies
+            .get(region.body.as_str())
+            .map_or(BodyKind::General, |body| body.kind);
+        let has_wire_topology = region_shells.iter().any(|shell_id| {
+            self.shells
+                .get(shell_id.as_str())
+                .is_some_and(|shell| !shell.members.is_empty())
+        });
+        let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
+        let closed = body_kind == BodyKind::Solid;
+
+        let Some((outer_id, void_ids)) = region_shells.split_first() else {
+            self.empty_regions.insert(region.id.as_str().to_owned());
+            return;
+        };
+        if let (true, Some(shells)) = (closed, complete) {
+            self.split_non_manifold_edges(shells);
+        }
+        let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
+        if outer.is_none() {
+            self.topology_relation_loss(
+                format!("region:{}:outer-shell:{}", region.id, outer_id),
+                StepLossCode::RegionNoWritableOuterShell,
+                format!("region {} has no writable outer shell", region.id),
+            );
+        }
+        let mut voids = Vec::new();
+        // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL`
+        // with orientation false, so its base faces carry the reverse of
+        // the CADIR face use.
+        let void_reversed = closed;
+        for sid in void_ids {
+            if let Some(void) = self.emit_shell_serial(sid.as_str(), closed, void_reversed) {
+                voids.push(void);
+            } else {
+                self.topology_relation_loss(
+                    format!("region:{}:void-shell:{}", region.id, sid),
+                    StepLossCode::RegionOmittedVoidShell,
+                    format!(
+                        "region {} omitted void shell {} because it has no writable faces",
+                        region.id, sid
+                    ),
+                );
+            }
+        }
+        let solid = closed
+            && !partial
+            && outer.is_some_and(|(_, shell_closed)| shell_closed)
+            && voids.len() == void_ids.len()
+            && voids.iter().all(|(_, shell_closed)| *shell_closed);
+        let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
+        shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
+        let Some(first_shell) = shell_refs.first().copied() else {
+            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
+            return;
+        };
+        if closed && !solid && !partial {
+            self.loss(
+                StepLossCode::RegionSolidReducedToSheet,
+                format!(
+                    "region {} was written as a surface model because its solid shells are incomplete or open",
+                    region.id
+                ),
+            );
+        }
+        let name = string(
+            self.bodies
+                .get(region.body.as_str())
+                .and_then(|body| body.name.as_deref())
+                .unwrap_or(""),
+        );
+        let item = if !solid {
+            self.emitter.emit(
+                "SHELL_BASED_SURFACE_MODEL",
+                &format!("{name},{}", refs(&shell_refs)),
+            )
+        } else if voids.is_empty() {
+            self.emitter
+                .emit("MANIFOLD_SOLID_BREP", &format!("{name},{first_shell}"))
+        } else {
+            let void_refs: Vec<Ref> = voids
+                .iter()
+                .map(|(s, _)| {
+                    self.emitter
+                        .emit("ORIENTED_CLOSED_SHELL", &format!("'',*,{s},.F."))
+                })
+                .collect();
+            self.emitter.emit(
+                "BREP_WITH_VOIDS",
+                &format!("{name},{first_shell},{}", refs(&void_refs)),
+            )
+        };
+        if solid {
+            self.advanced_brep_items.insert(item);
+        }
+        let shape_item = self.place_body_item(&region.body, item, context);
+        items.push(shape_item);
+        self.body_shape_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(shape_item);
+        self.body_item_refs
+            .entry(region.body.as_str().to_owned())
+            .or_default()
+            .push(shape_item);
+        self.body_step_item_refs
+            .entry(region.body.as_str().to_owned())
+            .or_default()
+            .push(item);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(if solid { item } else { first_shell });
+        let mut wire_written = false;
+        if mixed_wire {
+            if let Some(item) = self.emit_wire_region(region, region_shells) {
+                let shape_item = self.place_body_item(&region.body, item, context);
+                items.push(shape_item);
+                self.body_shape_refs
+                    .entry(region.body.as_str().to_owned())
+                    .or_insert(shape_item);
+                self.body_item_refs
+                    .entry(region.body.as_str().to_owned())
+                    .or_default()
+                    .push(shape_item);
+                self.body_step_item_refs
+                    .entry(region.body.as_str().to_owned())
+                    .or_default()
+                    .push(item);
+                self.body_step_refs
+                    .entry(region.body.as_str().to_owned())
+                    .or_insert(item);
+                wire_written = true;
+            } else {
+                self.empty_wire_regions
+                    .insert(region.id.as_str().to_owned());
+            }
+        }
+        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+    }
+
+    fn emit_shell_serial(
+        &mut self,
+        shell_id: &str,
+        closed: bool,
+        reversed: bool,
+    ) -> Option<(Ref, bool)> {
+        let shell = self.shells.get(shell_id).copied()?;
+        let face_ids: Vec<&'a str> = self
+            .children
+            .stated_shell_faces(&shell.id)
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        let mut face_refs = Vec::with_capacity(face_ids.len());
+        let prior_losses = self.topology_relation_losses.len();
+        for &fid in &face_ids {
+            if let Some(r) = face_emit::emit_face_with(self, fid, reversed) {
+                face_refs.push(r);
+            } else if !self
+                .faces
+                .get(fid)
+                .is_some_and(|face| face.loops.is_partial())
+            {
+                let code = match self.faces.get(fid).map(|face| &face.loops) {
+                    Some(cadmpeg_ir::topology::FaceLoops::Classified { .. }) => {
+                        StepLossCode::ShellOmittedOuterFace
+                    }
+                    _ => StepLossCode::ShellOmittedUnclassifiedFace,
+                };
+                self.topology_relation_loss(
+                    format!("shell:{shell_id}:face:{fid}"),
+                    code,
+                    format!(
+                        "shell {shell_id} omitted face {fid} because the face has no writable topology"
+                    ),
+                );
+            }
+        }
+        if face_refs.is_empty() {
+            return None;
+        }
+        let closed = closed
+            && face_refs.len() == face_ids.len()
+            && self.topology_relation_losses.len() == prior_losses
+            && self.tables.shell_is_closed(shell);
+        Some((
+            self.emitter.emit(
+                if closed { "CLOSED_SHELL" } else { "OPEN_SHELL" },
+                &format!("'',{}", refs(&face_refs)),
+            ),
+            closed,
+        ))
     }
 
     fn emit_region_fallback_geometry(
@@ -2625,6 +2856,21 @@ impl<'a> Builder<'a> {
         wire_written: bool,
         items: &mut Vec<Ref>,
     ) {
+        if !self.has_loop_omission_loss
+            && shells.iter().all(|shell_id| {
+                self.shells.get(shell_id.as_str()).is_some_and(|shell| {
+                    shell.free_vertices().next().is_none()
+                        && shell.wire_edges().next().is_none()
+                        && self
+                            .children
+                            .stated_shell_faces(&shell.id)
+                            .iter()
+                            .all(|face| self.face_step_refs.contains_key(face.id.as_str()))
+                })
+            })
+        {
+            return;
+        }
         let mut missing = BTreeSet::new();
         let mut retained = BTreeSet::new();
         let mut missing_edges = BTreeSet::new();
@@ -2729,8 +2975,7 @@ impl<'a> Builder<'a> {
                 *reference
             } else {
                 let reference = geometry::point(&mut self.emitter, point.position().get());
-                self.point_refs
-                    .insert(point.id.as_str().to_owned(), reference);
+                self.point_refs.insert(point.id.as_str(), reference);
                 reference
             };
             if point_set.insert(reference) {
@@ -2777,13 +3022,13 @@ impl<'a> Builder<'a> {
             .push(item);
     }
 
-    /// A `GEOMETRIC_SET` of the surfaces of a region whose faces are whole
-    /// bounded surfaces: forward faces with no loops on a surface with no
+    /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
+    /// whole bounded surfaces: forward faces with no loops on a surface with no
     /// procedural construction whose solved geometry is NURBS, or on a
     /// rectangular parameter subset. An exact NURBS can be written wider than
     /// its face, and a sub-surface is written by its solved carrier, not a
     /// trim to its ranges, so neither qualifies.
-    fn emit_surface_set_region(&mut self, shells: &[ShellId]) -> Option<Ref> {
+    fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
         let children = &self.children;
         let faces = shells
             .iter()
@@ -2821,6 +3066,11 @@ impl<'a> Builder<'a> {
         {
             return None;
         }
+        Some(faces)
+    }
+
+    fn emit_surface_set_region(&mut self, shells: &[ShellId]) -> Option<Ref> {
+        let faces = self.qualifying_surface_set_faces(shells)?;
         let members = faces
             .iter()
             .map(|face| {
@@ -3061,7 +3311,9 @@ impl<'a> Builder<'a> {
                 "BOUNDARY_CURVE"
             };
             let member = self.emit_composite(entity, &segments, self_intersect)?;
-            self.curve_refs.insert(boundary.as_str().to_owned(), member);
+            if let Some(curve) = self.tables.curves.get(boundary.as_str()).copied() {
+                self.curve_refs.insert(curve.id.as_str(), member);
+            }
             members.push(member);
         }
         let reference = self.emitter.emit(
@@ -3072,14 +3324,16 @@ impl<'a> Builder<'a> {
                 if implicit_outer { ".T." } else { ".F." }
             ),
         );
-        self.surface_refs.insert(
-            face.surface.as_str().to_owned(),
-            WrittenSurface {
-                reference,
-                chart: None,
-                reversed_normal: false,
-            },
-        );
+        if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
+            self.surface_refs.insert(
+                face_rec.surface.as_str(),
+                WrittenSurface {
+                    reference,
+                    chart: None,
+                    reversed_normal: false,
+                },
+            );
+        }
         let points: Vec<String> = face
             .loops
             .boundary()?
@@ -3531,15 +3785,15 @@ impl<'a> Builder<'a> {
                         &self.construction_supports,
                     )
             })
-            .map(|point| point.id.as_str().to_owned())
+            .map(|point| point.id.as_str())
             .collect::<Vec<_>>();
         for point_id in point_ids {
-            self.emitter.write_for(Some(&point_id));
-            let Some(point) = self.points.get(point_id.as_str()).copied() else {
+            self.emitter.write_for(Some(point_id));
+            let Some(point) = self.points.get(point_id).copied() else {
                 continue;
             };
             let reference = geometry::point(&mut self.emitter, point.position().get());
-            let reference = self.name_member(&point_id, reference);
+            let reference = self.name_member(point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
         }
@@ -3786,1454 +4040,95 @@ impl<'a> Builder<'a> {
 
     /// Assign each coedge of an edge that these closed shells use more than
     /// twice to a forward and reversed use pair written as its own edge.
-    fn split_non_manifold_edges(&mut self, shells: &'a [ShellId]) {
-        let mut uses = BTreeMap::<&'a str, Vec<&'a Coedge>>::new();
-        for shell in shells {
-            let Some(shell) = self.shells.get(shell.as_str()).copied() else {
-                continue;
-            };
-            for face in self.children.stated_shell_faces(&shell.id).to_vec() {
-                for loop_id in face.loops.stated() {
-                    let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
-                        continue;
-                    };
-                    for coedge in lp.coedges() {
-                        if let Some(coedge) = self.coedges.get(coedge.as_str()).copied() {
-                            uses.entry(coedge.edge.as_str()).or_default().push(coedge);
-                        }
-                    }
-                }
-            }
-        }
-        for (edge, coedges) in uses {
-            if coedges.len() <= 2 {
-                continue;
-            }
-            let Some(pairs) = non_manifold::use_pairs(&coedges) else {
-                continue;
-            };
-            for (occurrence, pair) in pairs.into_iter().enumerate() {
-                let mut pcurves = Vec::new();
-                for coedge in pair {
-                    self.coedge_edge_occurrences
-                        .insert(coedge.id.as_str(), occurrence);
-                    if let Some((surface, face)) = self.coedge_faces.get(coedge.id.as_str()) {
-                        pcurves.extend(coedge.pcurves.iter().map(|pcurve| PcurveUse {
-                            use_: pcurve,
-                            coedge: coedge.id.as_str(),
-                            surface,
-                            face,
-                        }));
-                    }
-                }
-                self.edge_occurrence_pcurves
-                    .insert((edge, occurrence), pcurves);
-            }
-            self.split_edges.insert(edge);
-        }
-    }
-
-    fn emit_shell(&mut self, shell_id: &str, closed: bool, reversed: bool) -> Option<(Ref, bool)> {
-        let shell = self.shells.get(shell_id).copied()?;
-        let face_ids: Vec<String> = self
-            .children
-            .stated_shell_faces(&shell.id)
-            .iter()
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let mut face_refs = Vec::new();
-        let prior_losses = self.topology_relation_losses.len();
-        for fid in &face_ids {
-            if let Some(r) = self.emit_face(fid, reversed) {
-                face_refs.push(r);
-            } else if !self
-                .faces
-                .get(fid.as_str())
-                .is_some_and(|face| face.loops.is_partial())
-            {
-                let code = match self.faces.get(fid.as_str()).map(|face| &face.loops) {
-                    Some(cadmpeg_ir::topology::FaceLoops::Classified { .. }) => {
-                        StepLossCode::ShellOmittedOuterFace
-                    }
-                    _ => StepLossCode::ShellOmittedUnclassifiedFace,
-                };
-                self.topology_relation_loss(
-                    format!("shell:{shell_id}:face:{fid}"),
-                    code,
-                    format!(
-                        "shell {shell_id} omitted face {fid} because the face has no writable topology"
-                    ),
-                );
-            }
-        }
-        if face_refs.is_empty() {
-            return None;
-        }
-        let closed = closed
-            && face_refs.len() == face_ids.len()
-            && self.topology_relation_losses.len() == prior_losses
-            && self.shell_is_closed(shell);
-        Some((
-            self.emitter.emit(
-                if closed { "CLOSED_SHELL" } else { "OPEN_SHELL" },
-                &format!("'',{}", refs(&face_refs)),
-            ),
-            closed,
-        ))
-    }
-
-    fn shell_is_closed(&self, shell: &Shell) -> bool {
-        let mut uses: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
-        let Some(shell_faces) = self.children.complete_shell_faces(&shell.id) else {
-            return false;
-        };
-        for face in shell_faces {
-            let Some(face_loops) = face.loops.boundary() else {
-                return false;
-            };
-            for loop_id in face_loops {
-                let Some(lp) = self.loops.get(loop_id.as_str()) else {
-                    return false;
-                };
-                for coedge_id in lp.coedges() {
-                    let Some(coedge) = self.coedges.get(coedge_id.as_str()) else {
-                        return false;
-                    };
-                    let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
-                        return false;
-                    };
-                    let degenerate = single_vertex(edge).is_some()
-                        && (self
-                            .collapsed_curveless_coedges
-                            .contains(coedge_id.as_str())
-                            || edge
-                                .curve()
-                                .and_then(|id| self.curves.get(id.as_str()))
-                                .is_some_and(|curve| {
-                                    matches!(
-                                        curve.geometry.solved(),
-                                        Some(SolvedCurveGeometry::Degenerate(_))
-                                    )
-                                }));
-                    if !degenerate {
-                        let count = uses.entry(edge.id.as_str()).or_default();
-                        count[usize::from(coedge.sense == Sense::Reversed)] += 1;
-                    }
-                }
-            }
-        }
-        (!uses.is_empty()
-            || (shell_faces.len() == 1
-                && self
-                    .implicit_outer_bounds
-                    .get(shell_faces[0].id.as_str())
-                    .is_some_and(|bound| matches!(bound, implicit_outer::OuterBound::Closed(_)))))
-            && uses.values().all(|[forward, reversed]| forward == reversed)
-    }
-
-    /// Writes the face use, or its reverse when `reversed` is set: the
-    /// reverse flips the face `same_sense` and the orientation of every bound.
-    fn emit_face(&mut self, face_id: &str, reversed: bool) -> Option<Ref> {
-        let face = self.faces.get(face_id).copied()?;
-        if face.loops.is_partial() {
-            return None;
-        }
-        let surface_id = face.surface.as_str();
-        let same_sense = matches!(face.sense, Sense::Forward) != reversed;
-        let bound_flag = if reversed { ".F." } else { ".T." };
-        let rectangle = match self.implicit_outer_bounds.get(face_id).cloned() {
-            None => None,
-            Some(implicit_outer::OuterBound::Rectangle(rectangle)) => Some(*rectangle),
-            Some(implicit_outer::OuterBound::Closed(_)) => None,
-            Some(implicit_outer::OuterBound::Unwritable(reason)) => {
-                self.implicit_outer_loss(face_id, reason);
-                return None;
-            }
-        };
-
-        // Surface emission admits either a writable construction or a solved
-        // carrier. An absent or opaque solved cache cannot veto a construction.
-        let spindle = match self.implicit_outer_bounds.get(face_id).cloned() {
-            Some(implicit_outer::OuterBound::Closed(bound)) => match *bound {
-                closed_surfaces::ClosedBound::Spindle(spindle) => Some(spindle),
-                _ => None,
-            },
-            _ => None,
-        };
-        let surface = if let Some(spindle) = spindle {
-            self.emit_spindle_surface(surface_id, &spindle)
-        } else {
-            self.emit_surface(surface_id)
-        };
-        let Some(surf_ref) = surface else {
-            self.unknown_surface_faces.insert(face_id.to_string());
-            return None;
-        };
-
-        let mut bound_refs = match self.implicit_outer_bounds.get(face_id).cloned() {
-            Some(implicit_outer::OuterBound::Closed(bound)) => {
-                self.emit_closed_bound(*bound, surf_ref, bound_flag)?
-            }
-            _ => Vec::new(),
-        };
-        if let Some(rectangle) = rectangle {
-            let Some(bound) = self.emit_parameter_rectangle(rectangle, surf_ref, bound_flag) else {
-                self.implicit_outer_loss(
-                    face_id,
-                    "a side of the parameter rectangle is not writable",
-                );
-                return None;
-            };
-            bound_refs.push(bound);
-        }
-        // A seam ring becomes a vertex loop only beside a bound that is
-        // written, so the seam rings come after the other loops.
-        let face_loops = face.loops.boundary()?;
-        let loop_ids: Vec<&LoopId> = face_loops.iter().collect();
-        let seam_ring: Vec<bool> = loop_ids
-            .iter()
-            .map(|loop_id| self.seam_rings.contains_key(loop_id.as_str()))
-            .collect();
-        let mut face_bounds = vec![None; loop_ids.len()];
-        let mut incomplete = false;
-        for index in (0..loop_ids.len())
-            .filter(|index| !seam_ring[*index])
-            .chain((0..loop_ids.len()).filter(|index| seam_ring[*index]))
-        {
-            let loop_id = loop_ids[index];
-            let lid = loop_id.as_str();
-            let beside_a_bound = !bound_refs.is_empty() || face_bounds.iter().any(Option::is_some);
-            if let Some(loop_ref) = self.emit_loop(lid, beside_a_bound) {
-                let kind = if face.loop_role(loop_id) == LoopBoundaryRole::Outer {
-                    "FACE_OUTER_BOUND"
-                } else {
-                    "FACE_BOUND"
-                };
-                face_bounds[index] = Some(
-                    self.emitter
-                        .emit(kind, &format!("'',{loop_ref},{bound_flag}")),
-                );
-            } else {
-                incomplete = true;
-                let code = match face.loop_role(loop_id) {
-                    LoopBoundaryRole::Outer => StepLossCode::FaceOmittedOuterLoop,
-                    LoopBoundaryRole::Inner => StepLossCode::FaceOmittedInnerLoop,
-                    LoopBoundaryRole::Unspecified => StepLossCode::FaceOmittedUnclassifiedLoop,
-                };
-                self.topology_relation_loss(
-                    format!("face:{face_id}:loop:{lid}"),
-                    code,
-                    format!(
-                        "face {face_id} omitted loop {lid} because the loop has no writable topology"
-                    ),
-                );
-            }
-        }
-        bound_refs.extend(face_bounds.into_iter().flatten());
-        if bound_refs.is_empty() {
-            self.topology_relation_loss(
-                format!("face:{face_id}:bound-list"),
-                StepLossCode::FaceNoWritableBounds,
-                format!("face {face_id} has no writable bounds"),
-            );
-            return None;
-        }
-        if incomplete {
-            self.topology_relation_loss(
-                format!("face:{face_id}:incomplete-bounds"),
-                StepLossCode::FaceIncompleteBounds,
-                format!("face {face_id} was omitted because a boundary could not be written"),
-            );
-            return None;
-        }
-        let flag = if same_sense == self.surface_normal_reversed(surface_id) {
-            ".F."
-        } else {
-            ".T."
-        };
-        let advanced_face = self.emitter.emit(
-            "ADVANCED_FACE",
-            &format!(
-                "{},{},{surf_ref},{flag}",
-                string(face.name.as_deref().unwrap_or("")),
-                refs(&bound_refs)
-            ),
-        );
-        self.face_step_refs
-            .insert(face_id.to_string(), advanced_face);
-        Some(advanced_face)
-    }
-
-    fn implicit_outer_loss(&mut self, face_id: &str, reason: &str) {
-        self.topology_relation_loss(
-            format!("face:{face_id}:implicit-outer"),
-            StepLossCode::FaceImplicitOuterBoundUnwritable,
-            format!(
-                "face {face_id} was omitted because STEP has no bound for its implicit outer boundary: {reason}"
-            ),
-        );
-    }
-
-    /// A seam ring is written as a `VERTEX_LOOP` only `beside_a_bound`. As a
-    /// face's only bound it keeps its seam edges, which bound the whole
-    /// closed surface.
-    fn emit_loop(&mut self, loop_id: &str, beside_a_bound: bool) -> Option<Ref> {
-        let Some(lp) = self.loops.get(loop_id).copied() else {
-            self.topology_relation_loss(
-                format!("loop:{loop_id}:record"),
-                StepLossCode::LoopRecordMissing,
-                format!("loop {loop_id} was omitted because its record is missing"),
-            );
-            return None;
-        };
-        let singular = match &lp.boundary {
-            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } => {
-                Some((vertex, Vec::new(), Vec::new()))
-            }
-            cadmpeg_ir::topology::LoopBoundary::Ring(_) => self
-                .point_loop(lp)
-                .map(|(vertex, curves)| (vertex, curves, Vec::new()))
-                .or_else(|| {
-                    beside_a_bound
-                        .then(|| self.seam_rings.get(loop_id).cloned())
-                        .flatten()
-                        .map(|ring| (ring.pole, ring.curves, ring.other_points))
-                }),
-        };
-        if let Some((vertex, point_curves, other_poles)) = singular {
-            let vertex_id = vertex.as_str();
-            let Some(vertex) = self.emit_vertex(vertex_id) else {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:vertex:{vertex_id}"),
-                    StepLossCode::LoopVertexMissing,
-                    format!("loop {loop_id} was omitted because vertex {vertex_id} is missing"),
-                );
-                return None;
-            };
-            self.point_loop_curves
-                .extend(point_curves.into_iter().map(str::to_owned));
-            self.point_loop_points
-                .extend(other_poles.into_iter().map(str::to_owned));
-            return Some(self.emitter.emit("VERTEX_LOOP", &format!("'',{vertex}")));
-        }
-        let coedge_ids = self.ordered_loop_coedges(loop_id, lp)?;
-        let mut oe_refs = Vec::new();
-        for cid in &coedge_ids {
-            let Some(coedge) = self.coedges.get(cid.as_str()).copied() else {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:coedge:{cid}"),
-                    StepLossCode::LoopCoedgeRecordMissing,
-                    format!("loop {loop_id} omitted coedge {cid} because its record is missing"),
-                );
-                return None;
-            };
-            let orientation = matches!(coedge.sense, Sense::Forward);
-            let Some(mut edge_refs) = self.emit_coedge_edge(coedge) else {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:edge:{}", coedge.edge),
-                    StepLossCode::LoopEdgeNotWritable,
-                    format!(
-                        "loop {loop_id} omitted edge {} because the edge is not writable",
-                        coedge.edge
-                    ),
-                );
-                return None;
-            };
-            let flag = if orientation { ".T." } else { ".F." };
-            if !orientation {
-                edge_refs.reverse();
-            }
-            for edge_ref in edge_refs {
-                let oe = self
-                    .emitter
-                    .emit("ORIENTED_EDGE", &format!("'',*,*,{edge_ref},{flag}"));
-                oe_refs.push(oe);
-            }
-        }
-        if oe_refs.is_empty() {
-            self.topology_relation_loss(
-                format!("loop:{loop_id}:edge-list"),
-                StepLossCode::LoopNoWritableEdges,
-                format!("loop {loop_id} has no writable edges"),
-            );
-            return None;
-        }
-        Some(
-            self.emitter
-                .emit("EDGE_LOOP", &format!("'',{}", refs(&oe_refs))),
-        )
-    }
-
-    /// The vertex and carriers of a ring made only of point edges on
-    /// degenerate carriers at one vertex, with no coedge geometry. STEP writes
-    /// it as a `VERTEX_LOOP`, whose vertex is the whole boundary.
-    fn point_loop(&self, lp: &Loop) -> Option<(&'a cadmpeg_ir::ids::VertexId, Vec<&'a str>)> {
-        let mut vertex = None;
-        let mut curves = Vec::new();
-        for coedge_id in lp.coedges() {
-            let coedge = self.coedges.get(coedge_id.as_str()).copied()?;
-            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
-                return None;
-            }
-            let edge = self.edges.get(coedge.edge.as_str()).copied()?;
-            let curve = self.curves.get(edge.curve()?.as_str()).copied()?;
-            let start = single_vertex(edge)?;
-            if !matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) || vertex.is_some_and(|vertex| vertex != start)
-            {
-                return None;
-            }
-            vertex = Some(start);
-            curves.push(curve.id.as_str());
-        }
-        Some((vertex?, curves))
-    }
-
-    /// The rings that are only a seam and edges collapsed at its poles.
-    fn seam_rings(
-        &self,
-    ) -> Result<FastMap<&'a str, SeamRing<'a>>, cadmpeg_core::decode::ResourceLimit> {
-        let mut rings = FastMap::default();
-        for (loop_id, lp) in &self.loops {
-            if matches!(lp.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(_))
-                && self.point_loop(lp).is_none()
-            {
-                if let Some(ring) = self.seam_loop(lp)? {
-                    rings.insert(*loop_id, ring);
-                }
-            }
-        }
-        Ok(rings)
-    }
-
-    /// The coedges of edges with no 3D curve that start and end at one vertex
-    /// and whose pcurves lift to it.
-    fn collapsed_curveless_coedges(
-        &self,
-    ) -> Result<BTreeSet<&'a str>, cadmpeg_core::decode::ResourceLimit> {
-        let mut collapsed = BTreeSet::new();
-        for (coedge_id, coedge) in &self.coedges {
-            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
-                continue;
-            };
-            if edge.curve().is_none()
-                && single_vertex(edge).is_some()
-                && self.pcurves_collapse_to(coedge, edge)?
-            {
-                collapsed.insert(*coedge_id);
-            }
-        }
-        Ok(collapsed)
-    }
-
-    /// The pole, carriers, and other pole points of a ring made only of seam
-    /// edges, each used once in each direction, and edges collapsed at the
-    /// singular points of the surface, as on a sphere face that keeps its
-    /// poles. STEP writes it as a `VERTEX_LOOP` at the first pole: the seam
-    /// alone bounds no area.
-    fn seam_loop(
-        &self,
-        lp: &Loop,
-    ) -> Result<Option<SeamRing<'a>>, cadmpeg_core::decode::ResourceLimit> {
-        let mut poles: Vec<&'a VertexId> = Vec::new();
-        let mut uses: HashMap<&str, [usize; 2]> = HashMap::new();
-        let mut curves = Vec::new();
-        for coedge_id in lp.coedges() {
-            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
-                return Ok(None);
-            };
-            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
-                return Ok(None);
-            };
-            let curve = edge
-                .curve()
-                .and_then(|curve_id| self.curves.get(curve_id.as_str()).copied());
-            let degenerate = curve.is_some_and(|curve| {
-                matches!(
-                    curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Degenerate(_))
-                )
-            });
-            let pole = single_vertex(edge);
-            let collapsed = pole.is_some()
-                && (degenerate
-                    || (edge.curve().is_none() && self.pcurves_collapse_to(coedge, edge)?));
-            if let (true, Some(pole)) = (collapsed, pole) {
-                if !poles.contains(&pole) {
-                    poles.push(pole);
-                }
-            } else {
-                let count = uses.entry(edge.id.as_str()).or_default();
-                count[usize::from(matches!(coedge.sense, Sense::Reversed))] += 1;
-            }
-            curves.extend(curve.map(|curve| curve.id.as_str()));
-        }
-        if uses.is_empty() || uses.values().any(|count| *count != [1, 1]) {
-            return Ok(None);
-        }
-        let Some((pole, others)) = poles.split_first() else {
-            return Ok(None);
-        };
-        let other_points = others
-            .iter()
-            .filter_map(|vertex| self.vertices.get(vertex.as_str()))
-            .map(|vertex| vertex.point.as_str())
-            .collect();
-        Ok(Some(SeamRing {
-            pole,
-            curves,
-            other_points,
-        }))
-    }
-
-    /// Whether every pcurve of `coedge` on its face lifts, at the middle of
-    /// its use interval or else its own interval, to `edge`'s one vertex: the
-    /// edge has no length.
-    fn pcurves_collapse_to(
-        &self,
-        coedge: &Coedge,
-        edge: &Edge,
-    ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-        use cadmpeg_ir::eval::admission::EvaluationAdmission;
-        use cadmpeg_ir::eval::finite_or_refusal;
-        let Some(surface) = self
-            .coedge_faces
-            .get(coedge.id.as_str())
-            .and_then(|(surface, _)| self.surfaces.get(surface))
-        else {
-            return Ok(false);
-        };
-        let Some(vertex) = edge
-            .start()
-            .and_then(|start| self.vertices.get(start.as_str()))
-            .and_then(|vertex| self.points.get(vertex.point.as_str()))
-            .map(|point| point.position().get())
-        else {
-            return Ok(false);
-        };
-        let tolerance = edge
-            .tolerance
-            .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
-            .max(self.ir.tolerances.linear.get());
-        if coedge.pcurves.is_empty() {
-            return Ok(false);
-        }
-        for use_ in &coedge.pcurves {
-            let Some(pcurve) = self.pcurves.get(use_.pcurve.as_str()) else {
-                return Ok(false);
-            };
-            let Some([first, second]) = use_
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                })
-            else {
-                return Ok(false);
-            };
-            let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                EvaluationAdmission::Write(self.context),
-                &pcurve.geometry,
-                0.5 * (first + second),
-            ))?
-            else {
-                return Ok(false);
-            };
-            let uv = uv.get();
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
-                EvaluationAdmission::Write(self.context),
-                &self.model_index,
-                &surface.geometry,
-                uv.u,
-                uv.v,
-            ))?
-            else {
-                return Ok(false);
-            };
-            if point.get().distance(vertex) > tolerance {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn ordered_loop_coedges(&mut self, loop_id: &str, lp: &Loop) -> Option<Vec<String>> {
-        let mut segments = Vec::new();
-        let mut seen = BTreeSet::new();
-        // An edge has extent when its ends differ or its carrier is not
-        // degenerate: a closed edge on a circle starts and ends at one vertex.
-        let has_extent = lp.coedges().iter().any(|coedge_id| {
-            self.coedges
-                .get(coedge_id.as_str())
-                .and_then(|coedge| self.edges.get(coedge.edge.as_str()))
-                .is_some_and(|edge| {
-                    single_vertex(edge).is_none()
-                        || edge
-                            .curve()
-                            .and_then(|curve_id| self.curves.get(curve_id.as_str()))
-                            .is_some_and(|curve| {
-                                !matches!(
-                                    curve.geometry.solved(),
-                                    Some(SolvedCurveGeometry::Degenerate(_))
-                                )
-                            })
-                })
-        });
-
-        for coedge_id in lp.coedges() {
-            let coedge_key = coedge_id.as_str();
-            if !seen.insert(coedge_key) {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:duplicate-coedge:{coedge_id}"),
-                    StepLossCode::LoopDuplicateCoedge,
-                    format!(
-                        "loop {loop_id} cannot be ordered because coedge {coedge_id} occurs more than once"
-                    ),
-                );
-                return None;
-            }
-            let Some(coedge) = self.coedges.get(coedge_key).copied() else {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:coedge:{coedge_id}"),
-                    StepLossCode::LoopCoedgeMissingForOrder,
-                    format!(
-                        "loop {loop_id} cannot be ordered because coedge {coedge_id} is missing"
-                    ),
-                );
-                return None;
-            };
-            let edge_key = coedge.edge.as_str();
-            let Some(edge) = self.edges.get(edge_key).copied() else {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:edge:{edge_key}"),
-                    StepLossCode::LoopEdgeMissingForOrder,
-                    format!("loop {loop_id} cannot be ordered because edge {edge_key} is missing"),
-                );
-                return None;
-            };
-            let Some(curve_id) = edge.curve() else {
-                if has_extent && self.collapsed_curveless_coedges.contains(coedge_key) {
-                    continue;
-                }
-                self.curveless_edges.insert(edge_key.to_string());
-                self.topology_relation_loss(
-                    format!("edge:{edge_key}:curve"),
-                    StepLossCode::EdgeNo3dCurve,
-                    format!("edge {edge_key} was omitted because it has no 3D curve"),
-                );
-                continue;
-            };
-            let Some(curve) = self.curves.get(curve_id.as_str()).copied() else {
-                self.topology_relation_loss(
-                    format!("edge:{edge_key}:curve:{curve_id}"),
-                    StepLossCode::EdgeCurveNotWritable,
-                    format!("edge {edge_key} was omitted because curve {curve_id} is not writable"),
-                );
-                continue;
-            };
-            if !self.curve_is_writable(curve) {
-                self.curveless_edges.insert(edge_key.to_string());
-                self.topology_relation_loss(
-                    format!("edge:{edge_key}:unsupported-curve:{curve_id}"),
-                    StepLossCode::EdgeCurveUnsupported,
-                    format!("edge {edge_key} was omitted because curve {curve_id} is unsupported"),
-                );
-                continue;
-            }
-            // An edge collapsed to its one vertex has no length to bound the
-            // face with.  It exists to close the loop in parameter space at
-            // a singular point of the surface, which a STEP reader does for
-            // itself; the loop is continuous through the vertex without it.
-            // A loop of nothing else keeps them: they are all it has.
-            if matches!(
-                curve.geometry.solved(),
-                Some(SolvedCurveGeometry::Degenerate(_))
-            ) && single_vertex(edge).is_some()
-                && has_extent
-            {
-                self.point_loop_curves.insert(curve.id.as_str().to_owned());
-                continue;
-            }
-            let (start_vertex, end_vertex) = match (&edge.ends, coedge.sense) {
-                (None, _) => (edge.id.as_str(), edge.id.as_str()),
-                (Some(ends), Sense::Forward) => (ends.start.as_str(), ends.end.as_str()),
-                (Some(ends), Sense::Reversed) => (ends.end.as_str(), ends.start.as_str()),
-            };
-            segments.push(LoopSegment {
-                coedge_id: coedge_id.as_str().to_owned(),
-                start_vertex: start_vertex.to_owned(),
-                end_vertex: end_vertex.to_owned(),
-            });
-        }
-
-        let mut outgoing: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut incoming: HashMap<&str, usize> = HashMap::new();
-        for (index, segment) in segments.iter().enumerate() {
-            outgoing
-                .entry(segment.start_vertex.clone())
-                .or_default()
-                .push(index);
-            *incoming.entry(segment.end_vertex.as_str()).or_default() += 1;
-        }
-        if segments.iter().any(|segment| {
-            outgoing.get(&segment.start_vertex).map_or(0, Vec::len)
-                != incoming
-                    .get(segment.start_vertex.as_str())
-                    .copied()
-                    .unwrap_or(0)
-        }) {
-            self.topology_relation_loss(
-                format!("loop:{loop_id}:continuity"),
-                StepLossCode::LoopNoContinuousOrdering,
-                format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-            );
-            return None;
-        }
-
-        // The IR coedge list and its next/previous links are not sufficient to
-        // establish the STEP path order. Build an Eulerian circuit from the
-        // oriented edge endpoints instead; this also handles repeated vertices
-        // without choosing a geometric edge by position in the source list.
-        for candidates in outgoing.values_mut() {
-            candidates.reverse();
-        }
-        let first_start = segments.first()?.start_vertex.clone();
-        let mut vertex_stack = vec![first_start.clone()];
-        let mut edge_stack = Vec::new();
-        let mut circuit = Vec::new();
-        while let Some(vertex) = vertex_stack.last().cloned() {
-            let next_edge = outgoing.get_mut(&vertex).and_then(Vec::pop);
-            if let Some(edge_index) = next_edge {
-                vertex_stack.push(segments[edge_index].end_vertex.clone());
-                edge_stack.push(edge_index);
-            } else {
-                vertex_stack.pop();
-                if let Some(edge_index) = edge_stack.pop() {
-                    circuit.push(edge_index);
-                }
-            }
-        }
-        circuit.reverse();
-
-        if circuit.len() != segments.len() {
-            self.topology_relation_loss(
-                format!("loop:{loop_id}:continuity"),
-                StepLossCode::LoopNoContinuousOrdering,
-                format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-            );
-            return None;
-        }
-
-        if let Some(first_index) = circuit.iter().position(|index| *index == 0) {
-            circuit.rotate_left(first_index);
-        }
-        let mut current_vertex = segments.first()?.start_vertex.as_str();
-        for edge_index in &circuit {
-            let segment = &segments[*edge_index];
-            if segment.start_vertex != current_vertex {
-                self.topology_relation_loss(
-                    format!("loop:{loop_id}:continuity"),
-                    StepLossCode::LoopNoContinuousOrdering,
-                    format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-                );
-                return None;
-            }
-            current_vertex = segment.end_vertex.as_str();
-        }
-        if current_vertex != first_start {
-            self.topology_relation_loss(
-                format!("loop:{loop_id}:continuity"),
-                StepLossCode::LoopNoContinuousOrdering,
-                format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-            );
-            return None;
-        }
-
-        Some(
-            circuit
-                .into_iter()
-                .map(|index| segments[index].coedge_id.clone())
-                .collect(),
-        )
-    }
-
-    /// The written edge a coedge uses: its own use pair's edge when its edge
-    /// was split, else the edge shared by all its uses.
-    fn emit_coedge_edge(&mut self, coedge: &'a Coedge) -> Option<Vec<Ref>> {
-        let edge_id = coedge.edge.as_str();
-        let Some(occurrence) = self.coedge_edge_occurrences.get(coedge.id.as_str()) else {
-            return self.emit_edge(edge_id);
-        };
-        let key = (edge_id, *occurrence);
-        if let Some(r) = self.edge_occurrence_refs.get(&key) {
-            return Some(r.clone());
-        }
-        let associated = self
-            .edge_occurrence_pcurves
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
-        let r = self.emit_edge_curve(edge_id, associated)?;
-        self.edge_occurrence_refs.insert(key, r.clone());
-        self.edge_refs
-            .entry(edge_id.to_owned())
-            .or_insert_with(|| r.clone());
-        Some(r)
+    fn split_non_manifold_edges(&mut self, shells: &[ShellId]) {
+        parallel::split_non_manifold_edges_into(&mut self.tables, shells);
     }
 
     fn emit_edge(&mut self, edge_id: &str) -> Option<Vec<Ref>> {
-        if let Some(r) = self.edge_refs.get(edge_id) {
-            return Some(r.clone());
-        }
-        let associated = self.edge_coedges.get(edge_id).cloned().unwrap_or_default();
-        let r = self.emit_edge_curve(edge_id, associated)?;
-        self.edge_refs.insert(edge_id.to_string(), r.clone());
-        Some(r)
-    }
-
-    fn emit_edge_curve(
-        &mut self,
-        edge_id: &str,
-        associated: Vec<PcurveUse<'a>>,
-    ) -> Option<Vec<Ref>> {
-        let Some(edge) = self.edges.get(edge_id).copied() else {
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:record"),
-                StepLossCode::EdgeRecordMissing,
-                format!("edge {edge_id} was omitted because its record is missing"),
-            );
-            return None;
-        };
-        let Some(ends) = &edge.ends else {
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:vertices"),
-                StepLossCode::EdgeNoVertex,
-                format!("edge {edge_id} was omitted because it has no vertex"),
-            );
-            return None;
-        };
-        let Some(v1) = self.emit_vertex(ends.start.as_str()) else {
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:start-vertex:{}", ends.start),
-                StepLossCode::EdgeStartVertexMissing,
-                format!(
-                    "edge {edge_id} was omitted because start vertex {} is missing",
-                    ends.start
-                ),
-            );
-            return None;
-        };
-        let Some(v2) = self.emit_vertex(ends.end.as_str()) else {
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:end-vertex:{}", ends.end),
-                StepLossCode::EdgeEndVertexMissing,
-                format!(
-                    "edge {edge_id} was omitted because end vertex {} is missing",
-                    ends.end
-                ),
-            );
-            return None;
-        };
-        let Some(curve_id) = edge.curve() else {
-            self.curveless_edges.insert(edge_id.to_string());
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:curve"),
-                StepLossCode::EdgeNo3dCurve,
-                format!("edge {edge_id} was omitted because it has no 3D curve"),
-            );
-            return None;
-        };
-        let unwritable = self
-            .curves
-            .get(curve_id.as_str())
-            .copied()
-            .is_some_and(|curve| !self.curve_is_writable(curve));
-        if unwritable {
-            self.curveless_edges.insert(edge_id.to_string());
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:unsupported-curve:{curve_id}"),
-                StepLossCode::EdgeCurveUnsupported,
-                format!("edge {edge_id} was omitted because curve {curve_id} is unsupported"),
-            );
-            return None;
-        }
-        let Some(basis_curve) = self.emit_curve(curve_id.as_str()) else {
-            self.topology_relation_loss(
-                format!("edge:{edge_id}:curve:{curve_id}"),
-                StepLossCode::EdgeCurveNotWritable,
-                format!("edge {edge_id} was omitted because curve {curve_id} is not writable"),
-            );
-            return None;
-        };
-        let mut pcurve_refs = Vec::new();
-        for use_ in associated {
-            let pcurve_id = use_.use_.pcurve.as_str();
-            let surface_id = use_.surface;
-            let face_id = use_.face;
-            let mark = self.emitter.non_finite_mark();
-            let pcurve = self.emit_pcurve(use_, edge);
-            if self.emitter.take_non_finite_since(mark) {
-                self.non_finite_carriers.insert(pcurve_id.to_string());
-            } else if let Some(pcurve) = pcurve {
-                pcurve_refs.push(pcurve);
-            } else if self.surface_is_fitted_helix(surface_id) {
-                self.fitted_surface_pcurves.insert(pcurve_id.to_string());
-            } else if self.surface_chart(surface_id).is_some() {
-                self.loss(
-                    StepLossCode::PcurveCarrierUnwritable,
-                    format!(
-                        "face {face_id} pcurve {pcurve_id} was omitted because its geometry or surface reference could not be mapped to the written chart of its normalized surface"
-                    ),
-                );
-            } else if self.pcurves.contains_key(pcurve_id) {
-                self.unwritten_pcurve_carriers.insert(pcurve_id.to_string());
-            }
-        }
-        let curve_ref = if pcurve_refs.is_empty() {
-            basis_curve
-        } else {
-            self.emitter.emit(
-                "SURFACE_CURVE",
-                &format!("'',{basis_curve},{},.CURVE_3D.", refs(&pcurve_refs)),
-            )
-        };
-        let midpoint = if let Some(vertex) = self.edge_midpoints.get(edge_id) {
-            Some(*vertex)
-        } else {
-            match edge_split::midpoint(&self.model_index, edge, self.context) {
-                Ok(edge_split::Split::At(point)) => {
-                    let point = geometry::point(&mut self.emitter, point);
-                    let vertex = self.emitter.emit("VERTEX_POINT", &format!("'',{point}"));
-                    self.edge_midpoints.insert(edge_id.to_owned(), vertex);
-                    Some(vertex)
-                }
-                Ok(edge_split::Split::Whole) => None,
-                Ok(edge_split::Split::Unsplittable) => {
-                    self.unsplit_open_edges.insert(edge_id.to_owned());
-                    None
-                }
-                Err(error) => {
-                    self.edge_split_error.get_or_insert(error);
-                    return None;
-                }
-            }
-        };
-        Some(self.emit_edge_segments([v1, v2], curve_ref, midpoint))
-    }
-
-    fn emit_edge_segments(
-        &mut self,
-        [start, end]: [Ref; 2],
-        curve: Ref,
-        midpoint: Option<Ref>,
-    ) -> Vec<Ref> {
-        let ends = match midpoint {
-            Some(middle) => vec![[start, middle], [middle, end]],
-            None => vec![[start, end]],
-        };
-        ends.into_iter()
-            .map(|[start, end]| {
-                self.emitter
-                    .emit("EDGE_CURVE", &format!("'',{start},{end},{curve},.T."))
-            })
-            .collect()
-    }
-
-    fn emit_pcurve(&mut self, use_: PcurveUse<'a>, edge: &Edge) -> Option<Ref> {
-        let pcurve_id = use_.use_.pcurve.as_str();
-        let surface_id = use_.surface;
-        let pcurve = self.pcurves.get(pcurve_id).copied()?;
-        self.curves.get(edge.curve()?.as_str())?;
-        let surface = self.emit_surface(surface_id)?;
-        if self.surface_is_fitted_helix(surface_id) {
-            return None;
-        }
-        let range = self
-            .directed_use_range(
-                &pcurve.geometry,
-                use_.use_.parameter_range,
-                surface_id,
-                edge,
-            )
-            .ok()
-            .flatten();
-        let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.use_.parameter_range);
-        let aligned = match lowered.as_ref() {
-            cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line)
-                if self.recovered_edges.contains(&edge.id) =>
-            {
-                std::borrow::Cow::Owned(pcurves::align_line_to_edge(line, range, edge)?)
-            }
-            cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. } => {
-                pcurves::align_spline_to_edge(&lowered, range, edge)
-            }
-            _ if !self.recovered_edges.contains(&edge.id) || pcurves::ranges_match(range, edge) => {
-                std::borrow::Cow::Borrowed(lowered.as_ref())
-            }
-            _ => std::borrow::Cow::Owned(pcurves::align_placed_line_to_edge(
-                lowered.as_ref(),
-                range,
-                edge,
-            )?),
-        };
-        let active_trim = if range.is_some()
-            && (matches!(aligned, std::borrow::Cow::Owned(_)) || pcurves::ranges_match(range, edge))
-            && edge.tolerance.is_some_and(|edge_tolerance| {
-                edge.vertices().into_iter().any(|id| {
-                    self.vertices
-                        .get(id.as_str())
-                        .and_then(|vertex| vertex.tolerance)
-                        .is_some_and(|tolerance| tolerance > edge_tolerance)
-                })
-            }) {
-            pcurves::bounded_spline_use(aligned.as_ref(), edge)
-        } else {
-            None
-        };
-        let shift = self
-            .pcurve_period_shifts
-            .get(use_.coedge)
-            .copied()
-            .unwrap_or([0.0; 2]);
-        let aligned = match pcurves::shifted(aligned.as_ref(), shift) {
-            Some(moved) if shift != [0.0, 0.0] => std::borrow::Cow::Owned(moved),
-            _ => aligned,
-        };
-        let curve = match self.surface_chart(surface_id) {
-            Some(chart) => geometry::pcurve_in_chart(&mut self.emitter, chart, &aligned)?,
-            None => geometry::pcurve(&mut self.emitter, &aligned)?,
-        };
-        let curve = if let Some([start, end]) = active_trim {
-            self.emitter.emit(
-                "TRIMMED_CURVE",
-                &format!(
-                    "'',{curve},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.",
-                    Emitter::real(start),
-                    Emitter::real(end),
-                ),
-            )
-        } else {
-            curve
-        };
-        let context = self.pcurve_context();
-        let representation = self.emitter.emit(
-            "DEFINITIONAL_REPRESENTATION",
-            &format!("'',({curve}),{context}"),
-        );
-        Some(
-            self.emitter
-                .emit("PCURVE", &format!("'',{surface},{representation}")),
-        )
-    }
-
-    /// The parameter-space representation context shared by every pcurve.
-    fn pcurve_context(&mut self) -> Ref {
-        if let Some(context) = self.pcurve_context {
-            return context;
-        }
-        let context = self.emitter.emit_raw(
-            "GEOMETRIC_REPRESENTATION_CONTEXT",
-            "( GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('uv','2D') )",
-        );
-        self.pcurve_context = Some(context);
-        context
-    }
-
-    /// The nonzero pcurve period shifts of every loop on a periodic surface.
-    fn loop_pcurve_period_shifts(
-        &self,
-    ) -> Result<FastMap<&'a str, [f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        let mut shifts = FastMap::default();
-        for face in self.faces.values() {
-            let Some(surface) = self
-                .surfaces
-                .get(face.surface.as_str())
-                .and_then(|surface| surface.geometry.solved())
-            else {
-                continue;
-            };
-            let periods = pcurves::surface_periods(surface);
-            if periods == [None, None] {
-                continue;
-            }
-            for loop_id in face.loops.stated() {
-                let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
-                    continue;
-                };
-                let Some(ends) = lp
-                    .coedges()
-                    .iter()
-                    .map(|coedge_id| self.coedge_pcurve_ends(coedge_id.as_str()))
-                    .collect::<Result<Option<Vec<_>>, _>>()?
-                else {
-                    continue;
-                };
-                for (coedge_id, shift) in lp
-                    .coedges()
-                    .iter()
-                    .zip(pcurves::loop_period_shifts(&ends, periods))
-                {
-                    if shift != [0.0, 0.0] {
-                        shifts.insert(coedge_id.as_str(), shift);
-                    }
-                }
-            }
-        }
-        Ok(shifts)
-    }
-
-    /// The parameter-space start and end of `coedge`'s spline pcurve on its
-    /// edge's range, in the coedge's direction.
-    fn coedge_pcurve_ends(
-        &self,
-        coedge: &str,
-    ) -> Result<Option<PcurveEnds>, cadmpeg_core::decode::ResourceLimit> {
-        let Some(coedge) = self.coedges.get(coedge).copied() else {
-            return Ok(None);
-        };
-        let (Some(use_), Some(edge)) = (
-            coedge.pcurves.first(),
-            self.edges.get(coedge.edge.as_str()).copied(),
-        ) else {
-            return Ok(None);
-        };
-        let Some(pcurve) = self.pcurves.get(use_.pcurve.as_str()).copied() else {
-            return Ok(None);
-        };
-        let Some(range) = edge.param_range() else {
-            return Ok(None);
-        };
-        let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.parameter_range);
-        if !matches!(
-            lowered.as_ref(),
-            cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
-        ) {
-            return Ok(None);
-        }
-        let Some((surface, _)) = self.coedge_faces.get(coedge.id.as_str()).copied() else {
-            return Ok(None);
-        };
-        let directed =
-            self.directed_use_range(&pcurve.geometry, use_.parameter_range, surface, edge)?;
-        let aligned = pcurves::align_spline_to_edge(&lowered, directed, edge);
-        let at = |parameter: f64| {
-            Ok::<_, cadmpeg_core::decode::ResourceLimit>(
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.context),
-                    aligned.as_ref(),
-                    parameter,
-                ))?
-                .map(|point| {
-                    let point = point.get();
-                    [point.u, point.v]
-                }),
-            )
-        };
-        let [start, end] = range.get();
-        let (Some(start), Some(end)) = (at(start)?, at(end)?) else {
-            return Ok(None);
-        };
-        Ok(Some(match coedge.sense {
-            Sense::Forward => (start, end),
-            Sense::Reversed => (end, start),
-        }))
-    }
-
-    /// A pcurve use interval directed from `edge`'s start to its end. The IR
-    /// states a use interval in either order, so the end whose surface image
-    /// lies nearer the edge's start vertex starts it. The two ends of a closed
-    /// edge lift to one vertex, so only an increasing interval is directed
-    /// there.
-    fn directed_use_range(
-        &self,
-        pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-        range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
-        surface: &str,
-        edge: &Edge,
-    ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        use cadmpeg_ir::eval::admission::EvaluationAdmission;
-        use cadmpeg_ir::eval::finite_or_refusal;
-        let Some([first, second]) =
-            range.map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-        else {
-            return Ok(None);
-        };
-        let position = |vertex: &cadmpeg_ir::ids::VertexId| {
-            let vertex = self.vertices.get(vertex.as_str())?;
-            Some(self.points.get(vertex.point.as_str())?.position().get())
-        };
-        let (Some(surface), Some(start), Some(end)) = (
-            self.surfaces.get(surface),
-            edge.start().and_then(position),
-            edge.end().and_then(position),
-        ) else {
-            return Ok(None);
-        };
-        let lift = |parameter: f64| {
-            let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                EvaluationAdmission::Write(self.context),
-                pcurve,
-                parameter,
-            ))?
-            else {
-                return Ok(None);
-            };
-            let uv = uv.get();
-            finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
-                EvaluationAdmission::Write(self.context),
-                &self.model_index,
-                &surface.geometry,
-                uv.u,
-                uv.v,
-            ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        };
-        let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
-            return Ok(None);
-        };
-        let forward = at_first.distance(start).max(at_second.distance(end));
-        let backward = at_first.distance(end).max(at_second.distance(start));
-        Ok(if forward < backward {
-            Some([first, second])
-        } else if backward < forward {
-            Some([second, first])
-        } else {
-            (first <= second).then_some([first, second])
-        })
-    }
-
-    fn emit_vertex(&mut self, vertex_id: &str) -> Option<Ref> {
-        if let Some(r) = self.vertex_refs.get(vertex_id) {
-            return Some(*r);
-        }
-        let vertex = self.vertices.get(vertex_id).copied()?;
-        let pt = self.points.get(vertex.point.as_str()).copied()?;
-        let cp = geometry::point(&mut self.emitter, pt.position().get());
-        self.point_refs.insert(vertex.point.as_str().to_owned(), cp);
-        let r = self.emitter.emit("VERTEX_POINT", &format!("'',{cp}"));
-        self.vertex_refs.insert(vertex_id.to_string(), r);
-        Some(r)
+        let key = self.tables.edges.get(edge_id).copied()?.id.as_str();
+        face_emit::emit_edge_with(self, key)
     }
 
     fn emit_surface(&mut self, surface_id: &str) -> Option<Ref> {
-        if let Some(written) = self.surface_refs.get(surface_id) {
-            return Some(written.reference);
-        }
-        if self.geometry_emission_depth >= 256
-            || !self.active_surfaces.insert(surface_id.to_string())
-        {
-            return None;
-        }
-        self.geometry_emission_depth += 1;
-        let mark = self.emitter.non_finite_mark();
-        let result = (|| {
-            let surf = self.surfaces.get(surface_id).copied()?;
-            let procedural = self.procedural_surfaces.get(surface_id).map(|procedural| {
-                (
-                    procedural.id.as_str().to_owned(),
-                    procedural.definition().clone(),
-                )
-            });
-            let solved = surf.geometry.solved();
-            let emitted = procedural.and_then(|(id, definition)| {
-                let mark = self.emitter.non_finite_mark();
-                let reference = self.emit_procedural_surface(solved, &definition);
-                if self.emitter.take_non_finite_since(mark) {
-                    self.non_finite_constructions.insert(id);
-                    return None;
-                }
-                let reference = reference?;
-                let chart = match &definition {
-                    ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                        self.surface_chart(payload.support().as_str())
-                    }
-                    ProceduralSurfaceDefinition::Offset(payload) => {
-                        self.surface_chart(payload.support().as_str())
-                    }
-                    // The emitted trim maps its support ranges; its own local
-                    // chart remains unchanged.
-                    ProceduralSurfaceDefinition::Subset(_) => None,
-                    ProceduralSurfaceDefinition::Replica { source, .. } => {
-                        self.surface_chart(source.as_str())
-                    }
-                    ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                        solved.and_then(geometry::WrittenChart::of)
-                    }
-                    _ => None,
-                };
-                // An offset or a replica keeps the normal side of its
-                // written support.
-                let reversed_normal = match &definition {
-                    ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                        self.surface_normal_reversed(payload.support().as_str())
-                    }
-                    ProceduralSurfaceDefinition::Offset(payload) => {
-                        self.surface_normal_reversed(payload.support().as_str())
-                    }
-                    ProceduralSurfaceDefinition::Replica { source, .. } => {
-                        self.surface_normal_reversed(source.as_str())
-                    }
-                    _ => false,
-                };
-                Some((id, reference, chart, reversed_normal))
-            });
-            let (r, chart, reversed_normal) = if let Some((id, reference, chart, reversed_normal)) =
-                emitted
-            {
-                self.written_procedural_surfaces.insert(id);
-                (reference, chart, reversed_normal)
-            } else if let Some((id, helix)) = self.unsolved_helix_surface(surface_id) {
-                if self.failed_helix_fits.contains_key(id) {
-                    return None;
-                }
-                let tolerance = self.ir.tolerances.linear;
-                let fitted = match self.helix_surfaces.fit(
-                    self.context,
-                    id,
-                    helix,
-                    cadmpeg_core::parallelism(),
-                    |h| helix_surface_nurbs(h, tolerance),
-                ) {
-                    Ok(fitted) => fitted,
-                    Err(error) => {
-                        self.failed_helix_fits
-                            .insert(id.to_owned(), helix_fit_failure(&error));
-                        return None;
-                    }
-                };
-                let reference =
-                    geometry::surface(&mut self.emitter, &SolvedSurfaceGeometry::Nurbs(fitted))?;
-                self.fitted_helix_surfaces.insert(id.to_owned());
-                (reference, None, false)
-            } else if let Some(solved) =
-                solved.filter(|solved| geometry::surface_is_supported(solved))
-            {
-                // The basis is taken before the record is emitted, so the
-                // census cannot miss a record the writer put in the file.
-                let basis = geometry::emitted_basis(solved);
-                let reference = geometry::surface(&mut self.emitter, solved)?;
-                self.written_analytic_surfaces
-                    .push(WrittenAnalyticSurface::Carrier(basis));
-                let chart = geometry::WrittenChart::of(basis);
-                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                    || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-                (reference, chart, reversed_normal)
-            } else {
-                let procedural = self.procedural_surfaces.get(surface_id)?.id.to_string();
-                let surface = self.approximations.surface(surface_id)?;
-                let reference = geometry::surface(&mut self.emitter, &surface)?;
-                self.sampled_surfaces.insert(procedural);
-                (reference, None, false)
-            };
-            Some((r, chart, reversed_normal))
-        })();
-        self.active_surfaces.remove(surface_id);
-        self.geometry_emission_depth -= 1;
-        if self.emitter.take_non_finite_since(mark) {
-            self.non_finite_carriers.insert(surface_id.to_owned());
-            return None;
-        }
-        if let Some((r, chart, reversed_normal)) = result {
-            self.surface_refs.insert(
-                surface_id.to_string(),
-                WrittenSurface {
-                    reference: r,
-                    chart,
-                    reversed_normal,
-                },
-            );
-            return Some(r);
-        }
-        None
+        let key = self.tables.surfaces.get(surface_id).copied()?.id.as_str();
+        face_emit::emit_surface_with(self, key)
     }
 
-    fn surface_normal_reversed(&self, surface_id: &str) -> bool {
-        self.surface_refs
-            .get(surface_id)
-            .is_some_and(|surface| surface.reversed_normal)
+    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+        face_emit::EmitStore::surface_chart(self, surface_id)
     }
 
-    /// Fits the face carriers that [`Self::emit_surface`] samples ahead, in parallel: the
-    /// procedural surfaces that no STEP construction states and whose solved carrier STEP
-    /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
-    /// fitted ahead is fitted when it is asked for.
-    fn fit_sampled_surfaces_ahead(&mut self) {
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let surfaces: Vec<&str> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.surface.as_str())
-            .filter(|surface| {
-                if let Some((id, helix)) = self.unsolved_helix_surface(surface) {
-                    if seen.insert(id) {
-                        helices.push((id, helix));
-                    }
-                    return false;
+    fn emit_rectangular_trim(
+        &mut self,
+        surface: Ref,
+        ranges: [[f64; 2]; 2],
+        same_sense: [bool; 2],
+        chart: Option<geometry::WrittenChart>,
+    ) -> Ref {
+        face_emit::emit_rectangular_trim_with(self, surface, ranges, same_sense, chart)
+    }
+
+    fn emit_composite(
+        &mut self,
+        entity: &'static str,
+        segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
+        self_intersect: Option<bool>,
+    ) -> Option<Ref> {
+        face_emit::emit_composite_with(self, entity, segments, self_intersect)
+    }
+
+    pub(crate) fn emit_curve(&mut self, curve_id: &str) -> Option<Ref> {
+        let key = self.tables.curves.get(curve_id).copied()?.id.as_str();
+        face_emit::emit_curve_with(self, key)
+    }
+
+    fn fit_ahead(&mut self, workers: usize) {
+        let mut requests = Vec::new();
+        let mut seen_surfaces = FastSet::default();
+        let mut seen_exact = FastSet::default();
+        let mut seen_sampled = FastSet::default();
+        let mut seen_helix_surfaces = FastSet::default();
+        let mut seen_helix_curves = FastSet::default();
+        let mut helix_surfaces = Vec::new();
+        let mut helix_curves = Vec::new();
+
+        let mut push_surface = |requests: &mut Vec<approximation::AheadRequest<'a>>,
+                                surface: &'a str| {
+            if let Some((id, helix)) = self.tables.unsolved_helix_surface(surface) {
+                if seen_helix_surfaces.insert(id) {
+                    helix_surfaces.push((id, helix));
                 }
-                let carrier = self.surfaces.get(surface);
-                let solved = carrier.and_then(|carrier| carrier.geometry.solved());
-                let constructed = self
-                    .procedural_surfaces
-                    .get(surface)
-                    .is_none_or(|procedural| {
-                        let definition = procedural.definition();
-                        will_emit_procedural_surface(solved, definition)
-                            || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
-                    });
-                let supported =
-                    carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
-                !constructed && !supported
-            })
-            .collect();
-        helices.reverse();
-        self.helix_surfaces.pending = helices;
-        self.approximations.fit_ahead(&surfaces);
-    }
+                return;
+            }
+            let carrier = self.surfaces.get(surface);
+            let solved = carrier.and_then(|carrier| carrier.geometry.solved());
+            let constructed = self
+                .procedural_surfaces
+                .get(surface)
+                .is_none_or(|procedural| {
+                    let definition = procedural.definition();
+                    will_emit_procedural_surface(solved, definition)
+                        || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
+                });
+            let supported = carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
+            if !constructed && !supported && seen_surfaces.insert(surface) {
+                requests.push(approximation::AheadRequest::Surface(surface));
+            }
+        };
 
-    /// Fits the edge curves that [`Self::emit_curve`] fits ahead, in parallel: the exact
-    /// intersections, and the sampled carriers of the procedural curves that no STEP
-    /// construction states and whose solved carrier STEP does not hold. The curves are in the
-    /// order of the faces that bound them, then of the edges. A curve fitted ahead and not
-    /// asked for costs only time, and one not fitted ahead is fitted when it is asked for.
-    fn fit_curves_ahead(&mut self) {
-        let mut exact = Vec::new();
-        let mut sampled = Vec::new();
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let face_edges = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter_map(|face| face.loops.boundary())
-            .flatten()
-            .filter_map(|loop_id| self.loops.get(loop_id.as_str()))
-            .flat_map(|loop_| loop_.coedges())
-            .filter_map(|coedge| self.coedges.get(coedge.as_str()))
-            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
-        for curve in face_edges
-            .chain(&self.ir.geometry.edges)
-            .filter_map(Edge::curve)
-        {
-            let curve = curve.as_str();
+        let mut push_curve = |requests: &mut Vec<approximation::AheadRequest<'a>>,
+                              curve: &'a str| {
             let (Some(procedural), Some(carrier)) =
                 (self.procedural_curves.get(curve), self.curves.get(curve))
             else {
-                continue;
+                return;
             };
             let definition = procedural.definition();
-            if let Some((id, helix)) = self.unsolved_helix(curve) {
-                if seen.insert(id) {
-                    helices.push((id, helix));
+            if let Some((id, helix)) = self.tables.unsolved_helix(curve) {
+                if seen_helix_curves.insert(id) {
+                    helix_curves.push((id, helix));
                 }
-                continue;
+                return;
             }
             let constructed = will_emit_procedural_curve(definition)
                 || matches!(definition, ProceduralCurveDefinition::Helix(_))
@@ -5242,18 +4137,140 @@ impl<'a> Builder<'a> {
                     CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
                 );
             if constructed {
+                return;
+            }
+            if matches!(definition, ProceduralCurveDefinition::Intersection { .. })
+                && seen_exact.insert(curve)
+            {
+                requests.push(approximation::AheadRequest::ExactIntersection(curve));
+            }
+            if !geometry::curve_is_supported(&carrier.geometry) && seen_sampled.insert(curve) {
+                requests.push(approximation::AheadRequest::Sampled(curve));
+            }
+        };
+
+        for region in &self.ir.geometry.regions {
+            if self.omitted_prototype_bodies.contains(&region.body) {
                 continue;
             }
-            if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
-                exact.push(curve);
-            }
-            if !geometry::curve_is_supported(&carrier.geometry) {
-                sampled.push(curve);
+            let complete = self.children.complete_shells(region);
+            let stated: Vec<ShellId>;
+            let region_shells = match complete {
+                Some(shells) => shells,
+                None => {
+                    stated = region.stated_shells().cloned().collect();
+                    stated.as_slice()
+                }
+            };
+            for shell_id in region_shells {
+                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                    continue;
+                };
+                for face in self.children.stated_shell_faces(&shell.id) {
+                    push_surface(&mut requests, face.surface.as_str());
+                    if let Some(boundary) = face.loops.boundary() {
+                        for loop_id in boundary {
+                            let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                                continue;
+                            };
+                            for coedge_id in lp.coedges() {
+                                let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                let Some(edge) = self.edges.get(coedge.edge.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                if let Some(curve) = edge.curve() {
+                                    push_curve(&mut requests, curve.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+                for edge_id in shell.wire_edges() {
+                    if let Some(edge) = self.edges.get(edge_id.as_str()).copied() {
+                        if let Some(curve) = edge.curve() {
+                            push_curve(&mut requests, curve.as_str());
+                        }
+                    }
+                }
             }
         }
-        helices.reverse();
-        self.helix_curves.pending = helices;
-        self.approximations.fit_curves_ahead(&exact, &sampled);
+        for face in &self.ir.geometry.faces {
+            push_surface(&mut requests, face.surface.as_str());
+        }
+        for surface in &self.ir.geometry.surfaces {
+            push_surface(&mut requests, surface.id.as_str());
+        }
+        for edge in &self.ir.geometry.edges {
+            if let Some(curve) = edge.curve() {
+                push_curve(&mut requests, curve.as_str());
+            }
+        }
+        for curve in &self.ir.geometry.curves {
+            push_curve(&mut requests, curve.id.as_str());
+        }
+
+        helix_surfaces.reverse();
+        helix_curves.reverse();
+        self.helix_surfaces.pending = helix_surfaces;
+        self.helix_curves.pending = helix_curves;
+        self.approximations
+            .fit_requests_ahead_with_workers(&requests, workers);
+    }
+
+    #[cfg(test)]
+    pub(super) fn emit_coedge_edge(
+        &mut self,
+        coedge: &'a cadmpeg_ir::topology::Coedge,
+    ) -> Option<Vec<Ref>> {
+        face_emit::emit_coedge_edge_with(self, coedge)
+    }
+
+    #[cfg(test)]
+    pub(super) fn directed_use_range(
+        &self,
+        pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+        range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
+        surface: &str,
+        edge: &Edge,
+    ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
+        self.tables
+            .directed_use_range(self.context, pcurve, range, surface, edge)
+    }
+
+    #[cfg(test)]
+    pub(super) fn coedge_pcurve_ends(
+        &self,
+        coedge: &str,
+    ) -> Result<Option<PcurveEnds>, cadmpeg_core::decode::ResourceLimit> {
+        self.tables.coedge_pcurve_ends(self.context, coedge)
+    }
+}
+
+impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
+    type Emitter = Emitter;
+
+    fn emitter(&mut self) -> &mut Self::Emitter {
+        &mut self.emitter
+    }
+
+    fn tables(&self) -> &face_emit::ModelTables<'a> {
+        &self.tables
+    }
+
+    fn context(&self) -> &cadmpeg_core::decode::DecodeContext<'_> {
+        self.context
+    }
+
+    fn get_surface(&mut self, id: &'a str) -> Option<WrittenSurface> {
+        self.surface_refs.get(id).copied()
+    }
+
+    fn insert_surface(&mut self, id: &'a str, written: WrittenSurface) {
+        self.surface_refs.insert(id, written);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -5262,468 +4279,384 @@ impl<'a> Builder<'a> {
             .and_then(|surface| surface.chart)
     }
 
-    fn emit_procedural_surface(
-        &mut self,
-        solved: Option<&'a SolvedSurfaceGeometry>,
-        definition: &ProceduralSurfaceDefinition,
-    ) -> Option<Ref> {
-        if !will_emit_procedural_surface(solved, definition) {
-            return None;
-        }
-        match definition {
-            ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
-                let direction = definition_payload.direction();
-                let directrix = self.emit_curve(definition_payload.directrix().as_str())?;
-                let direction_ref = geometry::direction(&mut self.emitter, *direction);
-                let vector = self.emitter.emit(
-                    "VECTOR",
-                    &format!("'',{direction_ref},{}", Emitter::real(direction.norm())),
-                );
-                Some(self.emitter.emit(
-                    "SURFACE_OF_LINEAR_EXTRUSION",
-                    &format!("'',{directrix},{vector}"),
-                ))
-            }
-            ProceduralSurfaceDefinition::Extrusion(payload) => {
-                let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-                    payload.directrix().clone(), payload.direction().get(),
-                ).ok()?;
-                self.emit_procedural_surface(
-                    solved,
-                    &ProceduralSurfaceDefinition::LinearSweep(sweep),
-                )
-            }
-            ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
-                let directrix = self.emit_curve(definition_payload.directrix().as_str())?;
-                let origin =
-                    geometry::point(&mut self.emitter, definition_payload.axis_origin().get());
-                let direction = geometry::direction(
-                    &mut self.emitter,
-                    definition_payload.axis_direction().into(),
-                );
-                let axis = self
-                    .emitter
-                    .emit("AXIS1_PLACEMENT", &format!("'',{origin},{direction}"));
-                Some(
-                    self.emitter
-                        .emit("SURFACE_OF_REVOLUTION", &format!("'',{directrix},{axis}")),
-                )
-            }
-            ProceduralSurfaceDefinition::ParallelOffset(payload) => self.emit_offset_surface(
-                payload.support().as_str(),
-                payload.distance().get(),
-                *payload.self_intersect(),
-            ),
-            ProceduralSurfaceDefinition::Offset(payload) => {
-                self.emit_offset_surface(payload.support().as_str(), payload.distance().get(), None)
-            }
-            ProceduralSurfaceDefinition::Subset(payload) => {
-                let support = payload.support();
-                let parameter_ranges = payload.parameter_ranges().map(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-                );
-                let u_sense = payload
-                    .u_sense()
-                    .unwrap_or(parameter_ranges[0][1] >= parameter_ranges[0][0]);
-                let v_sense = payload
-                    .v_sense()
-                    .unwrap_or(parameter_ranges[1][1] >= parameter_ranges[1][0]);
-                let support = self.emit_surface(support.as_str())?;
-                let chart = self.surface_chart(payload.support().as_str());
-                Some(self.emit_rectangular_trim(
-                    support,
-                    parameter_ranges,
-                    [u_sense, v_sense],
-                    chart,
-                ))
-            }
-            ProceduralSurfaceDefinition::Replica { source, transform } => {
-                let source = self.emit_surface(source.as_str())?;
-                let operator = geometry::transformation_operator(&mut self.emitter, *transform)?;
-                Some(
-                    self.emitter
-                        .emit("SURFACE_REPLICA", &format!("'',{source},{operator}")),
-                )
-            }
-            ProceduralSurfaceDefinition::DegenerateTorus { select_outer } => {
-                let Some(SolvedSurfaceGeometry::Torus(torus_surface)) = solved else {
-                    return None;
-                };
-                let center = torus_surface.center().get();
-                let axis = *torus_surface.frame().axis();
-                let ref_direction = *torus_surface.frame().reference();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let placement = geometry::placement(&mut self.emitter, center, axis, ref_direction);
-                let reference = self.emitter.emit(
-                    "DEGENERATE_TOROIDAL_SURFACE",
-                    &format!(
-                        "'',{placement},{},{},{}",
-                        Emitter::real(major_radius.abs()),
-                        Emitter::real(minor_radius.abs()),
-                        if *select_outer { ".T." } else { ".F." }
-                    ),
-                );
-                self.written_analytic_surfaces
-                    .push(WrittenAnalyticSurface::DegenerateTorus(torus_surface));
-                Some(reference)
-            }
-            _ => None,
-        }
+    fn surface_normal_reversed(&self, surface_id: &str) -> bool {
+        self.surface_refs
+            .get(surface_id)
+            .is_some_and(|surface| surface.reversed_normal)
     }
 
-    fn emit_offset_surface(
-        &mut self,
-        support_id: &str,
-        distance: f64,
-        self_intersect: Option<bool>,
-    ) -> Option<Ref> {
-        let support = self.emit_surface(support_id)?;
-        // STEP measures the distance along the written support normal.
-        let distance = if self.surface_normal_reversed(support_id) {
-            -distance
-        } else {
-            distance
-        };
-        let logical = match self_intersect {
-            Some(true) => ".T.",
-            Some(false) => ".F.",
-            None => ".U.",
-        };
-        Some(self.emitter.emit(
-            "OFFSET_SURFACE",
-            &format!("'',{support},{},{logical}", Emitter::real(distance)),
-        ))
-    }
-
-    fn emit_rectangular_trim(
-        &mut self,
-        support: Ref,
-        mut ranges: [[f64; 2]; 2],
-        senses: [bool; 2],
-        chart: Option<geometry::WrittenChart>,
-    ) -> Ref {
-        let mut reversed = [false; 2];
-        if let Some(chart) = chart {
-            for axis in 0..2 {
-                (ranges[axis], reversed[axis]) = chart.range(axis, ranges[axis]);
-            }
-        }
-        self.emitter.emit(
-            "RECTANGULAR_TRIMMED_SURFACE",
-            &format!(
-                "'',{support},{},{},{},{},{},{}",
-                Emitter::real(ranges[0][0]),
-                Emitter::real(ranges[0][1]),
-                Emitter::real(ranges[1][0]),
-                Emitter::real(ranges[1][1]),
-                if senses[0] == reversed[0] {
-                    ".F."
-                } else {
-                    ".T."
-                },
-                if senses[1] == reversed[1] {
-                    ".F."
-                } else {
-                    ".T."
-                },
-            ),
-        )
-    }
-
-    /// A composite curve of `segments` as an `entity` of the composite-curve
-    /// family.
-    fn emit_composite(
-        &mut self,
-        entity: &'static str,
-        segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
-        self_intersect: Option<bool>,
-    ) -> Option<Ref> {
-        let mut segment_refs = Vec::new();
-        for segment in segments {
-            let curve = self.emit_curve(segment.curve.as_str())?;
-            let transition = match segment.transition {
-                cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous => ".DISCONTINUOUS.",
-                cadmpeg_ir::geometry::CompositeCurveTransition::Continuous => ".CONTINUOUS.",
-                cadmpeg_ir::geometry::CompositeCurveTransition::ContSameGradient => {
-                    ".CONTSAMEGRADIENT."
-                }
-                cadmpeg_ir::geometry::CompositeCurveTransition::ContSameGradientSameCurvature => {
-                    ".CONTSAMEGRADIENTSAMECURVATURE."
-                }
-            };
-            segment_refs.push(self.emitter.emit(
-                "COMPOSITE_CURVE_SEGMENT",
-                &format!(
-                    "{transition},{},{curve}",
-                    if segment.same_sense { ".T." } else { ".F." }
-                ),
-            ));
-        }
-        Some(self.emitter.emit(
-            entity,
-            &format!(
-                "'',{},{}",
-                refs(&segment_refs),
-                match self_intersect {
-                    Some(true) => ".T.",
-                    Some(false) => ".F.",
-                    None => ".U.",
-                }
-            ),
-        ))
-    }
-
-    pub(crate) fn emit_curve(&mut self, curve_id: &str) -> Option<Ref> {
-        if let Some(r) = self.curve_refs.get(curve_id) {
-            return Some(*r);
-        }
-        if self.geometry_emission_depth >= 256 || !self.active_curves.insert(curve_id.to_string()) {
-            return None;
-        }
-        self.geometry_emission_depth += 1;
-        let mark = self.emitter.non_finite_mark();
-        let result = (|| {
-            let geometry = self.curves.get(curve_id)?.geometry.clone();
-            let procedural = self.procedural_curves.get(curve_id).map(|procedural| {
-                (
-                    procedural.id.as_str().to_owned(),
-                    procedural.definition().clone(),
-                )
-            });
-            let emitted = procedural.and_then(|(id, definition)| {
-                let mark = self.emitter.non_finite_mark();
-                let reference = self.emit_procedural_curve(&definition);
-                if self.emitter.take_non_finite_since(mark) {
-                    self.non_finite_constructions.insert(id);
-                    return None;
-                }
-                reference.map(|reference| (id, reference))
-            });
-            let r = if let Some((id, reference)) = emitted {
-                self.written_procedural_curves.insert(id);
-                reference
-            } else if let CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-                segments,
-                self_intersect,
-            }) = &geometry
-            {
-                self.emit_composite("COMPOSITE_CURVE", segments, *self_intersect)?
-            } else if let Some((id, helix)) = self.unsolved_helix(curve_id) {
-                if self.failed_helix_fits.contains_key(id) {
-                    return None;
-                }
-                let tolerance = self.ir.tolerances.linear;
-                let fitted = match self.helix_curves.fit(
-                    self.context,
-                    id,
-                    helix,
-                    cadmpeg_core::parallelism(),
-                    |h| helix_nurbs(h, tolerance),
-                ) {
-                    Ok(fitted) => fitted,
-                    Err(error) => {
-                        self.failed_helix_fits
-                            .insert(id.to_owned(), helix_fit_failure(&error));
-                        return None;
-                    }
-                };
-                let reference =
-                    geometry::curve(&mut self.emitter, &SolvedCurveGeometry::Nurbs(fitted))?;
-                self.fitted_helix_curves.insert(id.to_owned());
-                reference
-            } else if let Some(exact) = self.approximations.exact_intersection(curve_id) {
-                let procedural = self.procedural_curves.get(curve_id)?.id.to_string();
-                let reference = geometry::curve(&mut self.emitter, &exact)?;
-                self.sampled_curves.insert(procedural);
-                reference
-            } else if let Some(chart) = self.approximations.chart_on_edge_vertices(curve_id) {
-                geometry::curve(&mut self.emitter, &chart)?
-            } else if geometry::curve_is_supported(&geometry) {
-                geometry::curve(&mut self.emitter, geometry.solved()?)?
-            } else {
-                let procedural = self.procedural_curves.get(curve_id)?.id.to_string();
-                let curve = self.approximations.curve(curve_id)?;
-                let reference = geometry::curve(&mut self.emitter, &curve)?;
-                self.sampled_curves.insert(procedural);
-                reference
-            };
-            Some(r)
-        })();
-        self.active_curves.remove(curve_id);
-        self.geometry_emission_depth -= 1;
-        if self.emitter.take_non_finite_since(mark) {
-            self.non_finite_carriers.insert(curve_id.to_owned());
-            return None;
-        }
-        if let Some(r) = result {
-            self.curve_refs.insert(curve_id.to_string(), r);
-        }
-        result
-    }
-
-    fn curve_is_writable(&mut self, curve: &Curve) -> bool {
-        geometry::curve_is_supported(&curve.geometry)
-            || self.emit_curve(curve.id.as_str()).is_some()
-    }
-
-    /// The construction id and helix of a curve whose helix construction
-    /// carries no solved carrier.
-    fn unsolved_helix(&self, curve_id: &str) -> Option<(&'a str, &'a HelixCurveConstruction)> {
-        let curve = self.curves.get(curve_id)?;
-        if curve.geometry.solved().is_some() {
-            return None;
-        }
-        let procedural = self.procedural_curves.get(curve_id)?;
-        match procedural.definition() {
-            ProceduralCurveDefinition::Helix(helix) => Some((procedural.id.as_str(), helix)),
-            _ => None,
-        }
-    }
-
-    /// The construction id and helix of a surface whose helix construction
-    /// carries no solved carrier.
-    fn unsolved_helix_surface(
-        &self,
-        surface_id: &str,
-    ) -> Option<(&'a str, &'a HelixSurfaceConstruction)> {
-        let surface = self.surfaces.get(surface_id)?;
-        if surface.geometry.solved().is_some() {
-            return None;
-        }
-        let procedural = self.procedural_surfaces.get(surface_id)?;
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::Helix { construction } => {
-                Some((procedural.id.as_str(), construction))
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether the writer wrote `surface_id` as a fitted helix surface.
     fn surface_is_fitted_helix(&self, surface_id: &str) -> bool {
-        self.procedural_surfaces
+        self.tables
+            .procedural_surfaces
             .get(surface_id)
             .is_some_and(|procedural| self.fitted_helix_surfaces.contains(procedural.id.as_str()))
     }
 
-    fn emit_procedural_curve(&mut self, definition: &ProceduralCurveDefinition) -> Option<Ref> {
-        if !will_emit_procedural_curve(definition) {
+    fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
+        self.curve_refs.get(id).copied()
+    }
+
+    fn insert_curve(&mut self, id: &'a str, r: Ref) {
+        self.curve_refs.insert(id, r);
+    }
+
+    fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
+        self.edge_refs.get(id).cloned()
+    }
+
+    fn insert_edge(&mut self, id: &'a str, refs: Vec<Ref>) {
+        self.edge_refs.insert(id, refs);
+    }
+
+    fn get_edge_occ(&mut self, id: &'a str, occ: usize) -> Option<Vec<Ref>> {
+        self.edge_occurrence_refs.get(&(id, occ)).cloned()
+    }
+
+    fn insert_edge_occ(&mut self, id: &'a str, occ: usize, refs: Vec<Ref>) {
+        self.edge_occurrence_refs.insert((id, occ), refs);
+    }
+
+    fn get_edge_midpoint(&mut self, id: &'a str) -> Option<Ref> {
+        self.edge_midpoints.get(id).copied()
+    }
+
+    fn insert_edge_midpoint(&mut self, id: &'a str, r: Ref) {
+        self.edge_midpoints.insert(id, r);
+    }
+
+    fn get_vertex(&mut self, id: &'a str) -> Option<Ref> {
+        self.vertex_refs.get(id).copied()
+    }
+
+    fn insert_vertex(&mut self, id: &'a str, r: Ref) {
+        self.vertex_refs.insert(id, r);
+    }
+
+    fn insert_point(&mut self, id: &'a str, r: Ref) {
+        self.point_refs.insert(id, r);
+    }
+
+    fn insert_face(&mut self, id: &'a str, r: Ref) {
+        self.face_step_refs.insert(id, r);
+    }
+
+    fn depth(&self) -> usize {
+        self.geometry_emission_depth
+    }
+
+    fn set_depth(&mut self, depth: usize) {
+        self.geometry_emission_depth = depth;
+    }
+
+    fn insert_active_surface(&mut self, id: &'a str) -> bool {
+        self.active_surfaces.insert(id)
+    }
+
+    fn remove_active_surface(&mut self, id: &str) {
+        self.active_surfaces.remove(id);
+    }
+
+    fn insert_active_curve(&mut self, id: &'a str) -> bool {
+        self.active_curves.insert(id)
+    }
+
+    fn remove_active_curve(&mut self, id: &str) {
+        self.active_curves.remove(id);
+    }
+
+    fn resolve_unsolved_helix_surface(
+        &mut self,
+        id: &'a str,
+        helix: &'a HelixSurfaceConstruction,
+    ) -> Option<NurbsSurface> {
+        if self.failed_helix_fits.contains_key(id) {
             return None;
         }
-        match definition {
-            ProceduralCurveDefinition::Subset(definition_payload) => {
-                let source = definition_payload.source();
-                let [start, end] = definition_payload.parameter_range().endpoints();
-                let sense = definition_payload.sense();
-                {
-                    let source = self.emit_curve(source.as_str())?;
-                    let (start, end) = if *sense { (start, end) } else { (end, start) };
-                    Some(self.emitter.emit(
-                        "TRIMMED_CURVE",
-                        &format!(
-                        "'',{source},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),{},.PARAMETER.",
-                        Emitter::real(start),
-                        Emitter::real(end),
-                        if *sense { ".T." } else { ".F." }
-                    ),
-                    ))
-                }
+        let tolerance = self.tables.ir.tolerances.linear;
+        match self
+            .helix_surfaces
+            .fit(self.context, id, helix, cadmpeg_core::parallelism(), |h| {
+                helix_surface_nurbs(h, tolerance)
+            }) {
+            Ok(fitted) => Some(fitted),
+            Err(error) => {
+                self.failed_helix_fits
+                    .insert(id.to_owned(), helix_fit_failure(&error));
+                None
             }
-            ProceduralCurveDefinition::Replica { source, transform } => {
-                let source = self.emit_curve(source.as_str())?;
-                let operator = geometry::transformation_operator(&mut self.emitter, *transform)?;
-                Some(
-                    self.emitter
-                        .emit("CURVE_REPLICA", &format!("'',{source},{operator}")),
-                )
-            }
-            ProceduralCurveDefinition::SpatialOffset(definition_payload) => {
-                let source = definition_payload.source();
-                let distance = definition_payload.distance();
-                let reference_direction = definition_payload.reference_direction();
-                let self_intersect = definition_payload.self_intersect();
-                {
-                    let source = self.emit_curve(source.as_str())?;
-                    let direction =
-                        geometry::direction(&mut self.emitter, (*reference_direction).into());
-                    let self_intersect = match self_intersect {
-                        Some(true) => ".T.",
-                        Some(false) => ".F.",
-                        None => ".U.",
-                    };
-                    Some(self.emitter.emit(
-                        "OFFSET_CURVE_3D",
-                        &format!(
-                            "'',{source},{},{self_intersect},{direction}",
-                            Emitter::real(distance.get())
-                        ),
-                    ))
-                }
-            }
-            _ => None,
         }
     }
 
+    fn resolve_approx_surface(
+        &mut self,
+        surface_id: &'a str,
+    ) -> Option<(&'a str, SolvedSurfaceGeometry)> {
+        let procedural = self.tables.procedural_surfaces.get(surface_id)?.id.as_str();
+        let surface = self.approximations.surface(surface_id)?;
+        Some((procedural, surface))
+    }
+
+    fn resolve_unsolved_helix_curve(
+        &mut self,
+        id: &'a str,
+        helix: &'a HelixCurveConstruction,
+    ) -> Option<NurbsCurve> {
+        if self.failed_helix_fits.contains_key(id) {
+            return None;
+        }
+        let tolerance = self.tables.ir.tolerances.linear;
+        match self
+            .helix_curves
+            .fit(self.context, id, helix, cadmpeg_core::parallelism(), |h| {
+                helix_nurbs(h, tolerance)
+            }) {
+            Ok(fitted) => Some(fitted),
+            Err(error) => {
+                self.failed_helix_fits
+                    .insert(id.to_owned(), helix_fit_failure(&error));
+                None
+            }
+        }
+    }
+
+    fn resolve_curve_fallback(
+        &mut self,
+        curve_id: &'a str,
+        geometry: &'a CurveGeometry,
+    ) -> Option<(SolvedCurveGeometry, Option<&'a str>)> {
+        if let Some(exact) = self.approximations.exact_intersection(curve_id) {
+            let procedural = self.tables.procedural_curves.get(curve_id)?.id.as_str();
+            Some((exact, Some(procedural)))
+        } else if let Some(chart) = self.approximations.chart_on_edge_vertices(curve_id) {
+            Some((chart, None))
+        } else if geometry::curve_is_supported(geometry) {
+            geometry.solved().cloned().map(|g| (g, None))
+        } else {
+            let procedural = self.tables.procedural_curves.get(curve_id)?.id.as_str();
+            let curve = self.approximations.curve(curve_id)?;
+            Some((curve, Some(procedural)))
+        }
+    }
+
+    fn push_analytic_surface(&mut self, surface: WrittenAnalyticSurface<'a>) {
+        self.written_analytic_surfaces.push(surface);
+    }
+
+    fn record_written_procedural_surface(&mut self, id: &'a str) {
+        self.written_procedural_surfaces.insert(id.to_owned());
+    }
+
+    fn record_written_procedural_curve(&mut self, id: &'a str) {
+        self.written_procedural_curves.insert(id.to_owned());
+    }
+
+    fn record_fitted_helix_surface(&mut self, id: &'a str) {
+        self.fitted_helix_surfaces.insert(id.to_owned());
+    }
+
+    fn record_fitted_helix_curve(&mut self, id: &'a str) {
+        self.fitted_helix_curves.insert(id.to_owned());
+    }
+
+    fn record_sampled_surface(&mut self, id: &'a str) {
+        self.sampled_surfaces.insert(id.to_owned());
+    }
+
+    fn record_sampled_curve(&mut self, id: &'a str) {
+        self.sampled_curves.insert(id.to_owned());
+    }
+
+    fn record_non_finite_carrier(&mut self, id: &'a str) {
+        self.non_finite_carriers.insert(id.to_owned());
+    }
+
+    fn record_non_finite_construction(&mut self, id: &'a str) {
+        self.non_finite_constructions.insert(id.to_owned());
+    }
+
+    fn record_curveless_edge(&mut self, id: &'a str) {
+        self.curveless_edges.insert(id.to_owned());
+    }
+
+    fn record_point_loop_curve(&mut self, id: &'a str) {
+        self.point_loop_curves.insert(id.to_owned());
+    }
+
+    fn record_point_loop_point(&mut self, id: &'a str) {
+        self.point_loop_points.insert(id.to_owned());
+    }
+
+    fn record_unknown_surface_face(&mut self, id: &'a str) {
+        self.unknown_surface_faces.insert(id.to_owned());
+    }
+
+    fn record_unsplit_open_edge(&mut self, id: &'a str) {
+        self.unsplit_open_edges.insert(id.to_owned());
+    }
+
+    fn record_fitted_surface_pcurve(&mut self, id: &'a str) {
+        self.fitted_surface_pcurves.insert(id.to_owned());
+    }
+
+    fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
+        self.unwritten_pcurve_carriers.insert(id.to_owned());
+    }
+
+    fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError) {
+        self.edge_split_error.get_or_insert(error);
+    }
+
+    fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
+        Builder::topology_relation_loss(self, identity, code, message);
+    }
+
+    fn loss(&mut self, code: StepLossCode, message: String) {
+        Builder::loss(self, code, message);
+    }
+}
+
+impl Builder<'_> {
     fn note_unrepresented(&mut self) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        fn count_omitted<'a, T>(
+            items: &'a [T],
+            map: &face_emit::ArenaMap<'a, T>,
+            seen: &[AtomicBool],
+            id: impl Fn(&'a T) -> &'a str,
+        ) -> usize {
+            let dense = map.len() == items.len();
+            items
+                .iter()
+                .enumerate()
+                .filter(|(idx, item)| {
+                    let was_seen = if dense {
+                        seen[*idx].load(Ordering::Relaxed)
+                    } else {
+                        map.index_of(id(item))
+                            .is_some_and(|mapped| seen[mapped].load(Ordering::Relaxed))
+                    };
+                    !was_seen
+                })
+                .count()
+        }
+
         let geometry = &self.ir.geometry;
-        let sized = |len: usize| FastSet::with_capacity_and_hasher(len, FastBuildHasher::default());
-        let mut referenced_shells = sized(geometry.shells.len());
-        let mut referenced_faces = sized(geometry.faces.len());
-        let mut referenced_loops = sized(geometry.loops.len());
-        let mut referenced_coedges = sized(geometry.coedges.len());
-        let mut referenced_edges = sized(geometry.edges.len());
-        let mut referenced_vertices = sized(geometry.vertices.len());
-        for region in &self.ir.geometry.regions {
+        let seen_shells: Vec<AtomicBool> = (0..self.shells.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let seen_faces: Vec<AtomicBool> = (0..self.faces.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let seen_loops: Vec<AtomicBool> = (0..self.loops.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let seen_coedges: Vec<AtomicBool> = (0..self.coedges.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let seen_edges: Vec<AtomicBool> = (0..self.edges.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+        let seen_vertices: Vec<AtomicBool> = (0..self.vertices.len())
+            .map(|_| AtomicBool::new(false))
+            .collect();
+
+        let tables = &self.tables;
+        let mut reachable_faces = Vec::new();
+        for region in &geometry.regions {
             for shell_id in region.stated_shells() {
-                if !referenced_shells.insert(shell_id.as_str()) {
-                    continue;
-                }
-                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                let Some((sidx, shell)) = tables.shells.get_indexed(shell_id.as_str()) else {
                     continue;
                 };
+                if seen_shells[sidx].swap(true, Ordering::Relaxed) {
+                    continue;
+                }
                 for edge_id in shell.wire_edges() {
-                    referenced_edges.insert(edge_id.as_str());
-                    if let Some(edge) = self.edges.get(edge_id.as_str()).copied() {
-                        referenced_vertices
-                            .extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+                    if let Some((eidx, edge)) = tables.edges.get_indexed(edge_id.as_str()) {
+                        seen_edges[eidx].store(true, Ordering::Relaxed);
+                        for vid in edge.vertices() {
+                            if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
+                                seen_vertices[vidx].store(true, Ordering::Relaxed);
+                            }
+                        }
                     }
                 }
-                referenced_vertices
-                    .extend(shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-                for face in self.children.stated_shell_faces(&shell.id) {
-                    if !referenced_faces.insert(face.id.as_str()) {
-                        continue;
+                for vid in shell.free_vertices() {
+                    if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
+                        seen_vertices[vidx].store(true, Ordering::Relaxed);
                     }
-                    for loop_id in face.loops.stated() {
-                        if !referenced_loops.insert(loop_id.as_str()) {
-                            continue;
-                        }
-                        let Some(loop_) = self.loops.get(loop_id.as_str()).copied() else {
-                            continue;
-                        };
-                        referenced_vertices
-                            .extend(loop_.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-                        for vertex_use in loop_.anchored_vertex_uses() {
-                            referenced_coedges.insert(vertex_use.after.as_str());
-                        }
-                        for coedge_id in loop_.coedges() {
-                            if !referenced_coedges.insert(coedge_id.as_str()) {
-                                continue;
-                            }
-                            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
-                                continue;
-                            };
-                            referenced_edges.insert(coedge.edge.as_str());
-                            if let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() {
-                                referenced_vertices
-                                    .extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-                            }
+                }
+                for &face in tables.children.stated_shell_faces(&shell.id) {
+                    if let Some(fidx) = tables.faces.index_of(face.id.as_str()) {
+                        if !seen_faces[fidx].swap(true, Ordering::Relaxed) {
+                            reachable_faces.push(face);
                         }
                     }
                 }
             }
         }
+
+        let visit_face = |face: &Face| {
+            for loop_id in face.loops.stated() {
+                let Some((lidx, loop_)) = tables.loops.get_indexed(loop_id.as_str()) else {
+                    continue;
+                };
+                if seen_loops[lidx].swap(true, Ordering::Relaxed) {
+                    continue;
+                }
+                for vid in loop_.vertices() {
+                    if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
+                        seen_vertices[vidx].store(true, Ordering::Relaxed);
+                    }
+                }
+                for vertex_use in loop_.anchored_vertex_uses() {
+                    if let Some(cidx) = tables.coedges.index_of(vertex_use.after.as_str()) {
+                        seen_coedges[cidx].store(true, Ordering::Relaxed);
+                    }
+                }
+                for coedge_id in loop_.coedges() {
+                    let Some((cidx, coedge)) = tables.coedges.get_indexed(coedge_id.as_str())
+                    else {
+                        continue;
+                    };
+                    if seen_coedges[cidx].swap(true, Ordering::Relaxed) {
+                        continue;
+                    }
+                    if let Some((eidx, edge)) = tables.edges.get_indexed(coedge.edge.as_str()) {
+                        seen_edges[eidx].store(true, Ordering::Relaxed);
+                        for vid in edge.vertices() {
+                            if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
+                                seen_vertices[vidx].store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        let workers = cadmpeg_core::parallelism();
+        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
+            let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
+            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
+        });
+        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let work = || loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(chunk) = chunks.get(idx) else {
+                    break;
+                };
+                for &face in *chunk {
+                    visit_face(face);
+                }
+            };
+            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
+        } else {
+            for &face in &reachable_faces {
+                visit_face(face);
+            }
+        }
+
         let omitted_bodies = self
             .ir
             .geometry
@@ -5734,48 +4667,26 @@ impl<'a> Builder<'a> {
                     && !self.omitted_prototype_bodies.contains(&body.id)
             })
             .count();
-        let omitted_shells = self
-            .ir
-            .geometry
-            .shells
-            .iter()
-            .filter(|shell| !referenced_shells.contains(shell.id.as_str()))
-            .count();
-        let omitted_faces = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| !referenced_faces.contains(face.id.as_str()))
-            .count();
-        let omitted_loops = self
-            .ir
-            .geometry
-            .loops
-            .iter()
-            .filter(|loop_| !referenced_loops.contains(loop_.id.as_str()))
-            .count();
-        let omitted_coedges = self
-            .ir
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| !referenced_coedges.contains(coedge.id.as_str()))
-            .count();
-        let omitted_edges = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| !referenced_edges.contains(edge.id.as_str()))
-            .count();
-        let omitted_vertices = self
-            .ir
-            .geometry
-            .vertices
-            .iter()
-            .filter(|vertex| !referenced_vertices.contains(vertex.id.as_str()))
-            .count();
+        let omitted_shells = count_omitted(&geometry.shells, &tables.shells, &seen_shells, |s| {
+            s.id.as_str()
+        });
+        let omitted_faces = count_omitted(&geometry.faces, &tables.faces, &seen_faces, |f| {
+            f.id.as_str()
+        });
+        let omitted_loops = count_omitted(&geometry.loops, &tables.loops, &seen_loops, |l| {
+            l.id.as_str()
+        });
+        let omitted_coedges =
+            count_omitted(&geometry.coedges, &tables.coedges, &seen_coedges, |c| {
+                c.id.as_str()
+            });
+        let omitted_edges = count_omitted(&geometry.edges, &tables.edges, &seen_edges, |e| {
+            e.id.as_str()
+        });
+        let omitted_vertices =
+            count_omitted(&geometry.vertices, &tables.vertices, &seen_vertices, |v| {
+                v.id.as_str()
+            });
         let omitted_topology = [
             ("body", omitted_bodies),
             ("shell", omitted_shells),
@@ -5925,7 +4836,7 @@ impl<'a> Builder<'a> {
                         |edge| {
                             self.edge_refs
                                 .contains_key(edge)
-                                .then(|| edge_curves.get(edge).map(|curve| (*curve).to_owned()))
+                                .then(|| edge_curves.get(edge).copied())
                                 .flatten()
                         },
                     )
@@ -6455,7 +5366,8 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let mut bindings_by_appearance = HashMap::<&AppearanceId, Vec<&AppearanceBinding>>::new();
+        let mut bindings_by_appearance =
+            FastMap::<&AppearanceId, Vec<&AppearanceBinding>>::default();
         for binding in &self.ir.model.appearance_bindings {
             bindings_by_appearance
                 .entry(&binding.appearance)
@@ -6838,6 +5750,8 @@ mod construction_tests;
 mod design_counts;
 #[cfg(test)]
 mod non_manifold_tests;
+#[cfg(test)]
+mod parallel_tests;
 #[cfg(test)]
 mod partial_tests;
 

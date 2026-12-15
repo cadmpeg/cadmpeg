@@ -302,6 +302,33 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ),
         ),
         (
+            "sketch block instance with resolved placement",
+            design_document(
+                "sketch_entities",
+                json!({
+                    "id": "test:sweep:sketch-entity#0",
+                    "sketch": "test:sweep:sketch#0",
+                    "definition": {
+                        "kind": "defined",
+                        "value": {
+                            "form": {
+                                "kind": "block_instance",
+                                "value": {
+                                    "block": "test:sweep:sketch#1",
+                                    "angle": {"kind": "literal", "value": 0.5},
+                                    "scale": {"kind": "literal", "value": 2.0},
+                                    "placement": [[1.0, 0.0, 3.0], [0.0, 1.0, 4.0]],
+                                },
+                            },
+                        },
+                    },
+                    "roles": [],
+                    "native_options": {},
+                    "source_settings": {},
+                }),
+            ),
+        ),
+        (
             "current state with poses",
             design_document(
                 "scopes",
@@ -488,6 +515,70 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             corner_seam_document(
                 json!({"kind": "overlap", "value": {}}),
                 Some(json!({"kind": "trim_to_bend"})),
+            ),
+        ),
+        (
+            "pick resolution with alias and unresolved evidence",
+            design_document(
+                "features",
+                json!({
+                    "id": "test:sweep:feature#0",
+                    "definition": {
+                        "operation": {
+                            "kind": "delete_bodies",
+                            "value": {
+                                "bodies": {
+                                    "at": {"kind": "input"},
+                                    "picks": {
+                                        "kind": "named",
+                                        "value": [
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#1"},
+                                                "resolved": [{"kind": "edge", "value": "test:sweep:edge#0"}]
+                                            },
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#2"},
+                                                "resolved": [{"kind": "edge", "value": "test:sweep:edge#0"}],
+                                                "resolution": {"kind": "alias"}
+                                            },
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#3"},
+                                                "resolution": {
+                                                    "kind": "unresolved",
+                                                    "reason": "multiple_candidates",
+                                                    "candidates": [{"kind": "edge", "value": "test:sweep:edge#0"}]
+                                                }
+                                            },
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#4"},
+                                                "resolution": {
+                                                    "kind": "unresolved",
+                                                    "reason": "not_found"
+                                                }
+                                            },
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#5"},
+                                                "resolution": {
+                                                    "kind": "unresolved",
+                                                    "reason": "conflicting_identities"
+                                                }
+                                            },
+                                            {
+                                                "target": {"kind": "feature", "value": "test:sweep:feature#6"},
+                                                "resolution": {
+                                                    "kind": "unresolved",
+                                                    "reason": "different_evaluation"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                },
+                                "native_options": {},
+                                "source_settings": {}
+                            }
+                        }
+                    }
+                }),
             ),
         ),
     ]

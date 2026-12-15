@@ -82,10 +82,7 @@ fn inserted(
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
     let construction = scope.component_insert_construction();
-    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-    let reference = construction.and_then(|construction| {
-        crate::xref::component_insert_reference(sources.references, stream, construction)
-    });
+    let reference = crate::xref::component_insert_scope_reference(sources.references, scope);
     if let Some(reference) = reference {
         if let Some(occurrence) = crate::xref::unique_occurrence(reference, sources.occurrences) {
             return Some(DesignPlacedOccurrences::joined(occurrence.id.clone()));
@@ -98,7 +95,7 @@ fn inserted(
     if construction.is_none() && scope.component_insert_placement().is_none() {
         return None;
     }
-    let own = crate::ids::neutral_component_insert_occurrence_id(scope);
+    let own = crate::record_ids::neutral_component_insert_occurrence_id(scope);
     let projected = sources.projected(&own);
     if !projected || construction.is_none() {
         losses.push(F3dLossCode::FeatureComponentInsertMembershipAssumed.note(format!(
@@ -137,7 +134,9 @@ fn derived(
             .relation
             .as_ref()
             .and_then(|relation| relation.carrier.as_ref())
-            .map(|carrier| crate::ids::neutral_component_occurrence_id(&carrier.occurrence_guid))
+            .map(|carrier| {
+                crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid)
+            })
             .and_then(|id| {
                 let key = cadmpeg_ir::ids::Identity::from(id.clone())
                     .key()
@@ -175,7 +174,8 @@ fn copied(
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-    let named = crate::ids::neutral_component_occurrence_id(&operation.copied_occurrence_guid);
+    let named =
+        crate::record_ids::neutral_component_occurrence_id(&operation.copied_occurrence_guid);
     let occurrence = sources.paths.expanded(stream, &named);
     if occurrence.is_none() {
         losses.push(
@@ -246,7 +246,8 @@ fn patterned(
     let occurrences = std::iter::once(seed)
         .chain(generated)
         .map(|instance| {
-            let named = crate::ids::neutral_component_occurrence_id(&instance.occurrence_guid);
+            let named =
+                crate::record_ids::neutral_component_occurrence_id(&instance.occurrence_guid);
             sources
                 .paths
                 .expanded(stream, &named)

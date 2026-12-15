@@ -138,7 +138,7 @@ pub(crate) fn revolution_operation_of(
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
     let class = record.input_class.as_deref();
-    if class == Some("moRevCut_c") {
+    if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
     let mut operations = lane_names.iter().filter_map(|(lane, names)| {

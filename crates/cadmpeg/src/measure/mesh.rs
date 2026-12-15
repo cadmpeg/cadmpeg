@@ -12,7 +12,7 @@ use cadmpeg_tessellate::{FaceMesh, Options, Refusal, Tessellator};
 use serde::Serialize;
 
 use super::render::number;
-use super::surface_diff::{faces_by_body, REFINEMENT_EXHAUSTED};
+use super::surface_diff::{exhaustion_reason, faces_by_body};
 
 /// `meshed`, `exhausted`, or `refused`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -107,7 +107,7 @@ pub(super) fn diagnose(
     let faces: Vec<FaceMeshRow> = work
         .into_iter()
         .zip(results)
-        .map(|((body, face), result)| face_row(body, face, result))
+        .map(|((body, face), result)| face_row(body, face, result, &options))
         .collect();
     let summary = summarize(&faces);
     MeshReport {
@@ -147,6 +147,31 @@ pub(super) fn write_text(out: &mut impl Write, report: &MeshReport) -> io::Resul
             face.face,
             face.body,
             face.status.as_str(),
+        )?;
+    }
+    Ok(())
+}
+
+/// The TSV table: one row per face in scope.
+pub(super) fn write_tsv(out: &mut impl Write, report: &MeshReport) -> io::Result<()> {
+    writeln!(
+        out,
+        "body\tface\tstatus\ttriangles\tvertices\tmax_boundary_deviation\treason"
+    )?;
+    for face in &report.faces {
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            crate::query::cell(&face.body),
+            crate::query::cell(&face.face),
+            face.status.as_str(),
+            face.triangles,
+            face.vertices,
+            face.max_boundary_deviation.map(number).unwrap_or_default(),
+            face.reason
+                .as_deref()
+                .map(crate::query::cell)
+                .unwrap_or_default(),
         )?;
     }
     Ok(())
@@ -198,7 +223,12 @@ fn tighten(allowed: &mut Option<BTreeSet<String>>, ids: BTreeSet<String>) {
     }
 }
 
-fn face_row(body: String, face: &FaceId, result: Result<FaceMesh, Refusal>) -> FaceMeshRow {
+fn face_row(
+    body: String,
+    face: &FaceId,
+    result: Result<FaceMesh, Refusal>,
+    options: &Options,
+) -> FaceMeshRow {
     let face = face.as_str().to_owned();
     match result {
         Ok(mesh) if mesh.refinement_exhausted => FaceMeshRow {
@@ -208,7 +238,7 @@ fn face_row(body: String, face: &FaceId, result: Result<FaceMesh, Refusal>) -> F
             triangles: mesh.triangles.len(),
             vertices: mesh.positions.len(),
             max_boundary_deviation: Some(mesh.deviation),
-            reason: Some(REFINEMENT_EXHAUSTED.to_owned()),
+            reason: Some(exhaustion_reason(&mesh, options)),
         },
         Ok(mesh) => FaceMeshRow {
             body,

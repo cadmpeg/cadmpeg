@@ -10,7 +10,6 @@ use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{take_reference, Reference};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -47,6 +46,7 @@ use crate::layout::scale_legacy_uniform_head as scale_legacy_head;
 use crate::layout::scale_legacy_uniform_tail as scale_tail;
 use crate::layout::scale_matrix_marker_one_prologue as scale_matrix_one;
 use crate::layout::scale_matrix_marker_zero_prologue as scale_matrix_zero;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face;
@@ -103,16 +103,23 @@ fn offset_faces_distance_record(
         .ok()?
         .checked_sub(start)?;
     let distance_marker = match (bytes.get(start + 20)?, count_offset) {
-        (1, 130) if View::u32_le_at(bytes, start + 21) == Some(0) => 25,
-        (0, 126) => 21,
+        (1, 130 | 210) if View::u32_le_at(bytes, start + 21) == Some(0) => 25,
+        (0, 126 | 206) => 21,
         _ => return None,
     };
-    // A u32 one follows the marked distance reference, then the marked
-    // reference to the selected-face group.
-    let distance = marked_record_reference(bytes, start + distance_marker)?;
-    let group = marked_record_reference(bytes, start + distance_marker + 15)?;
-    (View::u32_le_at(bytes, start + distance_marker + 11) == Some(1)
-        && ((group == first && distance == last) || (distance == first && group == second)))
+    let mut cursor = start.checked_add(distance_marker)?;
+    let (distance, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+    let distance = u32::try_from(distance).ok()?;
+    if View::u32_le_at(bytes, cursor)? != 1 {
+        return None;
+    }
+    cursor = cursor.checked_add(4)?;
+    let (group, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+    let group = u32::try_from(group).ok()?;
+    if cursor.checked_sub(start)?.checked_add(79)? != count_offset {
+        return None;
+    }
+    ((group == first && distance == last) || (distance == first && group == second))
         .then_some(distance)
 }
 

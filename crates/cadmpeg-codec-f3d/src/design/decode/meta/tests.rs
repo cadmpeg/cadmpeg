@@ -1282,7 +1282,7 @@ fn a_design_bulk_stream_ends_before_an_unindexed_record_run() {
         assert_eq!(name, bulk);
         assert_eq!(
             *run,
-            super::UnindexedRecordRun {
+            crate::metastream::UnindexedRecordRun {
                 start: 42,
                 first_record_index: 1,
                 headers: 2,

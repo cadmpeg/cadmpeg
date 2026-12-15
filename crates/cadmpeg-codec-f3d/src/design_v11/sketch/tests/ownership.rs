@@ -275,6 +275,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
                     domain: None,
                     witness: None,
                     resolved: None,
+                    resolution: None,
                 }])
                 .unwrap(),
             ),

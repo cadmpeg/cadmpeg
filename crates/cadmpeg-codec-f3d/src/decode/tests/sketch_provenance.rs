@@ -106,7 +106,7 @@ fn a_fixed_point_relation_has_the_provenance_of_its_point() {
         sketch_points: vec![point()],
         ..F3dNative::default()
     };
-    let planar = crate::ids::neutral_sketch_id(&native.design_sketch_placements[0]);
+    let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     let point = &native.sketch_points[0];
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#30").unwrap();
     let constraint = crate::ids::neutral_sketch_constraint_id(&point.id, point.record_index);
@@ -167,8 +167,8 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     let [planar, spatial] = &native.design_sketch_placements[..] else {
         panic!("two placements");
     };
-    let planar = crate::ids::neutral_sketch_id(planar);
-    let spatial = crate::ids::neutral_spatial_sketch_id(spatial);
+    let planar = crate::record_ids::neutral_sketch_id(planar);
+    let spatial = crate::record_ids::neutral_spatial_sketch_id(spatial);
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#30").unwrap();
     let relation = &native.sketch_relations[0];
     let constraint = crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index);
@@ -286,7 +286,7 @@ fn a_fixed_line_relation_has_the_provenance_of_its_curve() {
         sketch_curve_identities: vec![curve],
         ..F3dNative::default()
     };
-    let planar = crate::ids::neutral_sketch_id(&native.design_sketch_placements[0]);
+    let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     let curve = &native.sketch_curve_identities[0];
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#50").unwrap();
     let constraint = crate::ids::neutral_sketch_constraint_id(&curve.id, curve.record_index);
@@ -373,7 +373,7 @@ fn derived_only_annotations_keep_planar_z_noise_endpoint_marks() {
         sketch_curve_identities: vec![curve],
         ..F3dNative::default()
     };
-    let planar = crate::ids::neutral_sketch_id(&native.design_sketch_placements[0]);
+    let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     let curve = &native.sketch_curve_identities[0];
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#51").unwrap();
     let sketches = Sketches {
