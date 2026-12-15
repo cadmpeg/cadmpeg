@@ -96,10 +96,17 @@ impl Fixture {
     }
 
     fn admitted(&self) -> Result<[PmDcReference; 2], NativeReason> {
-        self.admitted_with_op().map(|(links, _)| links)
+        let (SolidSections::Sketches(links), _) = self.admitted_with_op()? else {
+            return Err(NativeReason::SectionRecord);
+        };
+        Ok(links)
     }
 
-    fn admitted_with_op(&self) -> Result<([PmDcReference; 2], BodyBoolean), NativeReason> {
+    fn admitted_solid(&self) -> Result<(SolidSections, BodyBoolean), NativeReason> {
+        self.admitted_with_op()
+    }
+
+    fn admitted_with_op(&self) -> Result<(SolidSections, BodyBoolean), NativeReason> {
         sections(
             &self.source,
             |r| {
@@ -439,7 +446,7 @@ fn surface_fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn admitted_surface(&self) -> Result<SurfaceSections, NativeReason> {
+    fn admitted_surface(&self) -> Result<FaceLoopSections, NativeReason> {
         surface_sections(
             &self.source,
             |r| {
@@ -637,6 +644,78 @@ fn a_section_with_source_index_1_is_refused_in_either_surface_form() {
     });
     assert_eq!(
         face_loop.admitted_surface(),
+        Err(NativeReason::SectionRecord)
+    );
+}
+
+#[test]
+fn solid_loft_admits_one_sketch_and_one_face_loop_section_in_either_order() {
+    let section_at = |f: &mut Fixture, ordinal: usize, source_index: u32, source_value: u32| {
+        f.properties[ordinal] = edited(&f.properties[ordinal], |p| {
+            p.header.source_index = source_index;
+            let PmDcFeaturePropertyKind::LoftSection {
+                source_value: field,
+                ..
+            } = &mut p.kind
+            else {
+                panic!("section");
+            };
+            *field = source_value;
+        });
+    };
+    let set_join = |f: &mut Fixture, op_value: u16| {
+        f.properties[1] = edited(&f.properties[1], |p| {
+            let PmDcFeaturePropertyKind::Enumeration { value, .. } = &mut p.kind else {
+                panic!("op");
+            };
+            *value = op_value;
+        });
+    };
+
+    for (op_value, expected_op) in [(1, BodyBoolean::NewBody), (3, BodyBoolean::Join)] {
+        let mut sketch_first = Fixture::new();
+        set_join(&mut sketch_first, op_value);
+        section_at(&mut sketch_first, 7, 653, 653);
+        let Ok((SolidSections::FaceLoop(pair), op)) = sketch_first.admitted_solid() else {
+            panic!("expected FaceLoop solid sections");
+        };
+        assert_eq!(op, expected_op);
+        assert!(pair.sketch_first);
+        assert_eq!(pair.sketch.entity_link, reference(100));
+        assert_eq!(pair.face_loop.entity_link, reference(101));
+        assert_eq!(pair.face_loop.source_index, 653);
+
+        let mut loop_first = Fixture::new();
+        set_join(&mut loop_first, op_value);
+        section_at(&mut loop_first, 6, 653, 653);
+        let Ok((SolidSections::FaceLoop(pair), op)) = loop_first.admitted_solid() else {
+            panic!("expected reversed FaceLoop solid sections");
+        };
+        assert_eq!(op, expected_op);
+        assert!(!pair.sketch_first);
+        assert_eq!(pair.face_loop.entity_link, reference(100));
+        assert_eq!(pair.sketch.entity_link, reference(101));
+    }
+
+    // Double face-loop sections remain native.
+    let mut double_loop = Fixture::new();
+    section_at(&mut double_loop, 6, 652, 652);
+    section_at(&mut double_loop, 7, 653, 653);
+    assert_eq!(
+        double_loop.admitted_solid(),
+        Err(NativeReason::SectionRecord)
+    );
+
+    // A face-loop section whose header source index is 1 is ambiguous and refused.
+    let mut index_one = Fixture::new();
+    section_at(&mut index_one, 7, 1, 1);
+    assert_eq!(index_one.admitted_solid(), Err(NativeReason::SectionRecord));
+
+    // A mismatched source_value is refused.
+    let mut mismatched = Fixture::new();
+    section_at(&mut mismatched, 7, 653, 654);
+    assert_eq!(
+        mismatched.admitted_solid(),
         Err(NativeReason::SectionRecord)
     );
 }

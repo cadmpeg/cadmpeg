@@ -130,13 +130,14 @@ pub(super) fn loft(
 
 fn point(group: &DesignConstructionOperandGroup, source: &mut Source<'_>) -> PointSection {
     let selection = source.members(Some(group), "a point section");
+    let resolved = source.read.point_position(&selection);
     PointSection {
         point: construction(
             vec![input(
                 selection,
                 Some((Subject::Whole, Relation::Coincident)),
             )],
-            None,
+            resolved,
         ),
         condition: None,
     }

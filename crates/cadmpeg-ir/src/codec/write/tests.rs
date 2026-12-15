@@ -364,13 +364,14 @@ impl EncoderBackend for LoweringEncoder {
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
+        let mut body = ExportBody::synthesized(
             Vec::new(),
             input.ir,
             ArenaCoverage::Complete,
             NativeDispositions::written(),
-        )
-        .with_lowering(reported_lowering()))
+        );
+        body.lowering = Some(reported_lowering());
+        Ok(body)
     }
 }
 

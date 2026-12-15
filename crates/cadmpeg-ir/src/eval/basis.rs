@@ -93,6 +93,44 @@ pub(super) fn bspline_span_counting(
     Some(lo)
 }
 
+/// [`bspline_span`] without charges, checking an optional `hint` span first.
+pub(super) fn bspline_span_hinted(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    hint: Option<usize>,
+) -> Option<usize> {
+    let required = count.checked_add(degree)?.checked_add(1)?;
+    if count <= degree || knots.len() < required {
+        return None;
+    }
+    if t >= knots[count] {
+        return Some(count - 1);
+    }
+    if t <= knots[degree] || count - degree == 1 {
+        return Some(degree);
+    }
+    if let Some(h) = hint {
+        if degree <= h && h < count && knots[h] <= t && t < knots[h + 1] {
+            return Some(h);
+        }
+    }
+    let mut lo = degree;
+    let mut hi = count;
+    while lo < hi {
+        let mid = usize::midpoint(lo, hi);
+        if t < knots[mid] {
+            hi = mid;
+        } else if t >= knots[mid + 1] {
+            lo = mid + 1;
+        } else {
+            return Some(mid);
+        }
+    }
+    Some(lo)
+}
+
 /// Non-zero basis function values at `t` for the given span (Cox–de Boor).
 /// Scratch contains `degree + 1` values, at most the admitted control count.
 pub(super) fn bspline_basis(

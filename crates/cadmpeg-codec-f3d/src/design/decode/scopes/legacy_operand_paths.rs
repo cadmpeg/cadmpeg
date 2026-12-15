@@ -7,8 +7,6 @@ use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::design::decode::sketch::next_indexed_record_offset;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::assembly_class_383_258_frame_359_identity as class_383_identity;
 use crate::layout::assembly_class_383_258_frame_378_carrier as class_383_carrier;
@@ -21,6 +19,8 @@ use crate::layout::assembly_legacy_class_369_path_wrapper_one as class_369_wrapp
 use crate::layout::assembly_legacy_class_369_path_wrapper_two as class_369_wrapper_two;
 use crate::layout::assembly_legacy_class_412_path_425 as class_412_path;
 use crate::layout::assembly_operand_path_locator as path_locator;
+use crate::metastream::next_indexed_record_offset;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::DesignAssemblyOperandFrame;
 use crate::records::feature::assembly::DesignAssemblyOperandPath;
 use crate::records::feature::assembly::DesignAssemblyOperandPathLink;

@@ -11,7 +11,8 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
-use crate::design::decode::sketch::next_indexed_record_offset;
+use crate::metastream::next_indexed_record_offset;
+use crate::records::scene::ROOT_INSTANCE_NAME;
 
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, OCCURRENCE_OWNER_TYPE_GUID as OWNER_TYPE_GUID,
@@ -1595,9 +1596,6 @@ fn typed_component_occurrence(
     Some(occurrence)
 }
 
-/// Instance name of the occurrence-placement record that places the root component.
-pub(crate) const ROOT_INSTANCE_NAME: &[u8] = b"rootInstance";
-
 /// Naming space of one local component definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ComponentDefinition {
@@ -2417,7 +2415,7 @@ mod tests {
             panic!("one given-up frame: {:#?}", admitted.given_up);
         };
         // The frame runs to the next indexed record header.
-        let end = crate::design::decode::sketch::next_indexed_record_offset(&bytes, 1).unwrap();
+        let end = crate::metastream::next_indexed_record_offset(&bytes, 1).unwrap();
         assert_eq!(frame.span(), ("Design/BulkStream.dat", 0..end));
         let (cause, text) = frame.reason();
         assert_eq!(cause, cadmpeg_ir::unknown::part::Cause::Undecoded);

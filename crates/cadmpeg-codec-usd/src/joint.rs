@@ -92,6 +92,7 @@ fn connector(side: Side) -> JointConnector {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             };
             vec![ConstructionInput {
                 role: Some(InputRole {
@@ -167,6 +168,7 @@ fn coupled(
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             })
         })
         .collect::<Option<Vec<_>>>()?;

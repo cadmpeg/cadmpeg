@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source construction ownership survives failure of a neutral owner projection.
 
-use crate::{directory::DirectoryEntry, parameter::ParameterRecord};
-use cadmpeg_ir::{CadIr, SourceGeometryRole};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::{
+    directory::{DirectoryEntry, SeqIndex},
+    parameter::ParameterRecord,
+};
+use cadmpeg_ir::{index::FastBuildHasher, CadIr, SourceGeometryRole};
+use std::collections::HashSet;
 
 pub(crate) fn mark_supports(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
 ) {
-    let records: BTreeMap<_, _> = parameters
-        .iter()
-        .map(|record| (record.directory_sequence, record))
-        .collect();
-    let mut supports = BTreeSet::new();
+    let records = SeqIndex::from_pairs(
+        parameters.len(),
+        parameters
+            .iter()
+            .map(|record| (record.directory_sequence, record)),
+    );
+    let mut supports = HashSet::with_hasher(FastBuildHasher::default());
     for owner in directory {
-        let Some(record) = records.get(&owner.sequence) else {
+        let Some(record) = records.get(owner.sequence).copied() else {
             continue;
         };
         visit_support_fields(owner, record, &mut |index| {

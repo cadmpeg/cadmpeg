@@ -1130,6 +1130,8 @@ DATA sections share the entity-instance namespace.
 
 ## 8. Entity-layer invariants
 
+### Entity identity, references, and given-up records
+
 All STEP aggregate indices are one-based. Entity references preserve identity,
 and CADIR keeps one carrier for each referenced entity. `$` denotes an omitted
 optional value. `*` denotes a derived attribute. An empty aggregate uses an
@@ -1213,6 +1215,8 @@ member. A topology root, a wireframe model, and their members give up with
 record its first failing member needs, and has no charge of its own (CADIR
 §3.3), where that record is a given-up or dropped instance and the commit
 rejects none of the root's shells.
+
+### Units, uncertainty, and representation context
 
 Length values convert to millimetres. Plane-angle values convert to radians.
 `PLANE_ANGLE_MEASURE_WITH_UNIT` requires a `PLANE_ANGLE_UNIT`, and all
@@ -1312,9 +1316,28 @@ with all dimension-unit occurrences in each such context agreeing. If no
 context supplies the dimension, every unit record for that dimension must
 resolve to the same scale. This fallback is salvage for an unscoped value,
 not STEP unit ownership. It does not identify or select a unit occurrence,
-and entity-id or source order never selects the scale. Conflicting contexts,
-unresolved units, or a non-unique set leave unscoped values in source numeric
-units and produce a document-unit unresolved error.
+and entity-id or source order never selects the scale. When the exchange states no
+`LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
+unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
+reader reports a `geometry.document-length-unit-assumed` warning. When at least
+one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
+conflicting length scales, unscoped values remain unscaled (`millimeter`
+default, `factor_to_mm: 1.0`) and the reader reports a
+`geometry.document-length-unit-unresolved` error with source provenance when a
+single unit or context record identifies the failure.
+
+When native retention is enabled, the `step` native `length_units` arena
+holds `step:file:length-unit#document`, which states `status` (`declared`,
+`unspecified`, `unresolved`, or `conflicting`), `factor_to_mm`, `assumed_default`
+(`millimeter` when unscaled), `declared` (for SI `unit` and optional `prefix`,
+or for conversion-based `name`, `conversion_factor`, `reference_unit`, and
+effective `factor_to_mm`), per-context `contexts`, and any `unscoped_units`.
+When every shape representation of an explicit `PRODUCT_DEFINITION` resolves to
+one neutral length unit symbol, that `ProductDefinition.units` states the
+length symbol and any agreeing plane-angle symbol. On export, the STEP writer
+always writes `SI_UNIT(.MILLI.,.METRE.)`, so it marks `step/length_units` as
+`Regenerated` when the retained record is a declared SI millimetre unit and
+drops any other length-unit record.
 ISO 10303-43 scopes each uncertainty measure to the representation context that
 assigns it. It defines no document-wide uncertainty aggregate.
 CADIR decision: `Tolerances.linear` is the document projection of the
@@ -1351,6 +1374,8 @@ source-native records because one document baseline cannot encode their scopes;
 they do not replace `Tolerances.linear`.
 Geometric-consistency checks use the selected document tolerance as their
 baseline. Entity and solved-carrier tolerances can widen that baseline.
+
+### Surfaces, curves, and placements
 
 ISO 10303-42 defines `CONICAL_SURFACE` with a nonnegative `radius`, so zero
 reference radius at the placement origin is in the domain. Its `WR2` holds
@@ -1622,6 +1647,8 @@ reader does not choose a degree or radian interpretation from endpoint fit; an
 angular-looking coordinate that fails the owning surface chart remains an
 unusable pcurve carrier.
 
+### Shells, topology roots, and orientation
+
 Orientation composes at each topology relation through face-bound orientation,
 oriented-edge orientation, edge-curve `same_sense`, face `same_sense`, and
 oriented-shell orientation. Reversing a relation reverses the occurrence
@@ -1728,6 +1755,8 @@ are void shells sorted by resolved base shell instance, forward orientation,
 and source shell instance as a tie-break. The source `voids` SET order does
 not select a neutral shell slot. The outer shell is not repeated in the void
 suffix.
+
+### CSG primitives, swept-area solids, and Boolean trees
 
 ISO 10303-42:2021 §6.4.6 to §6.4.19 define the CSG primitives, and §6.4.37
 to §6.4.39 define the swept-area solids. Each primitive lies in the frame of
@@ -1870,6 +1899,8 @@ then moves along the axis, when it lies on the axis, or else along the arc's
 chord, to the point equidistant from the arc's ends. A revolved face whose
 boundary meets the axis records the axis vertex as a pole occurrence of its
 loop.
+
+### Face boundaries, pcurves, and edge association
 
 A face boundary uses an `EDGE_LOOP` coedge ring, a `POLY_LOOP` point ring, or
 a `VERTEX_LOOP` vertex at a surface singularity. A vertex loop emits a
@@ -2212,6 +2243,8 @@ The writer records each omitted shell, face, loop, and edge relation as a
 topology-transfer loss. Omitted outer shells, void shells, and outer bounds
 are errors. Other omitted topology relations are warnings. The strict
 unsupported policy rejects output when any topology-transfer loss exists.
+
+### Product structure, assemblies, and validation properties
 
 ISO 10303-41 defines a `PRODUCT_DEFINITION` as one aspect or view of a
 product for an identified life-cycle stage. Different
@@ -2564,6 +2597,8 @@ not satisfy the required solid-or-mapped-item member. Solid and non-solid geomet
 belong to separate representations joined by a
 `SHAPE_REPRESENTATION_RELATIONSHIP`.
 
+### Tessellated representations
+
 Exact and tessellated representations of one product remain linked when their
 source item has one exact body owner. A tessellated solid, shell, or shape
 representation may list a supported triangulated item directly or through a
@@ -2639,6 +2674,8 @@ repositioned wrapper remains native data, and
 an identity placement or selects a placement by source order. A Part 21
 reference to an absent local instance is a structural reference error and does
 not reach this decoder decision.
+
+### Styles, colors, and visibility
 
 Styles resolve from a styled item through presentation assignments to color.
 A style on a `GEOMETRIC_SET` or `GEOMETRIC_CURVE_SET` applies to each member,
@@ -2774,6 +2811,8 @@ selection from direct membership. An unscoped sibling style may transfer
 independently. An `ANNOTATION_PLANE` owns each
 referenced surface carrier. A native presentation carrier without a neutral
 geometry arena retains its carrier identity as the style target.
+
+### Shape aspects, datums, and semantic PMI
 
 A `SHAPE_ASPECT` identifies geometric items by
 `GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`
@@ -3130,6 +3169,8 @@ does not override an exact leaf. Partial order does not select the kind. The
 writer emits each supported IR kind with its corresponding characteristic
 leaf entity.
 
+### Annotation presentation and draughting models
+
 A presentation is a `DRAUGHTING_CALLOUT` or a subtype with its contents, or one
 annotation occurrence that is in no callout. ISO 10303-46 §5.4.13 defines
 `ANNOTATION_TEXT_OCCURRENCE.item` as a SELECT of `TEXT_LITERAL`,
@@ -3312,6 +3353,8 @@ with the APLL source identity. The APLL and leader-line records remain named
 opaque records because the neutral model has no fields for `symbol_applied`,
 `associated_surface`, or ordered leader-line semantics.
 
+### Drawings, sheets, and views
+
 Drawing structure is a linked object graph. `DRAWING_DEFINITION(drawing_number,
 drawing_type)` identifies a drawing, and `DRAWING_REVISION(revision_identifier,
 drawing_identifier, intended_scale)` one revision of it.
@@ -3411,65 +3454,18 @@ native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
 sets its `visible=false`; it does not change the visibility of what the record
 lists.
 
-CADIR export decision: the writer writes drawings to AP242 only. AP203 edition 1
-has no drawing entity. `camera_model_d3` WR1 of AP203 edition 2 requires the z
-axis of the view window, in the axes of the camera, to have a scalar product of
-one with the z axis of the camera, in those of the model, so that a camera can
-look along the z axis of the model alone; the texts of a drawing and their links
-are PMI, which that edition does not get. The rule `restrict_drawing` of AP214
-(DIS 2007) contradicts the size rules of a sheet. A drawing
-record that is not written reports `presentation.drawing-records-omitted`, and a
-part of a written one that has no place reports `presentation.drawing-reduced`.
-Each report names the records.
+CADIR export decision: the writer exports drawings to AP242 only because earlier editions lack compatible drawing support:
 
-A sheet is a `DRAWING_SHEET_REVISION` with its lower-left corner at the origin of
-a plane context in millimetres and radians. `presentation_area` WR1 requires a
-size, and a sheet that neither states one nor takes one from its template is not
-written. The size box is an item of the sheet, so that it is in the context of
-the sheet. A view is a `PRESENTATION_VIEW`. A listing with a position is a
-`MAPPED_ITEM` of the view's map, and one with none a `REPRESENTATION_RELATIONSHIP`
-from the sheet to the view. STEP has no group, clip or template. The views of a
-group and a clip are on the sheet at the sums of their listings, and the curves
-and the texts of a template are items of the sheet. A set is a `DRAWING_REVISION`
-of its `DRAWING_DEFINITION`; sets of one number and type are revisions of one
-definition while their identifiers differ. A sheet in a set has the number that
-the set states. `drawing_sheet_revision_usage` UR1 makes it unique: the first
-sheet for which the set states none has the blank number, and any other a made-up
-one, which is reported.
+- **AP203 edition 1:** defines no drawing entities.
+- **AP203 edition 2:** lacks PMI entities for drawing text and links, and `camera_model_d3` WR1 requires the view-window z-axis in camera coordinates to have dot product `1` with the camera z-axis in model coordinates (forcing cameras to look only along the model z-axis).
+- **AP214 (DIS 2007):** `restrict_drawing` contradicts sheet sizing rules.
 
-A view states its scale, its direction, and what it shows by a
-`CAMERA_IMAGE_3D_WITH_SCALE` of the shape representation of the product whose
-coordinates the view uses. Where that product holds more than the shown bodies,
-the image is of a `SHAPE_REPRESENTATION` of those bodies alone, in no relationship
-to the product: a relationship gives an importer the bodies twice. What an
-occurrence or a path names has no items of its own there, and such a view has no
-camera. The z axis of the camera points to the viewer and the
-view plane is at the origin. Window and image are centred on the origin of the
-view frame. STEP requires the window, the front plane, and the model point under
-the origin of the view. A document states no window; the one written holds what
-the view shows with the untrimmed carriers of its faces and edges. Where the
-document does not state the model point, the centre of the box of the vertices,
-of points on the edges, and of each sphere and torus that one face covers is
-written, and the name of the camera is `origin assumed`. A detail has the box
-about its circle. What is written so reports
-`presentation.drawing-camera-assumed`. A view with no axes, no scale, no known
-extent, or no written shape, and a section with no plane, has no camera, and
-reports so. Its
-curves are then in sheet units at scale one. A view that draws none of the four
-hidden classes has a `CAMERA_MODEL_D3_WITH_HLHSR`, and a section with a plane a
-`CAMERA_MODEL_D3_MULTI_CLIPPING`; a view with both has a complex instance. The
-cameras of a representation are the items of one `DRAUGHTING_MODEL`. A curve is
-the one member of a `GEOMETRIC_CURVE_SET`, because `styled_curve` WR1 requires a
-curve style of a styled curve and no document states one.
+An omitted drawing record reports `presentation.drawing-records-omitted`, and any part of a written drawing record that cannot be placed reports `presentation.drawing-reduced`, each naming the affected records.
 
-A presentation with a text on a sheet, a view, a group or a clip is an occurrence
-in the sheet or the view, with an `AXIS2_PLACEMENT_2D`, and its
-`DRAUGHTING_MODEL_ITEM_ASSOCIATION` names that sheet or view. A presentation that
-is offset from another one is written at the sum of the two points. One whose
-drawing is at several places of a sheet, or that has no text, is not written. Two
-links of one sheet or view to one item or one definition break
-`item_identified_representation_usage` UR1 and UR2, so the second is not written,
-and reports `pmi.annotation-reduced`.
+- **Sheets and sets:** A sheet exports as a `DRAWING_SHEET_REVISION` whose lower-left corner sits at the origin of a plane context in millimetres and radians. Because `presentation_area` WR1 requires an explicit size, a sheet that neither defines a size nor inherits one from its template is omitted, with its size box placed as an item in the sheet context. A drawing set exports as a `DRAWING_REVISION` of its `DRAWING_DEFINITION`; sets sharing one number and type become revisions of the same definition when their identifiers differ. To satisfy `drawing_sheet_revision_usage` UR1 (unique sheet numbers per set), the first sheet in a set without a number takes the blank number, and any further unnumbered sheet receives a generated number and reports the adjustment.
+- **Views, groups, clips, and templates:** A view exports as a `PRESENTATION_VIEW`. A positioned listing becomes a `MAPPED_ITEM` of the view's map, whereas an unpositioned listing becomes a `REPRESENTATION_RELATIONSHIP` from the sheet to the view. Because STEP has no group, clip, or template entities, views inside a group or clip are placed directly on the sheet at the sum of their listings, and template curves and texts become items of the sheet.
+- **View cameras and curves:** A view records its scale, direction, and shown geometry via a `CAMERA_IMAGE_3D_WITH_SCALE` referencing the `SHAPE_REPRESENTATION` of the product whose coordinates it uses. When that product contains bodies outside the view, the image references an unlinked `SHAPE_REPRESENTATION` containing only the shown bodies so importers do not duplicate the bodies. Views referencing occurrences or paths that contribute no shown items have no camera. The camera z-axis points toward the viewer, the view plane lies at the origin, and both window and image center on the view-frame origin. Because STEP requires a window, front plane, and model point under the view origin, the writer computes a window enclosing the view's shown geometry using untrimmed face and edge carriers; when no model point is provided, it uses the center of the bounding box of the vertices, edge sample points, and any full-face spheres and tori (or the circle box for a detail view), names the camera `origin assumed`, and reports `presentation.drawing-camera-assumed`. A view missing axes, scale, extent, or written shape—or a section view without a plane—is exported without a camera (reporting the omission) and places its curves in sheet units at scale `1`. Views hiding all four hidden-line classes use `CAMERA_MODEL_D3_WITH_HLHSR`, section views with a plane use `CAMERA_MODEL_D3_MULTI_CLIPPING`, and views requiring both use a complex instance; cameras are collected in one `DRAUGHTING_MODEL`. Each curve exports as the sole member of a `GEOMETRIC_CURVE_SET` because `styled_curve` WR1 requires a curve style and documents supply none.
+- **Text presentations:** A text presentation on a sheet, view, group, or clip exports as an occurrence placed with an `AXIS2_PLACEMENT_2D` inside that sheet or view, linked via a `DRAUGHTING_MODEL_ITEM_ASSOCIATION` naming the sheet or view; offset presentations use the sum of the two points. Presentations placed at multiple sheet locations or lacking text are omitted. Because `item_identified_representation_usage` UR1 and UR2 forbid duplicate links from one sheet or view to the same item or definition, any second link is omitted and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
 in a complex instance, these attributes come from its inherited

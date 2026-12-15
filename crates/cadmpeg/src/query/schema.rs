@@ -25,7 +25,7 @@ pub(crate) struct SchemaArgs {
     /// Schema source; omit to list the neutral arenas.
     #[command(subcommand)]
     target: Option<SchemaTarget>,
-    /// Print the schema projection as a JSON command report.
+    /// Write the JSON command report to standard output.
     #[arg(long, global = true)]
     json: bool,
     /// Print the compiled JSON Schema document, with no report envelope.
@@ -522,7 +522,7 @@ mod tests {
         let file = message(&SchemaTarget::File {
             file: "foo.json".to_owned(),
             arena: None,
-            decode: crate::query::load::QueryDecodeArgs::for_test(),
+            decode: crate::query::load::QueryDecodeArgs::DESKTOP,
         });
         assert!(
             file.contains("compiled schemas") && file.contains("not `file`"),

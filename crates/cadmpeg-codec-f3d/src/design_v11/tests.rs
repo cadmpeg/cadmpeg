@@ -1087,13 +1087,17 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
     assert_eq!(definition("d1"), number(10.0, Some(UnitSymbol::Mm)));
     assert_eq!(
         definition("d2"),
-        source(vec![
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(by_name["d1"].id.clone()),
-                through: None,
-            }),
-            ExpressionToken::Text(" * 2".to_owned()),
-        ])
+        Expression::Neutral(Neutral(
+            cadmpeg_ir::design::expr::parse(
+                "$0 * 2",
+                &[ParameterRef {
+                    target: RefTarget::Parameter(by_name["d1"].id.clone()),
+                    through: None,
+                }],
+                &[],
+            )
+            .unwrap()
+        ))
     );
     assert_eq!(
         definition("alias"),

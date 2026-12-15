@@ -352,6 +352,7 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 
@@ -417,6 +418,7 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 }

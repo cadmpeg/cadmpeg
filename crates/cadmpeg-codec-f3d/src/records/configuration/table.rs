@@ -341,6 +341,56 @@ pub(crate) fn set_row_name(
     }
 }
 
+/// Edit only the expression strings, including those of the test entries.
+/// Test entries identify their column without a table position.
+pub(crate) fn rewrite_expressions<E>(
+    payload: &mut Map<String, Value>,
+    mut rewrite: impl FnMut(Option<usize>, Option<&str>, &str) -> Result<Option<String>, E>,
+) -> Result<bool, E> {
+    let mut changed = false;
+    let tables = payload.get_mut("tables").and_then(Value::as_array_mut);
+    for (position, table) in tables.into_iter().flatten().enumerate() {
+        let rows = table.get_mut("rows").and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
+            let cells = row
+                .get_mut("asset")
+                .and_then(|asset| component_mut(asset, "rowData"))
+                .and_then(|data| data.get_mut("rowCells"))
+                .and_then(|cells| cells.get_mut("value"))
+                .and_then(Value::as_object_mut);
+            for (column, cell) in cells.into_iter().flatten() {
+                let Some(data) = cell.pointer_mut("/value/data") else {
+                    continue;
+                };
+                if typed_component(data, "variant.expression-1.0.0").is_none() {
+                    continue;
+                }
+                if let Some(Value::String(text)) = data.pointer_mut("/value/expression/value") {
+                    if let Some(placed) = rewrite(Some(position), Some(column), text)? {
+                        *text = placed;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    let tests = payload.get_mut("testRowData").and_then(Value::as_array_mut);
+    for cell in tests.into_iter().flatten() {
+        let Some(mut entry) = test_row_members(cell) else {
+            continue;
+        };
+        let Some(text) = entry.get("Expression").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(placed) = rewrite(None, test_row_column(&entry), text)? {
+            entry.insert("Expression".into(), Value::from(placed));
+            *cell = Value::from(Value::Object(entry).to_string());
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 /// Write `data` into the cell of column `column` of the row `row` of the
 /// table at `position` of the `tables` array, or remove the cell when `data`
 /// is `None`.

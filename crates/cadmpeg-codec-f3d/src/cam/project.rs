@@ -14,7 +14,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::native::NativeConvertError;
 use serde_json::Value;
 
-use super::records::{Manufacturing, ManufacturingParameter};
+use crate::records::cam::{Manufacturing, ManufacturingParameter};
 
 fn native_error(error: NativeConvertError) -> CodecError {
     CodecError::from(error)
@@ -538,7 +538,7 @@ fn project(
     let setups: std::collections::BTreeSet<&NativeId> =
         cam.setups.iter().map(|setup| &setup.id).collect();
     for operation in &cam.operations {
-        use super::records::ManufacturingStrategy;
+        use crate::records::cam::ManufacturingStrategy;
         if !setups.contains(&operation.setup) {
             losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                 "CAM operation {} names undefined setup {}; operation omitted",

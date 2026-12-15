@@ -218,7 +218,18 @@ fn a_blend_cache_within_the_vertex_floor_is_kept_with_its_miss() {
         .expect("a 0.5 um miss is the same branch");
     assert!(fit_tolerance >= 4.0e-4, "{fit_tolerance}");
     assert!(fit_tolerance <= 6.0e-4, "{fit_tolerance}");
-    assert_eq!(blend.approximate, None, "a 0.5 um miss is within 1e-3 mm");
+    let message = blend.approximate.expect("the boundary miss is reported");
+    let deviation: f64 = message
+        .split("misses a face vertex by ")
+        .nth(1)
+        .unwrap()
+        .split(" mm")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((deviation - 5.0e-4).abs() <= 1.0e-9);
+    assert!(message.contains("boundary check tolerance"), "{message}");
 }
 
 #[test]

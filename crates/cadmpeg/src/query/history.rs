@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query history`: current states and stored evaluations.
 //!
-//! Rows follow scope order, then timeline position. JSON rows add `name` and
-//! `base_depth`, the length of an evaluation's base chain. A cycle or a
-//! missing base is `null`. A current state and an evaluation with no content
-//! have depth 0.
+//! Rows follow scope order, then timeline position. `name` is the name of
+//! the feature the row's position follows. `bodies` counts the bodies of
+//! the resolved state: an evaluation's base chain composed with its deltas.
+//! It is absent where the evaluation stores no content or its chain does
+//! not resolve. `base_depth` is the length of an evaluation's base chain;
+//! it is absent for a cycle or a missing base. A current state and an
+//! evaluation with no content have depth 0.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::Result;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::edit::state_view::EvaluationResolver;
 use cadmpeg_ir::design::edit::DesignDependencies;
-use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase, StateContent};
+use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -20,10 +25,8 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
-use super::semantic::{
-    self, cells, count_json, count_text, definition_label, edit, json_text, json_u64, object,
-    scope_choices, yes_no, ScopeChoice, Table,
-};
+use super::features::status_text;
+use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
 
 const HEADER: &[&str] = &[
@@ -31,11 +34,12 @@ const HEADER: &[&str] = &[
     "configuration",
     "kind",
     "id",
+    "name",
     "position",
     "status",
     "base",
-    "has_content",
     "bodies",
+    "base_depth",
 ];
 
 const AFTER_TIMELINE: i64 = i64::MAX;
@@ -46,13 +50,13 @@ pub(crate) struct HistoryArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Print the query envelope instead of the table.
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Product definition: exact id, unique definition name, or unique id suffix.
+    /// Product definition: exact id, label, source name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// Configuration: exact id, unique name, or unique id suffix.
+    /// Configuration: exact id, name, or unique id suffix.
     ///
     /// With no `--config`, every evaluation and current state is a row. A
     /// configuration of this scope keeps evaluations of that configuration,
@@ -82,38 +86,42 @@ struct Placed {
     rank: i64,
     sub: u8,
     sort_id: String,
-    row: Vec<String>,
-    json: serde_json::Value,
-}
-
-struct Fields<'a> {
-    scope: &'a str,
-    configuration: &'a str,
-    kind: &'a str,
-    id: &'a str,
-    position: &'a str,
-    status: &'a str,
-    base: &'a str,
-    has_content: &'a str,
-    bodies: usize,
-    base_depth: Option<u64>,
-    name: &'a str,
+    row: Vec<Cell>,
 }
 
 fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<Table> {
-    let dependencies = ir.design_dependencies().map_err(edit)?;
+    let dependencies = ir.design_dependencies()?;
     let by_id = evaluation_index(ir);
+    let mut resolver = ir.evaluation_resolver();
     let mut placed = Vec::new();
     for (scope_index, choice) in choices.iter().enumerate() {
-        collect_scope(
-            ir,
-            &dependencies,
-            &by_id,
-            scope_index,
-            choice,
-            config_selected,
-            &mut placed,
-        )?;
+        let ranks = feature_ranks(ir, &dependencies, &choice.definition);
+        for evaluation in &ir.design.evaluations {
+            if evaluation.scope != choice.definition
+                || !keep_evaluation(choice, config_selected, evaluation.configuration.as_ref())
+            {
+                continue;
+            }
+            placed.push(evaluation_row(
+                ir,
+                &mut resolver,
+                scope_index,
+                evaluation,
+                &ranks,
+                &by_id,
+            ));
+        }
+        if !keep_current(choice, config_selected) {
+            continue;
+        }
+        let scope = ir
+            .design
+            .scopes
+            .iter()
+            .find(|scope| scope.definition == choice.definition);
+        for current in scope.into_iter().flat_map(|scope| &scope.current) {
+            placed.push(current_row(ir, choice, scope_index, current, &ranks));
+        }
     }
     placed.sort_by(|left, right| {
         (left.scope_index, left.rank, left.sub, left.sort_id.as_str()).cmp(&(
@@ -126,53 +134,10 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
     Ok(Table {
         view: "history",
         header: HEADER,
-        rows: placed.iter().map(|row| row.row.clone()).collect(),
-        json_rows: placed.iter().map(|row| row.json.clone()).collect(),
+        json_only: &[],
+        rows: placed.into_iter().map(|row| row.row).collect(),
         empty_note: "(no history)",
     })
-}
-
-fn collect_scope(
-    ir: &CadIr,
-    dependencies: &DesignDependencies,
-    by_id: &BTreeMap<EvaluationId, &Evaluation>,
-    scope_index: usize,
-    choice: &ScopeChoice,
-    config_selected: bool,
-    placed: &mut Vec<Placed>,
-) -> Result<()> {
-    let ranks = feature_ranks(ir, dependencies, &choice.definition);
-    for evaluation in &ir.design.evaluations {
-        if evaluation.scope != choice.definition {
-            continue;
-        }
-        if !keep_evaluation(choice, config_selected, evaluation.configuration.as_ref()) {
-            continue;
-        }
-        placed.push(evaluation_row(
-            ir,
-            scope_index,
-            choice,
-            evaluation,
-            &ranks,
-            by_id,
-        )?);
-    }
-    if !keep_current(choice, config_selected) {
-        return Ok(());
-    }
-    let Some(scope) = ir
-        .design
-        .scopes
-        .iter()
-        .find(|scope| scope.definition == choice.definition)
-    else {
-        return Ok(());
-    };
-    for current in &scope.current {
-        placed.push(current_row(ir, choice, scope_index, current, &ranks)?);
-    }
-    Ok(())
 }
 
 fn keep_evaluation(
@@ -189,34 +154,41 @@ fn keep_current(choice: &ScopeChoice, config_selected: bool) -> bool {
 
 fn evaluation_row(
     ir: &CadIr,
+    resolver: &mut EvaluationResolver<'_>,
     scope_index: usize,
-    choice: &ScopeChoice,
     evaluation: &Evaluation,
     ranks: &Ranks,
     by_id: &BTreeMap<EvaluationId, &Evaluation>,
-) -> Result<Placed> {
+) -> Placed {
     let position = evaluated_text(&evaluation.of);
-    let name = evaluated_name(ir, &evaluation.of);
-    let base = base_text(evaluation.content.as_ref());
-    let bodies = evaluation
-        .content
-        .as_ref()
-        .map_or(0, |content| content.delta.records.bodies.len());
-    let fields = Fields {
-        scope: choice.definition.as_str(),
-        configuration: text_of(evaluation.configuration.as_ref()),
-        kind: "evaluation",
-        id: evaluation.id.as_str(),
-        position: &position,
-        status: status_text(evaluation.status),
-        base: &base,
-        has_content: yes_no(evaluation.content.is_some()),
-        bodies,
-        base_depth: base_depth(by_id, &evaluation.id),
-        name: &name,
+    let feature = match &evaluation.of {
+        Evaluated::Tool(id) => Some(id.as_str()),
+        Evaluated::State(position) => position_feature(position),
     };
-    let (row, json) = emit_fields(&fields)?;
-    Ok(Placed {
+    let bodies = evaluation.content.as_ref().and_then(|_| {
+        resolver
+            .resolve(&evaluation.id, &ResourceLimits::default())
+            .ok()
+            .map(|state| state.records().bodies.len())
+    });
+    let row = vec![
+        Cell::text(evaluation.scope.as_str()),
+        Cell::optional(
+            evaluation
+                .configuration
+                .as_ref()
+                .map(ConfigurationId::as_str),
+        ),
+        Cell::text("evaluation"),
+        Cell::text(evaluation.id.as_str()),
+        Cell::optional(feature.and_then(|id| feature_name(ir, id))),
+        Cell::text(position),
+        Cell::text(status_text(evaluation.status)),
+        Cell::optional(base_text(evaluation.content.as_ref())),
+        bodies.map_or_else(Cell::null, Cell::count),
+        base_depth(by_id, &evaluation.id).map_or_else(Cell::null, Cell::count),
+    ];
+    Placed {
         scope_index,
         rank: evaluated_rank(&evaluation.of, ranks),
         sub: match &evaluation.of {
@@ -226,97 +198,44 @@ fn evaluation_row(
         },
         sort_id: evaluation.id.as_str().to_owned(),
         row,
-        json,
-    })
+    }
 }
 
 fn current_row(
     ir: &CadIr,
     choice: &ScopeChoice,
     scope_index: usize,
-    current: &cadmpeg_ir::design::evaluation::CurrentState,
+    current: &CurrentState,
     ranks: &Ranks,
-) -> Result<Placed> {
+) -> Placed {
     let position = position_text(&current.at);
-    let name = definition_label(ir, &choice.definition).unwrap_or_default();
-    let fields = Fields {
-        scope: choice.definition.as_str(),
-        configuration: text_of(choice.active.as_ref()),
-        kind: "current",
-        id: &position,
-        position: &position,
-        status: status_text(current.status),
-        base: "",
-        has_content: "yes",
-        bodies: current.bodies.len(),
-        base_depth: Some(0),
-        name: &name,
-    };
-    let (row, json) = emit_fields(&fields)?;
-    Ok(Placed {
+    let row = vec![
+        Cell::text(choice.definition.as_str()),
+        Cell::optional(choice.active.as_ref().map(ConfigurationId::as_str)),
+        Cell::text("current_state"),
+        Cell::text(position.clone()),
+        Cell::optional(position_feature(&current.at).and_then(|id| feature_name(ir, id))),
+        Cell::text(position.clone()),
+        Cell::text(status_text(current.status)),
+        Cell::null(),
+        Cell::count(current.bodies.len()),
+        Cell::count(0),
+    ];
+    Placed {
         scope_index,
         rank: position_rank(&current.at, ranks),
         sub: 3,
         sort_id: position,
         row,
-        json,
-    })
-}
-
-fn emit_fields(fields: &Fields<'_>) -> Result<(Vec<String>, serde_json::Value)> {
-    let bodies = count_text(fields.bodies)?;
-    let row = cells(&[
-        fields.scope,
-        fields.configuration,
-        fields.kind,
-        fields.id,
-        fields.position,
-        fields.status,
-        fields.base,
-        fields.has_content,
-        &bodies,
-    ]);
-    let depth = match fields.base_depth {
-        Some(depth) => json_u64(depth),
-        None => serde_json::Value::Null,
-    };
-    let json = object(vec![
-        ("scope", json_text(fields.scope)),
-        ("configuration", json_text(fields.configuration)),
-        ("kind", json_text(fields.kind)),
-        ("id", json_text(fields.id)),
-        ("position", json_text(fields.position)),
-        ("status", json_text(fields.status)),
-        ("base", json_text(fields.base)),
-        ("has_content", json_text(fields.has_content)),
-        ("bodies", count_json(fields.bodies)?),
-        ("base_depth", depth),
-        ("name", json_text(fields.name)),
-    ]);
-    Ok((row, json))
-}
-
-fn text_of(id: Option<&ConfigurationId>) -> &str {
-    id.map_or("", |id| id.as_str())
-}
-
-fn status_text(status: EvaluationStatus) -> &'static str {
-    match status {
-        EvaluationStatus::Current => "current",
-        EvaluationStatus::Stale => "stale",
-        EvaluationStatus::Failed => "failed",
     }
 }
 
-fn base_text(content: Option<&StateContent>) -> String {
-    let Some(content) = content else {
-        return String::new();
-    };
-    match &content.base {
+fn base_text(content: Option<&StateContent>) -> Option<String> {
+    Some(match &content?.base {
         StateBase::Empty => "empty".to_owned(),
         StateBase::Current(position) => format!("current:{}", position_text(position)),
         StateBase::Evaluation(id) => id.as_str().to_owned(),
-    }
+    })
 }
 
 fn position_text(position: &Position) -> String {
@@ -340,22 +259,19 @@ fn evaluated_text(of: &Evaluated) -> String {
     }
 }
 
-fn evaluated_name(ir: &CadIr, of: &Evaluated) -> String {
-    let id = match of {
-        Evaluated::Tool(id) => id.as_str(),
-        Evaluated::State(Position::After(Member::Feature(id))) => id.as_str(),
-        Evaluated::State(_) => return String::new(),
-    };
-    feature_name(ir, id)
+fn position_feature(position: &Position) -> Option<&str> {
+    match position {
+        Position::After(Member::Feature(id)) => Some(id.as_str()),
+        Position::After(Member::Container(_)) | Position::Start(_) => None,
+    }
 }
 
-fn feature_name(ir: &CadIr, id: &str) -> String {
+fn feature_name<'a>(ir: &'a CadIr, id: &str) -> Option<&'a str> {
     ir.design
         .features
         .iter()
         .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.clone())
-        .unwrap_or_default()
+        .and_then(|feature| feature.name.as_deref())
 }
 
 struct Ranks {
@@ -480,7 +396,7 @@ fn evaluation_index(ir: &CadIr) -> BTreeMap<EvaluationId, &Evaluation> {
         .collect()
 }
 
-fn base_depth(by_id: &BTreeMap<EvaluationId, &Evaluation>, id: &EvaluationId) -> Option<u64> {
+fn base_depth(by_id: &BTreeMap<EvaluationId, &Evaluation>, id: &EvaluationId) -> Option<usize> {
     depth_of(by_id, id, &mut BTreeSet::new())
 }
 
@@ -488,7 +404,7 @@ fn depth_of(
     by_id: &BTreeMap<EvaluationId, &Evaluation>,
     id: &EvaluationId,
     seen: &mut BTreeSet<EvaluationId>,
-) -> Option<u64> {
+) -> Option<usize> {
     let evaluation = by_id.get(id)?;
     let Some(content) = &evaluation.content else {
         return Some(0);

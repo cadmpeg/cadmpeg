@@ -11,49 +11,18 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use crate::records::hidden_occurrences::{
+    DesignHiddenOccurrence, HiddenPart, HIDDEN_OCCURRENCE_TYPE_GUID,
+};
 use crate::records::xref::XrefReference;
 
 use super::meta::stream_types_by_entity;
-use super::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 
-/// Type GUID of the hidden-occurrence record.
-pub(crate) const HIDDEN_OCCURRENCE_TYPE_GUID: &str = "2BB3BB69-B0FD-4D56-B4CD-DEBD30847BE3";
 /// Bytes between the indexed header and the marker of the reference count.
 const ZERO_RUN: usize = 8;
 /// Bytes of a marked reference that follow its marker and u32 index.
 const REFERENCE_ZEROS: usize = 4;
-
-/// One hidden-occurrence record resolved against the occurrence carriers of
-/// its stream.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DesignHiddenOccurrence {
-    pub(crate) id: String,
-    /// Native scope of the Design `BulkStream` that holds the record.
-    pub(crate) stream: String,
-    /// Record index of the hidden-occurrence record.
-    pub(crate) record_index: u32,
-    /// Record index of the hidden occurrence carrier.
-    pub(crate) target: u32,
-    /// Record indexes of the carriers that the path names before the target,
-    /// in record order without repeats.
-    pub(crate) ancestors: Vec<u32>,
-    /// What the record hides.
-    pub(crate) part: HiddenPart,
-}
-
-/// What a hidden-occurrence record hides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum HiddenPart {
-    /// The target occurrence.
-    Target,
-    /// The occurrence of this placement record of the design that the
-    /// target, an external occurrence, places; the target stays displayed.
-    Contained(u64),
-    /// An occurrence in a design that the target's design places in turn;
-    /// the target stays displayed.
-    Nested,
-}
 
 /// Decode every hidden-occurrence record of every Design `BulkStream`.
 pub(crate) fn decode_hidden_occurrences(
