@@ -267,16 +267,20 @@ fn inline_operation_fields(
                         ..sparse_tr::OPTIONAL_IDENTITY - sparse_tr::SPARSE_ZERO_PREFIX]
                         != [0, 0]
                     && suffix[sparse_tr::OPTIONAL_IDENTITY - sparse_tr::SPARSE_ZERO_PREFIX
-                        ..sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
+                        ..sparse_tr::SUPPRESSED - sparse_tr::SPARSE_ZERO_PREFIX]
                         != [0xff; 4]
-                    // The common sparse form places its second token at +38.
-                    // Older files use u64(1) in the otherwise-zero field at +30.
-                    && (suffix[sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX
+                    // The u16 at +30 is the suppression flag of the lane's
+                    // configuration; the second token is at +38.
+                    && matches!(
+                        View::u16_le_at(
+                            suffix,
+                            sparse_tr::SUPPRESSED - sparse_tr::SPARSE_ZERO_PREFIX
+                        ),
+                        Some(0 | 1)
+                    )
+                    && suffix[sparse_tr::ZERO_AFTER_FLAG - sparse_tr::SPARSE_ZERO_PREFIX
                         ..sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
-                        == [0; 8]
-                        || suffix[sparse_tr::ZERO_BEFORE_FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX
-                            ..sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX]
-                            == [1, 0, 0, 0, 0, 0, 0, 0])
+                        == [0; 6]
                     && suffix[sparse_tr::FINAL_TOKEN - sparse_tr::SPARSE_ZERO_PREFIX..]
                         != [0, 0])
                     // A compact continuation retains a secondary family word

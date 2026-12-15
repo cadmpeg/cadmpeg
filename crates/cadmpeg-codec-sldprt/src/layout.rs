@@ -1567,8 +1567,10 @@ pub(crate) mod extrusion_sparse_operation_trailer {
     pub(crate) const FIRST_TOKEN: usize = 24;
     /// Offset of `optional_identity` (`u32`, little-endian). Spec §2.
     pub(crate) const OPTIONAL_IDENTITY: usize = 26;
-    /// Offset of `zero_before_final_token` (`bytes[8]`). Spec §2.
-    pub(crate) const ZERO_BEFORE_FINAL_TOKEN: usize = 30;
+    /// Offset of `suppressed` (`u16`, little-endian). Spec §2.
+    pub(crate) const SUPPRESSED: usize = 30;
+    /// Offset of `zero_after_flag` (`bytes[6]`). Spec §2.
+    pub(crate) const ZERO_AFTER_FLAG: usize = 32;
     /// Offset of `final_token` (`u16`, little-endian). Spec §2.
     pub(crate) const FINAL_TOKEN: usize = 38;
 }
@@ -3128,8 +3130,34 @@ pub(crate) mod three_int_identity_own {
 /// Offsets from the end of the name object's string. A Unicode CString follows at +16.
 /// ```
 pub(crate) mod named_object_header {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 16;
     /// Offset of `object_id` (`u32`, little-endian). Spec §2.3.
     pub(crate) const OBJECT_ID: usize = 8;
+    /// Offset of `word_12` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const WORD_12: usize = 12;
+}
+
+/// Byte offsets for the `feature_object_block_head` record.
+///
+/// Spec §2.3. Record length 55 B.
+///
+/// ```text
+/// Offsets from the end of the named-object header's string, with an empty input list (n = 0); n inputs insert n object pointers at +8. An extrusion feature class writes two more bytes before +20. A Unicode CString follows at +55.
+/// ```
+pub(crate) mod feature_object_block_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 55;
+    /// Offset of `input_zero` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_ZERO: usize = 0;
+    /// Offset of `input_count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_COUNT: usize = 6;
+    /// Offset of `input_word` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_WORD: usize = 8;
+    /// Offset of `suppressed` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const SUPPRESSED: usize = 12;
+    /// Offset of `zero_14` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const ZERO_14: usize = 14;
 }
 
 /// Byte offsets for the `profile_block_after_instance_prefix` record.

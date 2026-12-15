@@ -1832,7 +1832,8 @@ Parsed by:
 | 22 | 2 | `sparse_marker` | `u16` | little | spec | u16 `1` at +22 |
 | 24 | 2 | `first_token` | `u16` | little | spec | a nonzero u16 token at +24 |
 | 26 | 4 | `optional_identity` | `u32` | little | spec | an optional u32 identity at +26 |
-| 30 | 8 | `zero_before_final_token` | `bytes[8]` | little | spec | eight zero bytes at +30 |
+| 30 | 2 | `suppressed` | `u16` | little | spec | the u16 suppression flag of the lane's configuration at +30 |
+| 32 | 6 | `zero_after_flag` | `bytes[6]` | little | spec | six zero bytes at +32 |
 | 38 | 2 | `final_token` | `u16` | little | spec | a second nonzero u16 token at +38 |
 
 ## `extrusion_sparse_long_zero_operation_trailer`
@@ -3271,12 +3272,18 @@ Spec §2.3 · layout: byte offsets · size: 55 B
 
 Offsets from the end of the named-object header's string, with an empty input list (n = 0); n inputs insert n object pointers at +8. An extrusion feature class writes two more bytes before +20. A Unicode CString follows at +55.
 
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/suppression.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `input_zero` | `u32` | little | spec | \| +0 \| little-endian u32 `0` \| |
 | 4 | 2 | `type_word` | `u16` | little | spec | \| +4 \| little-endian u16 \| |
 | 6 | 2 | `input_count` | `u16` | little | spec | \| +6 \| little-endian u16 count *n*, then *n* object pointers \| |
-| 8 | 12 | `zero_inputs` | `bytes[12]` | little | spec | \| +8 \| twelve zero bytes (after the *n* pointers) \| |
+| 8 | 4 | `input_word` | `u32` | little | spec | \| +8 \| little-endian u32 (after the *n* inputs) \| |
+| 12 | 2 | `suppressed` | `u16` | little | spec | \| +12 \| little-endian u16 suppression flag: `0` built, `1` suppressed \| |
+| 14 | 2 | `zero_14` | `u16` | little | spec | \| +14 \| little-endian u16 `0` \| |
+| 16 | 4 | `word_16` | `u32` | little | spec | \| +16 \| little-endian u32 \| |
 | 20 | 4 | `word_20` | `u32` | little | spec | \| +20 \| little-endian u32 \| |
 | 24 | 4 | `word_24` | `u32` | little | spec | \| +24 \| little-endian u32 \| |
 | 28 | 1 | `byte_28` | `u8` | little | spec | \| +28 \| one byte \| |

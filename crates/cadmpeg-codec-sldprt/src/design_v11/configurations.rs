@@ -7,11 +7,8 @@
 //! parameter values are compared with the inherited expressions evaluated
 //! in that configuration. A different value replaces the expression with a
 //! literal, or is held as a cache with a loss if the expression is unread.
-//!
-//! Interim: the decoder reads a feature's suppression from the history,
-//! which every configuration shares, so no configuration states a
-//! suppression of its own, and a loss names each configuration whose own
-//! suppression is unread (DI-110).
+//! A configuration states its own suppression of a feature where its lane's
+//! flag differs from the base ([`suppression`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -20,7 +17,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, MaterialOverride, MaterialRef, Overrides,
 };
-use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -34,6 +30,7 @@ use crate::records::{Configuration, FeatureHistory};
 
 mod alternatives;
 pub(super) mod definitions;
+pub(super) mod suppression;
 pub(super) mod values;
 
 /// The configurations of a scope and the active one.
@@ -169,31 +166,6 @@ pub(super) fn unassigned_bodies(
         );
     }
     bodies
-}
-
-/// The note naming the configurations that are not active and state no
-/// suppression of `features`, which the decoder does not read.
-pub(super) fn unread_states(
-    configurations: &Configurations,
-    features: &[Feature],
-) -> Option<LossNote> {
-    let Configurations { records, active } = configurations;
-    if features.is_empty() {
-        return None;
-    }
-    let mut suppression = NamedCount::default();
-    for record in records {
-        if active.as_ref() != Some(&record.id) {
-            suppression.push(record.id.as_str());
-        }
-    }
-    (!suppression.is_empty()).then(|| {
-        SldprtLossCode::DesignConfigurationSuppressionUnread.note(format!(
-            "{} configurations state no suppression of their own: the decoder reads one \
-             suppression state per feature, which every configuration shares: {suppression}",
-            suppression.count()
-        ))
-    })
 }
 
 pub(super) fn native_with_active<'a>(

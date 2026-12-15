@@ -280,6 +280,13 @@ pub(crate) fn project(
     let definition = root_definition();
     let mut configurations =
         configurations::configurations(histories, ir.source.as_ref(), &definition, losses)?;
+    let mut suppression = configurations::suppression::Suppression::read(
+        histories,
+        lanes,
+        &read.configurations,
+        configurations.active.as_ref(),
+    );
+    suppression.base(&mut timeline.features);
     let sources = scan
         .filter(|_| listed && ctx.wants(Product::StoredStates))
         .map(|scan| states::between::Sources {
@@ -523,7 +530,10 @@ pub(crate) fn project(
     let mut sketches = typed.sketches;
     let names = typed.names;
     let inferred = typed.inferred;
-    let group = group(std::mem::take(&mut sketches.outside));
+    let mut group = group(std::mem::take(&mut sketches.outside));
+    if let Some((_, members)) = &mut group {
+        suppression.base(members);
+    }
     if !listed && !global_parameters && group.is_none() && configurations.records.is_empty() {
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
@@ -602,10 +612,6 @@ pub(crate) fn project(
     );
     losses.extend(parameter_losses);
     losses.extend(entries.uncached_equations(&parameters, &readings, &read.values));
-    losses.extend(configurations::unread_states(
-        &configurations,
-        &timeline.features,
-    ));
     losses.extend(configurations::definitions::project(
         &mut configurations,
         &mut timeline.features,
@@ -615,6 +621,11 @@ pub(crate) fn project(
         read,
         &parameters,
     ));
+    suppression.project(&mut configurations, &timeline.features);
+    if let Some((_, members)) = &group {
+        suppression.project(&mut configurations, members);
+    }
+    losses.extend(suppression.notes());
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);

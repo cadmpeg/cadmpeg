@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The suppression flag that a configuration's lane writes in the
+//! feature-object block of each named object (`sldprt.md` §2.3).
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::View;
+
+use super::NAME_MARKER;
+use crate::layout::feature_object_block_head as block;
+use crate::layout::named_object_header as header;
+use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
+
+/// What a lane's block states of its object's suppression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flag {
+    /// Flag `0`: the feature is built in the lane's configuration.
+    Built,
+    /// Flag `1`: the feature is suppressed in the lane's configuration.
+    Suppressed,
+    /// The block holds an input object written in place, or its flag field
+    /// holds another value: the flag is not read.
+    Unread,
+}
+
+/// Where a lane's block of an object holds the object's flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    /// The offset of the flag in the lane's payload.
+    At(usize),
+    /// The flag is not read.
+    Unread,
+}
+
+/// The u16 that a string length byte `ff` announces.
+const LONG_STRING: u8 = 0xff;
+/// A class tag with bit 15 clear is a reference of two bytes; `ff 7f` opens a
+/// reference whose index follows as a u32 (`sldprt.md` §2.2).
+const WIDE_REFERENCE: u16 = 0x7fff;
+/// The bytes of a reference whose index follows `ff 7f` as a u32.
+const WIDE_REFERENCE_LEN: usize = 6;
+/// The bytes of a reference with an index below `0x7fff`.
+const REFERENCE_LEN: usize = 2;
+/// The marker that follows a block's +55 string.
+const TAIL_MARKER: [u8; 5] = [0x00, 0xff, 0xff, 0x00, 0x00];
+
+/// The flag of every named object of `lane` whose header holds an object
+/// identifier, by that identifier. An identifier the lane writes more than once
+/// keeps its first read flag.
+pub(crate) fn flags(lane: &FeatureInputLane) -> BTreeMap<u32, Flag> {
+    let payload: &[u8] = &lane.native_payload;
+    fields(lane)
+        .into_iter()
+        .map(|(id, field)| {
+            let value = match field {
+                Field::At(at) => View::u16_le_at(payload, at),
+                Field::Unread => None,
+            };
+            let flag = match value {
+                Some(0) => Flag::Built,
+                Some(1) => Flag::Suppressed,
+                _ => Flag::Unread,
+            };
+            (id, flag)
+        })
+        .collect()
+}
+
+/// The flag field of every named object of `lane` whose header holds an
+/// object identifier, by that identifier. An identifier the lane writes more
+/// than once keeps its first read field.
+pub(crate) fn fields(lane: &FeatureInputLane) -> BTreeMap<u32, Field> {
+    let payload: &[u8] = &lane.native_payload;
+    let mut fields = BTreeMap::new();
+    for name in &lane.names {
+        let Some(id) = name.object_id.and_then(ObjectId::value) else {
+            continue;
+        };
+        let Some(field) = object_field(payload, name, id) else {
+            continue;
+        };
+        fields
+            .entry(id)
+            .and_modify(|held: &mut Field| {
+                if *held == Field::Unread {
+                    *held = field;
+                }
+            })
+            .or_insert(field);
+    }
+    fields
+}
+
+/// The flag field of the object whose name is `name`, or `None` where the
+/// bytes after the name hold no feature-object header for `id`.
+fn object_field(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<Field> {
+    let marker = usize::try_from(name.offset).ok()?;
+    let units = usize::from(*payload.get(marker.checked_add(NAME_MARKER.len())?)?);
+    let end = marker
+        .checked_add(NAME_MARKER.len() + 1)?
+        .checked_add(units.checked_mul(2)?)?;
+    if View::u32_le_at(payload, end)? != 0
+        || View::u32_le_at(payload, end + header::OBJECT_ID)? != id
+        || View::u32_le_at(payload, end + header::WORD_12)? != 0
+    {
+        return None;
+    }
+    let after = end + header::LEN;
+    let starts = match string_end(payload, after) {
+        Some(string) => vec![string],
+        // A header without its string: the block opens after the header, or
+        // at the header's u32 at +12, which is then the block's u32 `0`.
+        None => vec![after, end + header::WORD_12],
+    };
+    Some(
+        starts
+            .into_iter()
+            .filter(|&start| View::u32_le_at(payload, start + block::INPUT_ZERO) == Some(0))
+            .find_map(|start| block_field(payload, start))
+            .map_or(Field::Unread, Field::At),
+    )
+}
+
+/// The offset of the flag field of the block that opens at `start`, where its
+/// input list holds references only, its +55 string and tail marker follow
+/// the fixed bytes, and the flag is `0` or `1` with a zero u16 after it.
+fn block_field(payload: &[u8], start: usize) -> Option<usize> {
+    let inputs = inputs_end(payload, start)?;
+    let string = inputs + (block::LEN - block::INPUT_WORD);
+    let tail = string_end(payload, string)?;
+    if payload.get(tail..tail + TAIL_MARKER.len())? != TAIL_MARKER {
+        return None;
+    }
+    let at = |offset: usize| inputs + (offset - block::INPUT_WORD);
+    let flag = View::u16_le_at(payload, at(block::SUPPRESSED))?;
+    let zero = View::u16_le_at(payload, at(block::ZERO_14))?;
+    (flag <= 1 && zero == 0).then(|| at(block::SUPPRESSED))
+}
+
+/// The end of the input list of the block that opens at `start`, where every
+/// input is a reference to an object already written.
+fn inputs_end(payload: &[u8], start: usize) -> Option<usize> {
+    let count = View::u16_le_at(payload, start + block::INPUT_COUNT)?;
+    let mut at = start + block::INPUT_WORD;
+    for _ in 0..count {
+        let tag = View::u16_le_at(payload, at)?;
+        at += if tag == WIDE_REFERENCE {
+            WIDE_REFERENCE_LEN
+        } else if tag & 0x8000 == 0 {
+            REFERENCE_LEN
+        } else {
+            return None;
+        };
+    }
+    Some(at)
+}
+
+/// The end of the Unicode `CString` at `at`.
+fn string_end(payload: &[u8], at: usize) -> Option<usize> {
+    if payload.get(at..at + 3)? != [0xff, 0xfe, 0xff] {
+        return None;
+    }
+    let length = *payload.get(at + 3)?;
+    let (units, text) = if length == LONG_STRING {
+        (usize::from(View::u16_le_at(payload, at + 4)?), at + 6)
+    } else {
+        (usize::from(length), at + 4)
+    };
+    let end = text.checked_add(units.checked_mul(2)?)?;
+    (end <= payload.len()).then_some(end)
+}
+
+#[cfg(test)]
+mod tests;

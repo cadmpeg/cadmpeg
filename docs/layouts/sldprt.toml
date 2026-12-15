@@ -7774,11 +7774,18 @@ source = "spec"
 anchor = "an optional u32 identity at +26"
 
 [[record.field]]
-name = "zero_before_final_token"
+name = "suppressed"
 offset = 30
-type = "bytes[8]"
+type = "u16"
 source = "spec"
-anchor = "eight zero bytes at +30"
+anchor = "the u16 suppression flag of the lane's configuration at +30"
+
+[[record.field]]
+name = "zero_after_flag"
+offset = 32
+type = "bytes[6]"
+source = "spec"
+anchor = "six zero bytes at +32"
 
 [[record.field]]
 name = "final_token"
@@ -12069,6 +12076,7 @@ anchor = "the part's next object identifier"
 
 [[record]]
 name = "feature_object_block_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/suppression.rs"
 kind = "byte"
 section = "2.3"
 anchor = "The head of the block opens with a list of the block's *inputs*"
@@ -12098,11 +12106,32 @@ source = "spec"
 anchor = "| +6 | little-endian u16 count *n*, then *n* object pointers |"
 
 [[record.field]]
-name = "zero_inputs"
+name = "input_word"
 offset = 8
-type = "bytes[12]"
+type = "u32"
 source = "spec"
-anchor = "| +8 | twelve zero bytes (after the *n* pointers) |"
+anchor = "| +8 | little-endian u32 (after the *n* inputs) |"
+
+[[record.field]]
+name = "suppressed"
+offset = 12
+type = "u16"
+source = "spec"
+anchor = "| +12 | little-endian u16 suppression flag: `0` built, `1` suppressed |"
+
+[[record.field]]
+name = "zero_14"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "| +14 | little-endian u16 `0` |"
+
+[[record.field]]
+name = "word_16"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| +16 | little-endian u32 |"
 
 [[record.field]]
 name = "word_20"
