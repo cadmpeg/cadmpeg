@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, NormalSide, SheetMetal
 use cadmpeg_ir::design::options::NativeOption;
 
 use crate::test_support::{
-    extent_document_with_streams, variable_table, Member2d, ProfileFrame, Slot, Slots,
+    break_stream, extent_document_with_streams, variable_table, Member2d, ProfileFrame, Slot, Slots,
 };
 use crate::SolidEdgeCodec;
 
@@ -68,11 +68,15 @@ fn records(method: f64) -> Vec<(u32, f64)> {
 }
 
 fn base_tab(thickness: f64, side: f64, table: Option<Vec<u8>>) -> DecodeResult {
+    decode(base_tab_document(thickness, side, table))
+}
+
+fn base_tab_document(thickness: f64, side: f64, table: Option<Vec<u8>>) -> Vec<u8> {
     let streams: Vec<(&str, Vec<u8>)> = table
         .map(|table| ("CustomPropertyVariableInfo", table))
         .into_iter()
         .collect();
-    decode(extent_document_with_streams(
+    extent_document_with_streams(
         "JMBaseTabFunction",
         &XY,
         &square(),
@@ -83,7 +87,7 @@ fn base_tab(thickness: f64, side: f64, table: Option<Vec<u8>>) -> DecodeResult {
             angle: Slot::Empty,
         },
         &streams,
-    ))
+    )
 }
 
 fn length_option(options: &cadmpeg_ir::design::options::NativeOptions, name: &str) -> f64 {
@@ -200,6 +204,16 @@ fn part_table_states_no_rule() {
 fn truncated_table_adds_a_loss() {
     let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0)[..5])));
     assert!(result.ir().design.sheet_metal_rules.is_empty());
+    assert!(codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
+}
+
+#[test]
+fn unreadable_table_stream_adds_a_loss_and_keeps_the_feature() {
+    let table = variable_table(12, &records(0.0));
+    let file = base_tab_document(0.002, 2.0, Some(table));
+    let result = decode(break_stream(file, "CustomPropertyVariableInfo"));
+    assert!(result.ir().design.sheet_metal_rules.is_empty());
+    assert_eq!(result.ir().design.features.len(), 1);
     assert!(codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
 }
 

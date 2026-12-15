@@ -284,7 +284,16 @@ pub(crate) fn project_rule<'a>(
     let Some(entry) = snapshot.stream(STREAM) else {
         return Ok(());
     };
-    let stream = snapshot.open(ctx, entry)?;
+    let stream = match snapshot.open(ctx, entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            losses.push(SolidEdgeLossCode::SheetMetalRuleUnread.note(format!(
+                "the {STREAM} stream could not be read: {error}; no sheet-metal rule is stated"
+            )));
+            return Ok(());
+        }
+    };
     let mut notes = Vec::new();
     match variables(stream.window()).and_then(|values| rule(&values, definition, &mut notes)) {
         Ok(Some(rule)) => {

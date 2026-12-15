@@ -11,8 +11,8 @@ use super::link_path;
 use crate::layout::file_moniker;
 use crate::test_support::{
     assembly_document, assembly_document_with_structure, assembly_document_with_table,
-    assembly_document_with_visibility, link_stream, mirror_document, structure_stream,
-    visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
+    assembly_document_with_visibility, break_stream, link_stream, mirror_document,
+    structure_stream, visibility_stream, MirrorSpec, OccurrenceSpec, SiteSpec,
 };
 use crate::SolidEdgeCodec;
 
@@ -521,15 +521,8 @@ fn occurrence_grounding_states_are_transferred() {
 #[test]
 fn unread_assembly_storage_keeps_the_decode() {
     for name in ["0x00000000", "PSMtypetable"] {
-        let mut bytes =
-            assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
-        let encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let at = bytes
-            .windows(encoded.len())
-            .position(|window| window == encoded)
-            .unwrap();
-        bytes[at + 116..at + 120].copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
-        let result = decode(bytes);
+        let bytes = assembly_document(&[20], &[OccurrenceSpec::at_identity(20, SITE)], &[site()]);
+        let result = decode(break_stream(bytes, name));
         assert_eq!(count(&result, "assembly.storage-unread"), 1);
         assert!(occurrences(&result).is_empty());
         assert_eq!(count(&result, "feature.storage-unread"), 1);
