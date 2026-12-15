@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Flanges (`docs/formats/solidedge.md` §10.3): a `JMMultiFlangeFunction`
+//! Flanges (`docs/formats/solidedge.md` §15.3): a `JMMultiFlangeFunction`
 //! feature states one edge, a length, an angle, an extent, a bend radius and a
 //! bend relief.
 //!
@@ -40,7 +40,7 @@ const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 
-/// Bytes after the function name of each slot (§10.3).
+/// Bytes after the function name of each slot (§15.3).
 const EDGE_AFTER_NAME: usize = 72;
 const LENGTH_AFTER_NAME: usize = 100;
 const ANGLE_AFTER_NAME: usize = 128;
@@ -248,7 +248,7 @@ fn relief(
         None
     };
     let mut length = |after: usize, what: &str, name: &'static str| {
-        // A value bound to a document variable follows the rule (§10.3).
+        // A value bound to a document variable follows the rule (§15.3).
         if governed && matches!(slots.bound(after, bound), Ok(true)) {
             return None;
         }
@@ -279,7 +279,7 @@ fn relief(
     })
 }
 
-/// The setbacks of an offset and a width along the edge (§10.3): the offset
+/// The setbacks of an offset and a width along the edge (§15.3): the offset
 /// counts from the start of the edge, or from its end where `from_end`, and the
 /// setback from the other end is the edge length less the offset and the width.
 fn offset_width(
@@ -348,7 +348,7 @@ fn flange(
         object,
         slots.jdim(ANGLE_AFTER_NAME, "angle").and_then(turn),
     );
-    // A value bound to a document variable follows the rule (§10.3), which
+    // A value bound to a document variable follows the rule (§15.3), which
     // the feature states as `None`.
     let governed = !ir.design.sheet_metal_rules.is_empty();
     let radius = if governed && matches!(slots.bound(RADIUS_AFTER_NAME, bound), Ok(true)) {

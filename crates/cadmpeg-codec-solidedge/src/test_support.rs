@@ -1146,7 +1146,7 @@ pub(crate) fn extent_document_with_streams(
 }
 
 /// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
-/// value) pairs (§10.1). The table states `count` records.
+/// value) pairs (§15.1). The table states `count` records.
 pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&count.to_le_bytes());
