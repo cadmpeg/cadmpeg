@@ -496,6 +496,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) scale_tails: Vec<ScaleTail>,
+    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
+    pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
@@ -539,6 +541,31 @@ pub(crate) struct PatternSeedList {
     pub(crate) other_sources: bool,
     /// The `moCompRefPlane_c` object that a mirror pattern names.
     pub(crate) mirror_plane: Option<PlaneObject>,
+    /// The serialized body list position and its member count.
+    pub(crate) body_sources: Option<(usize, usize)>,
+    /// The position of the serialized axis pointer.
+    pub(crate) axis_reference: Option<usize>,
+    /// The native values of a body pattern.
+    pub(crate) body_carrier: Option<PatternBodyCarrier>,
+}
+
+/// The values of a circular body pattern that have no portable
+/// interpretation (sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternBodyCarrier {
+    /// The byte after the matrix index helper.
+    pub(crate) helper_byte: u8,
+    /// The counted end, where the pattern writes one.
+    pub(crate) end: Option<PatternBodyEnd>,
+}
+
+/// The counted end of a circular body pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternBodyEnd {
+    /// Each row's key and values, in stored order.
+    pub(crate) rows: Vec<(u32, Vec<u32>)>,
+    /// The body identifiers after the rows.
+    pub(crate) body_ids: Vec<u32>,
 }
 
 /// A `moPMarkRecord_c` object the walk read and the named object that holds it.
@@ -596,6 +623,7 @@ pub(crate) struct Snapshot {
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
     scale_tails: usize,
+    macro_meshes: usize,
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
@@ -645,6 +673,7 @@ impl<'b> Reader<'b> {
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
             scale_tails: Vec::new(),
+            macro_meshes: Vec::new(),
             layout_assumptions: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
@@ -707,6 +736,7 @@ impl<'b> Reader<'b> {
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
             scale_tails: self.scale_tails.len(),
+            macro_meshes: self.macro_meshes.len(),
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -750,6 +780,7 @@ impl<'b> Reader<'b> {
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
         self.scale_tails.truncate(snapshot.scale_tails);
+        self.macro_meshes.truncate(snapshot.macro_meshes);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
@@ -859,9 +890,47 @@ impl<'b> Reader<'b> {
             seeds,
             parameters: Vec::new(),
             axis: None,
+            body_sources: None,
+            axis_reference: None,
+            body_carrier: None,
             other_sources: false,
             mirror_plane: None,
         });
+    }
+
+    pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner {
+                list.body_carrier = Some(PatternBodyCarrier {
+                    helper_byte,
+                    end: None,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn note_pattern_body_end(&mut self, end: PatternBodyEnd) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if let Some(carrier) = list.body_carrier.as_mut().filter(|_| list.at == owner) {
+                carrier.end = Some(end);
+            }
+        }
+    }
+
+    pub(crate) fn note_pattern_body_sources(&mut self, at: usize, count: usize) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner && list.seeds.is_empty() {
+                list.body_sources = Some((at, count));
+            }
+        }
+    }
+
+    pub(crate) fn note_pattern_axis_reference(&mut self, at: usize) {
+        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
+            if list.at == owner && list.axis.is_some() {
+                list.axis_reference = Some(at);
+            }
+        }
     }
 
     /// Give the seed list of the pattern being read its axis tail.

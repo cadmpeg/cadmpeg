@@ -67,6 +67,67 @@ fn composite_use_flag_valid(use_flag: UseFlag, global_table: GlobalTable) -> boo
     !matches!(global_table, GlobalTable::V4_0) || use_flag == UseFlag::Geometry
 }
 
+fn boundary_pcurve_sequences(
+    directory: &[DirectoryEntry],
+    records: &BTreeMap<u32, &ParameterRecord>,
+) -> BTreeSet<u32> {
+    let mut pcurves = BTreeSet::new();
+    for entry in directory {
+        let Some(record) = records.get(&entry.sequence).copied() else {
+            continue;
+        };
+        if entry.entity_type == 142 && entry.form == 0 {
+            if let Some(pcurve) = super::pointer(record, 3) {
+                pcurves.insert(pcurve);
+            }
+        } else if entry.entity_type == 141 && entry.form == 0 {
+            let Some(segment_count) = record.count(4) else {
+                continue;
+            };
+            let mut cursor = 5;
+            for _ in 0..segment_count {
+                let Some(pcurve_count) = record.count(cursor + 2) else {
+                    break;
+                };
+                for offset in 0..pcurve_count {
+                    if let Some(pcurve) = super::pointer(record, cursor + 3 + offset) {
+                        pcurves.insert(pcurve);
+                    }
+                }
+                cursor += 3 + pcurve_count;
+            }
+        }
+    }
+    pcurves
+}
+
+fn transform_nurbs_curve(
+    nurbs: NurbsCurve,
+    transform: cadmpeg_ir::transform::Transform,
+) -> Option<NurbsCurve> {
+    let (degree, knots, poles, periodic) = nurbs.into_parts();
+    let poles = match poles {
+        NurbsPoles3::Polynomial { points } => {
+            let mut mapped = Vec::with_capacity(points.len());
+            for point in points {
+                mapped.push(transform.apply_point(point.get())?);
+            }
+            NurbsPoles3::Polynomial { points: mapped }
+        }
+        NurbsPoles3::Rational { points } => {
+            let mut mapped = Vec::with_capacity(points.len());
+            for pole in points {
+                mapped.push(WeightedPole3 {
+                    point: transform.apply_point(pole.point.get())?,
+                    weight: pole.weight,
+                });
+            }
+            NurbsPoles3::Rational { points: mapped }
+        }
+    };
+    NurbsCurve::new(degree, knots, poles, periodic).ok()
+}
+
 fn composite_line_font_valid(
     line_font: i64,
     hierarchy: Option<Hierarchy>,
@@ -1910,12 +1971,18 @@ fn project_with_type_130_policy(
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();
+    let referenced_pcurves = boundary_pcurve_sequences(directory, &records);
 
     for entry in composites {
         let Some(use_flag) = entry
             .status
             .use_flag(global.global_table())
-            .filter(|use_flag| composite_use_flag_valid(*use_flag, global.global_table()))
+            .filter(|use_flag| {
+                composite_use_flag_valid(*use_flag, global.global_table())
+                    || (matches!(global.global_table(), GlobalTable::V4_0)
+                        && *use_flag == UseFlag::Parametric
+                        && referenced_pcurves.contains(&entry.sequence))
+            })
         else {
             super::push_geometry_loss(
                 &mut losses,
@@ -1925,6 +1992,12 @@ fn project_with_type_130_policy(
             );
             continue;
         };
+        if matches!(global.global_table(), GlobalTable::V4_0) && use_flag == UseFlag::Parametric {
+            losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
+                "Directory D{} Type 102 uses Entity Use Flag 05 in IGES 4.0; geometry retained",
+                entry.sequence,
+            )));
+        }
         if !entry.line_font.is_none_or(|font| {
             composite_line_font_valid(font, entry.status.hierarchy(), global.global_table())
         }) {
@@ -2015,21 +2088,35 @@ fn project_with_type_130_policy(
             );
             continue;
         }
-        if entry.transform != 0 {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!(
-                    "placed composite curves require transformed child-carrier projection"
-                ),
-            );
-            continue;
-        }
+        let composite_transform = if entry.transform != 0 {
+            match resolve_transform(
+                entry.transform,
+                &entries,
+                &records,
+                global.length_factor_mm(),
+                global.real_precision(),
+                &mut BTreeSet::new(),
+                ctx,
+            ) {
+                Ok(transform) => Some(transform),
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         if let Some(child) = child_sequences.iter().find(|sequence| {
             entries.get(sequence).is_none_or(|child| {
                 !composite_child_type_allowed(child.entity_type, child.form, global.global_table())
-                    || !child.status.is_physically_dependent()
             })
         }) {
             super::push_geometry_loss_needing(
@@ -2038,11 +2125,20 @@ fn project_with_type_130_policy(
                 (!entries.contains_key(child)).then_some(*child),
                 Cause::Unreadable,
                 format_args!(
-                    "composite child is missing, outside the effective specification family, \
-                     or is not physically dependent"
+                    "composite child is missing or outside the effective specification family"
                 ),
             );
             continue;
+        }
+        for &child_sequence in &child_sequences {
+            if let Some(child) = entries.get(&child_sequence) {
+                if !child.status.is_physically_dependent() {
+                    losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
+                        "Directory D{} Type 102 child D{} is not marked physically dependent; retained",
+                        entry.sequence, child_sequence,
+                    )));
+                }
+            }
         }
         let point_context = CompositePointContext {
             entries: &entries,
@@ -2138,6 +2234,17 @@ fn project_with_type_130_policy(
             }
         }
         if let Some(reason) = child_refusal {
+            if composite_transform.is_some() {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!(
+                        "placed composite curves require transformed child-carrier projection"
+                    ),
+                );
+                continue;
+            }
             let edge = project_degraded_composite(
                 ir,
                 &mut index,
@@ -2157,6 +2264,17 @@ fn project_with_type_130_policy(
             Ok(Some(concatenated)) => Some(concatenated),
             Ok(None) => None,
             Err(error) => {
+                if composite_transform.is_some() {
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!(
+                            "placed composite curves require transformed child-carrier projection"
+                        ),
+                    );
+                    continue;
+                }
                 let error = error.non_resource()?;
                 let edge = project_degraded_composite(
                     ir,
@@ -2186,6 +2304,17 @@ fn project_with_type_130_policy(
             }
         };
         let Some(ConcatenatedNurbs { nurbs, segments }) = concatenated else {
+            if composite_transform.is_some() {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!(
+                        "placed composite curves require transformed child-carrier projection"
+                    ),
+                );
+                continue;
+            }
             let edge = project_degraded_composite(
                 ir,
                 &mut index,
@@ -2201,6 +2330,20 @@ fn project_with_type_130_policy(
                 continue;
             }
             continue;
+        };
+        let nurbs = if let Some(transform) = composite_transform {
+            let Some(transformed) = transform_nurbs_curve(nurbs, transform) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("composite curve placement produces non-finite poles"),
+                );
+                continue;
+            };
+            transformed
+        } else {
+            nurbs
         };
         let cursor = segments.end();
         let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
@@ -2315,21 +2458,26 @@ fn project_with_type_130_policy(
             });
         }
 
-        ctx.charge_entities(1, "iges_geometry_composites")?;
-        let _attached = procedural_admission.add_curve(
-            &mut ir.geometry,
-            &curve_id,
-            ProceduralCurve::new(
-                crate::ids::procedural_curve(&stem),
-                ProceduralCurveDefinition::Compound(
-                    cadmpeg_ir::geometry::procedural_curves::CompoundCurveConstruction::try_new(
-                        boundaries, components, None,
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
+        if composite_transform.is_none() {
+            ctx.charge_entities(1, "iges_geometry_composites")?;
+            let _attached = procedural_admission.add_curve(
+                &mut ir.geometry,
+                &curve_id,
+                ProceduralCurve::new(
+                    crate::ids::procedural_curve(&stem),
+                    ProceduralCurveDefinition::Compound(
+                        cadmpeg_ir::geometry::procedural_curves::CompoundCurveConstruction::try_new(
+                            boundaries, components, None,
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
+                    ),
                 ),
-            ),
-        )?;
+            )?;
+        }
 
+        for child_sequence in &child_sequences {
+            sequences.record_consumed_dependency(*child_sequence);
+        }
         wire_edges.push(edge);
         decoded.insert(entry.sequence);
     }

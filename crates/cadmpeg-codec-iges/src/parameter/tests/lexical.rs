@@ -8,7 +8,9 @@ use super::super::{tokenize, ParameterDefect, Token, TokenValue, TokenizeFailure
 use crate::global::{GlobalTable, NumericLimits};
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
-use crate::test_support::test_owned::{owned_test_file_with_raw_parameters, OwnedTestEntity};
+use crate::test_support::test_owned::{
+    owned_test_file, owned_test_file_with_raw_parameters, OwnedTestEntity,
+};
 use crate::IgesCodec;
 
 #[test]
@@ -265,4 +267,168 @@ fn a_split_numeric_parameter_is_quarantined_in_the_decode() {
         .message
         .contains("numeric field or its delimiter crosses a card boundary"));
     crate::test_support::assert_given_up(&result.report().losses[0], ("parameter-data", 1));
+}
+
+#[test]
+fn numeric_with_limits_zero_alloc_matches_legacy() {
+    fn legacy_numeric(
+        raw_bytes: &[u8],
+        limits: NumericLimits,
+    ) -> Result<TokenValue, super::super::TokenizeFailure> {
+        let first = raw_bytes
+            .iter()
+            .position(|byte| *byte != b' ')
+            .unwrap_or(raw_bytes.len());
+        if first == raw_bytes.len() {
+            return Ok(TokenValue::Omitted);
+        }
+        let text_bytes = &raw_bytes[first..];
+        if text_bytes.contains(&b' ') {
+            return Err(super::super::TokenizeFailure::Defect(
+                ParameterDefect::NumericContainsBlanks,
+                0,
+            ));
+        }
+        let text = std::str::from_utf8(text_bytes).map_err(|_| {
+            super::super::TokenizeFailure::Defect(ParameterDefect::TokenNotAscii, 0)
+        })?;
+        let not_a_number =
+            || super::super::TokenizeFailure::Defect(ParameterDefect::TokenNotANumber, 0);
+        let real = text
+            .bytes()
+            .any(|byte| matches!(byte, b'.' | b'E' | b'e' | b'D' | b'd'));
+        if real {
+            let shape = super::super::decimal_shape(text_bytes).ok_or_else(not_a_number)?;
+            if !super::super::real_within_limits(shape, limits) {
+                return Err(super::super::TokenizeFailure::Defect(
+                    ParameterDefect::NumericOutOfRange,
+                    0,
+                ));
+            }
+            let normalized: String = text
+                .bytes()
+                .map(|byte| {
+                    char::from(if matches!(byte, b'D' | b'd') {
+                        b'E'
+                    } else {
+                        byte
+                    })
+                })
+                .collect();
+            Ok(TokenValue::Real(
+                normalized
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(cadmpeg_ir::scalar::FiniteReal::new)
+                    .ok_or_else(not_a_number)?,
+            ))
+        } else {
+            let value = text.parse::<i64>().map_err(|_| not_a_number())?;
+            if limits
+                .integer_bits
+                .is_some_and(|bits| !super::super::integer_within_bits(value, bits))
+            {
+                return Err(super::super::TokenizeFailure::Defect(
+                    ParameterDefect::NumericOutOfRange,
+                    0,
+                ));
+            }
+            Ok(TokenValue::Integer(value))
+        }
+    }
+
+    let long_valid = format!("1.{}D-2", "5".repeat(66));
+    let long_invalid = format!("1.{}D999", "5".repeat(66));
+    let cases: [&[u8]; 18] = [
+        b"   ",
+        b"0",
+        b"  -42",
+        b"1.25",
+        b"  +3.5D2",
+        b"-7.25d-3",
+        b"9.125E4",
+        b"9.125e-4",
+        b"0.0D999",
+        b"1.0D400",
+        b"1.0E40",
+        b"1.0D309",
+        b"1 2",
+        b"1.2.3",
+        b"1.0Dabc",
+        b"\xff1.0",
+        long_valid.as_bytes(),
+        long_invalid.as_bytes(),
+    ];
+    let as_comparable =
+        |res: Result<TokenValue, TokenizeFailure>| -> Result<TokenValue, (ParameterDefect, usize)> {
+            res.map_err(|err| match err {
+                TokenizeFailure::Defect(defect, pos) => (defect, pos),
+                TokenizeFailure::Error(other) => panic!("unexpected error: {other}"),
+            })
+        };
+    for limits in [NumericLimits::default(), declared_numeric_limits()] {
+        for raw in cases {
+            let actual = as_comparable(
+                super::super::numeric_with_limits(raw, 0..raw.len(), limits).map(|t| t.value),
+            );
+            let expected = as_comparable(legacy_numeric(raw, limits));
+            assert_eq!(actual, expected, "raw={raw:?}");
+        }
+    }
+}
+
+#[test]
+fn parallel_back_pointer_and_trailing_analysis_match_serial() {
+    let mut entities = Vec::with_capacity(4300);
+    entities.push(OwnedTestEntity {
+        entity_type: 406,
+        form: 15,
+        label: "NAME".into(),
+        status: "00010000",
+        parameters: "406,1,4HTEST;".into(),
+    });
+    for i in 1..4300 {
+        entities.push(OwnedTestEntity {
+            entity_type: 116,
+            form: 0,
+            label: format!("P{i}"),
+            status: "00010000",
+            parameters: "116,1,2,3,0,0,1,1;".into(),
+        });
+    }
+    let bytes = owned_test_file(&entities);
+    let scan = crate::card::scan(&bytes).unwrap();
+    let (global, _) = crate::global::parse(&scan).unwrap();
+    let (directory, quarantined_directory) =
+        crate::test_support::with_service_context(&bytes, |ctx| {
+            crate::directory::parse(&scan, global.global_table(), ctx)
+        })
+        .unwrap();
+    let assembly =
+        super::super::assemble(&scan, &directory, &quarantined_directory, &global).unwrap();
+    assert_eq!(assembly.records.len(), 4300);
+
+    let dir_map: std::collections::BTreeMap<u32, &crate::directory::DirectoryEntry> =
+        directory.iter().map(|e| (e.sequence, e)).collect();
+    let rec_map: std::collections::BTreeMap<u32, &super::ParameterRecord> = assembly
+        .records
+        .iter()
+        .map(|r| (r.directory_sequence, r))
+        .collect();
+    for record in &assembly.records {
+        let expected = super::super::analyze_trailing_pointer_groups_with_records_for_global_table(
+            record,
+            &dir_map,
+            &rec_map,
+            global.global_table(),
+        );
+        assert_eq!(
+            assembly.trailing.analysis.get(&record.directory_sequence),
+            Some(&expected)
+        );
+    }
+    assert_eq!(
+        assembly.trailing.property_owners.get(&1).map(Vec::len),
+        Some(4299)
+    );
 }

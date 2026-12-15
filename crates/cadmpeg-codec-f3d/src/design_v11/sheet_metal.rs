@@ -15,7 +15,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
-use cadmpeg_ir::design::selection::{MemberOrder, NativeOwner, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection,
+};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -181,6 +183,30 @@ fn normal_side(stored: DesignFlangeSide) -> NormalSide {
     }
 }
 
+fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    matches!(
+        &selection.picks,
+        Picks::Named(picks)
+            if picks.as_slice().iter().any(|pick| matches!(
+                pick.target,
+                PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_))
+                }
+            ))
+    )
+}
+
+fn selection_has_resolved_target<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    matches!(
+        &selection.picks,
+        Picks::Named(picks)
+            if picks
+                .as_slice()
+                .iter()
+                .any(|pick| !matches!(pick.target, PickTarget::Native { within: None }))
+    )
+}
+
 /// A base flange: a flat sheet from a closed profile. The scope states its
 /// side when its frame stores an admitted side pair; otherwise a base flange
 /// whose operation frame is read lies on the profile's normal.
@@ -193,7 +219,17 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
                 .read
                 .profile(source.scope, group, source.scope.base_flange_profile())
         })
+        .or_else(|| {
+            source.scope.base_flange_profile().and_then(|profile| {
+                source
+                    .read
+                    .sketch_profile::<cadmpeg_ir::design::selection::Ordered>(source.scope, profile)
+            })
+        })
         .unwrap_or_else(|| source.unread("the profile"));
+    if selection_has_sketch_native_pick(&profile) {
+        source.unread.push("the regions of the profile selection");
+    }
     let settings = stored.map(|stored| stored.settings_record_index);
     let thickness = wall_thickness(
         settings,
@@ -227,30 +263,33 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
 /// The sketch-profile operand of a pair selects its regions; a pair without a
 /// readable operand keeps its source identity.
 pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
-    let mut picks = Vec::new();
+    let mut picks: Vec<Picked> = Vec::new();
     for (record, profile) in source.read.face_sources(source.scope) {
         let selected = profile
-            .and_then(|profile| source.read.sketch_profile(source.scope, profile))
+            .and_then(|profile| {
+                source
+                    .read
+                    .sketch_profile::<cadmpeg_ir::design::selection::Ordered>(source.scope, profile)
+            })
             .and_then(|selection| match selection.picks {
                 Picks::Named(selected) => Some(selected.into_vec()),
                 _ => None,
             });
         match selected {
-            Some(selected) => picks.extend(selected),
+            Some(selected) => {
+                for pick in selected {
+                    if !picks.iter().any(|existing| existing.key() == pick.key()) {
+                        picks.push(pick);
+                    }
+                }
+            }
             None => picks.push(read::named(PickTarget::Native { within: None }, record)),
         }
     }
-    if picks.iter().any(|pick| {
-        matches!(
-            pick.target,
-            PickTarget::Native {
-                within: Some(NativeOwner::Sketch(_))
-            }
-        )
-    }) {
+    let profile = source.selection(picks, "the profile");
+    if selection_has_sketch_native_pick(&profile) {
         source.unread.push("the regions of the profile selection");
     }
-    let profile = source.selection(picks, "the profile");
     let thickness = wall_thickness(None, None, source);
     let side = source.scope.flange_side.map(|side| normal_side(side.value));
     if side.is_none() {
@@ -824,12 +863,24 @@ pub(super) fn contour_flange(
         .map(|rule| rule.thickness.value)
         .or(inline.map(|value| value.value))
         .and_then(|value| literal(value.get()));
-    let profile = stored.and_then(|stored| stored.carrier.as_ref());
+    let carrier = stored.and_then(|stored| stored.carrier.as_ref());
+    let group_profile = source
+        .group(DesignOperandRole::PROFILE)
+        .and_then(|group| source.read.profile(source.scope, group, None))
+        .filter(selection_has_resolved_target);
+    if group_profile
+        .as_ref()
+        .is_some_and(selection_has_sketch_native_pick)
+    {
+        source.unread.push("the regions of the profile selection");
+    }
+    let profile_selection =
+        group_profile.or_else(|| carrier.map(|carrier| read::record(carrier.value)));
     let frame =
         stored.is_some_and(|stored| stored.settings.is_some() && stored.profile_control.is_some());
     for (held, operand) in [
         (frame, "a control of the operation frame"),
-        (profile.is_some(), "the profile"),
+        (profile_selection.is_some(), "the profile"),
         (distance.is_some(), "the distance"),
         (travel.is_some(), "the direction"),
         (thickness.is_some(), "the thickness"),
@@ -874,7 +925,7 @@ pub(super) fn contour_flange(
         ),
         (
             cadmpeg_ir::codec_name!("f3d:contour_flange_profile"),
-            profile.map(|carrier| NativeOption::Selection(read::record(carrier.value))),
+            profile_selection.map(NativeOption::Selection),
         ),
     ] {
         if let Some(value) = value {

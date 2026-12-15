@@ -5,7 +5,6 @@ use super::extrude_selections::parse_extrude_identity_member;
 use super::sketch_profiles::parse_sketch_profile;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::{
@@ -14,6 +13,7 @@ use crate::layout::{
     sheet_metal_region_carrier_scalar_lane as region_scalar,
     sheet_metal_region_identity_reference as region_reference,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::DesignEntityHeader;
 use crate::records::entity_header::SegmentType;

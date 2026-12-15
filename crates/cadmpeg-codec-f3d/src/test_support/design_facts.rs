@@ -73,8 +73,8 @@ pub(crate) fn pick_records(selection: &Value) -> Vec<Vec<u64>> {
 /// The history graph that binds scope records to their body states.
 pub(crate) fn history_graph(
     native: &crate::native::F3dNative,
-) -> crate::design::feature_project::scope_order::ScopeHistoryGraph<'_> {
-    crate::design::feature_project::scope_order::ScopeHistoryGraph::new(
+) -> crate::history::scope_graph::ScopeHistoryGraph<'_> {
+    crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
         &native.design_body_recipe_operands,

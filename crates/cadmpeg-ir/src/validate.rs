@@ -307,7 +307,10 @@ fn run_passes(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut schedule = cadmpeg_core::parallelism::Schedule::default();
-    schedule.workers = schedule.workers.min(WORKERS);
+    schedule.workers = schedule
+        .workers
+        .min(WORKERS)
+        .min(cadmpeg_core::parallelism());
     if records >= EAGER_RECORDS {
         schedule.serial_span = std::time::Duration::ZERO;
     }
@@ -399,60 +402,65 @@ fn run_passes_on(
     let taken = std::sync::atomic::AtomicUsize::new(0);
     let mut results: Vec<Option<Detached>> =
         std::iter::repeat_with(|| None).take(rest.len()).collect();
+    let shared_results = std::sync::Mutex::new(Vec::new());
     #[cfg(test)]
     let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-    std::thread::scope(|threads| {
-        let workers: Vec<_> = (0..schedule.workers.min(shared.len()))
-            .map(|_| {
-                threads.spawn(|| {
-                    #[cfg(test)]
-                    crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(cap));
-                    let mut ran = Vec::new();
-                    loop {
-                        let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(at, reads, run)) = shared.get(slot) else {
-                            break ran;
-                        };
-                        if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
-                            continue;
-                        }
-                        RUNNING.with(|running| {
-                            *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
-                        });
-                        let detached =
-                            run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
-                        RUNNING.with(|running| running.borrow_mut().take());
-                        // A pass that reads earlier findings ran without them.
-                        if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
-                            decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        ran.push((at, detached));
+    let worker_fn = || {
+        #[cfg(test)]
+        let _restore_cap = EvaluationCapGuard::install(cap);
+        let mut ran = Vec::new();
+        loop {
+            let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&(at, reads, run)) = shared.get(slot) else {
+                break;
+            };
+            if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
+                continue;
+            }
+            RUNNING.with(|running| {
+                *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
+            });
+            let detached = run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
+            RUNNING.with(|running| running.borrow_mut().take());
+            // A pass that reads earlier findings ran without them.
+            if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
+                decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+            }
+            ran.push((at, detached));
+        }
+        shared_results
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .append(&mut ran);
+    };
+    let run_local_in_join = matches!(scope, Scope::Verdict(_));
+    cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
+        if run_local_in_join {
+            for (at, pass) in rest.iter().enumerate() {
+                if let Work::Local(run) = &pass.work {
+                    if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
+                        results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
+                            run(ctx, findings)
+                        }));
                     }
-                })
-            })
-            .collect();
-        for (at, pass) in rest.iter().enumerate() {
-            if let Work::Local(run) = &pass.work {
-                if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
-                    results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
-                        run(ctx, findings)
-                    }));
                 }
             }
         }
-        for worker in workers {
-            match worker.join() {
-                Ok(ran) => {
-                    for (at, detached) in ran {
-                        results[at] = Some(detached);
-                    }
-                }
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
+        worker_fn();
     });
+    for (at, detached) in shared_results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        results[at] = Some(detached);
+    }
     for (at, result) in results.into_iter().enumerate() {
         match result {
+            None if matches!(rest[at].work, Work::Local(_)) && !run_local_in_join => {
+                if run_serial(ctx, scope, &rest[at], findings)? {
+                    return Ok(());
+                }
+            }
             Some(_) if rest[at].reads_any(findings) => {
                 if run_serial(ctx, scope, &rest[at], findings)? {
                     return Ok(());
@@ -534,19 +542,34 @@ fn validate_model_with_index<'ir>(
         }),
         Pass::new(&["topology"], |ctx, findings| {
             topology::check_references_with(ctx, ir, ids, &doc_records, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
         Pass::new(&["evaluation_cycles"], |ctx, findings| {
             check_evaluation_cycles(ctx, ir, ids, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["pmi"], |findings| {
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
-            check_topology_rules(ctx, ids, ids.native_view(), true, scope, findings)
-        }),
+            let nested_schedule = cadmpeg_core::parallelism::Schedule {
+                workers: cadmpeg_core::parallelism().min(2),
+                ..cadmpeg_core::parallelism::Schedule::default()
+            };
+            check_topology_rules(
+                ctx,
+                ids,
+                ids.native_view(),
+                true,
+                scope,
+                Some(nested_schedule),
+                findings,
+            )
+        })
+        .first(),
         Pass::plain(&["annotations_native"], |findings| {
             check_native_links(ids.native_view(), ids, findings);
         }),
@@ -582,7 +605,7 @@ fn validate_model_with_index<'ir>(
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
-            referential_integrity::check_typed_references_with(
+            referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,
                 ids,
@@ -631,13 +654,18 @@ fn check_topology_rules(
     reach: crate::native::view::NativeView<'_>,
     caches: bool,
     scope: Scope<'_>,
+    schedule: Option<cadmpeg_core::parallelism::Schedule>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir();
+    let item_workers = schedule
+        .is_some_and(cadmpeg_core::parallelism::Schedule::runs_serially)
+        .then_some(1);
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
             check_coedge_pairing(ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_child_list_reciprocity(ir, findings);
         }),
@@ -670,27 +698,31 @@ fn check_topology_rules(
                     check_carrier_reachability(ctx, reach, &ir.geometry, findings)
                 }
             },
-        ),
+        )
+        .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
             check_parameter_domains(ctx, ir, findings)
-        }),
+        })
+        .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
             check_surface_curve_fit_home(ir, findings);
         }),
         Pass::new(&["geometry_consistency"], move |ctx, findings| {
-            check_edge_endpoint_consistency(ctx, index, findings)
-        }),
+            check_edge_endpoint_consistency(ctx, index, findings, item_workers)
+        })
+        .first(),
         // The pcurve and procedural support comparisons share one allowance
         // of model evaluations.
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
             let evaluations = crate::eval::admission::ModelEvaluationPass::new();
-            check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
+            check_pcurve_surface_consistency(ctx, index, &evaluations, findings, item_workers)?;
             if caches && !superseded() {
                 check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
             }
             evaluations.report(findings);
             Ok(())
-        }),
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_topology_tolerances(ir, findings);
         }),
@@ -698,7 +730,27 @@ fn check_topology_rules(
             check_subdivision_schemes(&ir.geometry, findings);
         }),
     ];
-    run_passes(ctx, scope, passes, record_count(ir), findings)
+    match schedule {
+        Some(schedule) => run_passes_on(ctx, scope, passes, findings, schedule),
+        None => run_passes(ctx, scope, passes, record_count(ir), findings),
+    }
+}
+
+#[cfg(test)]
+struct EvaluationCapGuard(Option<usize>);
+
+#[cfg(test)]
+impl EvaluationCapGuard {
+    fn install(cap: Option<usize>) -> Self {
+        Self(crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.replace(cap)))
+    }
+}
+
+#[cfg(test)]
+impl Drop for EvaluationCapGuard {
+    fn drop(&mut self) {
+        crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(self.0));
+    }
 }
 
 /// `finding` on a record of a topology that the record `holder` holds, as a
@@ -744,33 +796,8 @@ fn validate_with_annotations<'a>(
     additional: impl IntoIterator<Item = &'a str>,
     model: impl FnOnce(&DecodeContext<'_>) -> Result<ValidationReport, CodecError>,
 ) -> Result<ValidationReport, CodecError> {
-    let additional: Vec<&str> = additional.into_iter().collect();
-    let check = |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
-        validate_annotations(ctx, ids, annotations, additional.iter().copied(), findings)
-    };
-    if cadmpeg_core::parallelism::Schedule::default().runs_serially()
-        || record_count(ids.ir()) < EAGER_RECORDS
-    {
-        let mut report = model(ctx)?;
-        check(ctx, &mut report.findings)?;
-        return Ok(report);
-    }
-    let checkpoint = ctx.checkpoint();
-    let (report, detached) = std::thread::scope(|threads| {
-        let worker = threads.spawn(|| run_detached(&checkpoint, check));
-        let report = model(ctx);
-        match worker.join() {
-            Ok(detached) => (report, detached),
-            Err(panic) => std::panic::resume_unwind(panic),
-        }
-    });
-    let mut report = report?;
-    match detached {
-        (Ok(()), mut found, trace) if ctx.accept_trace(&trace) => {
-            report.findings.append(&mut found);
-        }
-        _ => check(ctx, &mut report.findings)?,
-    }
+    let mut report = model(ctx)?;
+    validate_annotations(ctx, ids, annotations, additional, &mut report.findings)?;
     Ok(report)
 }
 

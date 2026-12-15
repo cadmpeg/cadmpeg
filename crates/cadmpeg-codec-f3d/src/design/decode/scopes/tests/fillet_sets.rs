@@ -15,7 +15,7 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 /// The fillet set list without its padding observation.
 fn fillet_set_list(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],

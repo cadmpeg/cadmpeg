@@ -1818,6 +1818,21 @@ struct OccurrenceDefinition {
     transform: Transform,
 }
 
+#[derive(Clone, Copy)]
+struct DirectoryId(u32);
+
+impl std::fmt::Display for DirectoryId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "iges:entity:directory#{}", self.0)
+    }
+}
+
+impl Serialize for DirectoryId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 struct NativeEntity<'a> {
     id: String,
     directory_sequence: u32,
@@ -1838,9 +1853,9 @@ struct NativeEntity<'a> {
     label: NativeBytes<[u8; 8]>,
     subscript: Option<i64>,
     parameter_record: Option<&'a ParameterRecord>,
-    association_links: Vec<String>,
-    property_links: Vec<String>,
-    links: Vec<String>,
+    association_links: Vec<DirectoryId>,
+    property_links: Vec<DirectoryId>,
+    links: Vec<DirectoryId>,
     references: Vec<ReferenceEdge>,
 }
 
@@ -1851,7 +1866,7 @@ impl Serialize for NativeEntity<'_> {
         #[derive(Serialize)]
         struct Wire<'a> {
             id: &'a str,
-            association_links: &'a [String],
+            association_links: &'a [DirectoryId],
             blank_status: u8,
             color: Option<i64>,
             comment: NativeBytes<&'a [u8]>,
@@ -1864,13 +1879,13 @@ impl Serialize for NativeEntity<'_> {
             level: Option<i64>,
             line_font: Option<i64>,
             line_weight: Option<i64>,
-            links: &'a [String],
+            links: &'a [DirectoryId],
             parameter_bytes: NativeBytes<&'a [u8]>,
             parameter_line_count: i64,
             parameter_line_end: Option<u32>,
             parameter_line_start: Option<u32>,
             parameter_start: i64,
-            property_links: &'a [String],
+            property_links: &'a [DirectoryId],
             references: &'a [ReferenceEdge],
             reserved: &'a [NativeBytes<[u8; 8]>; 2],
             structure: i64,
@@ -2112,6 +2127,10 @@ impl OccurrenceExpansion<'_, '_> {
     }
 }
 
+fn native_directory_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<DirectoryId> {
+    sequences.into_iter().map(DirectoryId).collect()
+}
+
 fn native_entity_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<String> {
     let mut ids = Vec::new();
     for sequence in sequences {
@@ -2288,6 +2307,8 @@ pub(crate) fn store_physical_cards(
     })
 }
 
+const NATIVE_ITEM_CHUNK: usize = 512;
+
 pub(crate) fn store(
     ir: &mut CadIr,
     inputs: NativeStoreInputs<'_, '_>,
@@ -2458,123 +2479,153 @@ pub(crate) fn store(
         cadmpeg_core::decode::u64_from_index(directory.len()),
         "iges_native_entities",
     )?;
-    let mut entities = directory
-        .iter()
-        .map(|entry| {
-            let parameters = by_directory.get(&entry.sequence).copied();
-            let trailing = trailing_pointer_analysis
+    let resolver_directory = parameter_resolver.directory();
+    let build_entity = |entry: &DirectoryEntry| -> (NativeEntity<'_>, Vec<ReferenceEdge>) {
+        let parameters = by_directory.get(&entry.sequence).copied();
+        let trailing = trailing_pointer_analysis
+            .get(&entry.sequence)
+            .and_then(|analysis| match analysis {
+                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
+                _ => None,
+            });
+        let invalid_trailing = (trailing.is_none()
+            && required_back_pointer_members.contains(&entry.sequence))
+        .then(|| {
+            trailing_pointer_analysis
                 .get(&entry.sequence)
                 .and_then(|analysis| match analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
+                    TrailingPointerAnalysis::SingleInvalid(groups) => Some(groups),
                     _ => None,
-                });
-            let invalid_trailing = (trailing.is_none()
-                && required_back_pointer_members.contains(&entry.sequence))
-            .then(|| {
-                trailing_pointer_analysis
-                    .get(&entry.sequence)
-                    .and_then(|analysis| match analysis {
-                        TrailingPointerAnalysis::SingleInvalid(groups) => Some(groups),
-                        _ => None,
+                })
+        })
+        .flatten();
+        let mut entry_edges = Vec::new();
+        for (token_index, raw_pointer) in trailing
+            .into_iter()
+            .flat_map(|groups| {
+                groups
+                    .associations()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, sequence)| (groups.token_start + 1 + index, i64::from(*sequence)))
+            })
+            .chain(invalid_trailing.into_iter().flat_map(|groups| {
+                groups
+                    .association_pointers
+                    .iter()
+                    .map(|pointer| (pointer.token_index, pointer.raw_pointer))
+            }))
+        {
+            if let Some(edge) = ParameterResolver::classify_any_of(
+                resolver_directory,
+                token_index,
+                raw_pointer,
+                (212, 312, &[402]),
+                |target| matches!(target.entity_type, 212 | 312 | 402),
+            ) {
+                entry_edges.push(edge);
+            }
+        }
+        for (token_index, raw_pointer) in trailing
+            .into_iter()
+            .flat_map(|groups| {
+                groups
+                    .properties()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, sequence)| {
+                        (
+                            groups.token_start + groups.associations().len() + 2 + index,
+                            i64::from(*sequence),
+                        )
                     })
             })
-            .flatten();
-            for (token_index, raw_pointer) in trailing
-                .into_iter()
-                .flat_map(|groups| {
-                    groups
-                        .associations()
-                        .iter()
-                        .enumerate()
-                        .map(|(index, sequence)| {
-                            (groups.token_start + 1 + index, i64::from(*sequence))
-                        })
-                })
-                .chain(invalid_trailing.into_iter().flat_map(|groups| {
-                    groups
-                        .association_pointers
-                        .iter()
-                        .map(|pointer| (pointer.token_index, pointer.raw_pointer))
-                }))
-            {
-                let _association = parameter_resolver.resolve_any_of(
-                    entry.sequence,
-                    token_index,
-                    raw_pointer,
-                    (212, 312, &[402]),
-                    |target| matches!(target.entity_type, 212 | 312 | 402),
-                );
+            .chain(invalid_trailing.into_iter().flat_map(|groups| {
+                groups
+                    .property_pointers
+                    .iter()
+                    .map(|pointer| (pointer.token_index, pointer.raw_pointer))
+            }))
+        {
+            if let Some(edge) = ParameterResolver::classify_any_of(
+                resolver_directory,
+                token_index,
+                raw_pointer,
+                (316, 322, &[406, 422]),
+                |target| matches!(target.entity_type, 316 | 322 | 406 | 422),
+            ) {
+                entry_edges.push(edge);
             }
-            for (token_index, raw_pointer) in trailing
+        }
+        let association_links = native_directory_ids(
+            trailing
                 .into_iter()
-                .flat_map(|groups| {
-                    groups
-                        .properties()
-                        .iter()
-                        .enumerate()
-                        .map(|(index, sequence)| {
-                            (
-                                groups.token_start + groups.associations().len() + 2 + index,
-                                i64::from(*sequence),
-                            )
-                        })
-                })
-                .chain(invalid_trailing.into_iter().flat_map(|groups| {
-                    groups
-                        .property_pointers
-                        .iter()
-                        .map(|pointer| (pointer.token_index, pointer.raw_pointer))
-                }))
-            {
-                let _property = parameter_resolver.resolve_any_of(
-                    entry.sequence,
-                    token_index,
-                    raw_pointer,
-                    (316, 322, &[406, 422]),
-                    |target| matches!(target.entity_type, 316 | 322 | 406 | 422),
-                );
+                .flat_map(ResolvedGroups::associations)
+                .copied(),
+        );
+        let property_links = native_directory_ids(
+            trailing
+                .into_iter()
+                .flat_map(ResolvedGroups::properties)
+                .copied(),
+        );
+        let entity = NativeEntity {
+            id: format!("iges:entity:directory#{}", entry.sequence),
+            directory_sequence: entry.sequence,
+            entity_type: entry.entity_type,
+            form: entry.form,
+            parameter_start: entry.parameter_start,
+            parameter_line_count: entry.parameter_line_count,
+            structure: entry.structure,
+            line_font: entry.line_font,
+            level: entry.level,
+            view: entry.view,
+            transform: entry.transform,
+            label_display: entry.label_display,
+            status: entry.status,
+            line_weight: entry.line_weight,
+            color: entry.color,
+            reserved: entry.reserved.map(NativeBytes::from),
+            label: NativeBytes::from(entry.label),
+            subscript: entry.subscript,
+            parameter_record: parameters,
+            association_links,
+            property_links,
+            // Populate these once, after native resolution appends all
+            // edges. No consumer reads the partial reference graph.
+            links: Vec::new(),
+            references: Vec::new(),
+        };
+        (entity, entry_edges)
+    };
+    let mut entities = if directory.len() < NATIVE_ITEM_CHUNK {
+        let mut entities = Vec::with_capacity(directory.len());
+        for entry in directory {
+            let (entity, entry_edges) = build_entity(entry);
+            parameter_resolver.push_edges(entry.sequence, entry_edges);
+            entities.push(entity);
+        }
+        entities
+    } else {
+        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
+        let chunk_fn = |at: usize| -> Vec<(NativeEntity<'_>, Vec<ReferenceEdge>)> {
+            chunks[at].iter().map(&build_entity).collect()
+        };
+        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+            chunks.len(),
+            &chunk_fn,
+            || Some(()),
+            |(): &(), at| chunk_fn(at),
+        );
+        let mut entities = Vec::with_capacity(directory.len());
+        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
+            for (entity, entry_edges) in chunk {
+                parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
+                entities.push(entity);
             }
-            let association_links = native_entity_ids(
-                trailing
-                    .into_iter()
-                    .flat_map(ResolvedGroups::associations)
-                    .copied(),
-            );
-            let property_links = native_entity_ids(
-                trailing
-                    .into_iter()
-                    .flat_map(ResolvedGroups::properties)
-                    .copied(),
-            );
-            Ok(NativeEntity {
-                id: format!("iges:entity:directory#{}", entry.sequence),
-                directory_sequence: entry.sequence,
-                entity_type: entry.entity_type,
-                form: entry.form,
-                parameter_start: entry.parameter_start,
-                parameter_line_count: entry.parameter_line_count,
-                structure: entry.structure,
-                line_font: entry.line_font,
-                level: entry.level,
-                view: entry.view,
-                transform: entry.transform,
-                label_display: entry.label_display,
-                status: entry.status,
-                line_weight: entry.line_weight,
-                color: entry.color,
-                reserved: entry.reserved.map(NativeBytes::from),
-                label: NativeBytes::from(entry.label),
-                subscript: entry.subscript,
-                parameter_record: parameters,
-                association_links,
-                property_links,
-                // Populate these once, after native resolution appends all
-                // edges. No consumer reads the partial reference graph.
-                links: Vec::new(),
-                references: Vec::new(),
-            })
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
+        }
+        entities
+    };
     let directions = collect_native_items(
         directory
             .iter()
@@ -2702,41 +2753,58 @@ pub(crate) fn store(
             })
         },
     )?;
-    let display_attributes = collect_native_items(directory.iter(), |entry| {
-        Ok(NativeDisplayAttributes {
-            id: format!("iges:presentation:display-attributes#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
-            visible: entry.status.is_visible(),
-            line_font: resolve_display_ref(
-                references,
-                entry.sequence,
-                entry.line_font,
-                ReferenceKind::LineFont,
-                "line-font",
-            ),
-            level: resolve_display_ref(
-                references,
-                entry.sequence,
-                entry.level,
-                ReferenceKind::Level,
-                "definition-levels",
-            ),
-            view: entry.view,
-            line_weight_number: entry.line_weight,
-            line_weight_mm: global.length_context().and_then(|context| {
-                entry
-                    .line_weight
-                    .and_then(|number| context.line_weight_mm(number))
-            }),
-            color: resolve_display_ref(
-                references,
-                entry.sequence,
-                entry.color,
-                ReferenceKind::Color,
-                "color",
-            ),
-        })
-    })?;
+    let build_display_attributes = |entry: &DirectoryEntry| NativeDisplayAttributes {
+        id: format!("iges:presentation:display-attributes#D{}", entry.sequence),
+        source_entity: format!("iges:entity:directory#{}", entry.sequence),
+        visible: entry.status.is_visible(),
+        line_font: resolve_display_ref(
+            references,
+            entry.sequence,
+            entry.line_font,
+            ReferenceKind::LineFont,
+            "line-font",
+        ),
+        level: resolve_display_ref(
+            references,
+            entry.sequence,
+            entry.level,
+            ReferenceKind::Level,
+            "definition-levels",
+        ),
+        view: entry.view,
+        line_weight_number: entry.line_weight,
+        line_weight_mm: global.length_context().and_then(|context| {
+            entry
+                .line_weight
+                .and_then(|number| context.line_weight_mm(number))
+        }),
+        color: resolve_display_ref(
+            references,
+            entry.sequence,
+            entry.color,
+            ReferenceKind::Color,
+            "color",
+        ),
+    };
+    let display_attributes = if directory.len() < NATIVE_ITEM_CHUNK {
+        directory.iter().map(build_display_attributes).collect()
+    } else {
+        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
+        let chunk_fn = |at: usize| -> Vec<NativeDisplayAttributes> {
+            chunks[at].iter().map(build_display_attributes).collect()
+        };
+        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+            chunks.len(),
+            &chunk_fn,
+            || Some(()),
+            |(): &(), at| chunk_fn(at),
+        );
+        let mut out = Vec::with_capacity(directory.len());
+        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
+            out.extend(chunk);
+        }
+        out
+    };
     let line_fonts = collect_native_items(
         directory
             .iter()
@@ -5700,18 +5768,51 @@ pub(crate) fn store(
             })
         })?;
     parameter_resolver.append_to(references);
-    for entity in &mut entities {
-        entity.links = native_entity_ids(
-            references
+    if entities.len() < NATIVE_ITEM_CHUNK {
+        for entity in &mut entities {
+            entity.links = native_directory_ids(
+                references
+                    .get(&entity.directory_sequence)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(ReferenceEdge::target_sequence),
+            );
+            entity.references = references
                 .get(&entity.directory_sequence)
-                .into_iter()
-                .flatten()
-                .filter_map(ReferenceEdge::target_sequence),
+                .cloned()
+                .unwrap_or_default();
+        }
+    } else {
+        let sequences: Vec<u32> = entities
+            .iter()
+            .map(|entity| entity.directory_sequence)
+            .collect();
+        let chunks: Vec<&[u32]> = sequences.chunks(NATIVE_ITEM_CHUNK).collect();
+        let chunk_fn = |at: usize| -> Vec<(Vec<DirectoryId>, Vec<ReferenceEdge>)> {
+            chunks[at]
+                .iter()
+                .map(|seq| {
+                    let edges = references.get(seq).cloned().unwrap_or_default();
+                    let links = native_directory_ids(
+                        edges.iter().filter_map(ReferenceEdge::target_sequence),
+                    );
+                    (links, edges)
+                })
+                .collect()
+        };
+        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+            chunks.len(),
+            &chunk_fn,
+            || Some(()),
+            |(): &(), at| chunk_fn(at),
         );
-        entity.references = references
-            .get(&entity.directory_sequence)
-            .cloned()
-            .unwrap_or_default();
+        for (entity, (links, edges)) in entities
+            .iter_mut()
+            .zip(ordered.serial.into_iter().chain(ordered.parallel).flatten())
+        {
+            entity.links = links;
+            entity.references = edges;
+        }
     }
     let Some(native_entity_count) = [
         directions.len(),
@@ -5787,12 +5888,14 @@ pub(crate) fn store(
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("iges"));
     namespace.set_arena_from(ctx, "cards", cards)?;
     set_arena_forked(namespace, ctx, "entities", &entities)?;
+    drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
     namespace.set_arena_from(ctx, "transformations", transforms)?;
     namespace.set_arena_from(ctx, "copious_data", copious_data)?;
     namespace.set_arena_from(ctx, "colors", colors)?;
     set_arena_forked(namespace, ctx, "display_attributes", &display_attributes)?;
+    drop(display_attributes);
     namespace.set_arena_from(ctx, "line_fonts", line_fonts)?;
     namespace.set_arena_from(ctx, "text_templates", text_templates)?;
     namespace.set_arena_from(ctx, "text_fonts", text_fonts)?;

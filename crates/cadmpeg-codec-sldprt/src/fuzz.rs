@@ -34,7 +34,11 @@ pub fn xt_stream(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     let section = cadmpeg_ir::stream_name!("parasolid");
     drop(crate::brep::xt_host::decode_bodies(
         &ctx,
-        &[(data, &header, section.clone())],
+        &[crate::brep::xt_host::BodyStream::new(
+            data,
+            &header,
+            section.clone(),
+        )],
         &section,
     )?);
     Ok(())

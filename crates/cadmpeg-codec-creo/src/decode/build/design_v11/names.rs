@@ -141,6 +141,7 @@ impl Names {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         }
     }
 

@@ -28,6 +28,18 @@ pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
     anyhow!("{error}; pass --input-format")
 }
 
+/// The ids of the formats this build reads, comma-separated, for a refusal
+/// that names no recognized format. `with_cadir` keeps the CADIR document
+/// format in the list.
+pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> String {
+    cadmpeg_registry::format_rows(catalog)
+        .iter()
+        .map(|row| row.id.as_str())
+        .filter(|id| with_cadir || *id != "cadir")
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Load CADIR from a native CAD file or CADIR JSON.
 ///
 /// A native decode failure is classified into an [`ApplicationError`] here,
@@ -85,7 +97,11 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
         .iter()
         .flat_map(|report| &report.losses)
     {
-        eprintln!("warning: {}: {}", entry.code, entry.message);
+        eprintln!(
+            "warning: {}: {}",
+            cadmpeg_ir::report::strictness::code_name(&entry.code),
+            entry.message
+        );
     }
     if let Some(note) = scope_note(document.ir.scope()) {
         eprintln!("note: {}: {note}", path.display());
@@ -143,17 +159,21 @@ fn load(
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
-        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
+        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
+            .map_err(|error| artifact_store::read_error(path, error))?;
     let resolved = catalog
         .resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut file, forced)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => ApplicationError::from(error),
+            ResolveSourceError::Codec(error) => {
+                ApplicationError::from(artifact_store::read_error(path, error))
+            }
             error => ApplicationError::from(detection_failure(&error)),
         })?;
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();
-            ctx.complete_input(&mut file, &mut prefix)?;
+            ctx.complete_input(&mut file, &mut prefix)
+                .map_err(|error| artifact_store::read_error(path, error))?;
             let digest = match readers {
                 DigestReaders::None => ContentDigest::Omit,
                 DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
@@ -178,15 +198,18 @@ fn load(
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
             return Err(anyhow!(
-                "unrecognized format for {}; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, ASM sat/smt/smb/sab, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usdc/usd/usdz, .cadir.json; use --input-format to override detection",
-                path.display()
+                "unrecognized format for {}; supported formats: {}; `cadmpeg formats` lists \
+                 their extensions; use --input-format to override detection",
+                path.display(),
+                supported_formats(catalog, true)
             )
             .into());
         }
     }
 
     let max_bytes = options.policy.limits.max_input_bytes;
-    ctx.complete_input(&mut file, &mut prefix)?;
+    ctx.complete_input(&mut file, &mut prefix)
+        .map_err(|error| artifact_store::read_error(path, error))?;
     ctx.finish_session()?;
     // The decode's strictness judges the report of this CADIR read. A restored
     // sidecar's report describes an earlier decode and never decides (CADIR v11
