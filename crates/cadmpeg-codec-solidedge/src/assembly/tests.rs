@@ -193,7 +193,6 @@ fn rotation_that_is_not_orthonormal_states_no_transform() {
     };
     assert_eq!(occurrence.transform, None);
     assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
-    assert!(result.ir().design.scopes.is_empty());
 }
 
 #[test]
@@ -253,6 +252,13 @@ fn listed_object_that_is_absent_is_not_transferred() {
     ));
     assert_eq!(occurrences(&result).len(), 1);
     assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+#[test]
+fn no_transferred_occurrence_states_no_design_scope() {
+    let result = decode(assembly_document(&[99], &[], &[site()]));
+    assert!(occurrences(&result).is_empty());
+    assert!(result.ir().design.scopes.is_empty());
 }
 
 #[test]
