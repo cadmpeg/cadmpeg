@@ -3593,7 +3593,7 @@ pub(super) fn end_anchored_scope_tail(
 
 /// Type a scope from its class type GUID when that GUID is listed. A
 /// `PathPattern` scope is selected only by its class GUID.
-fn scope_feature_kind(
+pub(in crate::design) fn scope_feature_kind(
     stored: &str,
     type_family: Option<&scope::DesignFeatureKind>,
 ) -> Option<scope::DesignFeatureKind> {
