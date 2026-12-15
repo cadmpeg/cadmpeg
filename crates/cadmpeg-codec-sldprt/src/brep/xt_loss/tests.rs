@@ -13,6 +13,7 @@ fn mapped(fact: &XtLoss) -> (SldprtLossCode, String) {
     let code = [
         SldprtLossCode::GeometryFamilyNotTransferred,
         SldprtLossCode::GeometryCarrierAssumed,
+        SldprtLossCode::GeometryMeshBodyNotTransferred,
         SldprtLossCode::GeometryCompletionBudgetExhausted,
         SldprtLossCode::KernelSchemaBaseUnestablished,
         SldprtLossCode::KernelSchemaFieldsAssumed,
@@ -176,4 +177,15 @@ fn an_exhausted_completion_phase_charges_the_budget_loss() {
         "adaptive geometry certification, coupled support-UV completion stopped at the work \
          limit before every carrier completed"
     );
+}
+
+#[test]
+fn an_unusable_mesh_carrier_is_a_mesh_body_not_transferred_loss() {
+    let (code, message) = mapped(&XtLoss::CarrierMeshNotTransferred {
+        stream: 0,
+        offset: 64,
+        cause: "no PSM_MESH",
+    });
+    assert_eq!(code, SldprtLossCode::GeometryMeshBodyNotTransferred);
+    assert!(message.starts_with("MESH at stream byte 64 "), "{message}");
 }

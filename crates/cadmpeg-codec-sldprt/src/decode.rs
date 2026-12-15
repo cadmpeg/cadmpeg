@@ -337,6 +337,7 @@ fn decode_scan(
     };
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
+    append_mesh_body_losses(&ir, &native, &mut report);
     if skipped_deltas {
         report.omit(Product::StoredStates);
     }
@@ -386,6 +387,125 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
                  face references."
             )),
         );
+    }
+}
+
+/// Reports native `SolidWorks` graphics-body or mesh-body feature records whose
+/// geometry did not transfer through Parasolid B-rep or Parasolid `MESH` records.
+fn append_mesh_body_losses(
+    ir: &CadIr,
+    native: &crate::native::SldprtNative,
+    report: &mut DecodeBody,
+) {
+    const GRAPHICS_FOLDER_CLASS: &str = "moFeatGraphicsBodyFolder_c";
+    const MESH_CLASSES: &[&str] = &[
+        "moMeshBodyFeatureFolder_c",
+        "moMeshFeatureContainer_c",
+        "moMeshBodyFeature_c",
+        "moCompMeshFeatureFacetVertex_c",
+    ];
+    let has_graphics_folder = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| class.name == GRAPHICS_FOLDER_CLASS)
+    }) || native.feature_histories.iter().any(|history| {
+        history
+            .features
+            .iter()
+            .any(|feature| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+    });
+    let lane_mesh_body_count = native
+        .feature_input_lanes
+        .iter()
+        .flat_map(|lane| &lane.classes)
+        .filter(|class| class.name == "moMeshBodyFeature_c")
+        .count();
+    let history_mesh_body_count = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() == Some("moMeshBodyFeature_c"))
+        .count();
+    let mesh_body_count = lane_mesh_body_count.max(history_mesh_body_count);
+    let has_mesh_feature_class = native.feature_input_lanes.iter().any(|lane| {
+        lane.classes
+            .iter()
+            .any(|class| MESH_CLASSES.contains(&class.name.as_str()))
+    }) || native.feature_histories.iter().any(|history| {
+        history.features.iter().any(|feature| {
+            feature
+                .input_class
+                .as_deref()
+                .is_some_and(|class| MESH_CLASSES.contains(&class))
+        })
+    });
+    if !has_graphics_folder && mesh_body_count == 0 && !has_mesh_feature_class {
+        return;
+    }
+
+    let has_polygonal = ir.geometry.surfaces.iter().any(|surface| {
+        matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_))
+        )
+    });
+    if has_polygonal && !has_graphics_folder {
+        return;
+    }
+    if report
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::GeometryMeshBodyNotTransferred.kind())
+    {
+        return;
+    }
+
+    let has_brep_bodies = !ir.geometry.bodies.is_empty();
+    let display_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter(|mesh| {
+            matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Unresolved
+                    | cadmpeg_ir::tessellation::Meshed::Display { .. }
+            )
+        })
+        .count();
+
+    if has_graphics_folder {
+        let message = if display_meshes > 0 && !has_brep_bodies {
+            format!(
+                "SolidWorks graphics body feature(s) do not transfer as B-rep geometry; \
+                 {display_meshes} DisplayLists tessellation mesh(es) remain as display geometry"
+            )
+        } else {
+            "SolidWorks graphics body feature(s) do not transfer as B-rep geometry".to_owned()
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+        return;
+    }
+
+    if !has_polygonal && !has_brep_bodies && (mesh_body_count > 0 || has_mesh_feature_class) {
+        let reported_count = mesh_body_count.max(1);
+        let message = if display_meshes > 0 {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry; {display_meshes} DisplayLists tessellation mesh(es) \
+                 remain as display geometry"
+            )
+        } else {
+            format!(
+                "{reported_count} SolidWorks mesh body feature(s) do not transfer without resolved \
+                 Parasolid MESH geometry"
+            )
+        };
+        report
+            .losses
+            .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
     }
 }
 
@@ -1821,7 +1941,7 @@ fn merge_virtual_component_bodies(
             .iter()
             .filter(|stream| stream.site_key() == site)
             .map(|stream| {
-                (
+                crate::brep::xt_host::BodyStream::new(
                     stream.payload,
                     stream.header,
                     section
@@ -1829,6 +1949,7 @@ fn merge_virtual_component_bodies(
                         .clone()
                         .with_suffix(format_args!("/{}", stream.part_stream().as_str())),
                 )
+                .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
         match decode_bodies(ctx, &bodies, section.source_stream()) {
@@ -1925,6 +2046,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .procedural_curves
         .append(&mut source.procedural_curves);
     target.pcurves.append(&mut source.pcurves);
+    target.tessellations.append(&mut source.tessellations);
     target.attributes.append(&mut source.attributes);
     target.unknowns.append(&mut source.unknowns);
     target.face_colors.append(&mut source.face_colors);
@@ -2898,6 +3020,7 @@ fn build_ir(
         .procedural_curves
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
+    ir.model.tessellations.append(&mut brep.tessellations);
     *admitted_entities = brep_entities;
     if let Some(lane_cache) = &lane_cache {
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
@@ -3617,13 +3740,17 @@ fn has_profile_input(
             let Ok(model) = ctx.run_part(|| {
                 decode_bodies(
                     ctx,
-                    &[(
+                    &[crate::brep::xt_host::BodyStream::new(
                         stream.payload.as_slice(),
                         &stream.header,
                         source
                             .clone()
                             .with_suffix(format_args!("@{}", stream.offset)),
-                    )],
+                    )
+                    .with_mesh_file(crate::parasolid::following_mesh_file(
+                        section.ps_streams(),
+                        stream.offset,
+                    ))],
                     source,
                 )
             })?
