@@ -247,6 +247,7 @@ fn ground_connector(
                         domain: None,
                         witness: None,
                         resolved: None,
+                        resolution: None,
                     }])
                     .map_err(CodecError::malformed)?,
                 ),
