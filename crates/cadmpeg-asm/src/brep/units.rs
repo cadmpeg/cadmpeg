@@ -114,7 +114,7 @@ struct Run {
 }
 
 /// The pass and record that emitted each row of each arena of a graph.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RowOrder {
     /// The order of the rows emitted since the last mark.
     key: u64,
@@ -125,9 +125,20 @@ pub struct RowOrder {
     broken: bool,
 }
 
+impl Default for RowOrder {
+    fn default() -> Self {
+        Self {
+            key: 0,
+            lens: [0; ARENAS],
+            runs: std::array::from_fn(|_| Vec::new()),
+            broken: false,
+        }
+    }
+}
+
 impl RowOrder {
-    fn at(&mut self, key: u64, lens: [usize; ARENAS]) {
-        for ((runs, last), len) in self.runs.iter_mut().zip(&mut self.lens).zip(lens) {
+    fn at(&mut self, key: u64, lens: &[usize; ARENAS]) {
+        for ((runs, last), &len) in self.runs.iter_mut().zip(&mut self.lens).zip(lens) {
             if len == *last {
                 continue;
             }
@@ -154,7 +165,7 @@ impl AsmBrep {
         }
         let lens = lens(self);
         if let Some(order) = self.order.as_deref_mut() {
-            order.at(key(pass, index), lens);
+            order.at(key(pass, index), &lens);
         }
     }
 }
@@ -225,7 +236,6 @@ impl Held {
 
 /// The units of the last record table of one stream that a decode by unit
 /// read, and the rows of its graph.
-#[derive(Default)]
 pub struct StreamUnits {
     /// The record revisions of the table, in slot order.
     records: Vec<Held>,
@@ -238,6 +248,19 @@ pub struct StreamUnits {
     graph: Option<AsmBrep>,
     /// The runs of the rows of each arena of the graph, in order.
     runs: [Vec<Run>; ARENAS],
+}
+
+impl Default for StreamUnits {
+    fn default() -> Self {
+        Self {
+            records: Vec::new(),
+            labels: Vec::new(),
+            units: Vec::new(),
+            free: Vec::new(),
+            graph: None,
+            runs: std::array::from_fn(|_| Vec::new()),
+        }
+    }
 }
 
 /// The slots that `record` refers to.
@@ -603,10 +626,10 @@ impl StreamUnits {
         // The rows of the other units of the last table are set aside while
         // their units decode again.
         let mut kept_origins = Origins::default();
-        let mut kept_runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut kept_runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut stale = AsmBrep::default();
         let mut stale_origins = Origins::default();
-        let mut stale_runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut stale_runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut arena = 0;
         macro_rules! prune_arenas {
             ($($name:ident),*) => {$(
@@ -715,7 +738,7 @@ impl StreamUnits {
         // The rows of each arena, in the order of their decode.
         let mut graph = AsmBrep::default();
         let mut origins = Origins::default();
-        let mut runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
         arena = 0;
         macro_rules! merge_arenas {
             ($($name:ident),*) => {$(
@@ -763,6 +786,16 @@ impl StreamUnits {
             };
             (withheld) => {
                 reclaim_arena!(withheld, |row, old| row == old)
+            };
+            (undecoded_procedural_curve_edges) => {
+                reclaim_arena!(undecoded_procedural_curve_edges, |row, old| row == old)
+            };
+            (approximated_procedural_curve_edges) => {
+                reclaim_arena!(approximated_procedural_curve_edges, |row, old| {
+                    row.edge == old.edge
+                        && row.record_index == old.record_index
+                        && row.max_residual.to_bits() == old.max_residual.to_bits()
+                })
             };
             ($name:ident $(, $same:expr)?) => {
                 reclaim(

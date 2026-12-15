@@ -810,10 +810,11 @@ fn declared(role: cadmpeg_ir::topology::LoopBoundaryRole) -> DeclaredRole {
 }
 
 /// On a nesting domain a segment along a singular line may run either way
-/// around it. When the loop has exactly one such segment and a nonzero net
-/// shift in `u`, the segment takes the length that makes the loop
-/// contractible, if that length is less than one period. Otherwise the loop
-/// keeps its shift and the region rules read it as non-contractible.
+/// around it. When the loop has such segments and a nonzero net shift in `u`,
+/// a singular segment takes the length that makes the loop contractible if that
+/// length is less than one period (choosing the segment most shortened when more
+/// than one singular segment exists). Otherwise the loop keeps its shift and
+/// the region rules read it as non-contractible.
 fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2], period: f64) {
     if net_shift[0] == 0 {
         return;
@@ -824,11 +825,37 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         .filter(|(_, piece)| piece.singular_segment())
         .map(|(index, _)| index)
         .collect();
-    let [index] = singular.as_slice() else {
-        return;
-    };
     let delta = -f64::from(net_shift[0]) * period;
-    let Some(segment) = pieces.get(*index) else {
+    let index = match singular.as_slice() {
+        [index] => *index,
+        multiple => {
+            // Multiple singular jumps at a pole (for example a chain junction
+            // inside the pole ball followed by a pole apex junction) can each
+            // turn positively and wrap an extra full turn together. Shorten the
+            // jump that shrinks the most toward a sub-period step.
+            let mut best = None;
+            for &candidate in multiple {
+                let Some(piece::Source::Segment { from, to, .. }) =
+                    pieces.get(candidate).map(|segment| &segment.source)
+                else {
+                    continue;
+                };
+                let length = to[0] - from[0];
+                let shortened = (length + delta).abs();
+                if shortened < length.abs()
+                    && shortened < period
+                    && best.is_none_or(|(_, best_len)| shortened < best_len)
+                {
+                    best = Some((candidate, shortened));
+                }
+            }
+            let Some((index, _)) = best else {
+                return;
+            };
+            index
+        }
+    };
+    let Some(segment) = pieces.get(index) else {
         return;
     };
     let length = match &segment.source {
@@ -839,9 +866,9 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         return;
     }
     for (position, piece) in pieces.iter_mut().enumerate() {
-        if position == *index {
+        if position == index {
             piece.extend_segment(delta);
-        } else if position > *index {
+        } else if position > index {
             piece.shift[0] += delta;
         }
     }

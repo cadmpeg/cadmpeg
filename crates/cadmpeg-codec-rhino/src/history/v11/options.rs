@@ -564,6 +564,7 @@ pub(super) fn pick(
         domain: None,
         witness: None,
         resolved,
+        resolution: None,
     })
 }
 

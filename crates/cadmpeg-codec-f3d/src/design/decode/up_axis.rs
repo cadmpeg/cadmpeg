@@ -16,10 +16,10 @@ use cadmpeg_ir::up_axis::UpAxis;
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::asset_settings_v18 as long_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
+use crate::metastream::IndexedRecordOffsets;
 
 /// The record index of `AssetSettings` where the type table names no single
 /// record.

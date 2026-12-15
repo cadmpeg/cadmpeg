@@ -4,7 +4,7 @@
 use super::parameter_scope::payload_prologue;
 use crate::bytes::finite_reals_at;
 use crate::bytes::take_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointConstruction;

@@ -85,6 +85,7 @@ fn component(context: Option<PickContext>) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

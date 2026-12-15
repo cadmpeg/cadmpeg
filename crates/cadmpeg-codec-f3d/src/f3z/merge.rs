@@ -18,8 +18,9 @@ mod hidden;
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
+use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
 
@@ -279,7 +280,8 @@ impl MergeSession<'_, '_> {
             references: qualified,
             ..Default::default()
         };
-        let mut left_identity = place_contained_poses_in_members(
+        let mut pose_index = None;
+        let mut left_identity = place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             &legacy_table,
@@ -290,8 +292,9 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
-        crate::xref::operation_pose::project_in_members(
+        crate::xref_compose::operation_pose::project_in_members(
             self.ctx,
             parent_ir,
             &self.operation_poses,
@@ -299,15 +302,16 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
-        left_identity += place_member_boundary_poses(
+        left_identity += place_member_boundary_poses_cached(
             self.ctx,
             parent_ir,
             &self.component_path_tables,
             &mut parent_report.losses,
             &mut self.operation_protected,
             self.instance_scopes,
+            &mut pose_index,
         )?;
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             &qualified_table,
@@ -318,8 +322,9 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
-        crate::xref::operation_pose::project_in_members(
+        crate::xref_compose::operation_pose::project_in_members(
             self.ctx,
             parent_ir,
             &self.operation_poses,
@@ -327,7 +332,7 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
             self.instance_scopes,
         )?;
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             table,
@@ -338,6 +343,7 @@ impl MergeSession<'_, '_> {
                 boundary: None,
                 instance_scopes: &*self.instance_scopes,
             },
+            &mut pose_index,
         )?;
         crate::design::assembly::rigid_group_poses::state_member_poses(
             self.ctx,
@@ -416,7 +422,7 @@ impl MergeSession<'_, '_> {
                         self.ctx,
                         &reference.relative_path,
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
-                        crate::design::decode::record::give_up_error(
+                        crate::loss::give_up_error(
                             cadmpeg_ir::unknown::part::Cause::Undecoded,
                             "F3Z member is not an F3D document",
                         ),
@@ -723,7 +729,7 @@ impl MergeSession<'_, '_> {
                 self.ctx,
                 path,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
-                crate::design::decode::record::give_up_error(
+                crate::loss::give_up_error(
                     cadmpeg_ir::unknown::part::Cause::Undecoded,
                     "F3Z member is not an F3D document",
                 ),
@@ -972,7 +978,7 @@ fn omit_unbound_member_joints(
         }
         !unresolved
     });
-    omit_unbound_motion_links(joints, &mut omitted, losses);
+    crate::decode::joint_descent::omit_unbound_motion_links(joints, &mut omitted, losses);
     for joint in joints {
         joint.refused |= bound
             .get(&joint.scope)
@@ -1058,545 +1064,6 @@ fn bound_joints(
         .into_iter()
         .map(|(scope, joint)| (scope.to_owned(), joint.id.clone()))
         .collect()
-}
-
-/// Which joints of a document `rebind_joint_descent` rewrites.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum JointRebind {
-    /// Every joint: complete scopes by their full occurrence path, others by
-    /// their leading descent keys.
-    All,
-    /// Only joints of complete scopes, which bind after decode. A standalone
-    /// document has no merged members, so other joints keep their operands.
-    CompleteScopes,
-}
-
-pub(crate) fn bind_standalone_joints(
-    ctx: &DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-    joints: &mut Vec<ScopeJoint>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    rebind_joint_descent(
-        ctx,
-        ir,
-        joints,
-        &std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
-        JointRebind::CompleteScopes,
-        losses,
-    )
-}
-
-fn rebind_joint_descent(
-    ctx: &DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-    joints: &mut Vec<ScopeJoint>,
-    member_roots: &std::collections::BTreeMap<
-        cadmpeg_ir::ids::OccurrenceId,
-        cadmpeg_ir::ids::OccurrenceId,
-    >,
-    linked_assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    mode: JointRebind,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
-    if joints.is_empty() {
-        return Ok(());
-    }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
-        .map(|carrier| {
-            carrier.map(|carrier| (carrier.id, carrier.occurrence_guid.as_str().to_owned()))
-        })
-        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        .collect::<Result<Vec<_>, _>>()?;
-    let external = references
-        .iter()
-        .filter_map(|reference| {
-            let source = reference.placement_source.as_ref()?;
-            let guid = source.occurrence_guid.as_ref()?;
-            Some((reference.id.clone(), guid.as_str().to_owned()))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let mut insertion_keys = external.clone();
-    let types = namespace
-        .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut complete_scopes = CompleteJointScopes::new(&types);
-    for scope in namespace
-        .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-            ctx,
-            "design_parameter_scopes",
-        )
-    {
-        let scope = scope?;
-        if let Some(construction) = scope.component_insert_construction() {
-            if let (Some(key), Some(stream)) = (
-                &construction.occurrence_key,
-                crate::ids::native_stream(&scope.id),
-            ) {
-                insertion_keys.insert(scope.id.clone(), key.value.as_str().to_owned());
-                if let Some(reference) =
-                    crate::xref::component_insert_reference(&references, stream, construction)
-                {
-                    insertion_keys.insert(reference.id.clone(), key.value.as_str().to_owned());
-                }
-            }
-        }
-        complete_scopes.add(scope);
-    }
-    let children = joint_children(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &carriers,
-        member_roots,
-        None,
-    );
-    let complete_children = joint_children(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &external,
-        member_roots,
-        Some(children.clone()),
-    );
-    let root_keys = ir
-        .model
-        .occurrences
-        .iter()
-        .filter_map(|occurrence| {
-            let native = occurrence.native_ref.as_ref()?.as_str();
-            let key = insertion_keys
-                .get(native)
-                .or_else(|| carriers.get(native))?;
-            Some((occurrence.id.clone(), key.to_ascii_lowercase()))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    for joint in joints.iter_mut() {
-        let binding_prefix = format!("joint {}: linked assembly member", joint.id);
-        losses.retain(|note| {
-            note.code != F3dLossCode::AssemblyLinkedMemberUnjoined.kind()
-                || !note.message.contains(&binding_prefix)
-        });
-        for connector in &mut joint.connectors {
-            bind_linked_operand(
-                &mut connector.operand,
-                joint.id.as_str(),
-                linked_assets,
-                &root_keys,
-                &complete_children,
-                losses,
-            );
-        }
-    }
-    rebind_joints(
-        &mut JointRows {
-            occurrences: &ir.model.occurrences,
-            joints,
-        },
-        &children,
-        &complete_children,
-        &complete_scopes.ids,
-        mode,
-        losses,
-    );
-    Ok(())
-}
-
-fn bind_linked_operand(
-    operand: &mut crate::records::feature::scope_joint::Operand,
-    joint: &str,
-    assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    children: &JointChildren<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let OperandContainer::External {
-        document: Some(document),
-    } = &operand.container
-    else {
-        return;
-    };
-    let keyed = assets.iter().any(|(root, asset)| {
-        asset.eq_ignore_ascii_case(document.as_str()) && root_keys.contains_key(root)
-    });
-    let mut candidates = std::collections::BTreeSet::new();
-    for (root, asset) in assets {
-        if !asset.eq_ignore_ascii_case(document.as_str()) {
-            continue;
-        }
-        if keyed
-            && !root_keys
-                .get(root)
-                .is_some_and(|key| key.eq_ignore_ascii_case(&operand.object))
-        {
-            continue;
-        }
-        let mut selected = root;
-        let mut complete = true;
-        for key in &operand.subelements {
-            match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                Some(Some(child)) => selected = child,
-                _ => {
-                    complete = false;
-                    break;
-                }
-            }
-        }
-        if complete {
-            candidates.insert(selected.clone());
-        }
-    }
-    if candidates.len() == 1 {
-        if let Some(occurrence) = candidates.into_iter().next() {
-            operand.container = OperandContainer::Occurrence {
-                occurrence,
-                occurrence_path: Vec::new(),
-            };
-            operand.subelements.clear();
-        }
-    } else {
-        losses.push(F3dLossCode::AssemblyLinkedMemberUnjoined.note(
-            format!("joint {joint}: linked assembly member has no unique source occurrence under a decoded insertion; its asset and occurrence keys stay unjoined"),
-        ));
-    }
-}
-
-/// The scopes whose joints bind after decode.
-struct CompleteJointScopes<'t> {
-    types: &'t [crate::records::entity_header::SegmentType],
-    types_by_stream:
-        std::collections::HashMap<String, std::collections::HashMap<u64, (&'t str, u32)>>,
-    ids: std::collections::BTreeSet<String>,
-}
-
-impl<'t> CompleteJointScopes<'t> {
-    fn new(types: &'t [crate::records::entity_header::SegmentType]) -> Self {
-        Self {
-            types,
-            types_by_stream: std::collections::HashMap::new(),
-            ids: std::collections::BTreeSet::new(),
-        }
-    }
-
-    fn add(&mut self, scope: crate::records::feature::scope::DesignParameterScope) {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
-            return;
-        };
-        let types = self.types;
-        let stream_types = self
-            .types_by_stream
-            .entry(stream.to_owned())
-            .or_insert_with(|| {
-                stream
-                    .strip_prefix("f3d:")
-                    .and_then(crate::ids::decode_identity_key_component)
-                    .map(|entry| crate::design::decode::meta::stream_types_by_entity(types, &entry))
-                    .unwrap_or_default()
-            });
-        if crate::design::decode::scopes::assembly_v3::joint_binds_after_merge(&scope, stream_types)
-        {
-            self.ids.insert(scope.id);
-        }
-    }
-}
-
-/// Map each `(parent, lowercased key)` to the child occurrence whose native
-/// record `keys` names, through every member root above the parent. A key
-/// shared by two children of one parent maps to `None`.
-fn joint_children<'o>(
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
-    occurrences: &'o [cadmpeg_ir::products::Occurrence],
-    keys: &std::collections::BTreeMap<String, String>,
-    member_roots: &std::collections::BTreeMap<
-        cadmpeg_ir::ids::OccurrenceId,
-        cadmpeg_ir::ids::OccurrenceId,
-    >,
-    base: Option<JointChildren<'o>>,
-) -> JointChildren<'o> {
-    let parents = crate::tree::parent_ids(definitions, occurrences);
-    let mut children = base.unwrap_or_default();
-    for occurrence in occurrences {
-        let Some(key) = occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| keys.get(id))
-        else {
-            continue;
-        };
-        let Some(parent) = parents.get(&occurrence.id) else {
-            continue;
-        };
-        let mut parent = parent;
-        for _ in 0..=member_roots.len() {
-            children
-                .entry((parent.clone(), key.to_ascii_lowercase()))
-                .and_modify(|selected| *selected = None)
-                .or_insert(Some(&occurrence.id));
-            let Some(outer) = member_roots.get(parent) else {
-                break;
-            };
-            parent = outer;
-        }
-    }
-    children
-}
-
-/// The rows that joint rebinding reads and rewrites.
-struct JointRows<'a> {
-    occurrences: &'a [cadmpeg_ir::products::Occurrence],
-    joints: &'a mut Vec<ScopeJoint>,
-}
-
-fn rebind_joints(
-    model: &mut JointRows<'_>,
-    children: &JointChildren<'_>,
-    complete_children: &JointChildren<'_>,
-    complete_scopes: &std::collections::BTreeSet<String>,
-    mode: JointRebind,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let instances = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.id)
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut refused = std::collections::BTreeSet::new();
-    for joint in model.joints.iter_mut() {
-        let joint_id = joint.id.clone();
-        if complete_scopes.contains(&joint.scope) {
-            if !retain_complete_joint(joint, complete_children, &instances, mode, losses) {
-                refused.insert(joint_id.clone());
-            }
-            continue;
-        }
-        if mode == JointRebind::CompleteScopes {
-            continue;
-        }
-        for connector in &mut joint.connectors {
-            let operand = &mut connector.operand;
-            // An operand that already names a nested document path is not
-            // rebound: its path is relative to the current container.
-            let OperandContainer::Occurrence {
-                occurrence,
-                occurrence_path,
-            } = &operand.container
-            else {
-                continue;
-            };
-            if !occurrence_path.is_empty() {
-                continue;
-            }
-            let mut selected = occurrence;
-            let mut consumed = 0;
-            let mut ambiguous = false;
-            for key in &operand.subelements {
-                match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                    Some(Some(child)) => {
-                        selected = child;
-                        consumed += 1;
-                    }
-                    Some(None) => {
-                        ambiguous = true;
-                        losses.push(F3dLossCode::AssemblyOperandDescentAmbiguous.note(format!(
-                            "joint {joint_id}: operand descent key {key} selects multiple merged child occurrences; the operand is unchanged"
-                        )));
-                        break;
-                    }
-                    None => break,
-                }
-            }
-            if consumed != 0 && !ambiguous {
-                operand.container = OperandContainer::Occurrence {
-                    occurrence: selected.clone(),
-                    occurrence_path: Vec::new(),
-                };
-                operand.subelements.drain(..consumed);
-            }
-        }
-    }
-    model.joints.retain(|joint| !refused.contains(&joint.id));
-    omit_unbound_motion_links(model.joints, &mut refused, losses);
-}
-
-fn omit_unbound_motion_links(
-    joints: &mut Vec<ScopeJoint>,
-    omitted: &mut std::collections::BTreeSet<cadmpeg_ir::products::JointId>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    if omitted.is_empty() {
-        return;
-    }
-    joints.retain(|joint| {
-        if matches!(
-            &joint.form,
-            JointForm::Gears { joints, .. }
-                if joints.iter().any(|target| omitted.contains(target))
-        ) {
-            omitted.insert(joint.id.clone());
-            losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-                "MotionLink joint {} stays native because a coupled joint was omitted",
-                joint.id
-            )));
-            return false;
-        }
-        true
-    });
-}
-
-type JointChildren<'a> = std::collections::BTreeMap<
-    (cadmpeg_ir::ids::OccurrenceId, String),
-    Option<&'a cadmpeg_ir::ids::OccurrenceId>,
->;
-
-fn retain_complete_joint(
-    joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-    mode: JointRebind,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> bool {
-    let mut descended = joint.clone();
-    if complete_joint_descent(&mut descended, children, instances) {
-        *joint = descended;
-        return true;
-    }
-    if mode == JointRebind::CompleteScopes {
-        let mut nested = joint.clone();
-        if nest_residual_descent(&mut nested, children, instances) {
-            losses.push(F3dLossCode::AssemblyOperandNestedPathRetained.note(format!(
-                "joint {}: the occurrence path continues inside an unmerged inserted document; the remaining keys stay a nested occurrence path",
-                joint.id
-            )));
-            *joint = nested;
-            return true;
-        }
-    }
-    if mode == JointRebind::CompleteScopes || has_qualified_external_operands(joint, instances) {
-        losses.push(F3dLossCode::AssemblyJointSourceBindingAssumed.note(format!(
-            "joint {}: the timeline feature uses the decoded joint with unresolved source operand identities; their document and occurrence bindings are assumed",
-            joint.id
-        )));
-        return true;
-    }
-    losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-        "joint {}: the complete occurrence path has no unique merged insertion instance; the joint stays native", joint.id
-    )));
-    false
-}
-
-fn has_qualified_external_operands(
-    joint: &ScopeJoint,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-) -> bool {
-    let mut external = false;
-    joint
-        .connectors
-        .iter()
-        .all(|connector| match &connector.operand.container {
-            OperandContainer::Root => true,
-            OperandContainer::Occurrence { occurrence, .. } => instances.contains(occurrence),
-            OperandContainer::External { document } => {
-                external = true;
-                document.is_some()
-            }
-        })
-        && external
-}
-
-/// Descend each occurrence operand through keyed children to an occurrence
-/// that has none, and keep its remaining keys as the nested occurrence path
-/// inside that occurrence's document.
-fn nest_residual_descent(
-    joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-) -> bool {
-    for connector in &mut joint.connectors {
-        let operand = &mut connector.operand;
-        let OperandContainer::Occurrence {
-            occurrence,
-            occurrence_path,
-        } = &operand.container
-        else {
-            if !matches!(operand.container, OperandContainer::Root)
-                || !operand.subelements.is_empty()
-            {
-                return false;
-            }
-            continue;
-        };
-        if !instances.contains(occurrence) || !occurrence_path.is_empty() {
-            return false;
-        }
-        let mut selected = occurrence;
-        let mut consumed = 0;
-        for key in &operand.subelements {
-            match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
-                Some(Some(child)) => {
-                    selected = child;
-                    consumed += 1;
-                }
-                Some(None) => return false,
-                None => break,
-            }
-        }
-        if children.keys().any(|(parent, _)| parent == selected) {
-            return false;
-        }
-        operand.container = OperandContainer::Occurrence {
-            occurrence: selected.clone(),
-            occurrence_path: operand.subelements.split_off(consumed),
-        };
-        operand.subelements.clear();
-    }
-    true
-}
-
-fn complete_joint_descent(
-    joint: &mut ScopeJoint,
-    children: &JointChildren<'_>,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-) -> bool {
-    for connector in &mut joint.connectors {
-        let operand = &mut connector.operand;
-        let OperandContainer::Occurrence {
-            occurrence,
-            occurrence_path,
-        } = &operand.container
-        else {
-            if !matches!(operand.container, OperandContainer::Root)
-                || !operand.subelements.is_empty()
-            {
-                return false;
-            }
-            continue;
-        };
-        if !instances.contains(occurrence) || !occurrence_path.is_empty() {
-            return false;
-        }
-        let mut selected = occurrence;
-        for key in &operand.subelements {
-            let Some(Some(child)) = children.get(&(selected.clone(), key.to_ascii_lowercase()))
-            else {
-                return false;
-            };
-            selected = child;
-        }
-        operand.container = OperandContainer::Occurrence {
-            occurrence: selected.clone(),
-            occurrence_path: Vec::new(),
-        };
-        operand.subelements.clear();
-    }
-    true
 }
 
 /// Contained poses of one instance agree to a tenth of a micrometre in
@@ -1770,12 +1237,7 @@ fn place_contained_poses_with_protected(
     )
 }
 
-/// Places the occurrences inside each archive member placement by the
-/// component-path carriers of the member's own design (`tables`, each with
-/// the occurrence that places the member). A carrier states its pose in the
-/// frame of that placement. The occurrences of a nested member that several
-/// occurrences place sit in the placement whose instance scope
-/// (`instance_scopes`) they are in.
+#[cfg(test)]
 fn place_member_boundary_poses(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1784,9 +1246,36 @@ fn place_member_boundary_poses(
     protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     instance_scopes: &InstanceScopes,
 ) -> Result<usize, CodecError> {
+    let mut cached = None;
+    place_member_boundary_poses_cached(
+        ctx,
+        ir,
+        tables,
+        losses,
+        protected,
+        instance_scopes,
+        &mut cached,
+    )
+}
+
+/// Places the occurrences inside each archive member placement by the
+/// component-path carriers of the member's own design (`tables`, each with
+/// the occurrence that places the member). A carrier states its pose in the
+/// frame of that placement. The occurrences of a nested member that several
+/// occurrences place sit in the placement whose instance scope
+/// (`instance_scopes`) they are in.
+fn place_member_boundary_poses_cached(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    tables: &[(cadmpeg_ir::ids::OccurrenceId, XrefTable)],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    instance_scopes: &InstanceScopes,
+    cached: &mut Option<MemberPoseIndex>,
+) -> Result<usize, CodecError> {
     let mut left_identity = 0usize;
     for (boundary, table) in tables {
-        left_identity += place_contained_poses_in_members(
+        left_identity += place_contained_poses_in_members_cached(
             ctx,
             ir,
             table,
@@ -1797,9 +1286,93 @@ fn place_member_boundary_poses(
                 boundary: Some(boundary),
                 instance_scopes,
             },
+            cached,
         )?;
     }
     Ok(left_identity)
+}
+
+struct MemberPoseIndex {
+    records: std::collections::HashMap<String, u64, cadmpeg_ir::index::FastBuildHasher>,
+    index: std::collections::HashMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    >,
+    parent_positions: Vec<Option<usize>>,
+    children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    by_native_ref:
+        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+}
+
+impl MemberPoseIndex {
+    fn build(
+        ctx: &DecodeContext<'_>,
+        ir: &cadmpeg_ir::CadIr,
+        namespace: &cadmpeg_ir::NativeNamespace,
+        instance_scopes: &InstanceScopes,
+    ) -> Result<Self, CodecError> {
+        use crate::records::feature::assembly_features::DesignComponentOccurrence;
+        use std::collections::HashMap;
+        let mut records = namespace
+            .arena_iter_as_for_decode::<DesignComponentOccurrence>(
+                ctx,
+                "design_component_occurrences",
+            )
+            .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
+            .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
+        for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
+        {
+            let reference = reference?;
+            if let Some(source) = &reference.placement_source {
+                records.insert(reference.id, source.carrier_record_index);
+            }
+        }
+        let mut index = HashMap::with_capacity_and_hasher(
+            ir.model.occurrences.len(),
+            cadmpeg_ir::index::FastBuildHasher::default(),
+        );
+        let mut by_native_ref: HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        for (position, occurrence) in ir.model.occurrences.iter().enumerate() {
+            index.insert(occurrence.id.clone(), position);
+            if let Some(native_ref) = &occurrence.native_ref {
+                by_native_ref
+                    .entry(native_ref.as_str().to_owned())
+                    .or_default()
+                    .push(position);
+            }
+        }
+        let parents = crate::tree::parent_ids_in_members(
+            &ir.model.product_definitions,
+            &ir.model.occurrences,
+            instance_scopes,
+        );
+        let parent_positions = ir
+            .model
+            .occurrences
+            .iter()
+            .map(|o| {
+                parents
+                    .get(&o.id)
+                    .and_then(|occurrence| index.get(occurrence).copied())
+            })
+            .collect::<Vec<_>>();
+        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        for (position, parent) in parent_positions.iter().enumerate() {
+            if let Some(parent) = *parent {
+                children.entry(parent).or_default().push(position);
+            }
+        }
+        Ok(Self {
+            records,
+            index,
+            parent_positions,
+            children,
+            by_native_ref,
+        })
+    }
 }
 
 /// Which carriers one placement pass reads and how it resolves the placement
@@ -1813,9 +1386,7 @@ struct PoseScope<'a> {
     instance_scopes: &'a InstanceScopes,
 }
 
-/// [`place_contained_poses_with_protected`] for a model that places archive
-/// member instances, whose `instance_scopes` name the placement each member
-/// occurrence sits in.
+#[cfg(test)]
 fn place_contained_poses_in_members(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1824,7 +1395,22 @@ fn place_contained_poses_in_members(
     protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     scope: PoseScope<'_>,
 ) -> Result<usize, CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
+    let mut cached = None;
+    place_contained_poses_in_members_cached(ctx, ir, table, losses, protected, scope, &mut cached)
+}
+
+/// [`place_contained_poses_with_protected`] for a model that places archive
+/// member instances, whose `instance_scopes` name the placement each member
+/// occurrence sits in.
+fn place_contained_poses_in_members_cached(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    table: &XrefTable,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    scope: PoseScope<'_>,
+    cached: &mut Option<MemberPoseIndex>,
+) -> Result<usize, CodecError> {
     use cadmpeg_ir::transform::Transform;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1844,41 +1430,16 @@ fn place_contained_poses_in_members(
     let Some(namespace) = ir.native.namespace("f3d") else {
         return Ok(0);
     };
-    // The record index of each local carrier, and of each placed external
-    // reference, by native identity. Members' records are scoped below their
-    // first instance, so a record index names one only within its scope.
-    let mut records = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
-        .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
-        let reference = reference?;
-        if let Some(source) = &reference.placement_source {
-            records.insert(reference.id, source.carrier_record_index);
+    let pose_index = match cached {
+        Some(existing) => existing,
+        None => {
+            let built = MemberPoseIndex::build(ctx, ir, namespace, instance_scopes)?;
+            cached.insert(built)
         }
-    }
-    let index = ir
-        .model
-        .occurrences
-        .iter()
-        .enumerate()
-        .map(|(position, occurrence)| (occurrence.id.clone(), position))
-        .collect::<BTreeMap<_, _>>();
-    let parents = crate::tree::parent_ids_in_members(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        instance_scopes,
-    );
-    let parent_positions = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|o| {
-            parents
-                .get(&o.id)
-                .and_then(|occurrence| index.get(occurrence).copied())
-        })
-        .collect::<Vec<_>>();
+    };
+    let records = &pose_index.records;
+    let index = &pose_index.index;
+    let parent_positions = &pose_index.parent_positions;
     let parent_of = |position: usize| parent_positions.get(position).copied().flatten();
     let boundary_index = boundary
         .map(|id| {
@@ -1935,12 +1496,7 @@ fn place_contained_poses_in_members(
                     .map(|(scope, _)| scope)
             })
     });
-    let mut children = BTreeMap::<usize, Vec<usize>>::new();
-    for position in 0..ir.model.occurrences.len() {
-        if let Some(parent) = parent_of(position) {
-            children.entry(parent).or_default().push(position);
-        }
-    }
+    let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
     let owners_of = |instance: usize| {
         let mut owners = Vec::new();
@@ -1995,20 +1551,13 @@ fn place_contained_poses_in_members(
         .iter()
         .filter(|reference| pass.places(reference))
     {
-        let instances = ir
-            .model
-            .occurrences
-            .iter()
-            .enumerate()
-            .filter(|(position, occurrence)| {
-                in_scope(*position)
-                    && occurrence
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str)
-                        == Some(reference.id.as_str())
-            })
-            .map(|(position, _)| position)
+        let instances = pose_index
+            .by_native_ref
+            .get(reference.id.as_str())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&position| in_scope(position))
             .collect::<Vec<_>>();
         let instance_owners = instances
             .iter()
@@ -2702,10 +2251,17 @@ fn extend_native(
     mut component: Native,
     occurrence: &str,
 ) -> Result<(), CodecError> {
+    struct Chunk {
+        arena_pos: usize,
+        name: &'static str,
+        start: usize,
+        end: usize,
+    }
     let Some(mut source) = component.0.remove("f3d") else {
         return Ok(());
     };
     let target = root.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let mut arenas = Vec::new();
     for name in crate::native::F3D_ARENA_NAMES
         .iter()
         .copied()
@@ -2714,11 +2270,68 @@ fn extend_native(
         let Some((key, records)) = source.arenas_mut().remove_entry(name) else {
             continue;
         };
-        if records.is_empty() {
-            continue;
+        if !records.is_empty() {
+            arenas.push((name, key, records));
         }
-        let arena = target.arenas_mut().entry(key).or_default();
+    }
+    let workers = cadmpeg_core::parallelism();
+    let total: usize = arenas.iter().map(|(_, _, records)| records.len()).sum();
+    if workers > 1 && total >= 16 {
+        let chunk_size = (total / workers).clamp(16, 128);
+        let mut chunks = Vec::new();
+        for (arena_pos, &(name, _, ref records)) in arenas.iter().enumerate() {
+            let mut start = 0;
+            while start < records.len() {
+                let end = (start + chunk_size).min(records.len());
+                chunks.push(Chunk {
+                    arena_pos,
+                    name,
+                    start,
+                    end,
+                });
+                start = end;
+            }
+        }
+        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+            arenas[chunk.arena_pos].2[chunk.start..chunk.end]
+                .iter()
+                .map(|record| {
+                    rescope_record(local, record, chunk.name, &|text| rescope(text, occurrence))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+        });
+        let mut out_arenas: Vec<Vec<NativeRecord>> = arenas
+            .iter()
+            .map(|(_, _, records)| Vec::with_capacity(records.len()))
+            .collect();
+        let mut committed = 0usize;
+        for (chunk, fork) in chunks.iter().zip(forks) {
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            out_arenas[chunk.arena_pos].extend(fork.value);
+            committed += 1;
+        }
+        for chunk in &chunks[committed..] {
+            for record in &arenas[chunk.arena_pos].2[chunk.start..chunk.end] {
+                out_arenas[chunk.arena_pos].push(rescope_record(
+                    ctx,
+                    record,
+                    chunk.name,
+                    &|text| rescope(text, occurrence),
+                )?);
+            }
+        }
+        for ((_, key, _), rescoped) in arenas.into_iter().zip(out_arenas) {
+            let arena = target.arenas_mut().entry(key).or_default();
+            arena.extend(rescoped);
+        }
+        return Ok(());
+    }
 
+    for (name, key, records) in arenas {
+        let arena = target.arenas_mut().entry(key).or_default();
         for record in records {
             arena.push(rescope_record(ctx, &record, name, &|text| {
                 rescope(text, occurrence)

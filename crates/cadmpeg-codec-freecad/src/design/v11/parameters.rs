@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
@@ -1112,6 +1113,18 @@ fn literal(
     value: Option<&StoredValue>,
     carrier: Option<&str>,
 ) -> Option<Node<ParameterRef>> {
+    if let Some(StoredValue::Integer(integer)) = value {
+        if !matches!(
+            carrier,
+            Some("App::PropertyInteger" | "App::PropertyIntegerConstraint")
+        ) || text.trim().parse::<i64>().ok()? != *integer
+        {
+            return None;
+        }
+        // A count must survive conversion to a neutral number without rounding.
+        f64_from_i64(*integer)?;
+        return expr::parse(&integer.to_string(), &[], &[]).ok();
+    }
     let stored = text
         .trim()
         .parse::<f64>()

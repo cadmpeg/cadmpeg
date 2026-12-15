@@ -719,7 +719,7 @@ fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
 }
 
 #[test]
-fn between_strided_replay_matches_serial_and_refusal_parity() {
+fn between_parallel_replay_matches_serial_and_refusal_parity() {
     const COUNT: usize = 16;
     let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
     let features: Vec<Feature> = names_vec
@@ -843,5 +843,58 @@ fn between_strided_replay_matches_serial_and_refusal_parity() {
             }
         }
         assert_eq!(parallel_joined.unread, serial_joined.unread);
+    }
+}
+
+#[test]
+fn single_replay_ahead_matches_serial_and_refusal() {
+    let features = timeline_features();
+    let unchanged_then_changed = DeltasStream::new(C)
+        .delta(&[], &[], &[])
+        .marks(&[B])
+        .delta(&[], &[(14, POINT)], &[])
+        .marks(&[A])
+        .terminator()
+        .finish();
+    for (stream, limit) in [
+        (main_line(), 10_u64),
+        (main_line(), 1_u64),
+        (refused_line(), 10_u64),
+        (unchanged_then_changed, 10_u64),
+    ] {
+        let mut serial_joined = joined(&features, &[history(None)], &records());
+        let serial_res = try_replayed_on(&stream, &features, &mut serial_joined, limit, 1);
+        for workers in [2_usize, 4_usize] {
+            let mut parallel_joined = joined(&features, &[history(None)], &records());
+            let parallel_res =
+                try_replayed_on(&stream, &features, &mut parallel_joined, limit, workers);
+            match (&serial_res, &parallel_res) {
+                (
+                    Ok((serial_between, serial_read, serial_losses)),
+                    Ok((parallel_between, parallel_read, parallel_losses)),
+                ) => {
+                    assert_eq!(parallel_between.evaluations, serial_between.evaluations);
+                    assert_eq!(parallel_between.records, serial_between.records);
+                    let mut sorted_parallel = parallel_read.clone();
+                    sorted_parallel.sort_unstable();
+                    let mut sorted_serial = serial_read.clone();
+                    sorted_serial.sort_unstable();
+                    assert_eq!(sorted_parallel, sorted_serial);
+                    assert_eq!(parallel_losses, serial_losses);
+                }
+                (
+                    Err(CodecError::ResourceLimit(serial_err)),
+                    Err(CodecError::ResourceLimit(parallel_err)),
+                ) => {
+                    assert_eq!(parallel_err, serial_err);
+                }
+                _ => panic!(
+                    "ahead mismatch (workers={workers}, limit={limit}): serial={:?}, parallel={:?}",
+                    serial_res.as_ref().err(),
+                    parallel_res.as_ref().err()
+                ),
+            }
+            assert_eq!(parallel_joined.unread, serial_joined.unread);
+        }
     }
 }
