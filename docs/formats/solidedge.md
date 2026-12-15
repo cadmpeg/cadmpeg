@@ -462,6 +462,9 @@ A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
 the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
 `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
 the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
+Older layouts hold the same fields at an earlier offset: `p` is 128 in the
+434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and
+402-byte layouts.
 
 ### 7.2 Holes
 
