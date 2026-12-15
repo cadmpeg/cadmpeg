@@ -3,6 +3,7 @@
 
 mod body_kinds;
 mod bodyless;
+mod cacheless_intcurve;
 mod codec;
 mod container;
 mod curves;

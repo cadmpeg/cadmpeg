@@ -444,7 +444,8 @@ pub(super) fn check_resolved_states(
             let run = || {
                 let index = DesignRecords::new(ir);
                 let rules = StateRules::new(ctx, ids.native_view());
-                let rule_workers = (workers * weight).div_ceil(total).clamp(1, workers);
+                let per_batch_cap = (workers / width).max(1);
+                let rule_workers = (workers * weight).div_ceil(total).clamp(1, per_batch_cap);
                 let mut ruled = vec![Vec::new(); evaluations.len()];
                 let walked = rules
                     .run(rule_workers, &mut ruled, |checks| {

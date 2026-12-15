@@ -255,7 +255,7 @@ fn proxy_at<'a>(
 
 /// The size of a variable-radius set: one station for each vertex proxy,
 /// placed at fraction 0 where the vertex is the start of the edge and at
-/// fraction 1 where it is the end (§7.3).
+/// fraction 1 where it is the end, in order of fraction (§7.3).
 fn variable_size(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -289,7 +289,7 @@ fn variable_size(
         at.checked_add(SECTION_GAP)
             .ok_or_else(|| "a slot offset overflows".to_owned())
     })?;
-    let mut points = Vec::new();
+    let mut points: Vec<(f64, NonNegativeLength)> = Vec::new();
     for j in 0..count {
         let vertex = proxy_at(
             cluster,
@@ -318,16 +318,27 @@ fn variable_size(
         .ok_or_else(|| format!("vertex {j} has no radius"))?;
         let value = NonNegativeLength::new(radius * MM_PER_M)
             .ok_or_else(|| format!("the vertex radius {radius} is not a length"))?;
-        points.push(ValueStation {
-            at: StationAt::Parameter {
-                along: Along::Chain {},
-                fraction: Some(Dimension::Literal(
-                    Fraction::new(fraction).ok_or_else(|| "the fraction is invalid".to_owned())?,
-                )),
-            },
-            value: Some(Dimension::Literal(value)),
-        });
+        points.push((fraction, value));
     }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if points.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("two vertices of a variable-radius set lie at one end of the edge".to_owned());
+    }
+    let points = points
+        .into_iter()
+        .map(|(fraction, value)| {
+            Ok(ValueStation {
+                at: StationAt::Parameter {
+                    along: Along::Chain {},
+                    fraction: Some(Dimension::Literal(
+                        Fraction::new(fraction)
+                            .ok_or_else(|| "the fraction is invalid".to_owned())?,
+                    )),
+                },
+                value: Some(Dimension::Literal(value)),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(FilletSize::Variable(Stations {
         points,
         law: None,

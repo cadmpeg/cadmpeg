@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use cadmpeg_asm::sab::{Record, Token};
 
-use crate::history::binding::FastMap;
-use crate::history::HistoricalRecordArchive;
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::FastMap;
 use cadmpeg_asm::history::DeltaStateView;
 
 /// The record table of the last state a read decoded, in slot order, and

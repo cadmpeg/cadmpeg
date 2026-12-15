@@ -285,7 +285,7 @@ fn typed_path_reads_a_list_of_four_occurrence_identities() {
         keys
     );
 
-    // A key count of one or past the stored keys is refused.
+    // A count that does not cover the stored keys is refused.
     let count_at = bytes.len() - 4 * 76 - 4;
     for count in [0_u32, 1, 5, 65] {
         let mut changed = bytes.clone();
@@ -297,6 +297,35 @@ fn typed_path_reads_a_list_of_four_occurrence_identities() {
             "key count {count} accepted"
         );
     }
+}
+
+#[test]
+fn typed_path_retains_a_single_key_occurrence_list() {
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
+    let plain = identity_qualified_path_bytes(*b"366", true);
+    let mut bytes = plain[..plain.len() - 8].to_vec();
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    let key = "66666666-6666-6666-6666-666666666666";
+    push_guid(&mut bytes, key);
+    let path = exact_assembly_operand_path(&bytes, 0, 65, bytes.len(), path_link(), Some(TYPED))
+        .unwrap()
+        .expect("one stored key");
+    assert_eq!(path.occurrence_lists().len(), 1);
+    assert_eq!(path.occurrence_lists()[0].len(), 1);
+    assert_eq!(path.occurrence_lists()[0][0].value.as_str(), key);
+    let wire = json::to_value(&path).unwrap();
+    assert_eq!(wire["occurrence_list_lengths"], cadmpeg_core::json!([1]));
+    let read: crate::records::feature::assembly::DesignAssemblyOperandPath =
+        json::from_value(wire.clone()).unwrap();
+    assert_eq!(json::to_value(read).unwrap(), wire);
+    let mut empty = wire;
+    empty["occurrence_list_lengths"] = cadmpeg_core::json!([0, 1]);
+    assert!(
+        json::from_value::<crate::records::feature::assembly::DesignAssemblyOperandPath>(empty)
+            .is_err()
+    );
 }
 
 #[test]

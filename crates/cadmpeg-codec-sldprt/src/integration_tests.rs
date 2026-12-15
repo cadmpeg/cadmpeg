@@ -4,11 +4,11 @@
 mod cam;
 mod classless_history;
 mod construction_order;
-mod scan;
 mod sheet_metal;
 
 mod assembly_replay;
 mod assumed_schema;
+mod blend_edge_geometry;
 mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
