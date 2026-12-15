@@ -456,11 +456,33 @@ fn closest_on_blend(
     )))
 }
 
+/// The point and unit tangent on the intersection of two solved surfaces
+/// nearest `seed`, or `None` when the intersection does not converge or is
+/// tangential.
+pub fn surface_intersection_point_near(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    supports: [&SurfaceGeometry; 2],
+    seed: Point3,
+) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
+    let supports = supports.map(|geometry| Support::new(admission, geometry));
+    Ok(intersection_point_with_tangent(supports, seed)?
+        .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+}
+
 /// The point of the intersection of two solved surfaces nearest `seed`.
 fn intersection_point(
-    mut supports: [Support<'_, '_, '_>; 2],
+    supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+    Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
+}
+
+/// The point and optional unit tangent of the intersection of two solved surfaces
+/// nearest `seed`.
+fn intersection_point_with_tangent(
+    mut supports: [Support<'_, '_, '_>; 2],
+    seed: Point3,
+) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
     for _ in 0..SECTION_ITERATIONS {
         let [first_support, second_support] = &mut supports;
@@ -482,7 +504,7 @@ fn intersection_point(
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            return Ok(Some(point));
+            return Ok(Some((point, tangent)));
         }
         let Some(tangent) = tangent else {
             return Ok(None);

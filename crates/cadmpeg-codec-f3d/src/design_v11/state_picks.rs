@@ -24,12 +24,17 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
-use cadmpeg_ir::design::ops::surface::PatchBounds;
-use cadmpeg_ir::design::ops::swept::{
-    ExtrudeOrigin, PointCondition, PointSection, Section, SectionForm, Spine,
+use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, SheetMetalKind};
+use cadmpeg_ir::design::ops::surface::{
+    CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
 };
-use cadmpeg_ir::design::options::{Boolean, NativeOption, ProfileRef, SolidOutput, Targets};
+use cadmpeg_ir::design::ops::swept::{
+    ExtrudeOrigin, HelicalSection, HelixStart, PointCondition, PointSection, Seam, Section,
+    SectionForm, Spine, SpineLimits, SweepControls, SweepOrientation, SweepSection,
+};
+use cadmpeg_ir::design::options::{
+    Boolean, NativeOption, NativeOptions, ProfileRef, SolidOutput, Targets,
+};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks, Selection,
@@ -1429,7 +1434,7 @@ fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     let mut picks = members.as_slice().to_vec();
     let mut cleared = 0usize;
     let mut changed = false;
-    for pick in &mut picks {
+    for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
         if pick.resolved.take().is_some() {
             cleared += 1;
             changed = true;
@@ -2392,29 +2397,192 @@ impl FeatureWalker<'_> {
         }
     }
 
-    fn operation(&mut self, operation: &mut FeatureOperation) {
-        match operation {
-            FeatureOperation::Native {
-                kind,
-                native_options,
-                ..
-            } if *kind == cadmpeg_ir::codec_name!("f3d:reverse_shape") => {
-                if let Some(NativeOption::Selection(bodies)) =
-                    native_options.get_mut(&cadmpeg_ir::codec_name!("f3d:bodies"))
-                {
-                    self.selection(
-                        "native_options.f3d:bodies.value",
-                        bodies,
-                        ExpectedKind::Body,
+    fn native_options(&mut self, options: &mut NativeOptions) {
+        for (key, option) in options.iter_mut() {
+            let at = format!("native_options.{}.value", key.as_str());
+            self.native_option(&at, option);
+        }
+    }
+
+    fn native_option(&mut self, at: &str, option: &mut NativeOption) {
+        match option {
+            NativeOption::Selection(selection) => {
+                self.selection(at, selection, ExpectedKind::Any);
+            }
+            NativeOption::OrderedSelection(selection) => {
+                self.selection(at, selection, ExpectedKind::Any);
+            }
+            NativeOption::List(items) => {
+                for (index, item) in items.iter_mut().enumerate() {
+                    self.native_option(&format!("{at}.value.{index}"), item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn sweep_controls(&mut self, at: &str, controls: &mut SweepControls) {
+        if let Some(orientation) = &mut controls.orientation {
+            match orientation {
+                SweepOrientation::Direction(direction) => {
+                    self.construction(
+                        &format!("{at}.orientation.value"),
+                        direction,
+                        ExpectedKind::Any,
                     );
                 }
+                SweepOrientation::Surface(faces) => {
+                    self.selection(
+                        &format!("{at}.orientation.value"),
+                        faces,
+                        ExpectedKind::Face,
+                    );
+                }
+                SweepOrientation::Point(point) => {
+                    self.construction(&format!("{at}.orientation.value"), point, ExpectedKind::Any);
+                }
+                SweepOrientation::Curve { path, .. } => {
+                    self.selection(
+                        &format!("{at}.orientation.value.path"),
+                        path,
+                        ExpectedKind::Any,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn spine_limits(&mut self, at: &str, limits: &mut SpineLimits) {
+        if let Some(start) = &mut limits.start {
+            self.selection(&format!("{at}.start"), start, ExpectedKind::Any);
+        }
+        if let Some(end) = &mut limits.end {
+            self.selection(&format!("{at}.end"), end, ExpectedKind::Any);
+        }
+    }
+
+    fn implicit_section(&mut self, at: &str, section: &mut ImplicitSection) {
+        match section {
+            ImplicitSection::Line { mode, .. } => match mode {
+                LineMode::TwoGuides { first, second } => {
+                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Any);
+                }
+                LineMode::Middle { guide, middle } => {
+                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.middle"), middle, ExpectedKind::Any);
+                }
+                LineMode::Surface {
+                    guide, reference, ..
+                } => {
+                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    if let FaceReference::Faces(faces) = reference {
+                        self.selection(
+                            &format!("{at}.mode.reference.value"),
+                            faces,
+                            ExpectedKind::Face,
+                        );
+                    }
+                }
+                LineMode::Direction {
+                    guide, direction, ..
+                } => {
+                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.construction(
+                        &format!("{at}.mode.direction"),
+                        direction,
+                        ExpectedKind::Any,
+                    );
+                }
+                LineMode::TangentTo { guide, surface } => {
+                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                }
+                LineMode::TwoTangents { first, second } => {
+                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Face);
+                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Face);
+                }
+                _ => {}
+            },
+            ImplicitSection::Circle(circle) => match circle {
+                CircleMode::ThreeGuides { guides } => {
+                    for (index, guide) in guides.iter_mut().enumerate() {
+                        self.selection(
+                            &format!("{at}.mode.guides.{index}"),
+                            guide,
+                            ExpectedKind::Any,
+                        );
+                    }
+                }
+                CircleMode::TwoGuidesRadius { guides, .. } => {
+                    for (index, guide) in guides.iter_mut().enumerate() {
+                        self.selection(
+                            &format!("{at}.mode.guides.{index}"),
+                            guide,
+                            ExpectedKind::Any,
+                        );
+                    }
+                }
+                CircleMode::CenterAngles {
+                    center, reference, ..
+                } => {
+                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.mode.reference"),
+                        reference,
+                        ExpectedKind::Any,
+                    );
+                }
+                CircleMode::CenterRadius { center, .. } => {
+                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                }
+                CircleMode::TangentTwoGuides {
+                    passing,
+                    limit,
+                    surface,
+                } => {
+                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                }
+                CircleMode::TangentGuideRadius {
+                    passing, surface, ..
+                } => {
+                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                }
+                CircleMode::TangentLimitRadius { limit, surface, .. } => {
+                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                }
+                CircleMode::Native(_) => {}
+            },
+            ImplicitSection::Conic { guides, .. } => {
+                for (index, guide) in guides.iter_mut().enumerate() {
+                    self.selection(&format!("{at}.guides.{index}"), guide, ExpectedKind::Any);
+                }
+            }
+            ImplicitSection::Native(_) => {}
+        }
+    }
+
+    fn patch_edge(&mut self, at: &str, edge: &mut PatchEdge) {
+        self.selection(&format!("{at}.curve"), &mut edge.curve, ExpectedKind::Edge);
+    }
+
+    fn operation(&mut self, operation: &mut FeatureOperation) {
+        match operation {
+            FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Unresolved { native_options, .. } => {
+                self.native_options(native_options);
             }
             FeatureOperation::Extrude(extrude) => {
                 self.profile("profile", &mut extrude.profile, ExpectedKind::Face);
                 if let Some(origin) = &mut extrude.origin {
                     match origin {
                         ExtrudeOrigin::Faces { faces, .. } => {
-                            self.selection("origin.faces", faces, ExpectedKind::Face);
+                            self.selection("origin.value.faces", faces, ExpectedKind::Face);
                         }
                         ExtrudeOrigin::Plane(plane) => {
                             self.construction("origin.value", plane, ExpectedKind::Face);
@@ -2439,6 +2607,7 @@ impl FeatureWalker<'_> {
                     }
                 }
                 self.solid_output("output", &mut extrude.output);
+                self.native_options(&mut extrude.native_options);
             }
             FeatureOperation::Revolve(revolve) => {
                 self.profile("profile", &mut revolve.profile, ExpectedKind::Face);
@@ -2449,12 +2618,45 @@ impl FeatureWalker<'_> {
                     self.span("span", span);
                 }
                 self.solid_output("output", &mut revolve.output);
+                self.native_options(&mut revolve.native_options);
             }
             FeatureOperation::Sweep(sweep) => {
+                if let SweepSection::Profile(profile) = &mut sweep.section {
+                    self.profile("section", profile, ExpectedKind::Face);
+                }
+                self.selection("path", &mut sweep.path, ExpectedKind::Any);
+                self.sweep_controls("controls", &mut sweep.controls);
+                for (index, guide) in sweep.guides.iter_mut().enumerate() {
+                    self.selection(
+                        &format!("guides.{index}.path"),
+                        &mut guide.path,
+                        ExpectedKind::Any,
+                    );
+                }
+                self.spine_limits("limits", &mut sweep.limits);
                 self.solid_output("output", &mut sweep.output);
+                self.native_options(&mut sweep.native_options);
             }
             FeatureOperation::HelicalSweep(sweep) => {
+                if let HelicalSection::Profile(profile) = &mut sweep.section {
+                    self.profile("section", profile, ExpectedKind::Face);
+                }
+                self.construction(
+                    "helix.placement",
+                    &mut sweep.helix.placement,
+                    ExpectedKind::Any,
+                );
+                match &mut sweep.helix.start {
+                    Some(HelixStart::Point(point)) => {
+                        self.construction("helix.start.value", point, ExpectedKind::Any);
+                    }
+                    Some(HelixStart::Circle(circle)) => {
+                        self.selection("helix.start.value", circle, ExpectedKind::Edge);
+                    }
+                    _ => {}
+                }
                 self.solid_output("output", &mut sweep.output);
+                self.native_options(&mut sweep.native_options);
             }
             FeatureOperation::Loft(loft) => {
                 if let Some(start) = &mut loft.start {
@@ -2471,8 +2673,12 @@ impl FeatureWalker<'_> {
                 }
                 if let Some(spine) = &mut loft.spine {
                     match spine {
-                        Spine::Path { path, .. } | Spine::Centerline { path, .. } => {
-                            self.selection("spine.path", path, ExpectedKind::Edge);
+                        Spine::Path { path, controls } => {
+                            self.selection("spine.path", path, ExpectedKind::Any);
+                            self.sweep_controls("spine.controls", controls);
+                        }
+                        Spine::Centerline { path, .. } => {
+                            self.selection("spine.path", path, ExpectedKind::Any);
                         }
                         Spine::Computed => {}
                     }
@@ -2485,34 +2691,80 @@ impl FeatureWalker<'_> {
                     );
                 }
                 self.solid_output("output", &mut loft.output);
+                self.native_options(&mut loft.native_options);
             }
             FeatureOperation::Primitive(primitive) => {
                 if let Some(placement) = &mut primitive.placement {
                     self.construction("placement", placement, ExpectedKind::Any);
                 }
                 self.solid_output("output", &mut primitive.output);
+                self.native_options(&mut primitive.native_options);
             }
             FeatureOperation::Fillet(fillet) => {
                 for (index, set) in fillet.sets.iter_mut().enumerate() {
                     match set {
-                        FilletSet::Edges { edges, .. } => {
+                        FilletSet::Edges {
+                            edges, spine, hold, ..
+                        } => {
                             self.selection(
                                 &format!("sets.{index}.edges"),
                                 edges,
                                 ExpectedKind::Edge,
                             );
+                            if let Some(spine) = spine {
+                                self.selection(
+                                    &format!("sets.{index}.spine"),
+                                    spine,
+                                    ExpectedKind::Any,
+                                );
+                            }
+                            for (h, selection) in hold.iter_mut().enumerate() {
+                                if let Some(selection) = selection {
+                                    self.selection(
+                                        &format!("sets.{index}.hold.{h}"),
+                                        selection,
+                                        ExpectedKind::Any,
+                                    );
+                                }
+                            }
                         }
-                        FilletSet::Faces { first, second, .. } => {
+                        FilletSet::Faces {
+                            first,
+                            second,
+                            spine,
+                            ..
+                        } => {
                             self.selection(
                                 &format!("sets.{index}.first.faces"),
                                 &mut first.faces,
                                 ExpectedKind::Face,
                             );
+                            if let Some(hold) = &mut first.hold {
+                                self.selection(
+                                    &format!("sets.{index}.first.hold"),
+                                    hold,
+                                    ExpectedKind::Any,
+                                );
+                            }
                             self.selection(
                                 &format!("sets.{index}.second.faces"),
                                 &mut second.faces,
                                 ExpectedKind::Face,
                             );
+                            if let Some(hold) = &mut second.hold {
+                                self.selection(
+                                    &format!("sets.{index}.second.hold"),
+                                    hold,
+                                    ExpectedKind::Any,
+                                );
+                            }
+                            if let Some(spine) = spine {
+                                self.selection(
+                                    &format!("sets.{index}.spine"),
+                                    spine,
+                                    ExpectedKind::Any,
+                                );
+                            }
                         }
                         FilletSet::FullRound {
                             first,
@@ -2536,6 +2788,7 @@ impl FeatureWalker<'_> {
                         }
                     }
                 }
+                self.native_options(&mut fillet.native_options);
             }
             FeatureOperation::Chamfer(chamfer) => {
                 for (index, set) in chamfer.sets.iter_mut().enumerate() {
@@ -2544,7 +2797,15 @@ impl FeatureWalker<'_> {
                         &mut set.edges,
                         ExpectedKind::Edge,
                     );
+                    if let Some(reference) = &mut set.reference {
+                        self.selection(
+                            &format!("sets.{index}.reference"),
+                            reference,
+                            ExpectedKind::Face,
+                        );
+                    }
                 }
+                self.native_options(&mut chamfer.native_options);
             }
             FeatureOperation::Hole(hole) => {
                 match &mut hole.positions {
@@ -2583,23 +2844,29 @@ impl FeatureWalker<'_> {
                 if let Some(targets) = &mut hole.targets {
                     self.targets("targets", targets);
                 }
+                self.native_options(&mut hole.native_options);
             }
             FeatureOperation::Thread(thread) => {
                 self.selection("face", &mut thread.face, ExpectedKind::Face);
                 if let Some(start) = &mut thread.start {
                     self.selection("start", start, ExpectedKind::Any);
                 }
+                self.native_options(&mut thread.native_options);
             }
             FeatureOperation::Shell(shell) => {
                 if let Some(bodies) = &mut shell.bodies {
                     self.selection("bodies", bodies, ExpectedKind::Body);
                 }
                 self.selection("removed", &mut shell.removed, ExpectedKind::Face);
+                self.native_options(&mut shell.native_options);
             }
             FeatureOperation::Draft(draft) => {
                 for (index, set) in draft.sets.iter_mut().enumerate() {
                     if let Some(faces) = &mut set.faces {
                         self.selection(&format!("sets.{index}.faces"), faces, ExpectedKind::Face);
+                    }
+                    if let Some(fixed) = &mut set.fixed {
+                        self.selection(&format!("sets.{index}.fixed"), fixed, ExpectedKind::Edge);
                     }
                 }
                 if let Some(neutral) = &mut draft.neutral {
@@ -2611,75 +2878,95 @@ impl FeatureWalker<'_> {
                 if let Some(pull) = &mut draft.pull {
                     self.construction("pull", pull, ExpectedKind::Any);
                 }
+                self.native_options(&mut draft.native_options);
             }
             FeatureOperation::Thicken(thicken) => {
                 self.selection("faces", &mut thicken.faces, ExpectedKind::Face);
                 if let Some(boolean) = &mut thicken.boolean {
                     self.boolean("boolean", boolean);
                 }
+                self.native_options(&mut thicken.native_options);
             }
             FeatureOperation::Rib(rib) => {
                 self.profile("profile", &mut rib.profile, ExpectedKind::Face);
                 if let Some(boolean) = &mut rib.boolean {
                     self.boolean("boolean", boolean);
                 }
+                self.native_options(&mut rib.native_options);
             }
             FeatureOperation::Emboss(emboss) => {
                 self.profile("profile", &mut emboss.profile, ExpectedKind::Face);
                 if let Some(face) = &mut emboss.face {
                     self.selection("face", face, ExpectedKind::Face);
                 }
+                self.native_options(&mut emboss.native_options);
             }
             FeatureOperation::Decal(decal) => {
                 self.selection("faces", &mut decal.faces, ExpectedKind::Face);
+                self.native_options(&mut decal.native_options);
             }
             FeatureOperation::Combine(combine) => {
                 if let Some(target) = &mut combine.target {
                     self.selection("target", target, ExpectedKind::Body);
                 }
                 self.selection("tools", &mut combine.tools, ExpectedKind::Body);
+                self.native_options(&mut combine.native_options);
             }
-            FeatureOperation::Split(split) => match &mut split.mode {
-                SplitMode::ByTools {
-                    targets,
-                    tools,
-                    kept,
-                    ..
-                } => {
-                    let target_kind = match kept {
-                        Some(Kept::All {
-                            form: Some(PieceForm::Faces),
-                        }) => ExpectedKind::Face,
-                        _ => ExpectedKind::Body,
-                    };
-                    if let Some(targets) = targets {
-                        self.selection("mode.targets", targets, target_kind);
+            FeatureOperation::Split(split) => {
+                match &mut split.mode {
+                    SplitMode::ByTools {
+                        targets,
+                        tools,
+                        kept,
+                        ..
+                    } => {
+                        let target_kind = match kept {
+                            Some(Kept::All {
+                                form: Some(PieceForm::Faces),
+                            }) => ExpectedKind::Face,
+                            _ => ExpectedKind::Body,
+                        };
+                        if let Some(targets) = targets {
+                            self.selection("mode.targets", targets, target_kind);
+                        }
+                        match tools {
+                            SplitTool::Geometry { tools, .. } => {
+                                self.selection("mode.tools.tools", tools, ExpectedKind::Any);
+                            }
+                            SplitTool::Plane(plane) => {
+                                self.construction("mode.tools.value", plane, ExpectedKind::Face);
+                            }
+                            SplitTool::Silhouette(direction) => {
+                                self.construction("mode.tools.value", direction, ExpectedKind::Any);
+                            }
+                        }
+                        if let Some(Kept::Pieces { keep, remove }) = kept {
+                            if let Some(keep) = keep {
+                                self.selection("mode.kept.value.keep", keep, ExpectedKind::Any);
+                            }
+                            if let Some(remove) = remove {
+                                self.selection("mode.kept.value.remove", remove, ExpectedKind::Any);
+                            }
+                        }
                     }
-                    match tools {
-                        SplitTool::Geometry { tools, .. } => {
-                            self.selection("mode.tools.tools", tools, ExpectedKind::Any);
-                        }
-                        SplitTool::Plane(plane) => {
-                            self.construction("mode.tools.value", plane, ExpectedKind::Face);
-                        }
-                        SplitTool::Silhouette(direction) => {
-                            self.construction("mode.tools.value", direction, ExpectedKind::Any);
-                        }
+                    SplitMode::Mutual { elements, .. } => {
+                        self.selection("mode.elements", elements, ExpectedKind::Any);
                     }
                 }
-                SplitMode::Mutual { elements, .. } => {
-                    self.selection("mode.elements", elements, ExpectedKind::Any);
-                }
-            },
+                self.native_options(&mut split.native_options);
+            }
             FeatureOperation::DeleteBodies(delete) => {
                 self.selection("bodies", &mut delete.bodies, ExpectedKind::Body);
+                self.native_options(&mut delete.native_options);
             }
             FeatureOperation::DeleteFaces(delete) => {
                 self.selection("faces", &mut delete.faces, ExpectedKind::Face);
+                self.native_options(&mut delete.native_options);
             }
             FeatureOperation::MoveFaces(moved) => {
                 let direct = self.asm_move_face_slots;
                 self.selection_with_mode("faces", &mut moved.faces, ExpectedKind::Face, direct);
+                self.native_options(&mut moved.native_options);
             }
             FeatureOperation::TransformBodies(moved) => {
                 self.selection("bodies", &mut moved.bodies, ExpectedKind::Body);
@@ -2712,6 +2999,7 @@ impl FeatureWalker<'_> {
                         _ => {}
                     }
                 }
+                self.native_options(&mut moved.native_options);
             }
             FeatureOperation::Offset(offset) => {
                 let direct = self.asm_move_face_slots;
@@ -2723,10 +3011,12 @@ impl FeatureWalker<'_> {
                         direct,
                     );
                 }
+                self.native_options(&mut offset.native_options);
             }
             FeatureOperation::ReplaceFaces(replace) => {
                 self.selection("faces", &mut replace.faces, ExpectedKind::Face);
                 self.selection("replacement", &mut replace.replacement, ExpectedKind::Face);
+                self.native_options(&mut replace.native_options);
             }
             FeatureOperation::Pattern(pattern) => {
                 match &mut pattern.seeds {
@@ -2767,88 +3057,128 @@ impl FeatureWalker<'_> {
                             ExpectedKind::Face,
                         );
                     }
+                    PatternLayout::Path { path, .. } => {
+                        self.selection("layout.value.path", path, ExpectedKind::Any);
+                    }
+                    PatternLayout::Points { points, .. } => {
+                        self.selection("layout.value.points", points, ExpectedKind::Any);
+                    }
                     _ => {}
                 }
+                self.native_options(&mut pattern.native_options);
             }
             FeatureOperation::Patch(patch) => {
-                if let PatchBounds::Loops { outer, inner } = &mut patch.bounds {
-                    for (index, edge) in outer.iter_mut().enumerate() {
-                        self.selection(
-                            &format!("bounds.outer.{index}.curve"),
-                            &mut edge.curve,
-                            ExpectedKind::Edge,
-                        );
+                match &mut patch.bounds {
+                    PatchBounds::Profile(profile) => {
+                        self.profile("bounds", profile, ExpectedKind::Face);
                     }
-                    for (l, inner_loop) in inner.iter_mut().enumerate() {
-                        for (index, edge) in inner_loop.iter_mut().enumerate() {
-                            self.selection(
-                                &format!("bounds.inner.{l}.{index}.curve"),
-                                &mut edge.curve,
-                                ExpectedKind::Edge,
+                    PatchBounds::Loops { outer, inner } => {
+                        for (index, edge) in outer.iter_mut().enumerate() {
+                            self.patch_edge(&format!("bounds.outer.{index}"), edge);
+                        }
+                        for (l, inner_loop) in inner.iter_mut().enumerate() {
+                            for (index, edge) in inner_loop.iter_mut().enumerate() {
+                                self.patch_edge(&format!("bounds.inner.{l}.{index}"), edge);
+                            }
+                        }
+                    }
+                }
+                if let Some(passing) = &mut patch.passing {
+                    self.selection("passing", passing, ExpectedKind::Any);
+                }
+                self.native_options(&mut patch.native_options);
+            }
+            FeatureOperation::Knit(knit) => {
+                self.selection("elements", &mut knit.elements, ExpectedKind::Any);
+                self.native_options(&mut knit.native_options);
+            }
+            FeatureOperation::UnsewFaces(unsew) => {
+                self.selection("faces", &mut unsew.faces, ExpectedKind::Face);
+                self.native_options(&mut unsew.native_options);
+            }
+            FeatureOperation::Extend(extend) => {
+                self.selection("edges", &mut extend.edges, ExpectedKind::Edge);
+                self.native_options(&mut extend.native_options);
+            }
+            FeatureOperation::ImplicitSweep(sweep) => {
+                self.implicit_section("section", &mut sweep.section);
+                if let Some(spine) = &mut sweep.spine {
+                    self.selection("spine", spine, ExpectedKind::Any);
+                }
+                self.spine_limits("limits", &mut sweep.limits);
+                self.native_options(&mut sweep.native_options);
+            }
+            FeatureOperation::Extract(extract) => {
+                self.selection("source", &mut extract.source, ExpectedKind::Any);
+                self.native_options(&mut extract.native_options);
+            }
+            FeatureOperation::BoundaryFill(fill) => {
+                self.selection("tools", &mut fill.tools, ExpectedKind::Any);
+                for (index, cell) in fill.cells.iter_mut().enumerate() {
+                    self.selection(&format!("cells.{index}"), cell, ExpectedKind::Body);
+                }
+                if let Some(boolean) = &mut fill.boolean {
+                    self.boolean("boolean", boolean);
+                }
+                self.native_options(&mut fill.native_options);
+            }
+            FeatureOperation::Datum(datum) => {
+                match &mut datum.element {
+                    DatumElement::Plane(plane) => {
+                        self.construction("element.value", plane, ExpectedKind::Any);
+                    }
+                    DatumElement::Axis(axis) => {
+                        self.construction("element.value", axis, ExpectedKind::Any);
+                    }
+                    DatumElement::Frame(frame) => {
+                        self.construction("element.value", frame, ExpectedKind::Any);
+                    }
+                    DatumElement::Points(points) => {
+                        for (index, point) in points.iter_mut().enumerate() {
+                            self.construction(
+                                &format!("element.value.{index}"),
+                                point,
+                                ExpectedKind::Any,
                             );
                         }
                     }
                 }
+                self.native_options(&mut datum.native_options);
             }
-            FeatureOperation::Knit(knit) => {
-                self.selection("elements", &mut knit.elements, ExpectedKind::Any);
-            }
-            FeatureOperation::UnsewFaces(unsew) => {
-                self.selection("faces", &mut unsew.faces, ExpectedKind::Face);
-            }
-            FeatureOperation::Extend(extend) => {
-                self.selection("edges", &mut extend.edges, ExpectedKind::Edge);
-            }
-            FeatureOperation::BoundaryFill(fill) => {
-                self.selection("tools", &mut fill.tools, ExpectedKind::Any);
-                if let Some(boolean) = &mut fill.boolean {
-                    self.boolean("boolean", boolean);
-                }
-            }
-            FeatureOperation::Datum(datum) => match &mut datum.element {
-                DatumElement::Plane(plane) => {
-                    self.construction("element.value", plane, ExpectedKind::Any);
-                }
-                DatumElement::Axis(axis) => {
-                    self.construction("element.value", axis, ExpectedKind::Any);
-                }
-                DatumElement::Frame(frame) => {
-                    self.construction("element.value", frame, ExpectedKind::Any);
-                }
-                DatumElement::Points(points) => {
-                    for (index, point) in points.iter_mut().enumerate() {
-                        self.construction(
-                            &format!("element.value.{index}"),
-                            point,
-                            ExpectedKind::Any,
-                        );
+            FeatureOperation::SheetMetal(sheet) => {
+                match &mut sheet.kind {
+                    SheetMetalKind::ApplyRule {
+                        bodies: Some(bodies),
+                        ..
+                    } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
+                    SheetMetalKind::Wall { profile, .. } => {
+                        self.profile("kind.profile", profile, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Flange(flange) => {
+                        self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
+                        if let Some(FlangeHeight::UpTo { target, .. }) = &mut flange.height {
+                            self.selection(
+                                "kind.value.height.value.target",
+                                target,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
+                    SheetMetalKind::Hem(hem) => {
+                        self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
+                    }
+                    SheetMetalKind::Bend { line, .. } => {
+                        self.selection("kind.line", line, ExpectedKind::Edge);
+                    }
+                    SheetMetalKind::Unfold {
+                        fixed: Some(fixed), ..
+                    } => {
+                        self.selection("kind.fixed", fixed, ExpectedKind::Face);
+                    }
+                    _ => {}
                 }
-            },
-            FeatureOperation::SheetMetal(sheet) => match &mut sheet.kind {
-                SheetMetalKind::ApplyRule {
-                    bodies: Some(bodies),
-                    ..
-                } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
-                SheetMetalKind::Wall { profile, .. } => {
-                    self.profile("kind.profile", profile, ExpectedKind::Face);
-                }
-                SheetMetalKind::Flange(flange) => {
-                    self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
-                }
-                SheetMetalKind::Hem(hem) => {
-                    self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
-                }
-                SheetMetalKind::Bend { line, .. } => {
-                    self.selection("kind.line", line, ExpectedKind::Edge);
-                }
-                SheetMetalKind::Unfold {
-                    fixed: Some(fixed), ..
-                } => {
-                    self.selection("kind.fixed", fixed, ExpectedKind::Face);
-                }
-                _ => {}
-            },
+                self.native_options(&mut sheet.native_options);
+            }
             _ => {}
         }
     }
@@ -2922,15 +3252,23 @@ impl FeatureWalker<'_> {
 
     fn loft_section(&mut self, at: &str, section: &mut Section) {
         match &mut section.form {
-            SectionForm::Profile(selection)
-            | SectionForm::Placed {
-                profile: selection, ..
-            } => {
+            SectionForm::Profile(selection) => {
                 self.loft_profile_selection(&format!("{at}.form.value"), selection);
             }
+            SectionForm::Placed { profile, placement } => {
+                self.loft_profile_selection(&format!("{at}.form.profile"), profile);
+                self.construction(
+                    &format!("{at}.form.placement"),
+                    placement,
+                    ExpectedKind::Any,
+                );
+            }
         }
-        if let Some(cadmpeg_ir::design::ops::swept::Seam::Vertex(seam)) = &mut section.seam {
+        if let Some(Seam::Vertex(seam)) = &mut section.seam {
             self.selection(&format!("{at}.seam.value"), seam, ExpectedKind::Any);
+        }
+        if let Some(spine_point) = &mut section.spine_point {
+            self.construction(&format!("{at}.spine_point"), spine_point, ExpectedKind::Any);
         }
     }
 
