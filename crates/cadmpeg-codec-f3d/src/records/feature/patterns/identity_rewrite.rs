@@ -2,13 +2,11 @@
 //! Direct identity walks for native record fields.
 
 use super::{
-    DesignAxis, DesignCircularPatternAxis, DesignCircularPatternConstruction,
-    DesignPathPatternSettings, DesignPatternAxisWrapper, DesignPatternComponentInstance,
-    DesignPatternInstance, DesignPlane, DesignRectangularPatternConstruction,
-    DesignRectangularPatternInstances,
+    DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
+    DesignPatternAxisWrapper, DesignPatternComponentInstance, DesignPatternInstance, DesignPlane,
+    DesignRectangularPatternConstruction, DesignRectangularPatternInstances,
 };
 
-rewrite_native_scalar!(DesignAxis);
 rewrite_native_enum!(DesignCircularPatternAxis, []; {
     Inline {origin, origin_offset, direction, direction_offset},
     HistoricalEdge {wrappers, persistent_identity, resolved},

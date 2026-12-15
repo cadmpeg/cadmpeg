@@ -4,17 +4,17 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, SketchRegion};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 
 use super::parameters::{LengthValue, Parameters};
-use super::{expressions, unsupported};
+use super::{expressions, local_settings, unsupported};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::writer::synthesis::value;
 
@@ -140,13 +140,15 @@ impl Bodies {
                     }
                     _ => true,
                 });
-        if unsupported_option || !extrude.source_settings.is_empty() {
+        if unsupported_option || local_settings(&extrude.source_settings).next().is_some() {
             return Err(unsupported("Extrude has unsupported source options"));
         }
         let allow_multi_face = match extrude.loops {
             None | Some(LoopNesting::Alternate) => true,
-            Some(LoopNesting::OneLevel) => false,
-            _ => return Err(unsupported("Extrude loop nesting rule is unsupported")),
+            Some(LoopNesting::OneLevel | LoopNesting::EveryLevel) => false,
+            Some(LoopNesting::Independent) => {
+                return Err(unsupported("Extrude loop nesting rule is unsupported"))
+            }
         };
         let length = match &extrude.span {
             Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
@@ -175,7 +177,7 @@ impl Bodies {
     }
 }
 
-pub(super) fn profile(extrude: &Extrude) -> Result<(&SketchId, Option<&SketchRegion>), CodecError> {
+pub(super) fn profile(extrude: &Extrude) -> Result<&PickTarget, CodecError> {
     let Picks::Named(picks) = &extrude.profile.picks else {
         return Err(unsupported("unresolved Extrude profile"));
     };
@@ -188,11 +190,7 @@ pub(super) fn profile(extrude: &Extrude) -> Result<(&SketchId, Option<&SketchReg
     {
         return Err(unsupported("profile needs a resolved local sketch"));
     }
-    match &pick.target {
-        PickTarget::Sketch(id) => Ok((id, None)),
-        PickTarget::SketchRegion { sketch, region } => Ok((sketch, Some(region))),
-        _ => Err(unsupported("Extrude requires a sketch or sketch region")),
-    }
+    Ok(&pick.target)
 }
 
 pub(super) struct Sweep {

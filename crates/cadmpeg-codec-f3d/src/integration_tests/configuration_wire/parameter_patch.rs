@@ -434,7 +434,13 @@ fn a_fusion_expression_with_an_unstated_cache_still_reads_back() {
         .iter()
         .find(|parameter| parameter.id == fixture.width)
         .unwrap();
-    assert_eq!(read.definition, ParameterDefinition::Expression(expression));
+    assert_eq!(
+        read.definition,
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(
+            cadmpeg_ir::design::expr::parse("2[mm] + 3[mm]", &[], &[]).unwrap(),
+        )))
+    );
+    assert_eq!(own(written.ir(), &fixture.width).0, "2 mm + 3 mm");
     assert!(
         unwritten_parameter(&losses, &fixture.width).is_empty(),
         "{losses:#?}"

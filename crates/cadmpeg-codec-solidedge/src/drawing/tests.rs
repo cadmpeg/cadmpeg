@@ -389,6 +389,7 @@ fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
         for (at, value) in [(122, 0.2_f64), (130, 0.15), (146, 0.5)] {
             body[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
+        body[orientation::ROTATION..orientation::LEN].copy_from_slice(&1.23_f64.to_le_bytes());
         objects.push(Object {
             id: view_id,
             form: 3,
@@ -432,7 +433,7 @@ fn sheet_lists_place_one_and_two_views() {
         );
         for item in &sheet.items {
             assert_eq!(item.position, FiniteVector::new([200.0, 150.0]));
-            assert!(item.rotation.is_none());
+            assert_eq!(item.rotation, Angle::new(1.23));
         }
     }
     assert_eq!(loss_count(&losses, "drawing.view-owner-unread"), 0);
@@ -1724,4 +1725,20 @@ fn dimension_curve_indices_count_conic_segments() {
         table_curve_indices(&table),
         BTreeMap::from([(91, vec![0, 1]), (92, vec![2])])
     );
+}
+
+#[test]
+fn view_rotation_requires_the_unshifted_numeric_base() {
+    let base = orientation::NUMERIC_BASE;
+    for radians in [-0.37_f64, 0.0, 1.23] {
+        let offset = orientation::ROTATION;
+        let mut body = vec![0; offset + 8];
+        body[offset..].copy_from_slice(&radians.to_le_bytes());
+        assert_eq!(view_rotation(&body, base + numeric::X), Angle::new(radians));
+        assert!(view_rotation(&body[..offset + 7], base + numeric::X).is_none());
+        body[offset..].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(view_rotation(&body, base + numeric::X).is_none());
+    }
+    assert!(view_rotation(&[], 0).is_none());
+    assert!(view_rotation(&vec![0; orientation::LEN], numeric::X + 68).is_none());
 }

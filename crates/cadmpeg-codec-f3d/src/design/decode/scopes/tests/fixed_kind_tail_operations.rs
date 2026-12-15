@@ -31,7 +31,7 @@ use std::collections::HashMap;
 
 fn tested_surface_extend_operation(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<DesignSurfaceExtendOperation> {
     let mut losses = Vec::new();
@@ -48,7 +48,7 @@ fn tested_surface_extend_operation(
 
 fn tested_surface_offset_operation(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<DesignSurfaceOffsetOperation> {
     surface_offset_operation_and_losses(bytes, records, scope).0
@@ -57,7 +57,7 @@ fn tested_surface_offset_operation(
 /// The decoded Offset Surface operation and the loss codes its reading adds.
 pub(super) fn surface_offset_operation_and_losses(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> (
     Option<DesignSurfaceOffsetOperation>,

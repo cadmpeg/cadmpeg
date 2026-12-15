@@ -1691,7 +1691,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     assert!(matches!(
         crate::design::face_resolve::direct_face_selection(&historical_face_scope, std::slice::from_ref(&operand)),
         Some(FaceSelection::Historical { state, faces, native })
-            if state == feature_input_topology_id(&crate::ids::neutral_feature_id(&historical_face_scope), 49)
+            if state == feature_input_topology_id(&crate::record_ids::neutral_feature_id(&historical_face_scope), 49)
                 && faces.len() == 1
                 && faces[0].as_str().ends_with(":49:50")
                 && native.as_str() == historical_face_scope.id
@@ -1818,7 +1818,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     assert!(matches!(
         resolved_historical_split_face_target_group(&split_scope, split_scope.previous_history_state_id(), &split_group, &[split_selected.clone(), split_context.clone()]),
         Some(FaceSelection::Historical { state, faces, native })
-            if state == feature_input_topology_id(&crate::ids::neutral_feature_id(&split_scope), 49)
+            if state == feature_input_topology_id(&crate::record_ids::neutral_feature_id(&split_scope), 49)
                 && faces.len() == 1
                 && faces[0].as_str().ends_with(":49:50")
                 && native.as_str() == split_group.id
