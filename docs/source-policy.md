@@ -11,6 +11,7 @@ Run [`scripts/check-source-policy.py`](../scripts/check-source-policy.py) to che
 | `discarded_value` | Discarded bindings | Production `let _ = ...` and `let _: T = ...` discards require a standalone non-empty reason comment on the preceding line (see [Endian and discarded-value exceptions](#endian-and-discarded-value-exceptions)). |
 | `evaluation_refusal` | `EvaluationFailure` propagation | Calls returning `EvaluationFailure` must preserve resource refusals via `finite_or_refusal`, `non_finite`, `?`, or a propagating `ResourceLimit` arm; error-dropping patterns and adapters fail. |
 | `foreign_native_namespace` | Native namespaces | Each codec accesses only its own native namespace. |
+| `foreign_codec_semantics` | [Writer boundary](architecture.md#writer-boundary) | Writers must not interpret a foreign expression dialect, dispatch on a foreign codec-qualified name, or select behavior by foreign source format. |
 | `bare_tolerance` | Named tolerances | Literal tolerances between `1e-6` and `1e-12` must use named constants or statics. |
 | `unchecked_vec_repeat` | Bounded vector repeats | Non-literal repeat counts (other than existing collection lengths) must use `DecodeContext::alloc_filled` after `View::counted` or `bounded_len`. |
 | `crate_root_tests`, `test_path_include` | Unit test placement | Unit tests belong with their production owner; crate-root `src/tests.rs` files and test-only `#[path]` attributes are rejected. |
@@ -67,4 +68,8 @@ Stale comments (with no matching call or discard on the next line) fail. Fuzz wr
 
 ## Scope and limits
 
-Source-pattern rules scan production Rust under `crates/**/src`, excluding test, golden, integration, and bench paths as well as `cfg(test)` blocks (comments and string literals are masked). Placement rules scan `crates/**/*.rs`; `measurement_dependency` and `codec_dependency` scan `crates/*/Cargo.toml`. Because the checker inspects syntax without type resolution, compiler lints, runtime validation, and tests remain necessary alongside it.
+Source-pattern rules scan production Rust under `crates/**/src`, excluding test, golden, integration, and bench paths as well as `cfg(test)` blocks. The scanner masks comments and literals and checks literal values only at selected sites. Placement rules scan `crates/**/*.rs`; `measurement_dependency` and `codec_dependency` scan `crates/*/Cargo.toml`.
+
+`foreign_codec_semantics` checks codec `src/writer.rs` and `src/writer/` against the dialect registry owners. Outside the Fusion writer, for example, it rejects `ExpressionDialect::Fusion`, comparisons and patterns such as `"f3d:Canvas" =>`, and `source.format == codec_id!("f3d")`. Same-format replay and patching, generic metadata handling, and diagnostics are permitted. Move source interpretation to the decoder and lower neutral CADIR in the writer.
+
+The checker inspects syntax without type resolution. It does not trace aliases or computed strings. Compiler lints, runtime validation, and tests remain necessary.

@@ -59,6 +59,7 @@ pub(super) fn project(
             kind,
             native_options,
             source_settings,
+            ..
         } = &feature.definition.operation
         else {
             continue;

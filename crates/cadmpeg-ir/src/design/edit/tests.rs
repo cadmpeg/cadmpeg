@@ -142,6 +142,7 @@ fn bound(key: u32, parameter: u32) -> Feature {
         key,
         FeatureOperation::Native {
             kind: crate::codec_name!("test:op"),
+            marker: None,
             native_options: NativeOptions::from([(
                 crate::codec_name!("test:depth"),
                 NativeOption::Length(Dimension::Parameter(parameter_id(parameter))),
@@ -1281,6 +1282,19 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
             .unwrap();
     }
     assert_eq!(cache(&document, 1), Some(ParameterValue::Number(real(3.0))));
+}
+
+#[test]
+fn parameter_expression_matches_checks_the_whole_tree_without_a_cache() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let angle = ValueKind::Quantity(Quantity::ANGLE);
+    let node = parse("($0 - 1[mm]) / 0", &[reference(1)], &[]).unwrap();
+    let matches =
+        |result, operand| super::parameter_expression_matches(&node, result, &|_| operand);
+    assert!(matches(&length, Some(&length)));
+    assert!(!matches(&length, None));
+    assert!(!matches(&length, Some(&angle)));
+    assert!(!matches(&angle, Some(&length)));
 }
 
 #[test]
