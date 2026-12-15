@@ -7,7 +7,6 @@ use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
 use crate::bytes::f64s_at;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_guid_end;
 use crate::ids::native_stream;
 use crate::layout::extended_prefixed_marked_reference_box_prefix as extended_box;
@@ -17,6 +16,7 @@ use crate::layout::prefixed_marked_reference_box_prefix as prefixed_box;
 use crate::layout::shifted_cylinder_primitive_352_frame as shifted_cylinder_352;
 use crate::layout::shifted_cylinder_primitive_502_frame as shifted_cylinder_502;
 use crate::layout::typed_reference_box_primitive_1295_frame as typed_box;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     feature::{
         extrude::DesignExtrudeOperation, primitives::DesignSolidPrimitive,

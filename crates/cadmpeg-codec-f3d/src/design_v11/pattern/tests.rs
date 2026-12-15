@@ -137,7 +137,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     use cadmpeg_ir::scalar::FiniteReal;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
-    let feature = crate::ids::neutral_feature_id(&scope);
+    let feature = crate::record_ids::neutral_feature_id(&scope);
     let stream = crate::ids::native_stream(&scope.id).unwrap();
     let mut places = HashMap::new();
     let mut legacy = Vec::new();

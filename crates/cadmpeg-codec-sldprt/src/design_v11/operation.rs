@@ -102,6 +102,7 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let input = ConstructionInput {
         role: Some(InputRole {
@@ -141,6 +142,7 @@ fn native(feature: &Feature) -> FeatureOperation {
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }

@@ -108,6 +108,11 @@ pub enum EditSupport {
 ///
 /// Backends declare one target domain and receive only a request already
 /// resolved through that domain. Callers use the sealed [`Encoder`] wrapper.
+///
+/// Decoders interpret source records. CADIR states their portable meaning.
+/// Writers lower that meaning to the target. If a writer needs a missing
+/// fact, project it in the decoder or extend CADIR. Do not interpret another
+/// codec's syntax, identifiers, native operations, or options in a writer.
 pub trait EncoderBackend {
     /// Stable output format id, taken from the codec that reads the format.
     const FORMAT: FormatId;
@@ -463,27 +468,7 @@ fn plan_output<E: EncoderBackend>(
         losses.extend(unhomed_members::<E>(input.ir));
     }
     if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
-        use crate::design::evaluation::EvaluationStatus;
-        use crate::design::refs::{Member, Position};
-        let states = input.ir.design.scopes.iter().flat_map(|scope| {
-            scope.current.iter().filter_map(|state| {
-                if state.status == EvaluationStatus::Current
-                    || (state.bodies.is_empty() && state.poses.is_empty())
-                {
-                    return None;
-                }
-                let id = match &state.at {
-                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                    Position::After(Member::Feature(id)) => id.as_str(),
-                };
-                Some(id.to_owned())
-            })
-        });
-        losses.extend(evaluation_stale(
-            E::NAME,
-            "writes the current geometry of these stale or failed states without a stale mark",
-            states,
-        ));
+        losses.extend(stale_current_geometry(input.ir, E::NAME));
     }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
     losses.extend(native.omission_losses(input.ir, E::NAME));
@@ -702,9 +687,9 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. Where one written output
-/// reports a lowering and another reports none, the report keeps the reported
-/// rows and notes each output that reports none. The encode refuses where no
+/// `target.*` loss names the output it charges. If any output reports
+/// lowering, the notes identify each written output's rows or state that
+/// it reported none. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -734,7 +719,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
-    let mut unreported_lowering = Vec::new();
+    let mut unreported = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -773,7 +758,22 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
-        let reports_no_lowering = report.lowering.is_none();
+        let name = &output_names[position];
+        if let Some(rows) = report.lowering() {
+            // Target names are local to a file. Keep them intact and identify
+            // the file by the ranges it contributes to the merged report.
+            let previous = planned.as_ref().and_then(|(report, _)| report.lowering());
+            let features = previous.map_or(0, |rows| rows.features.len());
+            let boundaries = previous.map_or(0, |rows| rows.freeze_boundaries.len());
+            report.notes.push(format!(
+                "the output {name:?} reports lowering features[{features}..{}] and \
+                 freeze_boundaries[{boundaries}..{}] (zero-based, end excluded)",
+                features + rows.features.len(),
+                boundaries + rows.freeze_boundaries.len(),
+            ));
+        } else {
+            unreported.push(name);
+        }
         match &mut planned {
             None => {
                 let mut report = report;
@@ -781,15 +781,6 @@ fn plan_encode_set<E: EncoderBackend>(
                 planned = Some((report, coverage));
             }
             Some((merged, _)) => merge_output(merged, &output, report)?,
-        }
-        if reports_no_lowering {
-            unreported_lowering.push(
-                output
-                    .name
-                    .as_ref()
-                    .map_or("", NonBlankString::as_str)
-                    .to_owned(),
-            );
         }
         if output.definition == root {
             root_annotations = annotations;
@@ -804,9 +795,9 @@ fn plan_encode_set<E: EncoderBackend>(
         ));
     };
     if report.lowering.is_some() {
-        for name in unreported_lowering {
+        for name in unreported {
             report.notes.push(format!(
-                "the output {name:?} reports no lowering, and the lowering states the rows of \
+                "the output {name:?} reports no lowering; the merged lowering covers only \
                  the outputs that report one"
             ));
         }
@@ -887,7 +878,6 @@ fn merge_output(
             .notes
             .push(format!("the output {name:?} was synthesized: {cause}"));
     }
-    let lowering = report.lowering;
     if merged.census.basis == report.census.basis {
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
@@ -905,15 +895,43 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
-    if let Some(lowering) = lowering {
+    if let Some(rows) = report.lowering {
         if let Some(kept) = &mut merged.lowering {
-            kept.features.extend(lowering.features);
-            kept.freeze_boundaries.extend(lowering.freeze_boundaries);
+            kept.features.extend(rows.features);
+            kept.freeze_boundaries.extend(rows.freeze_boundaries);
         } else {
-            merged.lowering = Some(lowering);
+            merged.lowering = Some(rows);
         }
     }
     Ok(())
+}
+
+/// `export:evaluation.stale` naming each current state of `ir` whose status
+/// is `Stale` or `Failed` and that holds bodies or poses, for a `format`
+/// write that writes that geometry without a stale mark.
+#[must_use]
+pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::refs::{Member, Position};
+    let states = ir.design.scopes.iter().flat_map(|scope| {
+        scope.current.iter().filter_map(|state| {
+            if state.status == EvaluationStatus::Current
+                || (state.bodies.is_empty() && state.poses.is_empty())
+            {
+                return None;
+            }
+            let id = match &state.at {
+                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                Position::After(Member::Feature(id)) => id.as_str(),
+            };
+            Some(id.to_owned())
+        })
+    });
+    evaluation_stale(
+        format,
+        "writes the current geometry of these stale or failed states without a stale mark",
+        states,
+    )
 }
 
 /// `export:definition.placed` for a payload that carries bodies and no
@@ -1165,6 +1183,11 @@ static PERMISSIVE: Strictness = Strictness {
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
+///
+/// Use neutral records for cross-format synthesis. A backend can read its
+/// own preserved records for same-format replay, patching, or regeneration.
+/// Treat foreign native data as opaque and ignore foreign `source_settings`
+/// without charging a loss (§3.4).
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct EncodeInput<'a> {
@@ -1545,13 +1568,6 @@ impl ExportBody {
             coverage,
             native,
         )
-    }
-
-    /// Reports `lowering` on the export.
-    #[must_use]
-    pub fn with_lowering(mut self, lowering: LoweringReport) -> Self {
-        self.lowering = Some(lowering);
-        self
     }
 }
 

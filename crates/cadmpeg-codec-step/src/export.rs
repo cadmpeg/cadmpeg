@@ -326,6 +326,7 @@ type PcurveEnds = ([f64; 2], [f64; 2]);
 #[derive(Clone, Copy)]
 struct PcurveUse<'a> {
     use_: &'a cadmpeg_ir::topology::PcurveUse,
+    use_index: usize,
     coedge: &'a str,
     surface: &'a str,
     face: &'a str,
@@ -385,18 +386,18 @@ pub(crate) struct Builder<'a> {
     emitter: Emitter,
     losses: Vec<LossNote>,
 
-    surface_refs: FastMap<String, WrittenSurface>,
-    curve_refs: FastMap<String, Ref>,
-    edge_refs: FastMap<String, Vec<Ref>>,
-    edge_midpoints: FastMap<String, Ref>,
+    surface_refs: FastMap<&'a str, WrittenSurface>,
+    curve_refs: FastMap<&'a str, Ref>,
+    edge_refs: FastMap<&'a str, Vec<Ref>>,
+    edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
-    vertex_refs: FastMap<String, Ref>,
-    point_refs: FastMap<String, Ref>,
-    active_surfaces: BTreeSet<String>,
-    pub(crate) active_curves: BTreeSet<String>,
+    vertex_refs: FastMap<&'a str, Ref>,
+    point_refs: FastMap<&'a str, Ref>,
+    active_surfaces: BTreeSet<&'a str>,
+    pub(crate) active_curves: BTreeSet<&'a str>,
     written_procedural_surfaces: BTreeSet<String>,
     written_procedural_curves: BTreeSet<String>,
     /// Helix constructions written as fitted B-splines because they carry no
@@ -456,7 +457,7 @@ pub(crate) struct Builder<'a> {
     topology_relation_losses: BTreeSet<String>,
     has_loop_omission_loss: bool,
 
-    face_step_refs: FastMap<String, Ref>,
+    face_step_refs: FastMap<&'a str, Ref>,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
@@ -785,12 +786,13 @@ impl<'a> Builder<'a> {
                 let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
                     continue;
                 };
-                for pcurve in &coedge.pcurves {
+                for (use_index, pcurve) in coedge.pcurves.iter().enumerate() {
                     edge_coedges
                         .entry(coedge.edge.as_str())
                         .or_default()
                         .push(PcurveUse {
                             use_: pcurve,
+                            use_index,
                             coedge: coedge.id.as_str(),
                             surface,
                             face,
@@ -1011,6 +1013,7 @@ impl<'a> Builder<'a> {
             seam_rings: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
+            precomputed_directed_ranges: FastMap::default(),
         };
         let mut builder = Builder {
             tables,
@@ -1163,8 +1166,14 @@ impl<'a> Builder<'a> {
     }
 
     fn build_with_workers(&mut self, workers: usize) {
-        self.fit_sampled_surfaces_ahead();
-        self.fit_curves_ahead();
+        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
+            .omitted
+            .into_iter()
+            .flat_map(|(_, bodies)| bodies)
+            .collect();
+        self.fit_ahead(workers);
+        self.tables
+            .precompute_directed_ranges(self.context, workers);
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -1196,11 +1205,6 @@ impl<'a> Builder<'a> {
         }
         let context = self.emit_context();
 
-        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
-            .omitted
-            .into_iter()
-            .flat_map(|(_, bodies)| bodies)
-            .collect();
         self.drawn = pmi::Drawn::of(self.ir, self.schema);
         let mut emitted_items = self.emit_shape_items(context, workers);
         let standalone_items = self.emit_standalone_geometry();
@@ -1453,19 +1457,19 @@ impl<'a> Builder<'a> {
         // the shape carrier for whole-body color.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
-        let mut faces: Vec<(String, Ref)> = self
+        let mut faces: Vec<(&str, Ref)> = self
             .face_step_refs
             .iter()
-            .map(|(id, r)| (id.clone(), *r))
+            .map(|(id, r)| (*id, *r))
             .collect();
-        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        faces.sort_by(|a, b| a.0.cmp(b.0));
         let mut styled_bodies: BTreeSet<&str> = BTreeSet::new();
         for (face_id, face) in &faces {
-            if conflicting_face_targets.contains(face_id) {
+            if conflicting_face_targets.contains(*face_id) {
                 continue;
             }
-            let own = face_colors.get(face_id.as_str()).copied();
-            let body = face_body.get(face_id.as_str()).copied();
+            let own = face_colors.get(*face_id).copied();
+            let body = face_body.get(*face_id).copied();
             let inherited = body.and_then(|b| body_colors.get(b).copied());
             let Some(spec) = own.or(inherited) else {
                 continue;
@@ -1478,7 +1482,7 @@ impl<'a> Builder<'a> {
                 }
             }
             if own.is_some() {
-                if let Some(binding_ids) = face_candidates.get(face_id.as_str()) {
+                if let Some(binding_ids) = face_candidates.get(*face_id) {
                     self.written_appearance_bindings
                         .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
                 }
@@ -1637,7 +1641,7 @@ impl<'a> Builder<'a> {
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let emitted: BTreeSet<&str> = self.face_step_refs.keys().map(String::as_str).collect();
+        let emitted: BTreeSet<&str> = self.face_step_refs.keys().copied().collect();
         let mut unstyled_targets = face_colors
             .keys()
             .filter(|id| !emitted.contains(*id))
@@ -2971,8 +2975,7 @@ impl<'a> Builder<'a> {
                 *reference
             } else {
                 let reference = geometry::point(&mut self.emitter, point.position().get());
-                self.point_refs
-                    .insert(point.id.as_str().to_owned(), reference);
+                self.point_refs.insert(point.id.as_str(), reference);
                 reference
             };
             if point_set.insert(reference) {
@@ -3019,16 +3022,12 @@ impl<'a> Builder<'a> {
             .push(item);
     }
 
-    /// A `GEOMETRIC_SET` of the surfaces of a region whose faces are whole
-    /// bounded surfaces: forward faces with no loops on a surface with no
+    /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
+    /// whole bounded surfaces: forward faces with no loops on a surface with no
     /// procedural construction whose solved geometry is NURBS, or on a
     /// rectangular parameter subset. An exact NURBS can be written wider than
     /// its face, and a sub-surface is written by its solved carrier, not a
     /// trim to its ranges, so neither qualifies.
-    pub(super) fn surface_set_qualifies(&self, shells: &[ShellId]) -> bool {
-        self.qualifying_surface_set_faces(shells).is_some()
-    }
-
     fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
         let children = &self.children;
         let faces = shells
@@ -3312,7 +3311,9 @@ impl<'a> Builder<'a> {
                 "BOUNDARY_CURVE"
             };
             let member = self.emit_composite(entity, &segments, self_intersect)?;
-            self.curve_refs.insert(boundary.as_str().to_owned(), member);
+            if let Some(curve) = self.tables.curves.get(boundary.as_str()).copied() {
+                self.curve_refs.insert(curve.id.as_str(), member);
+            }
             members.push(member);
         }
         let reference = self.emitter.emit(
@@ -3323,14 +3324,16 @@ impl<'a> Builder<'a> {
                 if implicit_outer { ".T." } else { ".F." }
             ),
         );
-        self.surface_refs.insert(
-            face.surface.as_str().to_owned(),
-            WrittenSurface {
-                reference,
-                chart: None,
-                reversed_normal: false,
-            },
-        );
+        if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
+            self.surface_refs.insert(
+                face_rec.surface.as_str(),
+                WrittenSurface {
+                    reference,
+                    chart: None,
+                    reversed_normal: false,
+                },
+            );
+        }
         let points: Vec<String> = face
             .loops
             .boundary()?
@@ -3782,15 +3785,15 @@ impl<'a> Builder<'a> {
                         &self.construction_supports,
                     )
             })
-            .map(|point| point.id.as_str().to_owned())
+            .map(|point| point.id.as_str())
             .collect::<Vec<_>>();
         for point_id in point_ids {
-            self.emitter.write_for(Some(&point_id));
-            let Some(point) = self.points.get(point_id.as_str()).copied() else {
+            self.emitter.write_for(Some(point_id));
+            let Some(point) = self.points.get(point_id).copied() else {
                 continue;
             };
             let reference = geometry::point(&mut self.emitter, point.position().get());
-            let reference = self.name_member(&point_id, reference);
+            let reference = self.name_member(point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
         }
@@ -4079,74 +4082,53 @@ impl<'a> Builder<'a> {
         face_emit::emit_curve_with(self, key)
     }
 
-    fn fit_sampled_surfaces_ahead(&mut self) {
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let surfaces: Vec<&str> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.surface.as_str())
-            .filter(|surface| {
-                if let Some((id, helix)) = self.tables.unsolved_helix_surface(surface) {
-                    if seen.insert(id) {
-                        helices.push((id, helix));
-                    }
-                    return false;
-                }
-                let carrier = self.surfaces.get(surface);
-                let solved = carrier.and_then(|carrier| carrier.geometry.solved());
-                let constructed = self
-                    .procedural_surfaces
-                    .get(surface)
-                    .is_none_or(|procedural| {
-                        let definition = procedural.definition();
-                        will_emit_procedural_surface(solved, definition)
-                            || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
-                    });
-                let supported =
-                    carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
-                !constructed && !supported
-            })
-            .collect();
-        helices.reverse();
-        self.helix_surfaces.pending = helices;
-        self.approximations.fit_ahead(&surfaces);
-    }
+    fn fit_ahead(&mut self, workers: usize) {
+        let mut requests = Vec::new();
+        let mut seen_surfaces = FastSet::default();
+        let mut seen_exact = FastSet::default();
+        let mut seen_sampled = FastSet::default();
+        let mut seen_helix_surfaces = FastSet::default();
+        let mut seen_helix_curves = FastSet::default();
+        let mut helix_surfaces = Vec::new();
+        let mut helix_curves = Vec::new();
 
-    fn fit_curves_ahead(&mut self) {
-        let mut exact = Vec::new();
-        let mut sampled = Vec::new();
-        let mut seen = FastSet::default();
-        let mut helices = Vec::new();
-        let face_edges = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter_map(|face| face.loops.boundary())
-            .flatten()
-            .filter_map(|loop_id| self.loops.get(loop_id.as_str()))
-            .flat_map(|loop_| loop_.coedges())
-            .filter_map(|coedge| self.coedges.get(coedge.as_str()))
-            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
-        for curve in face_edges
-            .chain(&self.ir.geometry.edges)
-            .filter_map(Edge::curve)
-        {
-            let curve = curve.as_str();
+        let mut push_surface = |requests: &mut Vec<approximation::AheadRequest<'a>>,
+                                surface: &'a str| {
+            if let Some((id, helix)) = self.tables.unsolved_helix_surface(surface) {
+                if seen_helix_surfaces.insert(id) {
+                    helix_surfaces.push((id, helix));
+                }
+                return;
+            }
+            let carrier = self.surfaces.get(surface);
+            let solved = carrier.and_then(|carrier| carrier.geometry.solved());
+            let constructed = self
+                .procedural_surfaces
+                .get(surface)
+                .is_none_or(|procedural| {
+                    let definition = procedural.definition();
+                    will_emit_procedural_surface(solved, definition)
+                        || matches!(definition, ProceduralSurfaceDefinition::Helix { .. })
+                });
+            let supported = carrier.is_none() || solved.is_some_and(geometry::surface_is_supported);
+            if !constructed && !supported && seen_surfaces.insert(surface) {
+                requests.push(approximation::AheadRequest::Surface(surface));
+            }
+        };
+
+        let mut push_curve = |requests: &mut Vec<approximation::AheadRequest<'a>>,
+                              curve: &'a str| {
             let (Some(procedural), Some(carrier)) =
                 (self.procedural_curves.get(curve), self.curves.get(curve))
             else {
-                continue;
+                return;
             };
             let definition = procedural.definition();
             if let Some((id, helix)) = self.tables.unsolved_helix(curve) {
-                if seen.insert(id) {
-                    helices.push((id, helix));
+                if seen_helix_curves.insert(id) {
+                    helix_curves.push((id, helix));
                 }
-                continue;
+                return;
             }
             let constructed = will_emit_procedural_curve(definition)
                 || matches!(definition, ProceduralCurveDefinition::Helix(_))
@@ -4155,18 +4137,88 @@ impl<'a> Builder<'a> {
                     CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
                 );
             if constructed {
+                return;
+            }
+            if matches!(definition, ProceduralCurveDefinition::Intersection { .. })
+                && seen_exact.insert(curve)
+            {
+                requests.push(approximation::AheadRequest::ExactIntersection(curve));
+            }
+            if !geometry::curve_is_supported(&carrier.geometry) && seen_sampled.insert(curve) {
+                requests.push(approximation::AheadRequest::Sampled(curve));
+            }
+        };
+
+        for region in &self.ir.geometry.regions {
+            if self.omitted_prototype_bodies.contains(&region.body) {
                 continue;
             }
-            if matches!(definition, ProceduralCurveDefinition::Intersection { .. }) {
-                exact.push(curve);
-            }
-            if !geometry::curve_is_supported(&carrier.geometry) {
-                sampled.push(curve);
+            let complete = self.children.complete_shells(region);
+            let stated: Vec<ShellId>;
+            let region_shells = match complete {
+                Some(shells) => shells,
+                None => {
+                    stated = region.stated_shells().cloned().collect();
+                    stated.as_slice()
+                }
+            };
+            for shell_id in region_shells {
+                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                    continue;
+                };
+                for face in self.children.stated_shell_faces(&shell.id) {
+                    push_surface(&mut requests, face.surface.as_str());
+                    if let Some(boundary) = face.loops.boundary() {
+                        for loop_id in boundary {
+                            let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                                continue;
+                            };
+                            for coedge_id in lp.coedges() {
+                                let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                let Some(edge) = self.edges.get(coedge.edge.as_str()).copied()
+                                else {
+                                    continue;
+                                };
+                                if let Some(curve) = edge.curve() {
+                                    push_curve(&mut requests, curve.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+                for edge_id in shell.wire_edges() {
+                    if let Some(edge) = self.edges.get(edge_id.as_str()).copied() {
+                        if let Some(curve) = edge.curve() {
+                            push_curve(&mut requests, curve.as_str());
+                        }
+                    }
+                }
             }
         }
-        helices.reverse();
-        self.helix_curves.pending = helices;
-        self.approximations.fit_curves_ahead(&exact, &sampled);
+        for face in &self.ir.geometry.faces {
+            push_surface(&mut requests, face.surface.as_str());
+        }
+        for surface in &self.ir.geometry.surfaces {
+            push_surface(&mut requests, surface.id.as_str());
+        }
+        for edge in &self.ir.geometry.edges {
+            if let Some(curve) = edge.curve() {
+                push_curve(&mut requests, curve.as_str());
+            }
+        }
+        for curve in &self.ir.geometry.curves {
+            push_curve(&mut requests, curve.id.as_str());
+        }
+
+        helix_surfaces.reverse();
+        helix_curves.reverse();
+        self.helix_surfaces.pending = helix_surfaces;
+        self.helix_curves.pending = helix_curves;
+        self.approximations
+            .fit_requests_ahead_with_workers(&requests, workers);
     }
 
     #[cfg(test)]
@@ -4218,7 +4270,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_surface(&mut self, id: &'a str, written: WrittenSurface) {
-        self.surface_refs.insert(id.to_owned(), written);
+        self.surface_refs.insert(id, written);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -4245,7 +4297,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
-        self.curve_refs.insert(id.to_owned(), r);
+        self.curve_refs.insert(id, r);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -4253,7 +4305,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_edge(&mut self, id: &'a str, refs: Vec<Ref>) {
-        self.edge_refs.insert(id.to_owned(), refs);
+        self.edge_refs.insert(id, refs);
     }
 
     fn get_edge_occ(&mut self, id: &'a str, occ: usize) -> Option<Vec<Ref>> {
@@ -4269,7 +4321,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_edge_midpoint(&mut self, id: &'a str, r: Ref) {
-        self.edge_midpoints.insert(id.to_owned(), r);
+        self.edge_midpoints.insert(id, r);
     }
 
     fn get_vertex(&mut self, id: &'a str) -> Option<Ref> {
@@ -4277,15 +4329,15 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_vertex(&mut self, id: &'a str, r: Ref) {
-        self.vertex_refs.insert(id.to_owned(), r);
+        self.vertex_refs.insert(id, r);
     }
 
     fn insert_point(&mut self, id: &'a str, r: Ref) {
-        self.point_refs.insert(id.to_owned(), r);
+        self.point_refs.insert(id, r);
     }
 
     fn insert_face(&mut self, id: &'a str, r: Ref) {
-        self.face_step_refs.insert(id.to_owned(), r);
+        self.face_step_refs.insert(id, r);
     }
 
     fn depth(&self) -> usize {
@@ -4297,7 +4349,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_active_surface(&mut self, id: &'a str) -> bool {
-        self.active_surfaces.insert(id.to_owned())
+        self.active_surfaces.insert(id)
     }
 
     fn remove_active_surface(&mut self, id: &str) {
@@ -4305,7 +4357,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
     }
 
     fn insert_active_curve(&mut self, id: &'a str) -> bool {
-        self.active_curves.insert(id.to_owned())
+        self.active_curves.insert(id)
     }
 
     fn remove_active_curve(&mut self, id: &str) {
@@ -4467,6 +4519,28 @@ impl Builder<'_> {
     fn note_unrepresented(&mut self) {
         use std::sync::atomic::{AtomicBool, Ordering};
 
+        fn count_omitted<'a, T>(
+            items: &'a [T],
+            map: &face_emit::ArenaMap<'a, T>,
+            seen: &[AtomicBool],
+            id: impl Fn(&'a T) -> &'a str,
+        ) -> usize {
+            let dense = map.len() == items.len();
+            items
+                .iter()
+                .enumerate()
+                .filter(|(idx, item)| {
+                    let was_seen = if dense {
+                        seen[*idx].load(Ordering::Relaxed)
+                    } else {
+                        map.index_of(id(item))
+                            .is_some_and(|mapped| seen[mapped].load(Ordering::Relaxed))
+                    };
+                    !was_seen
+                })
+                .count()
+        }
+
         let geometry = &self.ir.geometry;
         let seen_shells: Vec<AtomicBool> = (0..self.shells.len())
             .map(|_| AtomicBool::new(false))
@@ -4561,17 +4635,22 @@ impl Builder<'_> {
         };
 
         let workers = cadmpeg_core::parallelism();
-        if workers > 1 && reachable_faces.len() >= 512 {
+        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
             let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
-            std::thread::scope(|scope| {
-                for chunk in reachable_faces.chunks(chunk_size) {
-                    scope.spawn(move || {
-                        for &face in chunk {
-                            visit_face(face);
-                        }
-                    });
+            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
+        });
+        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let work = || loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(chunk) = chunks.get(idx) else {
+                    break;
+                };
+                for &face in *chunk {
+                    visit_face(face);
                 }
-            });
+            };
+            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
         } else {
             for &face in &reachable_faces {
                 visit_face(face);
@@ -4588,78 +4667,26 @@ impl Builder<'_> {
                     && !self.omitted_prototype_bodies.contains(&body.id)
             })
             .count();
-        let omitted_shells = self
-            .ir
-            .geometry
-            .shells
-            .iter()
-            .filter(|shell| {
-                tables
-                    .shells
-                    .index_of(shell.id.as_str())
-                    .is_none_or(|idx| !seen_shells[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_faces = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| {
-                tables
-                    .faces
-                    .index_of(face.id.as_str())
-                    .is_none_or(|idx| !seen_faces[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_loops = self
-            .ir
-            .geometry
-            .loops
-            .iter()
-            .filter(|loop_| {
-                tables
-                    .loops
-                    .index_of(loop_.id.as_str())
-                    .is_none_or(|idx| !seen_loops[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_coedges = self
-            .ir
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| {
-                tables
-                    .coedges
-                    .index_of(coedge.id.as_str())
-                    .is_none_or(|idx| !seen_coedges[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_edges = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| {
-                tables
-                    .edges
-                    .index_of(edge.id.as_str())
-                    .is_none_or(|idx| !seen_edges[idx].load(Ordering::Relaxed))
-            })
-            .count();
-        let omitted_vertices = self
-            .ir
-            .geometry
-            .vertices
-            .iter()
-            .filter(|vertex| {
-                tables
-                    .vertices
-                    .index_of(vertex.id.as_str())
-                    .is_none_or(|idx| !seen_vertices[idx].load(Ordering::Relaxed))
-            })
-            .count();
+        let omitted_shells = count_omitted(&geometry.shells, &tables.shells, &seen_shells, |s| {
+            s.id.as_str()
+        });
+        let omitted_faces = count_omitted(&geometry.faces, &tables.faces, &seen_faces, |f| {
+            f.id.as_str()
+        });
+        let omitted_loops = count_omitted(&geometry.loops, &tables.loops, &seen_loops, |l| {
+            l.id.as_str()
+        });
+        let omitted_coedges =
+            count_omitted(&geometry.coedges, &tables.coedges, &seen_coedges, |c| {
+                c.id.as_str()
+            });
+        let omitted_edges = count_omitted(&geometry.edges, &tables.edges, &seen_edges, |e| {
+            e.id.as_str()
+        });
+        let omitted_vertices =
+            count_omitted(&geometry.vertices, &tables.vertices, &seen_vertices, |v| {
+                v.id.as_str()
+            });
         let omitted_topology = [
             ("body", omitted_bodies),
             ("shell", omitted_shells),
@@ -4809,7 +4836,7 @@ impl Builder<'_> {
                         |edge| {
                             self.edge_refs
                                 .contains_key(edge)
-                                .then(|| edge_curves.get(edge).map(|curve| (*curve).to_owned()))
+                                .then(|| edge_curves.get(edge).copied())
                                 .flatten()
                         },
                     )
@@ -5339,7 +5366,8 @@ impl Builder<'_> {
                 ),
             );
         }
-        let mut bindings_by_appearance = HashMap::<&AppearanceId, Vec<&AppearanceBinding>>::new();
+        let mut bindings_by_appearance =
+            FastMap::<&AppearanceId, Vec<&AppearanceBinding>>::default();
         for binding in &self.ir.model.appearance_bindings {
             bindings_by_appearance
                 .entry(&binding.appearance)

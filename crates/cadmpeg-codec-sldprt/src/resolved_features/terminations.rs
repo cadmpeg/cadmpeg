@@ -196,13 +196,14 @@ impl Termination {
 }
 
 /// One extrusion end spec in a feature-input lane: the lane's index, the
-/// anchor's offset in its payload, and whether the reversal word at anchor
-/// +12 is `1`.
+/// anchor's offset in its payload, whether the reversal word at anchor +12
+/// is `1`, and whether the Boolean word at anchor +8 is `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EndSpecAnchor {
     pub(crate) lane: usize,
     pub(crate) offset: usize,
     pub(crate) reversed: bool,
+    pub(crate) outside: bool,
 }
 
 /// What the end specs of every lane say of each extrusion record, by record
@@ -241,6 +242,9 @@ pub(crate) struct EndSpec {
     pub(crate) termination: Option<Termination>,
     /// Whether the reversal word is `1`, where the termination has a side.
     pub(crate) reversed: bool,
+    /// Whether the Boolean word is `1` in every lane: a cut then removes
+    /// the material outside its profile.
+    pub(crate) outside: bool,
     /// The unit travel of the first direction of a blind end spec, in model
     /// coordinates, that its depth dimension stores in every lane that
     /// stores one.
@@ -257,6 +261,7 @@ impl EndSpec {
         if unread {
             self.termination.clone_from(&base.termination);
             self.reversed = base.reversed;
+            self.outside = base.outside;
             self.travel = base.travel;
         }
         unread
@@ -291,6 +296,11 @@ pub(crate) fn extrusion_end_specs(
                         .iter()
                         .all(|anchor| anchor.is_some_and(|anchor| anchor.reversed))
                 });
+            let outside = anchors.get(&record).is_some_and(|anchors| {
+                anchors
+                    .iter()
+                    .all(|anchor| anchor.is_some_and(|anchor| anchor.outside))
+            });
             let blind = matches!(
                 termination,
                 Some(Termination::Blind { .. } | Termination::BlindTwoDirections { .. })
@@ -306,6 +316,7 @@ pub(crate) fn extrusion_end_specs(
                 start,
                 termination,
                 reversed,
+                outside,
                 travel,
             };
             (record, spec)
@@ -596,6 +607,10 @@ fn end_specs(
                         reversed: View::u32_le_at(
                             &lane.native_payload,
                             offset + end_spec::REVERSAL,
+                        ) == Some(1),
+                        outside: View::u32_le_at(
+                            &lane.native_payload,
+                            offset + end_spec::BOOLEAN_WORD,
                         ) == Some(1),
                     };
                     candidates.push((candidate, Some(anchor), travel));

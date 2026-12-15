@@ -98,6 +98,9 @@ pub(crate) struct PathResolver<'a> {
     /// scope, or a configuration selected for a prototype that has no scope
     /// of its own.
     passed_over: Cell<bool>,
+    /// The configuration that applies in place of every other one of its
+    /// scope.
+    requested: Option<&'a ConfigurationId>,
 }
 
 impl<'a> PathResolver<'a> {
@@ -107,8 +110,30 @@ impl<'a> PathResolver<'a> {
             occurrences: &ir.model.occurrences,
             definitions: &ir.model.product_definitions,
             passed_over: Cell::new(false),
+            requested: None,
         }
     }
+
+    /// The requested configuration where it is one of `scope`.
+    fn requested_in(&self, scope: &DesignScope) -> Option<ConfigurationId> {
+        self.requested
+            .filter(|requested| self.holds(scope, requested))
+            .cloned()
+    }
+}
+
+/// One occurrence of a path, resolved through the configuration of its
+/// scope that applies to it (§4, §5.11).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedOccurrence {
+    /// The prototype in force.
+    pub prototype: ProductDefinitionId,
+    /// The occurrence's placement in its parent's coordinates.
+    pub transform: Option<Transform>,
+    /// The occurrence's own visibility; `None` where nothing states it.
+    pub visible: Option<bool>,
+    /// The occurrence's own suppression; `None` where nothing states it.
+    pub suppressed: Option<bool>,
 }
 
 /// What the instance at a path shows (§8, part 9): the prototype in force
@@ -160,6 +185,40 @@ fn same_record(item: &PresentationItem, entity: &AppearanceTarget) -> bool {
 }
 
 impl CadIr {
+    /// Resolves each occurrence of `path`, outermost first, as
+    /// [`CadIr::effective_transform`] does. `configuration` applies in
+    /// place of the configuration its scope would otherwise apply, to each
+    /// occurrence whose scope holds it. `None` where a step is `Native` or
+    /// names an occurrence the document does not hold.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::effective_transform`].
+    pub fn resolved_occurrences(
+        &self,
+        path: &OccurrencePath,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<Vec<ResolvedOccurrence>>, EditError> {
+        let resolver = PathResolver {
+            requested: configuration,
+            ..PathResolver::of(self)
+        };
+        let Some((levels, ids)) = resolver.levels(path)? else {
+            return Ok(None);
+        };
+        let mut resolved = Vec::with_capacity(levels.len());
+        for at in 0..levels.len() {
+            let occurrence = resolver.resolve_level(&levels, &ids, at)?;
+            resolved.push(ResolvedOccurrence {
+                prototype: levels[at].prototype.clone(),
+                transform: occurrence.transform,
+                visible: occurrence.visible,
+                suppressed: occurrence.suppressed,
+            });
+        }
+        Ok(Some(resolved))
+    }
+
     /// Whether the instance is suppressed or a definition it uses is inactive.
     ///
     /// # Errors
@@ -1015,7 +1074,9 @@ impl PathResolver<'_> {
             };
             let parent = levels.last();
             let scope = self.owning_scope(occurrence, parent.and_then(|level| level.scope));
+            let requested = scope.and_then(|scope| self.requested_in(scope));
             let configuration = match parent {
+                _ if requested.is_some() => requested,
                 None => scope.and_then(|scope| scope.active_configuration.clone()),
                 Some(parent) => {
                     self.applies_below(parent, path.0[at - 1].configuration.as_ref(), scope)?

@@ -14,7 +14,7 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
-use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_local};
+use surface_local::{nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_point_only};
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
@@ -72,10 +72,10 @@ mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
 mod surface_local;
-pub(crate) use spine_rolling_ball::with_section_memo;
+pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
-    spine_rolling_ball_domain,
+    spine_rolling_ball_domain, surface_intersection_point_near,
 };
 mod sweep_law;
 #[cfg(test)]
@@ -160,31 +160,37 @@ pub fn analytic_surface_parameters_solved(
     geometry: &SolvedSurfaceGeometry,
     point: Point3,
 ) -> Option<FinitePoint2> {
+    let project = |origin: Point3, direction: Vector3| {
+        crate::math::sum::finite_dot(
+            [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z],
+            [
+                direction.x,
+                direction.y,
+                direction.z,
+                direction.x,
+                direction.y,
+                direction.z,
+            ],
+        )
+        .ok()
+    };
     let components = |origin: Point3, axis: Vector3, reference: Vector3| {
-        let project = |direction: Vector3| {
-            crate::math::sum::finite_dot(
-                [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z],
-                [
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                    direction.x,
-                    direction.y,
-                    direction.z,
-                ],
-            )
-            .ok()
-        };
         let transverse = axis.cross(reference);
-        (project(reference), project(transverse), project(axis))
+        (
+            project(origin, reference),
+            project(origin, transverse),
+            project(origin, axis),
+        )
     };
     let finite = ExtendedReal::from_finite;
     match geometry {
         SolvedSurfaceGeometry::Plane(plane_surface) => {
             let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let (u, v, _) = components(origin, *normal, *u_axis);
+            let normal = *plane_surface.frame().axis().as_raw();
+            let u_axis = *plane_surface.frame().reference().as_raw();
+            let v_axis = normal.cross(u_axis);
+            let u = project(origin, u_axis);
+            let v = project(origin, v_axis);
             Some(FinitePoint2::from_coordinates(u?, v?))
         }
         SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
@@ -734,6 +740,7 @@ fn refine_nurbs_surface_parameters<'a>(
                         surface,
                         parameters,
                         accepted_local.take(),
+                        None,
                     );
                     current_local = local;
                     partials
@@ -1413,6 +1420,7 @@ pub fn nurbs_surface_parameter_within_nonnegative_tolerance_with_budget(
 }
 
 /// `base + Σ factorᵢ · directionᵢ` in model space.
+#[inline]
 fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
     let [x, y, z] = plain_offset(base, terms);
     Point3::new(
@@ -1423,6 +1431,8 @@ fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
 }
 
 /// One coordinate of [`offset`] through `product_sum`.
+#[cold]
+#[inline(never)]
 fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) -> f64) -> f64 {
     match crate::math::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
@@ -1443,30 +1453,49 @@ fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) ->
 /// it, by the same products, partial sums and range tests; none where that
 /// pass replays the coordinate or a factor is not finite. A settled sum is
 /// the value its scaled form states, and an exact zero is positive.
+#[inline]
 fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
     let mut sum = [0.0_f64; 3];
     let mut largest = [0.0_f64; 3];
     let mut settled = [true; 3];
-    let mut add = |factor: f64, components: [f64; 3]| {
+    let base_coords = [base.x, base.y, base.z];
+    for axis in 0..3 {
+        let component = base_coords[axis];
+        if !component.is_finite() {
+            settled[axis] = false;
+        } else if component != 0.0 {
+            settled[axis] = component.is_normal();
+            sum[axis] = component;
+            largest[axis] = component.abs();
+        }
+    }
+    for &(factor, vector) in terms {
+        if !factor.is_finite() {
+            return [None; 3];
+        }
+        if factor == 0.0 {
+            settled[0] &= vector.x.is_finite();
+            settled[1] &= vector.y.is_finite();
+            settled[2] &= vector.z.is_finite();
+            continue;
+        }
+        let factor_normal = factor.is_normal();
+        let components = [vector.x, vector.y, vector.z];
         for axis in 0..3 {
             let component = components[axis];
-            if !factor.is_finite() || !component.is_finite() {
+            if !component.is_finite() {
                 settled[axis] = false;
                 continue;
             }
-            if factor == 0.0 || component == 0.0 {
+            if component == 0.0 {
                 continue;
             }
             let product = factor * component;
-            settled[axis] &= factor.is_normal() && product.is_normal();
+            settled[axis] &= factor_normal && product.is_normal();
             sum[axis] += product;
             largest[axis] = largest[axis].max(product.abs());
             settled[axis] &= sum[axis].is_finite();
         }
-    };
-    add(1.0, [base.x, base.y, base.z]);
-    for (factor, vector) in terms {
-        add(*factor, [vector.x, vector.y, vector.z]);
     }
     std::array::from_fn(|axis| {
         let (sum, largest) = (sum[axis], largest[axis]);
@@ -5820,8 +5849,7 @@ fn surface_point_evaluation(
     let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            nurbs_surface_local(scratch, nurbs, u, v).map(|local| {
-                let [point_x, point_y, point_z] = local.point;
+            nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
                 FinitePoint3::from_coordinates(point_x, point_y, point_z)
             })
         }

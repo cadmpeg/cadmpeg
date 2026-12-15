@@ -4264,7 +4264,7 @@ Parsed by:
 | 0 | 2 | `class` | `bytes[2]` | little | spec | The direct form uses the declaration's final `_c` bytes as its anchor |
 | 2 | 2 | `zero_after_class` | `bytes[2]` | little | spec | Anchor +2 is zero |
 | 4 | 4 | `direction_count` | `u32` | little | spec | The little-endian u32 at anchor +4 is the direction count |
-| 8 | 4 | `boolean_word` | `u32` | little | spec | Anchor +8 is a little-endian u32 Boolean word |
+| 8 | 4 | `boolean_word` | `u32` | little | spec | In a cut, `1` removes the material outside the profile and `0` the material inside it. |
 | 12 | 4 | `reversal` | `u32` | little | spec | anchor +12 is the little-endian u32 reversal flag |
 | 16 | 2 | `zero_before_codes` | `u16` | little | spec | anchor +16 is a zero u16 · value `0` |
 | 18 | 4 | `first_code` | `u32` | little | spec | The little-endian u32 first-direction termination code is at anchor +18 |
@@ -5460,6 +5460,80 @@ Parsed by:
 | 0 | 20 | `leading_zeros` | `bytes[20]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
 | 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes · value `1` |
 | 24 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
+
+## `circular_identity_short_tail`
+
+Spec §2.3 · layout: byte offsets · size: 6 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/idrep.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `instance` | `u32` | little | spec | little-endian u32 instance number and u16 zero |
+| 4 | 2 | `zero` | `u16` | little | spec | little-endian u32 instance number and u16 zero · value `0` |
+
+## `referenced_sketch_chain_words`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first` | `u32` | little | spec | two equal little-endian u32 words |
+| 4 | 4 | `second` | `u32` | little | spec | two equal little-endian u32 words |
+
+## `pattern_body_identifier_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff`, eight zero bytes, and one native byte · value `4294967295` |
+| 4 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes, and one native byte |
+| 12 | 1 | `native_byte` | `u8` | little | spec | one native byte |
+
+## `dimension_handle_sentinel`
+
+Spec §Dimension display objects · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | ends with a zero byte, little-endian i32 `-1` and six zero bytes |
+| 1 | 4 | `sentinel` | `i32` | little | spec | little-endian i32 `-1` and six zero bytes |
+| 5 | 6 | `zeros` | `bytes[6]` | little | spec | six zero bytes |
+
+## `circular_axis_end`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 2 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | — | spec | the tail's zero byte |
+| 1 | 1 | `flag` | `u8` | — | spec | its separate flag byte (`0` or `1`) |
+
+## `circular_body_end_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `marker` | `bytes[8]` | little | spec | existing eight-byte circular end marker |
+| 8 | 4 | `row_count` | `u32` | little | spec | a little-endian u32 row count |
 
 ## Not tabulated
 

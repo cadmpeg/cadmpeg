@@ -79,7 +79,6 @@ use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -90,17 +89,26 @@ use crate::layout::canvas_scope_typed_tail as typed_canvas_tail;
 use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
-use crate::layout::thread_hole_companion_tail as thread_companion_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
-use crate::records::feature::assembly;
-use crate::records::feature::coil;
-use crate::records::feature::direct_face;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::metastream::IndexedRecordOffsets;
+use crate::records::feature::scope_layout::{
+    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid,
+    typed_scope_previous_history_offset, OrdinaryRigidGroupTail, RigidGroupLayout,
+};
+use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
+
+/// Which prerequisites product depth needs from Design streams and `.smbh` headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PrereqMode {
+    GeometryOnly,
+    NonHistoryDesign,
+    #[default]
+    FullDesign,
+}
 
 /// Design records that parameter-scope decoding reads.
 #[derive(Debug, Clone, Copy, Default)]
@@ -132,15 +140,16 @@ pub(crate) fn decode_parameter_scopes(
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
 ) -> Result<DecodedParameterScopes, CodecError> {
-    decode_parameter_scopes_for(ctx, scan, sources, false)
+    decode_parameter_scopes_with_mode(ctx, scan, sources, PrereqMode::FullDesign)
 }
 
-/// At geometry depth, retain the scopes that place occurrences or supply model assets.
-pub(crate) fn decode_parameter_scopes_for(
+/// Decode parameter scopes according to `mode`, parallelizing both across streams
+/// and across candidate header chunks inside each stream.
+pub(crate) fn decode_parameter_scopes_with_mode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
-    geometry_only: bool,
+    mode: PrereqMode,
 ) -> Result<DecodedParameterScopes, CodecError> {
     let mut given_up = Vec::new();
     let mut out = Vec::new();
@@ -152,9 +161,9 @@ pub(crate) fn decode_parameter_scopes_for(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
     let mut done = 0;
-    if !geometry_only && entries.len() > 1 {
+    if entries.len() > 1 {
         let results = ctx.fork_each(cadmpeg_core::parallelism(), &entries, |ctx, entry| {
-            read_streams(ctx, scan, sources, false, std::slice::from_ref(entry)).ok()
+            read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)).ok()
         });
         for result in results {
             if !ctx.commit_fork(&result) {
@@ -169,7 +178,7 @@ pub(crate) fn decode_parameter_scopes_for(
         }
     }
     if done < entries.len() {
-        let part = read_streams(ctx, scan, sources, geometry_only, &entries[done..])?;
+        let part = read_streams(ctx, scan, sources, mode, &entries[done..])?;
         given_up.extend(part.given_up);
         out.extend(part.scopes);
         losses.extend(part.losses);
@@ -193,28 +202,96 @@ pub(crate) fn decode_parameter_scopes_for(
     })
 }
 
+fn should_keep_scope(
+    mode: PrereqMode,
+    kind: &scope::DesignFeatureKind,
+    record_index: u32,
+    owner_targets: &HashSet<u32>,
+) -> bool {
+    use scope::DesignFeatureKind as Kind;
+    match mode {
+        PrereqMode::FullDesign => true,
+        PrereqMode::GeometryOnly => matches!(
+            kind,
+            Kind::ComponentInsert
+                | Kind::Assemble
+                | Kind::AsBuilt
+                | Kind::CopyPaste
+                | Kind::DerivedInstance
+                | Kind::RPattern
+                | Kind::RectangularPattern
+                | Kind::Canvas
+                | Kind::Decal
+        ),
+        PrereqMode::NonHistoryDesign => {
+            owner_targets.contains(&record_index)
+                || matches!(
+                    kind,
+                    Kind::ComponentInsert
+                        | Kind::Assemble
+                        | Kind::AsBuilt
+                        | Kind::CopyPaste
+                        | Kind::DerivedInstance
+                        | Kind::RPattern
+                        | Kind::RectangularPattern
+                        | Kind::Canvas
+                        | Kind::Decal
+                        | Kind::JointOrigin
+                        | Kind::MotionLink
+                        | Kind::GeometricRelationship
+                        | Kind::WorkAxis
+                )
+        }
+    }
+}
+
+struct StreamScopeContext<'a> {
+    scan: &'a ContainerScan<'a>,
+    entry_name: &'a str,
+    stream_view: cadmpeg_core::decode::View<'a>,
+    bytes: &'a [u8],
+    stream: &'a str,
+    records: &'a IndexedRecordOffsets,
+    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
+    axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
+    split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
+    paste_nodes: &'a super::base_feature::PasteNodes,
+    mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
+    placement_owners:
+        &'a std::sync::OnceLock<Vec<crate::records::parameters::DesignParameterOwner>>,
+    sources: &'a ParameterScopeSources<'a>,
+    mode: PrereqMode,
+    owner_targets: &'a HashSet<u32>,
+}
+
+#[derive(Default)]
+struct HeaderChunkOutput {
+    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+    scopes: Vec<DesignParameterScope>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
+    direct_joint_origin_offsets: HashSet<u64>,
+}
+
 fn read_streams(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
-    geometry_only: bool,
+    mode: PrereqMode,
     entries: &[&cadmpeg_core::ContainerEntry],
 ) -> Result<DecodedParameterScopes, CodecError> {
-    use scope::DesignFeatureKind as Kind;
-    let &ParameterScopeSources {
-        entities,
+    let ParameterScopeSources {
         types,
-        parameters,
         parameter_owners,
-        component_occurrences,
-        recipes,
-        sheet_metal_settings: _,
-    } = sources;
+        ..
+    } = *sources;
     let mut given_up = Vec::new();
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
-    let mut placement_owners = None;
+    let full_history_payloads = mode == PrereqMode::FullDesign;
     for &entry in entries {
         let stream_scope_start = out.len();
         let stream_view = scan
@@ -222,6 +299,15 @@ fn read_streams(
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
         let bytes = stream_view.window();
         let stream = crate::ids::native_scope(&entry.name);
+        let owner_targets = if mode == PrereqMode::NonHistoryDesign {
+            parameter_owners
+                .iter()
+                .filter(|owner| native_stream(owner.id()) == Some(stream.as_str()))
+                .map(crate::records::parameters::DesignParameterOwner::scope_record_index)
+                .collect::<HashSet<_>>()
+        } else {
+            HashSet::new()
+        };
         let records = IndexedRecordOffsets::build(bytes);
         let stream_types = crate::design::decode::meta::stream_types_by_entity(types, &entry.name);
         let class_types =
@@ -230,17 +316,23 @@ fn read_streams(
             .iter()
             .map(|(code, row)| (*code, (row.type_guid.as_str(), row.version)))
             .collect::<HashMap<_, _>>();
-        let body_owners = timeline_body_owners(bytes, &records, class_types.values().copied());
-        let needs_browser_metadata = body_owners
-            .values()
-            .flatten()
-            .any(TimelineBodyOwner::keeps_sources);
-        let metadata = if needs_browser_metadata
-            || class_types.values().any(|row| {
-                row.type_guid.as_str().eq_ignore_ascii_case(
-                    crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
-                )
-            }) {
+        let body_owners = if full_history_payloads {
+            timeline_body_owners(bytes, &records, class_types.values().copied())
+        } else {
+            HashMap::new()
+        };
+        let needs_browser_metadata = full_history_payloads
+            && body_owners
+                .values()
+                .flatten()
+                .any(TimelineBodyOwner::keeps_sources);
+        let metadata = if full_history_payloads
+            && (needs_browser_metadata
+                || class_types.values().any(|row| {
+                    row.type_guid.as_str().eq_ignore_ascii_case(
+                        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                    )
+                })) {
             crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
                 .ok()
                 .flatten()
@@ -285,12 +377,14 @@ fn read_streams(
         };
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut mesh_scope_ranges = HashMap::new();
-        if class_types.values().any(|info| {
-            !info.entities.is_empty()
-                && crate::records::feature::mesh_face_groups::SCOPE_TYPES
-                    .iter()
-                    .any(|(guid, _, _)| info.type_guid.as_str().eq_ignore_ascii_case(guid))
-        }) {
+        if full_history_payloads
+            && class_types.values().any(|info| {
+                !info.entities.is_empty()
+                    && crate::records::feature::mesh_face_groups::SCOPE_TYPES
+                        .iter()
+                        .any(|(guid, _, _)| info.type_guid.as_str().eq_ignore_ascii_case(guid))
+            })
+        {
             if let Some(meta) =
                 crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
             {
@@ -309,885 +403,54 @@ fn read_streams(
                 }
             }
         }
-        for header in parameter_scope_candidate_headers(bytes, &records)? {
-            let Some(mut scope) = parse_parameter_scope_with_type_guid(
-                bytes,
-                &records,
-                header.record_index,
-                &header.class_tag,
-                header.byte_offset,
-                header
-                    .class_tag
-                    .as_str()
-                    .parse::<u32>()
-                    .ok()
-                    .and_then(|tag| class_types.get(&tag))
-                    .map(|row| row.type_guid.as_str()),
-            )?
-            else {
-                if let Some((tail_length, end)) = unparsed_rigid_group_frame(
-                    bytes,
-                    &records,
-                    header.record_index,
-                    header.byte_offset,
-                ) {
-                    let start = usize::try_from(header.byte_offset)
-                        .map_err(|_| CodecError::malformed("F3D rigid-group frame offset"))?;
-                    let mut frames = Vec::new();
-                    crate::design::decode::record::RecordFrame::new(&entry.name, start, end)
-                        .give_up(
-                            cadmpeg_ir::unknown::part::Cause::Undecoded,
-                            format_args!("Design rigid-group frame {} in {} at {} has no admitted layout ({tail_length}-byte tail).", header.record_index, entry.name, header.byte_offset),
-                            &mut frames,
-                        );
-                    given_up.extend(crate::design::decode::record::give_up_frames(
-                        ctx, scan, frames,
-                    )?);
+        let placement_owners = std::sync::OnceLock::new();
+        let stream_ctx = StreamScopeContext {
+            scan,
+            entry_name: &entry.name,
+            stream_view,
+            bytes,
+            stream: &stream,
+            records: &records,
+            stream_types: &stream_types,
+            class_types: &class_types,
+            axis_classes: &axis_classes,
+            body_owners: &body_owners,
+            split_face_frames: &split_face_frames,
+            paste_nodes: &paste_nodes,
+            mesh_scope_ranges: &mesh_scope_ranges,
+            placement_owners: &placement_owners,
+            sources,
+            mode,
+            owner_targets: &owner_targets,
+        };
+        let headers = parameter_scope_candidate_headers(bytes, &records)?;
+        let mut done_chunks = 0usize;
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && headers.len() >= 32 {
+            let chunks = headers.chunks(32).collect::<Vec<_>>();
+            let forks = ctx.fork_each(workers, &chunks, |local_ctx, chunk| {
+                decode_header_chunk(local_ctx, &stream_ctx, chunk).ok()
+            });
+            for fork in forks {
+                if !ctx.commit_fork(&fork) {
+                    break;
                 }
-                continue;
-            };
-            if geometry_only
-                && !matches!(
-                    scope.kind(),
-                    Kind::ComponentInsert
-                        | Kind::Assemble
-                        | Kind::AsBuilt
-                        | Kind::CopyPaste
-                        | Kind::DerivedInstance
-                        | Kind::RPattern
-                        | Kind::RectangularPattern
-                        | Kind::Canvas
-                        | Kind::Decal
-                )
-            {
-                continue;
+                let mut chunk_out = fork.value;
+                given_up.append(&mut chunk_out.given_up);
+                out.append(&mut chunk_out.scopes);
+                losses.append(&mut chunk_out.losses);
+                work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
+                direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
+                done_chunks += 1;
             }
-            // Alignment and component-pattern scopes prove their occurrence
-            // paths with parameter-owner backlinks. Read those headers only
-            // when the model has carriers that can use them.
-            if geometry_only
-                && placement_owners.is_none()
-                && !component_occurrences.is_empty()
-                && matches!(
-                    scope.kind(),
-                    Kind::Assemble | Kind::AsBuilt | Kind::RPattern | Kind::RectangularPattern
-                )
-            {
-                placement_owners = Some(crate::design::decode::parameters::placement_owners(scan)?);
-            }
-            let parameter_owners = placement_owners.as_deref().unwrap_or(parameter_owners);
-            if mesh_scope_ranges
-                .get(&u64::from(scope.record_index))
-                .is_some_and(|(start, _)| u64::try_from(*start).ok() != Some(scope.byte_offset()))
-            {
-                continue;
-            }
-            scope.id =
-                design_record_id(&entry.name, ":design-parameter-scope#", scope.byte_offset());
-            if scope.kind() == scope::DesignFeatureKind::Extrude
-                && scope.extrude_prologue().is_none()
-            {
-                let start = usize::try_from(scope.byte_offset())
-                    .map_err(|_| CodecError::malformed("F3D Extrude scope offset"))?;
-                let count_at = usize::try_from(scope.reference_count_offset())
-                    .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
-                losses.push(super::extrude::extrude_prologue_loss(
-                    bytes,
-                    start,
-                    count_at,
-                    &scope
-                        .reference_members()
-                        .values()
-                        .copied()
-                        .collect::<Vec<_>>(),
-                ));
-            }
-            if scope.companion_suppressed.is_some() {
-                losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
-            }
-            let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
-            if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
-                let construction =
-                    super::boundary_fill::decode(ctx, stream_view, &scope, &stream_types)?;
-                if let scope::DesignScopePayloadMut::BoundaryFill(slot) = scope.payload_mut() {
-                    slot.prefix = construction;
-                }
-            }
-            if let scope::DesignScopePayload::SilhouetteSplit(_) = scope.payload() {
-                let operation = super::silhouette_split::decode(
-                    ctx,
-                    bytes,
-                    &records,
-                    &scope,
-                    &stream_types,
-                    &mut losses,
-                )?;
-                if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
-                    *slot = operation;
-                }
-            }
-            if matches!(
-                scope.kind(),
-                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
-            ) {
-                let operation = super::rib::decode(bytes, &scope, &stream_types);
-                if let scope::DesignScopePayloadMut::Rib(slot)
-                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
-                {
-                    *slot = operation;
-                }
-            }
-            if scope.kind() == scope::DesignFeatureKind::UnStitch {
-                let operation = super::unstitch::decode(bytes, &scope);
-                if let scope::DesignScopePayloadMut::UnStitch(slot) = scope.payload_mut() {
-                    *slot = operation;
-                }
-            }
-            let face_groups = super::mesh_face_groups::decode_prefix(
-                ctx,
-                bytes,
-                &scope,
-                class_types.get(&scope.class_tag.code()).copied(),
-                mesh_scope_ranges
-                    .get(&u64::from(scope.record_index))
-                    .copied(),
-            )?;
-            match scope.payload_mut() {
-                scope::DesignScopePayloadMut::GenerateFaceGroups(slot)
-                | scope::DesignScopePayloadMut::CombineFaceGroups(slot) => *slot = face_groups,
-                _ => {}
-            }
-            if type_info
-                .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
-            {
-                scope.captured_positions =
-                    super::position::decode(ctx, bytes, &records, &scope, &stream_types)?;
-                if scope.captured_positions.is_none() {
-                    losses.push(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-                        "Position scope {} has no admitted captured-position envelope; the decoder retains its native scope.", scope.id
-                    )));
-                }
-            }
-            let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
-            let selection =
-                super::super::patch::surface_patch_selection(ctx, bytes, &scope, type_info)?;
-            if let scope::DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
-                patch.normal = normal;
-                patch.selection = selection;
-            }
-            let emboss = exact_emboss_construction(ctx, bytes, &scope)?;
-            if let scope::DesignScopePayloadMut::Emboss(slot) = scope.payload_mut() {
-                *slot = emboss;
-            }
-            let path_pattern = super::path_pattern::exact_path_pattern_settings(
-                bytes,
-                &records,
-                &scope,
-                &class_types,
-            );
-            if let scope::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
-                *slot = path_pattern;
-            }
-            if let Some(loss) = extrude_extent_native_loss(&scope) {
-                losses.push(loss);
-            }
-            super::split::decode_split_tool_extension(bytes, &mut scope, &mut losses);
-            bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
-            bind_hem_operation_from_parameters(bytes, &mut scope, parameters, parameter_owners);
-            if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sketch) {
-                let start = usize::try_from(scope.byte_offset()).ok();
-                let end = usize::try_from(scope.paired_byte_offset()).ok();
-                let frame = start
-                    .zip(end)
-                    .and_then(|(start, end)| bytes.get(start..end));
-                if let Some((entity, relative_offset)) = frame.and_then(|frame| {
-                    sketch_scope_entity(
-                        bytes,
-                        frame,
-                        scope.record_index,
-                        &stream,
-                        entities,
-                        &records,
-                    )
-                }) {
-                    let Some(entity_reference_offset) = scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(relative_offset))
-                    else {
-                        continue;
-                    };
-                    if let scope::DesignScopePayloadMut::Sketch(slot) = scope.payload_mut() {
-                        let entity_id = entity.entity_id.clone();
-                        *slot = Some(scope::DesignSketchEntityBinding {
-                            entity_id,
-                            entity_reference_offset,
-                        });
-                    }
-                }
-            }
-            if scope.kind() == scope::DesignFeatureKind::WorkPlane {
-                if let Some((frame, inferred_axes)) =
-                    exact_work_plane_frame(bytes, &records, &scope)
-                {
-                    if inferred_axes != [0, 0] {
-                        work_plane_inferred_axes
-                            .insert(scope.id.clone(), (frame.transform_offset, inferred_axes));
-                    }
-                    if let scope::DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                        *slot = Some(scope::DesignWorkPlaneTransform {
-                            work_plane_transform: frame.transform,
-                            work_plane_transform_offset: frame.transform_offset,
-                            reference: frame.reference.map(|(record_index, offset)| {
-                                scope::DesignWorkPlaneReference {
-                                    work_plane_reference: record_index,
-                                    work_plane_reference_offset: offset,
-                                }
-                            }),
-                            work_plane_construction: None,
-                            input_selections: None,
-                        });
-                    }
-                }
-            }
-            if scope.kind() == scope::DesignFeatureKind::WorkAxis {
-                let evidence = super::work_axes::decode_work_axis(
-                    ctx,
-                    stream_view,
-                    &records,
-                    &scope,
-                    &entry.name,
-                    super::work_axes::WorkAxisRegistrations {
-                        entities: &stream_types,
-                        classes: &axis_classes,
-                    },
-                    &mut given_up,
-                )?;
-                if let scope::DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() {
-                    *slot = Some(evidence);
-                }
-            }
-            if scope.kind() == scope::DesignFeatureKind::JointOrigin {
-                let framed =
-                    match direct_joint_origin_frame(bytes, &records, &scope, &stream_types) {
-                        Some((frame, carrier)) => {
-                            direct_joint_origin_offsets.insert(scope.byte_offset());
-                            Some((frame, Some(carrier)))
-                        }
-                        None => exact_joint_origin_frame(bytes, &records, &scope)
-                            .map(|frame| (frame, None)),
-                    };
-                if let Some((frame, carrier)) = framed {
-                    if let scope::DesignScopePayloadMut::JointOrigin(slot) = scope.payload_mut() {
-                        *slot = Some(scope::DesignJointOriginTransform {
-                            joint_origin_transform: frame.transform,
-                            joint_origin_transform_offset: frame.transform_offset,
-                            carrier,
-                            reference: frame.reference.map(|(record_index, offset)| {
-                                scope::DesignJointOriginReference {
-                                    joint_origin_reference: record_index,
-                                    joint_origin_reference_offset: offset,
-                                }
-                            }),
-                        });
-                    }
-                }
-            }
-            {
-                let construction =
-                    exact_work_point_construction(bytes, &records, &scope, &stream_types);
-                if let scope::DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_hole_construction(
-                    ctx,
-                    bytes,
-                    &records,
-                    &scope,
-                    &stream_types,
-                    &scope::DesignFeatureKind::Hole,
-                )?;
-                let extent = super::hole::hole_extent(
-                    bytes,
-                    &scope,
-                    scope
-                        .class_tag
-                        .as_str()
-                        .parse::<u32>()
-                        .ok()
-                        .and_then(|tag| class_types.get(&tag))
-                        .map(|row| row.version),
-                );
-                if let scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
-                    slot.point = construction.map(|hole| {
-                        losses.extend(hole.input_loss);
-                        hole.construction
-                    });
-                    slot.extent = extent;
-                }
-            }
-            if let Some(placement) = exact_coil_placement(ctx, bytes, &records, &scope, recipes)? {
-                if let scope::DesignScopePayloadMut::SpirePrimitive(slot)
-                | scope::DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut()
-                {
-                    slot.get_or_insert_with(Default::default).placement = Some(placement);
-                }
-            }
-            if let Some(construction) =
-                super::sphere::decode(bytes, &records, &scope, parameter_owners, parameters)
-                    .map(crate::records::feature::primitives::DesignSolidPrimitive::Sphere)
-                    .or_else(|| exact_solid_primitive(bytes, &records, &scope, parameter_owners))
-            {
-                match (scope.payload_mut(), construction) {
-                    (
-                        scope::DesignScopePayloadMut::SpherePrimitive(slot),
-                        crate::records::feature::primitives::DesignSolidPrimitive::Sphere(value),
-                    ) => *slot = Some(value),
-                    (
-                        scope::DesignScopePayloadMut::TorusPrimitive(slot),
-                        crate::records::feature::primitives::DesignSolidPrimitive::Torus(value),
-                    ) => *slot = Some(value),
-                    (
-                        scope::DesignScopePayloadMut::BoxPrimitive(slot),
-                        crate::records::feature::primitives::DesignSolidPrimitive::Box(value),
-                    ) => *slot = Some(value),
-                    (
-                        scope::DesignScopePayloadMut::CylinderPrimitive(slot),
-                        crate::records::feature::primitives::DesignSolidPrimitive::Cylinder(value),
-                    ) => *slot = Some(value),
-                    _ => {
-                        return Err(CodecError::NotImplemented(
-                            "F3D solid primitive payload kind mismatch".into(),
-                        ));
-                    }
-                }
-            }
-            {
-                let construction =
-                    exact_direct_face_operation(bytes, &records, &scope, &mut losses);
-                let scope_offset = scope.byte_offset();
-                match (scope.payload_mut(), construction) {
-                    (
-                        scope::DesignScopePayloadMut::OffsetFaces(slot),
-                        Some(direct_face::DesignDirectFaceOperation::OffsetFaces(value)),
-                    ) => *slot = Some(value),
-                    (
-                        scope::DesignScopePayloadMut::Shell(slot),
-                        Some(direct_face::DesignDirectFaceOperation::Shell(value)),
-                    ) => {
-                        if !value.auxiliary_references.is_empty() {
-                            losses.push(
-                                crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative
-                                    .note(format!(
-                                        "Shell scope at {} in {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
-                                        scope_offset,
-                                        entry.name,
-                                        value.auxiliary_references
-                                    )),
-                            );
-                        }
-                        *slot = Some(value);
-                    }
-                    _ => {}
-                }
-            }
-            {
-                let construction =
-                    exact_thicken_operation(ctx, bytes, &records, &scope, &mut losses)?;
-                if let scope::DesignScopePayloadMut::Thicken(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            if scope.kind() == scope::DesignFeatureKind::Align {
-                let mut envelope = super::align::decode_align_envelope(bytes, &scope);
-                if let Some(envelope) = envelope.as_mut() {
-                    envelope.construction = super::align::construction::decode_align_construction(
-                        bytes, &records, &scope, envelope,
-                    );
-                    envelope.motion = super::direct_face::exact_align_operation(
-                        bytes,
-                        &records,
-                        envelope,
-                        &class_types,
-                    );
-                }
-                if let scope::DesignScopePayloadMut::Align(slot) = scope.payload_mut() {
-                    *slot = envelope;
-                }
-            }
-            {
-                let construction = exact_move_operation(bytes, &records, &scope, &class_types);
-                if let Some(operation) = &construction {
-                    losses.extend(marked_move_transform_loss(
-                        bytes,
-                        &records,
-                        &scope,
-                        operation,
-                        &class_types,
-                    ));
-                    losses.extend(move_transform_references_loss(&scope, operation));
-                    losses.extend(move_transform_prefix_losses(&scope, operation));
-                }
-                if let scope::DesignScopePayloadMut::Move(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            if let Some(operation) = exact_modify_operation(bytes, &records, &scope) {
-                losses.extend(marked_move_transform_loss(
-                    bytes,
-                    &records,
-                    &scope,
-                    &operation.motion,
-                    &class_types,
-                ));
-                losses.extend(move_transform_references_loss(&scope, &operation.motion));
-                losses.extend(move_transform_prefix_losses(&scope, &operation.motion));
-                if let scope::DesignScopePayloadMut::Modify(slot) = scope.payload_mut() {
-                    *slot = Some(operation);
-                }
-            }
-            {
-                let construction =
-                    exact_move_face_operation(bytes, &records, &scope, &class_types, &mut losses);
-                if let Some(operation) = &construction {
-                    losses.extend(move_transform_references_loss(&scope, operation));
-                    losses.extend(move_transform_prefix_losses(&scope, operation));
-                }
-                if let scope::DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction =
-                    exact_scale_operation(bytes, &records, &scope, &stream_types, &mut losses)
-                        .or_else(|| {
-                            exact_axis_owner_scale(
-                                bytes,
-                                &records,
-                                &scope,
-                                &stream_types,
-                                parameters,
-                                parameter_owners,
-                            )
-                        });
-                if let scope::DesignScopePayloadMut::Scale(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction =
-                    exact_surface_extend_operation(bytes, &records, &scope, &mut losses);
-                if let Some(operation) = &construction {
-                    losses.extend(surface_extend_loss(&scope.id, operation));
-                }
-                if let scope::DesignScopePayloadMut::SurfaceExtend(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_replace_face_operation(ctx, bytes, &scope)?;
-                if let scope::DesignScopePayloadMut::ReplaceFace(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction =
-                    exact_surface_untrim_operation(ctx, bytes, &records, &scope, &mut losses)?;
-                if let scope::DesignScopePayloadMut::SurfaceUntrim(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction =
-                    exact_surface_offset_operation(bytes, &records, &scope, recipes, &mut losses)?;
-                if let scope::DesignScopePayloadMut::SurfaceOffset(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            if let Some(parameters) = exact_fixed_extrude_parameters(
-                bytes,
-                &records,
-                &scope,
-                parameters,
-                parameter_owners,
-            ) {
-                {
-                    let value = Some(parameters);
-                    if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
-                        slot.get_or_insert_with(Default::default)
-                            .fixed_extrude_parameters = value;
-                    }
-                }
-            }
-            {
-                let construction = exact_fixed_fillet_parameters(
-                    bytes,
-                    &records,
-                    &scope,
-                    parameters,
-                    parameter_owners,
-                );
-                let sets = fillet_set_list(
-                    bytes,
-                    &records,
-                    &scope,
-                    parameters,
-                    parameter_owners,
-                )
-                .map(|(sets, padding_holds_bytes)| {
-                    if padding_holds_bytes {
-                        losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
-                            scope.id
-                        )));
-                    }
-                    sets
-                });
-                if let scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() {
-                    *slot = crate::records::feature::fillet_set::DesignFilletScope::admit(
-                        construction,
-                        sets,
-                    );
-                }
-            }
-            {
-                let construction =
-                    exact_fixed_chamfer_parameters(bytes, &records, &scope, parameter_owners);
-                let sets = chamfer_set_list(bytes, &records, &scope);
-                if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
-                    *slot = crate::records::feature::chamfer_set::DesignChamferScope {
-                        fixed: construction,
-                        sets,
-                    };
-                }
-            }
-            if let Some(construction) =
-                exact_path_feature_construction(bytes, &records, &scope, parameter_owners)
-            {
-                if let crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(
-                    value,
-                ) = &construction
-                {
-                    losses.extend(loft_reference_loss(&scope, value));
-                    losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
-                    losses.extend(loft_lists_loss(&scope, value));
-                }
-                if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
-                    value,
-                ) = &construction
-                {
-                    losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
-                }
-                match (scope.payload_mut(), construction) {
-                    (
-                        scope::DesignScopePayloadMut::Revolve(slot),
-                        crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(value),
-                    ) => {
-                        *slot = Some(value);
-                        if let Some(length) = marker_one_revolve_assumed_length(bytes, &scope) {
-                            losses.push(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(
-                                format!("Revolve scope {} reads its {length}-byte token-independent frame with the marker-one field offsets (DR-269).", scope.id),
-                            ));
-                        }
-                    }
-                    (
-                        scope::DesignScopePayloadMut::Loft(slot),
-                        crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(value),
-                    ) => *slot = Some(value),
-                    (
-                        scope::DesignScopePayloadMut::Sweep(slot),
-                        crate::records::feature::path_features::DesignPathFeatureConstruction::Sweep(value),
-                    ) => *slot = Some(scope::DesignSweepScope {
-                        construction: Some(value),
-                        sweep_profile: None,
-                    }),
-                    _ => return Err(CodecError::NotImplemented("F3D path feature payload kind mismatch".into())),
-                }
-            } else if crate::design::design_feature_family(&scope.kind())
-                == Some(crate::design::DesignFeatureFamily::Revolve)
-            {
-                losses.push(crate::loss::F3dLossCode::FeatureRevolveFrameUnmatched.note(format!(
-                    "Revolve scope {} has a {}-byte token-independent frame with {} ordered references that matches no Revolve form; its construction stays undecoded.",
-                    scope.id,
-                    parameter_scope_payload_length(&scope).map_or_else(|| "unmeasured".to_owned(), |length| length.to_string()),
-                    scope.reference_members().len()
-                )));
-            }
-            {
-                let construction =
-                    exact_combine_operation(bytes, &records, &scope, &stream_types, &mut losses)?;
-                if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
-                    slot.operation = construction;
-                }
-            }
-            {
-                let construction = super::split_face::split_face_operation(
-                    ctx,
-                    bytes,
-                    &scope,
-                    &split_face_frames,
-                )?;
-                if let scope::DesignScopePayloadMut::SplitFace(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_thread_construction(bytes, &scope, parameter_owners)
-                    .map_err(|refusal| {
-                        losses.extend(thread_construction_loss(bytes, &scope, refusal));
-                    })
-                    .ok();
-                losses.extend(
-                    construction
-                        .as_ref()
-                        .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
-                );
-                losses.extend(construction.as_ref().and_then(|construction| {
-                    thread_modeled_entries_loss(bytes, &scope, construction)
-                }));
-                if let scope::DesignScopePayloadMut::Thread(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction =
-                    exact_draft_operation_with_owners(bytes, &records, &scope, parameter_owners);
-                if let scope::DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_circular_pattern_construction_with_owners(
-                    bytes,
-                    &records,
-                    &scope,
-                    parameter_owners,
-                )?;
-                if let Some(stored) = &construction {
-                    let linked = records
-                        .frames(stored.axis_record_index)
-                        .any(|(start, end)| {
-                            end.checked_sub(start)
-                                == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
-                        });
-                    if linked {
-                        losses.push(crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
-                            format!("scope {} retains auxiliary axis selection links in its native bytes", scope.id),
-                        ));
-                    }
-                }
-                if let scope::DesignScopePayloadMut::CPattern(slot)
-                | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
-                {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = rectangular_construction_or_native(
-                    exact_rectangular_pattern_construction(
-                        bytes,
-                        &records,
-                        &scope,
-                        parameter_owners,
-                        &stream_types,
-                    ),
-                    &scope.id,
-                    &mut losses,
-                )?;
-                if let Some(construction) = &construction {
-                    losses.extend(super::pattern::linked_direction_losses(
-                        bytes,
-                        &records,
-                        &scope.id,
-                        construction.directions(),
-                    ));
-                }
-                if let scope::DesignScopePayloadMut::RPattern(slot)
-                | scope::DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut()
-                {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_assembly_alignment_with_types(
-                    ctx,
-                    bytes,
-                    &records,
-                    &scope,
-                    parameter_owners,
-                    &stream_types,
-                )?;
-                if let Some(paths) = construction
-                    .as_ref()
-                    .and_then(|alignment| alignment.operand_path_refs())
-                {
-                    for path in paths {
-                        losses.extend(
-                            super::assembly_operand_paths::version_four_wide_prefix_loss(
-                                bytes,
-                                path,
-                                &stream_types,
-                            ),
-                        );
-                    }
-                }
-                if let scope::DesignScopePayloadMut::Assemble(slot)
-                | scope::DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut()
-                {
-                    *slot = construction;
-                }
-            }
-            let legacy_form = scope
-                .assembly_alignment()
-                .and_then(|alignment| {
-                    let assembly::DesignAssemblyAlignmentForm::SolvedOnly {
-                        solved_frame,
-                        limits,
-                    } = alignment.form.as_ref()?
-                    else {
-                        return None;
-                    };
-                    let carriers = match exact_legacy_as_built_421_operands(
-                        ctx,
-                        bytes,
-                        &records,
-                        &scope,
-                        &stream_types,
-                        recipes,
-                        solved_frame,
-                    ) {
-                        Ok((carriers, input_loss)) => {
-                            losses.extend(input_loss);
-                            carriers?
-                        }
-                        Err(error) => return Some(Err(error)),
-                    };
-                    Some(Ok(
-                        assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                            carriers,
-                            solved_frame: solved_frame.clone(),
-                            limits: limits.clone(),
-                            frames_field_present: true,
-                        },
-                    ))
-                })
-                .transpose()?;
-            if let (Some(alignment), Some(form)) = (scope.assembly_alignment_mut(), legacy_form) {
-                alignment.form = Some(form);
-            }
-            {
-                let construction = exact_component_insert_construction(bytes, &records, &scope)?;
-                let unresolved_placement = construction
-                    .is_none()
-                    .then(|| {
-                        super::component_constructions::unresolved_component_insert_placement(
-                            bytes, &scope,
-                        )
-                    })
-                    .flatten()
-                    .map(|mut placement| {
-                        placement.carrier_record_index =
-                            super::component_constructions::unresolved_component_insert_carrier(
-                                bytes, &records, &scope,
-                            );
-                        placement
-                    });
-                if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
-                    slot.construction = construction;
-                    slot.unresolved_placement = unresolved_placement;
-                }
-            }
-            {
-                let construction = derived_instance::construction(
-                    ctx,
-                    bytes,
-                    &records,
-                    &scope,
-                    component_occurrences,
-                )?;
-                if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let construction = exact_copy_paste_component_operation(
-                    bytes,
-                    &records,
-                    &scope,
-                    component_occurrences,
-                )?;
-                if let scope::DesignScopePayloadMut::CopyPaste(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            scope.occurrence_transfer = super::occurrence_transfer::exact_occurrence_transfer(
-                bytes,
-                &records,
-                &scope,
-                &stream_types,
-            );
-            scope.occurrence_transfer_intent =
-                super::occurrence_transfer::occurrence_transfer_intent(
-                    bytes,
-                    &records,
-                    &scope,
-                    &stream_types,
-                );
-            bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
-            {
-                let construction = exact_copy_paste_bodies_operation(bytes, &records, &scope);
-                if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-            {
-                let owned = match body_owners.get(&scope.record_index) {
-                    Some(owners) => timeline_owned_base_feature(
-                        ctx,
-                        stream_view,
-                        &scope,
-                        owners,
-                        &paste_nodes,
-                        &mut losses,
-                    )?,
-                    None => None,
-                };
-                let construction = match owned {
-                    Some(owned) => Some(owned),
-                    None => exact_base_feature_construction(bytes, &scope)?,
-                };
-                if let scope::DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
-                    *slot = construction;
-                }
-            }
-
-            if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
-                let relationship = super::geometric_relationship::read(
-                    stream_view,
-                    &records,
-                    &scope,
-                    &stream_types,
-                );
-                if let Some(relationship) = &relationship {
-                    losses.extend(super::geometric_relationship::assumption_losses(
-                        relationship,
-                    ));
-                }
-                if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
-                    scope.payload_mut()
-                {
-                    *slot = relationship;
-                }
-            }
-
-            if scope.kind() == scope::DesignFeatureKind::MotionLink {
-                let link = super::motion_link::read(stream_view, &records, &scope, &stream_types);
-                if let scope::DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() {
-                    *slot = link;
-                }
-            }
-            out.push(scope);
+        }
+        for chunk in headers.chunks(32).skip(done_chunks) {
+            let mut chunk_out = decode_header_chunk(ctx, &stream_ctx, chunk)?;
+            given_up.append(&mut chunk_out.given_up);
+            out.append(&mut chunk_out.scopes);
+            losses.append(&mut chunk_out.losses);
+            work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
+            direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
         }
         super::edge_flange::bind(
             ctx,
@@ -1226,6 +489,883 @@ fn read_streams(
         losses,
         work_plane_inferred_axes,
     })
+}
+
+fn decode_header_chunk(
+    ctx: &DecodeContext<'_>,
+    stream_ctx: &StreamScopeContext<'_>,
+    headers: &[RecordFrame],
+) -> Result<HeaderChunkOutput, CodecError> {
+    use scope::DesignFeatureKind as Kind;
+    let &ParameterScopeSources {
+        entities,
+        parameters,
+        parameter_owners,
+        component_occurrences,
+        recipes,
+        ..
+    } = stream_ctx.sources;
+    let scan = stream_ctx.scan;
+    let stream_view = stream_ctx.stream_view;
+    let bytes = stream_ctx.bytes;
+    let stream = stream_ctx.stream;
+    let records = stream_ctx.records;
+    let stream_types = stream_ctx.stream_types;
+    let class_types = stream_ctx.class_types;
+    let axis_classes = stream_ctx.axis_classes;
+    let body_owners = stream_ctx.body_owners;
+    let split_face_frames = stream_ctx.split_face_frames;
+    let paste_nodes = stream_ctx.paste_nodes;
+    let mesh_scope_ranges = stream_ctx.mesh_scope_ranges;
+    let mode = stream_ctx.mode;
+    let owner_targets = stream_ctx.owner_targets;
+    let mut out = HeaderChunkOutput::default();
+    let given_up = &mut out.given_up;
+    let losses = &mut out.losses;
+    let work_plane_inferred_axes = &mut out.work_plane_inferred_axes;
+    let direct_joint_origin_offsets = &mut out.direct_joint_origin_offsets;
+    for header in headers {
+        let type_guid = header
+            .class_tag
+            .as_str()
+            .parse::<u32>()
+            .ok()
+            .and_then(|tag| class_types.get(&tag))
+            .map(|row| row.type_guid.as_str());
+        if mode != PrereqMode::FullDesign {
+            if let Some(known_kind) = type_guid.and_then(family::from_type_guid) {
+                if !should_keep_scope(mode, &known_kind, header.record_index, owner_targets) {
+                    continue;
+                }
+            }
+        }
+        let Some(mut scope) = parse_parameter_scope_with_type_guid(
+            bytes,
+            records,
+            header.record_index,
+            &header.class_tag,
+            header.byte_offset,
+            type_guid,
+        )?
+        else {
+            if let Some((tail_length, end)) =
+                unparsed_rigid_group_frame(bytes, records, header.record_index, header.byte_offset)
+            {
+                let start = usize::try_from(header.byte_offset)
+                    .map_err(|_| CodecError::malformed("F3D rigid-group frame offset"))?;
+                let mut frames = Vec::new();
+                crate::design::decode::record::RecordFrame::new(stream_ctx.entry_name, start, end)
+                    .give_up(
+                        cadmpeg_ir::unknown::part::Cause::Undecoded,
+                        format_args!("Design rigid-group frame {} in {} at {} has no admitted layout ({tail_length}-byte tail).", header.record_index, stream_ctx.entry_name, header.byte_offset),
+                        &mut frames,
+                    );
+                given_up.extend(crate::design::decode::record::give_up_frames(
+                    ctx, scan, frames,
+                )?);
+            }
+            continue;
+        };
+        if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
+            continue;
+        }
+        // Alignment and component-pattern scopes prove their occurrence
+        // paths with parameter-owner backlinks. Read those headers only
+        // when the model has carriers that can use them.
+        let parameter_owners = if mode == PrereqMode::GeometryOnly
+            && !component_occurrences.is_empty()
+            && matches!(
+                scope.kind(),
+                Kind::Assemble | Kind::AsBuilt | Kind::RPattern | Kind::RectangularPattern
+            ) {
+            if let Some(owners) = stream_ctx.placement_owners.get() {
+                owners.as_slice()
+            } else {
+                let decoded = crate::design::decode::parameters::placement_owners(scan)?;
+                stream_ctx.placement_owners.set(decoded).ok();
+                stream_ctx
+                    .placement_owners
+                    .get()
+                    .map_or(parameter_owners, Vec::as_slice)
+            }
+        } else {
+            parameter_owners
+        };
+        if mesh_scope_ranges
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(start, _)| u64::try_from(*start).ok() != Some(scope.byte_offset()))
+        {
+            continue;
+        }
+        scope.id = design_record_id(
+            stream_ctx.entry_name,
+            ":design-parameter-scope#",
+            scope.byte_offset(),
+        );
+        if scope.kind() == scope::DesignFeatureKind::Extrude && scope.extrude_prologue().is_none() {
+            let start = usize::try_from(scope.byte_offset())
+                .map_err(|_| CodecError::malformed("F3D Extrude scope offset"))?;
+            let count_at = usize::try_from(scope.reference_count_offset())
+                .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
+            losses.push(super::extrude::extrude_prologue_loss(
+                bytes,
+                start,
+                count_at,
+                &scope
+                    .reference_members()
+                    .values()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ));
+        }
+        if scope.companion_suppressed.is_some() {
+            losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
+        }
+        let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
+        if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
+            let construction =
+                super::boundary_fill::decode(ctx, stream_view, &scope, stream_types)?;
+            if let scope::DesignScopePayloadMut::BoundaryFill(slot) = scope.payload_mut() {
+                slot.prefix = construction;
+            }
+        }
+        if let scope::DesignScopePayload::SilhouetteSplit(_) = scope.payload() {
+            let operation =
+                super::silhouette_split::decode(ctx, bytes, records, &scope, stream_types, losses)?;
+            if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
+                *slot = operation;
+            }
+        }
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+        ) {
+            let operation = super::rib::decode(bytes, &scope, stream_types);
+            if let scope::DesignScopePayloadMut::Rib(slot)
+            | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+            {
+                *slot = operation;
+            }
+        }
+        if scope.kind() == scope::DesignFeatureKind::UnStitch {
+            let operation = super::unstitch::decode(bytes, &scope);
+            if let scope::DesignScopePayloadMut::UnStitch(slot) = scope.payload_mut() {
+                *slot = operation;
+            }
+        }
+        let face_groups = super::mesh_face_groups::decode_prefix(
+            ctx,
+            bytes,
+            &scope,
+            class_types.get(&scope.class_tag.code()).copied(),
+            mesh_scope_ranges
+                .get(&u64::from(scope.record_index))
+                .copied(),
+        )?;
+        match scope.payload_mut() {
+            scope::DesignScopePayloadMut::GenerateFaceGroups(slot)
+            | scope::DesignScopePayloadMut::CombineFaceGroups(slot) => *slot = face_groups,
+            _ => {}
+        }
+        if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
+        {
+            scope.captured_positions =
+                super::position::decode(ctx, bytes, records, &scope, stream_types)?;
+            if scope.captured_positions.is_none() {
+                losses.push(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
+                        "Position scope {} has no admitted captured-position envelope; the decoder retains its native scope.", scope.id
+                    )));
+            }
+        }
+        let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
+        let selection =
+            super::super::patch::surface_patch_selection(ctx, bytes, &scope, type_info)?;
+        if let scope::DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
+            patch.normal = normal;
+            patch.selection = selection;
+        }
+        let emboss = exact_emboss_construction(ctx, bytes, &scope)?;
+        if let scope::DesignScopePayloadMut::Emboss(slot) = scope.payload_mut() {
+            *slot = emboss;
+        }
+        let path_pattern =
+            super::path_pattern::exact_path_pattern_settings(bytes, records, &scope, class_types);
+        if let scope::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
+            *slot = path_pattern;
+        }
+        if let Some(loss) = extrude_extent_native_loss(&scope) {
+            losses.push(loss);
+        }
+        super::split::decode_split_tool_extension(bytes, &mut scope, losses);
+        bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
+        bind_hem_operation_from_parameters(bytes, &mut scope, parameters, parameter_owners);
+        if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sketch) {
+            let start = usize::try_from(scope.byte_offset()).ok();
+            let end = usize::try_from(scope.paired_byte_offset()).ok();
+            let frame = start
+                .zip(end)
+                .and_then(|(start, end)| bytes.get(start..end));
+            if let Some((entity, relative_offset)) = frame.and_then(|frame| {
+                sketch_scope_entity(bytes, frame, scope.record_index, stream, entities, records)
+            }) {
+                let Some(entity_reference_offset) = scope
+                    .byte_offset()
+                    .checked_add(u64_from_index(relative_offset))
+                else {
+                    continue;
+                };
+                if let scope::DesignScopePayloadMut::Sketch(slot) = scope.payload_mut() {
+                    let entity_id = entity.entity_id.clone();
+                    *slot = Some(scope::DesignSketchEntityBinding {
+                        entity_id,
+                        entity_reference_offset,
+                    });
+                }
+            }
+        }
+        if scope.kind() == scope::DesignFeatureKind::WorkPlane {
+            if let Some((frame, inferred_axes)) = exact_work_plane_frame(bytes, records, &scope) {
+                if inferred_axes != [0, 0] {
+                    work_plane_inferred_axes
+                        .insert(scope.id.clone(), (frame.transform_offset, inferred_axes));
+                }
+                if let scope::DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+                    *slot = Some(scope::DesignWorkPlaneTransform {
+                        work_plane_transform: frame.transform,
+                        work_plane_transform_offset: frame.transform_offset,
+                        reference: frame.reference.map(|(record_index, offset)| {
+                            scope::DesignWorkPlaneReference {
+                                work_plane_reference: record_index,
+                                work_plane_reference_offset: offset,
+                            }
+                        }),
+                        work_plane_construction: None,
+                        input_selections: None,
+                    });
+                }
+            }
+        }
+        if scope.kind() == scope::DesignFeatureKind::WorkAxis {
+            let evidence = super::work_axes::decode_work_axis(
+                ctx,
+                stream_view,
+                records,
+                &scope,
+                stream_ctx.entry_name,
+                super::work_axes::WorkAxisRegistrations {
+                    entities: stream_types,
+                    classes: axis_classes,
+                },
+                given_up,
+            )?;
+            if let scope::DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() {
+                *slot = Some(evidence);
+            }
+        }
+        if scope.kind() == scope::DesignFeatureKind::JointOrigin {
+            let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
+                Some((frame, carrier)) => {
+                    direct_joint_origin_offsets.insert(scope.byte_offset());
+                    Some((frame, Some(carrier)))
+                }
+                None => exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None)),
+            };
+            if let Some((frame, carrier)) = framed {
+                if let scope::DesignScopePayloadMut::JointOrigin(slot) = scope.payload_mut() {
+                    *slot = Some(scope::DesignJointOriginTransform {
+                        joint_origin_transform: frame.transform,
+                        joint_origin_transform_offset: frame.transform_offset,
+                        carrier,
+                        reference: frame.reference.map(|(record_index, offset)| {
+                            scope::DesignJointOriginReference {
+                                joint_origin_reference: record_index,
+                                joint_origin_reference_offset: offset,
+                            }
+                        }),
+                    });
+                }
+            }
+        }
+        {
+            let construction = exact_work_point_construction(bytes, records, &scope, stream_types);
+            if let scope::DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_hole_construction(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                stream_types,
+                &scope::DesignFeatureKind::Hole,
+            )?;
+            let extent = super::hole::hole_extent(
+                bytes,
+                &scope,
+                scope
+                    .class_tag
+                    .as_str()
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|tag| class_types.get(&tag))
+                    .map(|row| row.version),
+            );
+            if let scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
+                slot.point = construction.map(|hole| {
+                    losses.extend(hole.input_loss);
+                    hole.construction
+                });
+                slot.extent = extent;
+            }
+        }
+        if let Some(placement) = exact_coil_placement(ctx, bytes, records, &scope, recipes)? {
+            if let scope::DesignScopePayloadMut::SpirePrimitive(slot)
+            | scope::DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut()
+            {
+                slot.get_or_insert_with(Default::default).placement = Some(placement);
+            }
+        }
+        if let Some(construction) =
+            super::sphere::decode(bytes, records, &scope, parameter_owners, parameters)
+                .map(crate::records::feature::primitives::DesignSolidPrimitive::Sphere)
+                .or_else(|| exact_solid_primitive(bytes, records, &scope, parameter_owners))
+        {
+            match (scope.payload_mut(), construction) {
+                (
+                    scope::DesignScopePayloadMut::SpherePrimitive(slot),
+                    crate::records::feature::primitives::DesignSolidPrimitive::Sphere(value),
+                ) => *slot = Some(value),
+                (
+                    scope::DesignScopePayloadMut::TorusPrimitive(slot),
+                    crate::records::feature::primitives::DesignSolidPrimitive::Torus(value),
+                ) => *slot = Some(value),
+                (
+                    scope::DesignScopePayloadMut::BoxPrimitive(slot),
+                    crate::records::feature::primitives::DesignSolidPrimitive::Box(value),
+                ) => *slot = Some(value),
+                (
+                    scope::DesignScopePayloadMut::CylinderPrimitive(slot),
+                    crate::records::feature::primitives::DesignSolidPrimitive::Cylinder(value),
+                ) => *slot = Some(value),
+                _ => {
+                    return Err(CodecError::NotImplemented(
+                        "F3D solid primitive payload kind mismatch".into(),
+                    ));
+                }
+            }
+        }
+        {
+            let construction = exact_direct_face_operation(bytes, records, &scope, losses);
+            let scope_offset = scope.byte_offset();
+            match (scope.payload_mut(), construction) {
+                (
+                    scope::DesignScopePayloadMut::OffsetFaces(slot),
+                    Some(direct_face::DesignDirectFaceOperation::OffsetFaces(value)),
+                ) => *slot = Some(value),
+                (
+                    scope::DesignScopePayloadMut::Shell(slot),
+                    Some(direct_face::DesignDirectFaceOperation::Shell(value)),
+                ) => {
+                    if !value.auxiliary_references.is_empty() {
+                        losses.push(
+                                crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative
+                                    .note(format!(
+                                        "Shell scope at {} in {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
+                                        scope_offset,
+                                        stream_ctx.entry_name,
+                                        value.auxiliary_references
+                                    )),
+                            );
+                    }
+                    *slot = Some(value);
+                }
+                _ => {}
+            }
+        }
+        {
+            let construction = exact_thicken_operation(ctx, bytes, records, &scope, losses)?;
+            if let scope::DesignScopePayloadMut::Thicken(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        if scope.kind() == scope::DesignFeatureKind::Align {
+            let mut envelope = super::align::decode_align_envelope(bytes, &scope);
+            if let Some(envelope) = envelope.as_mut() {
+                envelope.construction = super::align::construction::decode_align_construction(
+                    bytes, records, &scope, envelope,
+                );
+                envelope.motion = super::direct_face::exact_align_operation(
+                    bytes,
+                    records,
+                    envelope,
+                    class_types,
+                );
+            }
+            if let scope::DesignScopePayloadMut::Align(slot) = scope.payload_mut() {
+                *slot = envelope;
+            }
+        }
+        {
+            let construction = exact_move_operation(bytes, records, &scope, class_types);
+            if let Some(operation) = &construction {
+                losses.extend(marked_move_transform_loss(
+                    bytes,
+                    records,
+                    &scope,
+                    operation,
+                    class_types,
+                ));
+                losses.extend(move_transform_references_loss(&scope, operation));
+                losses.extend(move_transform_prefix_losses(&scope, operation));
+            }
+            if let scope::DesignScopePayloadMut::Move(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        if let Some(operation) = exact_modify_operation(bytes, records, &scope) {
+            losses.extend(marked_move_transform_loss(
+                bytes,
+                records,
+                &scope,
+                &operation.motion,
+                class_types,
+            ));
+            losses.extend(move_transform_references_loss(&scope, &operation.motion));
+            losses.extend(move_transform_prefix_losses(&scope, &operation.motion));
+            if let scope::DesignScopePayloadMut::Modify(slot) = scope.payload_mut() {
+                *slot = Some(operation);
+            }
+        }
+        {
+            let construction =
+                exact_move_face_operation(bytes, records, &scope, class_types, losses);
+            if let Some(operation) = &construction {
+                losses.extend(move_transform_references_loss(&scope, operation));
+                losses.extend(move_transform_prefix_losses(&scope, operation));
+            }
+            if let scope::DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_scale_operation(bytes, records, &scope, stream_types, losses)
+                .or_else(|| {
+                    exact_axis_owner_scale(
+                        bytes,
+                        records,
+                        &scope,
+                        stream_types,
+                        parameters,
+                        parameter_owners,
+                    )
+                });
+            if let scope::DesignScopePayloadMut::Scale(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_surface_extend_operation(bytes, records, &scope, losses);
+            if let Some(operation) = &construction {
+                losses.extend(surface_extend_loss(&scope.id, operation));
+            }
+            if let scope::DesignScopePayloadMut::SurfaceExtend(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_replace_face_operation(ctx, bytes, &scope)?;
+            if let scope::DesignScopePayloadMut::ReplaceFace(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_surface_untrim_operation(ctx, bytes, records, &scope, losses)?;
+            if let scope::DesignScopePayloadMut::SurfaceUntrim(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction =
+                exact_surface_offset_operation(bytes, records, &scope, recipes, losses)?;
+            if let scope::DesignScopePayloadMut::SurfaceOffset(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        if let Some(parameters) =
+            exact_fixed_extrude_parameters(bytes, records, &scope, parameters, parameter_owners)
+        {
+            {
+                let value = Some(parameters);
+                if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
+                    slot.get_or_insert_with(Default::default)
+                        .fixed_extrude_parameters = value;
+                }
+            }
+        }
+        {
+            let construction =
+                exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
+            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+                .map(|(sets, padding_holds_bytes)| {
+                    if padding_holds_bytes {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
+                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    sets
+                });
+            if let scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() {
+                *slot = crate::records::feature::fillet_set::DesignFilletScope::admit(
+                    construction,
+                    sets,
+                );
+            }
+        }
+        {
+            let construction =
+                exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
+            let sets = chamfer_set_list(bytes, records, &scope);
+            if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
+                *slot = crate::records::feature::chamfer_set::DesignChamferScope {
+                    fixed: construction,
+                    sets,
+                };
+            }
+        }
+        if let Some(construction) =
+            exact_path_feature_construction(bytes, records, &scope, parameter_owners)
+        {
+            if let crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(
+                value,
+            ) = &construction
+            {
+                losses.extend(loft_reference_loss(&scope, value));
+                losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
+                losses.extend(loft_lists_loss(&scope, value));
+            }
+            if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
+                value,
+            ) = &construction
+            {
+                losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
+            }
+            match (scope.payload_mut(), construction) {
+                (
+                    scope::DesignScopePayloadMut::Revolve(slot),
+                    crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
+                        value,
+                    ),
+                ) => {
+                    *slot = Some(value);
+                    if let Some(length) = marker_one_revolve_assumed_length(bytes, &scope) {
+                        losses.push(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(
+                                format!("Revolve scope {} reads its {length}-byte token-independent frame with the marker-one field offsets (DR-269).", scope.id),
+                            ));
+                    }
+                }
+                (
+                    scope::DesignScopePayloadMut::Loft(slot),
+                    crate::records::feature::path_features::DesignPathFeatureConstruction::Loft(
+                        value,
+                    ),
+                ) => *slot = Some(value),
+                (
+                    scope::DesignScopePayloadMut::Sweep(slot),
+                    crate::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
+                        value,
+                    ),
+                ) => {
+                    *slot = Some(scope::DesignSweepScope {
+                        construction: Some(value),
+                        sweep_profile: None,
+                    });
+                }
+                _ => {
+                    return Err(CodecError::NotImplemented(
+                        "F3D path feature payload kind mismatch".into(),
+                    ))
+                }
+            }
+        } else if crate::design::design_feature_family(&scope.kind())
+            == Some(crate::design::DesignFeatureFamily::Revolve)
+        {
+            losses.push(crate::loss::F3dLossCode::FeatureRevolveFrameUnmatched.note(format!(
+                    "Revolve scope {} has a {}-byte token-independent frame with {} ordered references that matches no Revolve form; its construction stays undecoded.",
+                    scope.id,
+                    parameter_scope_payload_length(&scope).map_or_else(|| "unmeasured".to_owned(), |length| length.to_string()),
+                    scope.reference_members().len()
+                )));
+        }
+        {
+            let construction =
+                exact_combine_operation(bytes, records, &scope, stream_types, losses)?;
+            if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
+                slot.operation = construction;
+            }
+        }
+        {
+            let construction =
+                super::split_face::split_face_operation(ctx, bytes, &scope, split_face_frames)?;
+            if let scope::DesignScopePayloadMut::SplitFace(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_thread_construction(bytes, &scope, parameter_owners)
+                .map_err(|refusal| {
+                    losses.extend(thread_construction_loss(bytes, &scope, refusal));
+                })
+                .ok();
+            losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
+            );
+            losses.extend(
+                construction.as_ref().and_then(|construction| {
+                    thread_modeled_entries_loss(bytes, &scope, construction)
+                }),
+            );
+            if let scope::DesignScopePayloadMut::Thread(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction =
+                exact_draft_operation_with_owners(bytes, records, &scope, parameter_owners);
+            if let scope::DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_circular_pattern_construction_with_owners(
+                bytes,
+                records,
+                &scope,
+                parameter_owners,
+            )?;
+            if let Some(stored) = &construction {
+                let linked = records
+                    .frames(stored.axis_record_index)
+                    .any(|(start, end)| {
+                        end.checked_sub(start)
+                            == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                    });
+                if linked {
+                    losses.push(
+                        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
+                            format!(
+                            "scope {} retains auxiliary axis selection links in its native bytes",
+                            scope.id
+                        ),
+                        ),
+                    );
+                }
+            }
+            if let scope::DesignScopePayloadMut::CPattern(slot)
+            | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
+            {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = rectangular_construction_or_native(
+                exact_rectangular_pattern_construction(
+                    bytes,
+                    records,
+                    &scope,
+                    parameter_owners,
+                    stream_types,
+                ),
+                &scope.id,
+                losses,
+            )?;
+            if let Some(construction) = &construction {
+                losses.extend(super::pattern::linked_direction_losses(
+                    bytes,
+                    records,
+                    &scope.id,
+                    construction.directions(),
+                ));
+            }
+            if let scope::DesignScopePayloadMut::RPattern(slot)
+            | scope::DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut()
+            {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_assembly_alignment_with_types(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                parameter_owners,
+                stream_types,
+            )?;
+            if let Some(paths) = construction
+                .as_ref()
+                .and_then(|alignment| alignment.operand_path_refs())
+            {
+                for path in paths {
+                    losses.extend(
+                        super::assembly_operand_paths::version_four_wide_prefix_loss(
+                            bytes,
+                            path,
+                            stream_types,
+                        ),
+                    );
+                }
+            }
+            if let scope::DesignScopePayloadMut::Assemble(slot)
+            | scope::DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut()
+            {
+                *slot = construction;
+            }
+        }
+        let legacy_form = scope
+            .assembly_alignment()
+            .and_then(|alignment| {
+                let assembly::DesignAssemblyAlignmentForm::SolvedOnly {
+                    solved_frame,
+                    limits,
+                } = alignment.form.as_ref()?
+                else {
+                    return None;
+                };
+                let carriers = match exact_legacy_as_built_421_operands(
+                    ctx,
+                    bytes,
+                    records,
+                    &scope,
+                    stream_types,
+                    recipes,
+                    solved_frame,
+                ) {
+                    Ok((carriers, input_loss)) => {
+                        losses.extend(input_loss);
+                        carriers?
+                    }
+                    Err(error) => return Some(Err(error)),
+                };
+                Some(Ok(
+                    assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
+                        carriers,
+                        solved_frame: solved_frame.clone(),
+                        limits: limits.clone(),
+                        frames_field_present: true,
+                    },
+                ))
+            })
+            .transpose()?;
+        if let (Some(alignment), Some(form)) = (scope.assembly_alignment_mut(), legacy_form) {
+            alignment.form = Some(form);
+        }
+        {
+            let construction = exact_component_insert_construction(bytes, records, &scope)?;
+            let unresolved_placement = construction
+                .is_none()
+                .then(|| {
+                    super::component_constructions::unresolved_component_insert_placement(
+                        bytes, &scope,
+                    )
+                })
+                .flatten()
+                .map(|mut placement| {
+                    placement.carrier_record_index =
+                        super::component_constructions::unresolved_component_insert_carrier(
+                            bytes, records, &scope,
+                        );
+                    placement
+                });
+            if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+                slot.construction = construction;
+                slot.unresolved_placement = unresolved_placement;
+            }
+        }
+        {
+            let construction =
+                derived_instance::construction(ctx, bytes, records, &scope, component_occurrences)?;
+            if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let construction = exact_copy_paste_component_operation(
+                bytes,
+                records,
+                &scope,
+                component_occurrences,
+            )?;
+            if let scope::DesignScopePayloadMut::CopyPaste(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        scope.occurrence_transfer = super::occurrence_transfer::exact_occurrence_transfer(
+            bytes,
+            records,
+            &scope,
+            stream_types,
+        );
+        scope.occurrence_transfer_intent = super::occurrence_transfer::occurrence_transfer_intent(
+            bytes,
+            records,
+            &scope,
+            stream_types,
+        );
+        bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
+        {
+            let construction = exact_copy_paste_bodies_operation(bytes, records, &scope);
+            if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+        {
+            let owned = match body_owners.get(&scope.record_index) {
+                Some(owners) => timeline_owned_base_feature(
+                    ctx,
+                    stream_view,
+                    &scope,
+                    owners,
+                    paste_nodes,
+                    losses,
+                )?,
+                None => None,
+            };
+            let construction = match owned {
+                Some(owned) => Some(owned),
+                None => exact_base_feature_construction(bytes, &scope)?,
+            };
+            if let scope::DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
+                *slot = construction;
+            }
+        }
+
+        if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
+            let relationship =
+                super::geometric_relationship::read(stream_view, records, &scope, stream_types);
+            if let Some(relationship) = &relationship {
+                losses.extend(super::geometric_relationship::assumption_losses(
+                    relationship,
+                ));
+            }
+            if let scope::DesignScopePayloadMut::GeometricRelationship(slot) = scope.payload_mut() {
+                *slot = relationship;
+            }
+        }
+
+        if scope.kind() == scope::DesignFeatureKind::MotionLink {
+            let link = super::motion_link::read(stream_view, records, &scope, stream_types);
+            if let scope::DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() {
+                *slot = link;
+            }
+        }
+        out.scopes.push(scope);
+    }
+    Ok(out)
 }
 
 fn sketch_scope_entity<'a>(
@@ -1317,6 +1457,16 @@ pub(crate) fn design_primary_frame_offsets(
     Ok(out)
 }
 
+/// Whether any stream holds more than one candidate envelope for the same
+/// parameter-scope record index.
+pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool {
+    let mut seen = HashSet::with_capacity(scopes.len());
+    scopes.iter().any(|scope| {
+        let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
+        !seen.insert((stream, scope.record_index))
+    })
+}
+
 /// Admit one envelope for every logical scope identity.
 ///
 /// Some Design streams retain more than one complete envelope for one record
@@ -1364,13 +1514,13 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             };
             let Some(previous_state_id) =
-                crate::history::history_states::header_scope_previous_history_state_id(
+                crate::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 )
             else {
                 continue;
             };
-            if crate::history::history_states::unique_header_history_state_pair(
+            if crate::history_records::states::unique_header_history_state_pair(
                 histories,
                 state_id,
                 previous_state_id,
@@ -1638,7 +1788,7 @@ fn envelopes_differing_from(
         histories.map(|histories| {
             (
                 scope.history_state_id(),
-                crate::history::history_states::header_scope_previous_history_state_id(
+                crate::history_records::states::header_scope_previous_history_state_id(
                     scope, histories,
                 ),
             )
@@ -1939,68 +2089,7 @@ fn scope_reference_table_ends_at(
 /// `Assemble` scope tail longer than the 88-byte fixed form: each associated
 /// reference adds eleven bytes, and a closing reference to the scope adds ten
 /// (its eleven bytes replace one of the two closing zero bytes).
-pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)> {
-    let extra = tail_length.checked_sub(88)?;
-    match (extra / 11, extra % 11) {
-        (associated @ 1.., 0) => Some((associated, false)),
-        (associated, 10) => Some((associated, true)),
-        _ => None,
-    }
-}
-
-pub(crate) fn parameter_scope_tail_length_is_valid(
-    kind: impl AsRef<str>,
-    tail_length: usize,
-) -> bool {
-    let kind = kind.as_ref();
-    if (80..=590).contains(&tail_length) && tail_length.is_multiple_of(2) {
-        return true;
-    }
-    match kind {
-        "Assemble" => {
-            matches!(tail_length, 72 | 76 | 77 | 78 | 87)
-                || assemble_extended_tail(tail_length).is_some()
-        }
-        "CopyPasteBodies" => tail_length == 110,
-        "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
-        "CoilPrimitive" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 88),
-        _ => matches!(tail_length, 72 | 76 | 77 | 78 | 87),
-    }
-}
-
-/// Tail byte that begins the second marked reference of an 87- or 88-byte fixed tail.
 pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
-
-pub(crate) fn parameter_scope_previous_history_offset(
-    kind: impl AsRef<str>,
-    tail_length: usize,
-    second_tail_reference: bool,
-) -> Option<usize> {
-    if kind.as_ref() == "Thread"
-        && tail_length == thread_companion_tail::LEN
-        && !second_tail_reference
-    {
-        return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
-    }
-    match (kind.as_ref(), tail_length) {
-        ("Hole", 110) => Some(53),
-        ("Hole", 120) => Some(63),
-        (kind, _) => fixed_tail_previous_history_offset(kind, tail_length, second_tail_reference),
-    }
-}
-
-pub(crate) fn named_reciprocal_hole_previous_history_offset(
-    tail_length: usize,
-    label_units: usize,
-) -> Option<usize> {
-    let label_bytes = label_units.checked_mul(2)?;
-    let relative = match tail_length.checked_sub(label_bytes)? {
-        110 => 53,
-        120 => 63,
-        _ => return None,
-    };
-    label_bytes.checked_add(relative)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeTailForm {
@@ -2027,7 +2116,7 @@ fn unparsed_rigid_group_frame(
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
     let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
         - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
-    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+    let known_tail = OrdinaryRigidGroupTail::lengths()
         .chain([typed_tail])
         .find_map(|tail_length| {
             let kind_end = paired.checked_sub(tail_length)?;
@@ -2183,45 +2272,6 @@ fn typed_scope_tail(
             state: typed_tail::STATE_BYTES + label,
             flags: typed_tail::NO_RESULT_FLAG + shift,
         })
-}
-
-pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize) -> Option<usize> {
-    if tail_length == typed_tail::LEN {
-        Some(typed_tail::PREVIOUS_HISTORY_STATE_ID)
-    } else if kind == "Assemble"
-        && tail_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-    {
-        Some(typed_tail::PREVIOUS_HISTORY_STATE_ID + crate::bytes::TYPED_LOCAL_REFERENCE_LEN)
-    } else {
-        None
-    }
-}
-
-fn fixed_tail_previous_history_offset(
-    kind: &str,
-    tail_length: usize,
-    second_tail_reference: bool,
-) -> Option<usize> {
-    if kind == "Assemble" {
-        if let Some((associated, _)) = assemble_extended_tail(tail_length) {
-            return associated.checked_mul(11)?.checked_add(41);
-        }
-    }
-    match (kind, tail_length) {
-        ("As-built", crate::layout::ordinary_rigid_group_tail_88::LEN) => {
-            Some(crate::layout::ordinary_rigid_group_tail_88::PREVIOUS_HISTORY_STATE_ID)
-        }
-        ("Hole", 98) => Some(42),
-        ("Hole", 108) => Some(52),
-        ("CopyPasteBodies", 110) | ("Hole", 109) => Some(53),
-        ("Hole", 119) => Some(63),
-        ("CoilPrimitive", 88) => None,
-        (_, 72 | 76) => Some(30),
-        (_, 77 | 78) => Some(31),
-        (_, 87 | 88) if second_tail_reference => Some(41),
-        (_, 87) => Some(31),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -2497,17 +2547,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             use crate::layout::assembly_rigid_as_built_scope as ordinary;
             let guid_padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
             let frame_length = u64::try_from(paired_at.checked_sub(start)?).ok()?;
-            let layout = crate::design::assembly::RigidGroupLayout::new(
-                frame_length,
-                u64::try_from(tail_length).ok()?,
-            )?;
+            let layout = RigidGroupLayout::new(frame_length, u64::try_from(tail_length).ok()?)?;
             let typed = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
-            if !typed
-                && crate::design::assembly::OrdinaryRigidGroupTail::read(
-                    bytes.get(kind_end..paired_at)?,
-                )
-                .is_none()
-            {
+            if !typed && OrdinaryRigidGroupTail::read(bytes.get(kind_end..paired_at)?).is_none() {
                 return None;
             }
             let target = |at| {
@@ -2577,8 +2619,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     if kind == scope::DesignFeatureKind::AsBuilt
                         && reference_members.is_empty() =>
                 {
-                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
-                        .map(|tail| tail.previous_history)
+                    OrdinaryRigidGroupTail::read(tail).map(|tail| tail.previous_history)
                 }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
@@ -2600,7 +2641,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             ScopeTailForm::Fixed
                 if kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty() =>
             {
-                crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                OrdinaryRigidGroupTail::read(tail)
                     .map(|layout| {
                         let (state, flags) = layout.state_and_flags();
                         TailStateAt { state, flags }
@@ -3442,7 +3483,7 @@ pub(super) fn end_anchored_scope_tail(
 
 /// Type a scope from its class type GUID when that GUID is listed. A
 /// `PathPattern` scope is selected only by its class GUID.
-fn scope_feature_kind(
+pub(in crate::design) fn scope_feature_kind(
     stored: &str,
     type_family: Option<&scope::DesignFeatureKind>,
 ) -> Option<scope::DesignFeatureKind> {
