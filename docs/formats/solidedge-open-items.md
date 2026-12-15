@@ -213,4 +213,3 @@ width separately. Read the complete primary and secondary sequences, their
 selector bytes, and the referenced style objects across all clusters. Change
 only spline closure, then rational weights, and compare pole, knot and tail
 fields. Use separate views with repeated geometry to compare ownership routes.
-
