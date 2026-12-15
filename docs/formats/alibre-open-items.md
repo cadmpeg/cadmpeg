@@ -157,3 +157,27 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
 
 **Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
+
+### ALB-18. Block dimension references
+
+**Question.** What do the two references of `BLOCKDIMENSION` select?
+
+**Known.** `BLOCKDIMENSION` has two reference attributes. The history reader has no class-specific projection for this record.
+
+**Need.** Save a block primitive with three unequal dimensions. Change each dimension separately, then rename one dimension. Compare both references and their target records before and after each edit.
+
+### ALB-19. Spatial sketch constraint and axis references
+
+**Question.** What do the fields of `CONSTRAINTPAIRXYZ`, `REFERENCEAXISXYZ`, and `REFERENCEDEPENDENTXYZ` select?
+
+**Known.** `CONSTRAINTPAIRXYZ` has a list, a reference, three integers, two nulls, and a real. `REFERENCEAXISXYZ` has an enumeration, three references, and a list. `REFERENCEDEPENDENTXYZ` has a reference and an integer. `CONSTRAINTCONTEXTXYZ` stores its constraint list at attribute 0. The sketch reader retains unmapped constraints with their class.
+
+**Need.** Save a spatial sketch of two unequal lines. Add coincidence, parallelism, perpendicularity, and an axis constraint in separate saves. Change one constrained point and reverse one line. Compare the constraint records, the axis references, the dependent references, and the referenced geometry after each change.
+
+### ALB-20. Tangent mate controls
+
+**Question.** Which attributes of `TANGENTMATEOPERATION` select the tangent geometry, contact side, and offset?
+
+**Known.** The attribute types are list, reference, list, four enumerations, integer, enumeration, null, real, integer, and enumeration. The assembly reader has no class-specific tangent mate projection.
+
+**Need.** Save an assembly with a cylinder tangent to a plane. Reverse the contact side, change the offset, and suppress the mate in separate saves. Repeat with two cylinders. Compare the operation attributes, selection records, and occurrence transforms after each change.
