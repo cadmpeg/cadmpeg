@@ -2,10 +2,15 @@
 
 use super::component_paths::is_profile_feature_object;
 use super::scalars::FeatureObjectNames;
-use super::selections::{component_child_prefix_at, component_profile_record_at};
+use super::selections::{
+    component_child_prefix_at, component_profile_path_record_at, component_profile_record_at,
+};
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
+use crate::layout::{
+    loft_section_tail as tail, sweep_component_suffix as suffix,
+    sweep_component_tail as extended_tail,
+};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
@@ -28,14 +33,34 @@ struct Operands {
 fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
-    let (source, record_end) = component_profile_record_at(payload, prefix)?;
-    let suffix_start = record_end.checked_add(tail::LEN)?;
+    let (source, record_end, _) = component_profile_path_record_at(payload, prefix)?;
+    let extended = payload.get(
+        record_end + extended_tail::REFERENCE_SENTINEL..record_end + extended_tail::SECOND_ZEROS,
+    ) == Some(&extended_tail::REFERENCE_SENTINEL_VALUE);
+    let tail_len = if extended {
+        extended_tail::LEN
+    } else {
+        tail::LEN
+    };
+    let suffix_start = record_end.checked_add(tail_len)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
     let frame = payload.get(record_end..suffix_start)?;
     let closing = payload.get(suffix_start..end)?;
-    (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
-        && View::f64_le_at(frame, tail::UNIT)? == 1.0
-        && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
+    let valid_tail = if extended {
+        frame[extended_tail::LEADING_ZEROS..extended_tail::REFERENCE_SENTINEL]
+            == extended_tail::LEADING_ZEROS_VALUE
+            && frame[extended_tail::REFERENCE_SENTINEL..extended_tail::SECOND_ZEROS]
+                == extended_tail::REFERENCE_SENTINEL_VALUE
+            && frame[extended_tail::SECOND_ZEROS..extended_tail::UNIT]
+                == extended_tail::SECOND_ZEROS_VALUE
+            && View::f64_le_at(frame, extended_tail::UNIT)? == 1.0
+            && frame[extended_tail::BODY_FLAG] == 0
+    } else {
+        frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+            && View::f64_le_at(frame, tail::UNIT)? == 1.0
+            && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
+    };
+    (valid_tail
         && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
         .then_some((source, end))

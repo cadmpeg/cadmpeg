@@ -250,6 +250,43 @@ fn sections_name_their_sketches_by_source_in_stored_order() {
 }
 
 #[test]
+fn sections_with_an_extended_component_header_name_their_sketches() {
+    for header in [0u32, 17000, u32::MAX] {
+        let record = Record {
+            tail: Tail::Sweep,
+            ..Record::sections(&[12, 11])
+        };
+        let mut lane = lane("lane#7", &record, 0, &[]);
+        let mut payload = lane.native_payload.to_vec();
+        let first_source = 40 + 6 + 4 + 81;
+        let section_len = 4 + 81 + 52 + 33 + 14;
+        for source in [first_source + section_len, first_source] {
+            payload.splice(source..source, header.to_le_bytes());
+        }
+        lane.native_payload = payload.into();
+        for name in &mut lane.names {
+            if name.value == "next" {
+                name.offset += 8;
+            }
+        }
+        let read = read_lanes(&[history()], &[lane]);
+        assert_eq!(sections(&read), Ok(named(&["b", "a"])));
+        assert_eq!(guides(&read), Ok(0));
+    }
+}
+
+#[test]
+fn sections_with_a_component_reference_tail_name_their_sketches() {
+    let record = Record {
+        tail: Tail::Sweep,
+        ..Record::sections(&[12, 11])
+    };
+    let read = read(&record, &[]);
+    assert_eq!(sections(&read), Ok(named(&["b", "a"])));
+    assert_eq!(guides(&read), Ok(0));
+}
+
+#[test]
 fn three_sections_keep_their_stored_order() {
     let read = read(&Record::sections(&[11, 13, 12]), &[]);
     assert_eq!(sections(&read), Ok(named(&["a", "c", "b"])));
@@ -274,7 +311,7 @@ fn the_two_section_counts_must_agree() {
 
 #[test]
 fn a_section_needs_the_loft_section_tail() {
-    for tail in [Tail::Sweep, Tail::NotUnit, Tail::BodyFlag, Tail::Suffix] {
+    for tail in [Tail::NotUnit, Tail::BodyFlag, Tail::Suffix] {
         let record = Record {
             tail,
             ..Record::sections(&[11, 12])
