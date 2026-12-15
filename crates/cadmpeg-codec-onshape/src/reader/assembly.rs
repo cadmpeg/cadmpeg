@@ -7,9 +7,11 @@ use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
+    Representation, RepresentationContent, RepresentationRef, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
@@ -68,6 +70,7 @@ pub(super) fn read<'a>(
     let mut model = Model::from_decoded(empty(ctx, root));
     let mut bodies = BTreeMap::new();
     let mut single_bodies = BTreeMap::new();
+    let mut studio_infos = BTreeMap::new();
     let mut all_elements = rows(manifest, "elements").map_err(Error::Decode)?.to_vec();
     for (_, prefix) in super::external::entries(manifest) {
         ctx.charge_entities(1, "Onshape fetched studio")?;
@@ -234,10 +237,12 @@ pub(super) fn read<'a>(
             .filter(|definition| is_component_file(definition))
             .filter_map(|definition| definition_key(definition.id.as_str()).map(str::to_owned))
             .collect();
+        let mut own_bodies = Vec::new();
         for body in &ir.geometry.bodies {
             if id_qualifier(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
                 continue;
             }
+            own_bodies.push(body.id.clone());
             single_bodies
                 .entry(eid.to_owned())
                 .and_modify(|body| *body = None)
@@ -257,6 +262,58 @@ pub(super) fn read<'a>(
             .map(|definition| definition.id.clone())
             .collect();
         strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        let studio_definition = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone());
+        let has_scope = studio_definition.as_ref().is_some_and(|definition| {
+            ir.design
+                .scopes
+                .iter()
+                .any(|scope| &scope.definition == definition)
+        });
+        if has_scope {
+            if let Some(studio_id) = &studio_definition {
+                let empty_occurrences = ir
+                    .model
+                    .product_definitions
+                    .iter()
+                    .find(|definition| &definition.id == studio_id)
+                    .is_some_and(|definition| definition.occurrences.is_empty());
+                if empty_occurrences {
+                    let own_set: BTreeSet<&BodyId> = own_bodies.iter().collect();
+                    for definition in &mut ir.model.product_definitions {
+                        if &definition.id != studio_id {
+                            definition.bodies.retain(|body| !own_set.contains(body));
+                        }
+                    }
+                    if let Some(studio_root) = ir
+                        .model
+                        .product_definitions
+                        .iter_mut()
+                        .find(|definition| &definition.id == studio_id)
+                    {
+                        for body in &own_bodies {
+                            if !studio_root.bodies.contains(body) {
+                                studio_root.bodies.push(body.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(studio_id) = studio_definition {
+            studio_infos.insert(
+                eid.to_owned(),
+                StudioInfo {
+                    definition: studio_id,
+                    has_scope,
+                    body_count: own_bodies.len(),
+                },
+            );
+        }
         for definition in &mut ir.model.product_definitions {
             if definition.is_root() {
                 definition.storage =
@@ -381,6 +438,7 @@ pub(super) fn read<'a>(
         claimed: BTreeMap::new(),
         bodies: &bodies,
         single_bodies: &single_bodies,
+        studio_infos,
         microversion: mid,
         root_element: root_id,
         definition: definition_path,
@@ -856,6 +914,11 @@ pub(super) fn merge_design(
     );
 }
 
+struct StudioInfo {
+    definition: ProductDefinitionId,
+    has_scope: bool,
+    body_count: usize,
+}
 struct Placement {
     id: OccurrenceId,
     world: Option<Transform>,
@@ -865,10 +928,11 @@ struct Structure<'a, 'ctx> {
     report: &'a mut Report,
     model: &'a mut Model,
     index: index::Index<'a>,
-    /// The part definition that lists each bound body.
-    claimed: BTreeMap<BodyId, ProductDefinitionId>,
+    /// The prototype definition and representation that lists each bound body.
+    claimed: BTreeMap<BodyId, (ProductDefinitionId, Option<RepresentationRef>)>,
     bodies: &'a BTreeMap<(String, String), Option<BodyId>>,
     single_bodies: &'a BTreeMap<String, Option<BodyId>>,
+    studio_infos: BTreeMap<String, StudioInfo>,
     microversion: &'a str,
     root_element: &'a str,
     /// The member path of the assembly definition.
@@ -971,6 +1035,40 @@ fn product_id(native: &str) -> Result<ProductDefinitionId, Error> {
     id("product", native)
         .try_into()
         .map_err(|e| Error::Decode(format!("{e}")))
+}
+
+fn representation_name(
+    product: &ProductDefinition,
+    part_id: Option<&str>,
+    name: Option<&str>,
+    body: &BodyId,
+) -> Result<NonBlankString, Error> {
+    let base = part_id
+        .and_then(|s| NonBlankString::new(s.trim().to_owned()))
+        .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
+        .or_else(|| NonBlankString::new(body.as_str()))
+        .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
+    let taken = |candidate: &str| {
+        product
+            .representations
+            .iter()
+            .flatten()
+            .any(|existing| existing.name.as_str() == candidate)
+    };
+    if !taken(base.as_str()) {
+        return Ok(base);
+    }
+    let limit = product.representations.as_ref().map_or(0, Vec::len) + 2;
+    for suffix in 2..=limit {
+        let candidate = format!("{}-{suffix}", base.as_str());
+        if !taken(&candidate) {
+            return NonBlankString::new(candidate)
+                .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()));
+        }
+    }
+    Err(Error::Decode(
+        "part representation identity exceeds unique name limit".to_owned(),
+    ))
 }
 fn transform(value: &Value) -> Mapping<Transform> {
     let values = value
@@ -1213,14 +1311,14 @@ impl Structure<'_, '_> {
         let suppressed = inherited_suppressed
             || own_suppression == Some(true)
             || occurrence_suppression == Some(true);
-        let prototype = match text(instance, "type").map_err(Error::Decode)? {
+        let (prototype, representation) = match text(instance, "type").map_err(Error::Decode)? {
             "Assembly" => {
                 let sub = self
                     .index
                     .subassemblies
                     .get(&self.index.definition_key(instance))
                     .copied();
-                match sub {
+                let prototype = match sub {
                     Some((position, sub)) if path.len() < ASSEMBLY_DEPTH => {
                         let source = format!("{}#/subAssemblies/{position}", self.definition);
                         self.level(sub, &path, trusted_world, suppressed, &source)?
@@ -1234,26 +1332,28 @@ impl Structure<'_, '_> {
                         self.unresolved(instance, &path)?
                     }
                     None => self.unresolved(instance, &path)?,
-                }
+                };
+                (prototype, None)
             }
             "Part" => match self.part(instance) {
-                Ok(product) => product,
+                Ok(resolved) => resolved,
                 Err(Error::Decode(reason)) => {
                     self.report.push_coded(
                         native,
                         OnshapeLossCode::AssemblyReferenceUnresolved,
                         reason,
                     );
-                    self.unresolved(instance, &path)?
+                    (self.unresolved(instance, &path)?, None)
                 }
                 Err(error) => return Err(error),
             },
-            _ => self.unresolved(instance, &path)?,
+            _ => (self.unresolved(instance, &path)?, None),
         };
         let oid: OccurrenceId = id("occurrence", &key(&path))
             .try_into()
             .map_err(|e| Error::Decode(format!("{e}")))?;
         let mut placed = Occurrence::new(oid.clone(), prototype, local);
+        placed.representation = representation;
         placed.name = instance
             .get("name")
             .and_then(Value::as_str)
@@ -1287,12 +1387,15 @@ impl Structure<'_, '_> {
         Ok(oid)
     }
 
-    fn part(&mut self, instance: &Value) -> Result<ProductDefinitionId, Error> {
+    fn part(
+        &mut self,
+        instance: &Value,
+    ) -> Result<(ProductDefinitionId, Option<RepresentationRef>), Error> {
         let reference = self.index.reference(instance);
         let native = key(&reference);
         let pid = product_id(&format!("part:{native}"))?;
         if self.products.contains_key(&pid) {
-            return Ok(pid);
+            return Ok((pid, None));
         }
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Part);
@@ -1322,16 +1425,10 @@ impl Structure<'_, '_> {
             part.is_some() && self.index.studios.get(&(document, element)) == Some(&1);
         let single_body = self.single_bodies.get(eid).and_then(Option::as_ref);
         let fetched = super::external::resolve(self.index.manifest, instance);
+        let part_id = instance.get("partId").and_then(Value::as_str).unwrap_or("");
         let external_body = fetched.and_then(|prefix| {
             self.bodies
-                .get(&(
-                    prefix.to_owned(),
-                    instance
-                        .get("partId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                ))
+                .get(&(prefix.to_owned(), part_id.to_owned()))
                 .and_then(Option::as_ref)
         });
         let matched = if external_body.is_some() {
@@ -1347,13 +1444,58 @@ impl Structure<'_, '_> {
         } else {
             None
         };
+        let studio_key = if external_body.is_some() {
+            fetched.unwrap_or(eid)
+        } else {
+            eid
+        };
         if let Some(body) = matched {
             // Spellings of one part reference that bind the same final body
             // place the definition that lists it first.
-            if let Some(owner) = self.claimed.get(body) {
-                return Ok(owner.clone());
+            if let Some((owner, representation)) = self.claimed.get(body) {
+                return Ok((owner.clone(), representation.clone()));
             }
-            self.claimed.insert(body.clone(), pid.clone());
+            if let Some((studio_id, body_count)) = self
+                .studio_infos
+                .get(studio_key)
+                .filter(|info| info.has_scope)
+                .map(|info| (info.definition.clone(), info.body_count))
+            {
+                if let Some(position) = self.products.get(&studio_id).copied() {
+                    let studio_product = &mut self.model.ir.model.product_definitions[position];
+                    if studio_product.bodies.contains(body) {
+                        if studio_product.kind.is_none() {
+                            studio_product.kind = Some(ProductDefinitionKind::Part);
+                        }
+                        if body_count == 1 {
+                            if studio_product.label.is_none() {
+                                studio_product.label =
+                                    name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
+                            }
+                            self.claimed.insert(body.clone(), (studio_id.clone(), None));
+                            return Ok((studio_id, None));
+                        }
+                        let rep_name =
+                            representation_name(studio_product, Some(part_id), name, body)?;
+                        studio_product
+                            .representations
+                            .get_or_insert_with(Vec::new)
+                            .push(Representation {
+                                name: rep_name.clone(),
+                                content: Some(RepresentationContent::Listed(ListedContent {
+                                    bodies: vec![body.clone()],
+                                    occurrences: Vec::new(),
+                                    features: Vec::new(),
+                                })),
+                            });
+                        let rep = Some(RepresentationRef::Named(rep_name));
+                        self.claimed
+                            .insert(body.clone(), (studio_id.clone(), rep.clone()));
+                        return Ok((studio_id, rep));
+                    }
+                }
+            }
+            self.claimed.insert(body.clone(), (pid.clone(), None));
             product.bodies.push(body.clone());
         } else {
             if super::external::entries(self.index.manifest).any(|(entry, _)| {
@@ -1376,7 +1518,7 @@ impl Structure<'_, '_> {
             }
         }
         self.insert_product(product);
-        Ok(pid)
+        Ok((pid, None))
     }
 
     /// The document, microversion and element that an instance of a target

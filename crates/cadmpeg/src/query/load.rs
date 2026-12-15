@@ -9,7 +9,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, View};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
 use cadmpeg_ir::{ArenaHome, ArenaName, CadIr, CensusKey, DecodeOptions};
 use cadmpeg_registry::{
@@ -39,41 +39,32 @@ pub(super) struct QueryDecodeArgs {
         value_parser = crate::input_format::input_format_parser()
     )]
     pub(super) input_format: Option<ForcedInput>,
+    /// Fail a native decode if required content cannot be decoded. Salvage
+    /// is off.
+    #[arg(long)]
+    pub(super) no_salvage: bool,
     /// Resource-limit profile for a native decode: `desktop` (generous, the
     /// default) or `service` (tight ceilings for unattended use).
     #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
-    limits: crate::LimitProfile,
+    pub(super) limits: crate::LimitProfile,
     /// Override the profile's maximum number of physical input bytes for a
     /// native decode.
     #[arg(long)]
-    max_input_bytes: Option<u64>,
-}
-
-#[cfg(test)]
-impl QueryDecodeArgs {
-    /// A desktop profile with no forced format.
-    pub(super) const fn for_test() -> Self {
-        Self {
-            input_format: None,
-            limits: crate::LimitProfile::Desktop,
-            max_input_bytes: None,
-        }
-    }
+    pub(super) max_input_bytes: Option<u64>,
 }
 
 impl QueryDecodeArgs {
-    /// The same limits with `input_format` replaced.
-    pub(super) const fn with_format(self, input_format: Option<ForcedInput>) -> Self {
-        Self {
-            input_format,
-            limits: self.limits,
-            max_input_bytes: self.max_input_bytes,
-        }
-    }
+    /// The desktop profile with no forced format.
+    pub(super) const DESKTOP: Self = Self {
+        input_format: None,
+        no_salvage: false,
+        limits: crate::LimitProfile::Desktop,
+        max_input_bytes: None,
+    };
 
     fn options(self) -> DecodeOptions {
         crate::DecodePolicyArgs {
-            no_salvage: false,
+            no_salvage: self.no_salvage,
             limits: self.limits,
             max_input_bytes: self.max_input_bytes,
         }
@@ -93,7 +84,7 @@ pub(super) enum QueryInput {
 
 /// Loads `path` for a CADIR-accepting query view.
 ///
-/// `-` is a JSON artifact from standard input. An explicit [`QueryDecodeArgs::input_format`]
+/// `-` and a forced `cadir` format read a JSON artifact. A forced native format
 /// decodes through [`crate::loader::load_artifact`] at design depth. Otherwise
 /// native format detection runs first, and an unrecognized JSON object is a
 /// JSON artifact.
@@ -112,7 +103,12 @@ pub(super) fn load_query_input(
             read_input(path).map_err(ApplicationError::from)?,
         ));
     }
-    if decode.input_format.is_none() && is_json_artifact(inputs, path, decode)? {
+    let json = match decode.input_format {
+        Some(ForcedInput::Cadir) => true,
+        Some(ForcedInput::Codec(_)) => false,
+        None => is_json_artifact(inputs, path, decode)?,
+    };
+    if json {
         return Ok(QueryInput::Json(
             read_input(path).map_err(ApplicationError::from)?,
         ));
@@ -139,55 +135,33 @@ pub(super) fn is_json_artifact(
     path: &Path,
     decode: &QueryDecodeArgs,
 ) -> Result<bool, ApplicationError> {
-    let policy = detection_policy(decode);
-    Ok(matches!(
-        peek_source(inputs, path, &policy, decode.options().demand)?,
-        ResolvedSource::Cadir
-    ))
-}
-
-fn peek_source<'a>(
-    inputs: &'a InputCatalog,
-    path: &Path,
-    policy: &DecodePolicy,
-    demand: DecodeDemand,
-) -> Result<ResolvedSource<'a>, ApplicationError> {
-    let arena = DecodeArena::new();
-    let companions = crate::loader::companions::Directory::beside(path);
-    let ctx = DecodeContext::new(&arena, policy, demand).with_companions(&companions);
-    let resolved = classify(&ctx, inputs, path).map_err(|error| match error {
-        ClassifyError::Application(error) => error,
-        ClassifyError::Ambiguous(error) => {
-            ApplicationError::from(crate::loader::detection_failure(&error))
-        }
-    });
-    let finished = ctx.finish_session();
-    match (resolved, finished) {
-        (Ok(source), Ok(())) => Ok(source),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(ApplicationError::from(error)),
+    match peek_source(inputs, path, decode) {
+        Ok(source) => Ok(matches!(source, ResolvedSource::Cadir)),
+        Err(ClassifyError::Ambiguous(error)) => Err(ApplicationError::from(
+            crate::loader::detection_failure(&error),
+        )),
+        Err(ClassifyError::Application(error)) => Err(error),
     }
 }
 
-fn peek_source_allow_ambiguous<'a>(
+/// The source that detection selects for `path` under the detection policy
+/// of `decode`.
+fn peek_source<'a>(
     inputs: &'a InputCatalog,
     path: &Path,
-    policy: &DecodePolicy,
-    demand: DecodeDemand,
-) -> Result<Option<ResolvedSource<'a>>, ApplicationError> {
+    decode: &QueryDecodeArgs,
+) -> Result<ResolvedSource<'a>, ClassifyError> {
     let arena = DecodeArena::new();
+    let policy = detection_policy(decode);
     let companions = crate::loader::companions::Directory::beside(path);
-    let ctx = DecodeContext::new(&arena, policy, demand).with_companions(&companions);
-    let resolved = match classify(&ctx, inputs, path) {
-        Ok(source) => Ok(Some(source)),
-        Err(ClassifyError::Ambiguous(_)) => Ok(None),
-        Err(ClassifyError::Application(error)) => Err(error),
-    };
+    let ctx =
+        DecodeContext::new(&arena, &policy, decode.options().demand).with_companions(&companions);
+    let resolved = classify(&ctx, inputs, path);
     let finished = ctx.finish_session();
     match (resolved, finished) {
         (Ok(source), Ok(())) => Ok(source),
         (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(ApplicationError::from(error)),
+        (Ok(_), Err(error)) => Err(ClassifyError::Application(ApplicationError::from(error))),
     }
 }
 
@@ -239,37 +213,31 @@ pub(super) fn load_cadir_bytes(
     }
 }
 
-/// Refuses a native CAD file on a view that reads only JSON artifacts.
+/// Refuses a native CAD file on a view that reads only JSON artifacts, and
+/// names the `produce` command line that writes one.
 pub(super) fn refuse_native(
     inputs: &InputCatalog,
     path: &Path,
     view: &str,
     accepts: &str,
+    produce: &str,
 ) -> Result<()> {
     if path == Path::new("-") {
         return Ok(());
     }
-    let decode = QueryDecodeArgs {
-        input_format: None,
-        limits: crate::LimitProfile::Desktop,
-        max_input_bytes: None,
-    };
-    let is_json = match peek_source_allow_ambiguous(
-        inputs,
-        path,
-        &detection_policy(&decode),
-        decode.options().demand,
-    ) {
-        Ok(Some(ResolvedSource::Cadir)) => true,
-        Ok(Some(_) | None) => false,
-        Err(error) => return Err(anyhow::anyhow!("{error:#}")),
+    let is_json = match peek_source(inputs, path, &QueryDecodeArgs::DESKTOP) {
+        Ok(source) => matches!(source, ResolvedSource::Cadir),
+        Err(ClassifyError::Ambiguous(_)) => false,
+        Err(ClassifyError::Application(error)) => return Err(anyhow::anyhow!("{error:#}")),
     };
     if is_json {
         return Ok(());
     }
     bail!(
-        "{} is not a JSON artifact; `query {view}` reads {accepts}, not a native CAD file",
-        path.display()
+        "{} is not a JSON artifact; `query {view}` reads {accepts}, not a native CAD file; \
+         run: {}",
+        path.display(),
+        produce.replace("FILE", &path.display().to_string())
     )
 }
 
@@ -337,12 +305,20 @@ mod tests {
     use cadmpeg_registry::InputCatalog;
     use std::path::Path;
 
-    fn decode_args() -> QueryDecodeArgs {
-        QueryDecodeArgs {
-            input_format: None,
-            limits: crate::LimitProfile::Desktop,
-            max_input_bytes: None,
+    #[test]
+    fn no_salvage_pins_the_native_decode() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Probe {
+            #[command(flatten)]
+            decode: QueryDecodeArgs,
         }
+        let salvaged = Probe::try_parse_from(["query"]).unwrap().decode;
+        assert!(!salvaged.options().strictness.pinned);
+        let pinned = Probe::try_parse_from(["query", "--no-salvage"])
+            .unwrap()
+            .decode;
+        assert!(pinned.options().strictness.pinned);
     }
 
     #[test]
@@ -350,15 +326,30 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let json = directory.path().join("doc.json");
         std::fs::write(&json, b"\n\t {\"ir_version\":\"11\"}").unwrap();
-        assert!(is_json_artifact(&InputCatalog::with_builtins(), &json, &decode_args()).unwrap());
+        assert!(is_json_artifact(
+            &InputCatalog::with_builtins(),
+            &json,
+            &QueryDecodeArgs::DESKTOP
+        )
+        .unwrap());
 
         let step = directory.path().join("prefix.bin");
         std::fs::write(&step, b"\nISO-10303-21;").unwrap();
-        assert!(!is_json_artifact(&InputCatalog::with_builtins(), &step, &decode_args()).unwrap());
+        assert!(!is_json_artifact(
+            &InputCatalog::with_builtins(),
+            &step,
+            &QueryDecodeArgs::DESKTOP
+        )
+        .unwrap());
 
         let empty = directory.path().join("empty");
         std::fs::write(&empty, b"   \n").unwrap();
-        assert!(!is_json_artifact(&InputCatalog::with_builtins(), &empty, &decode_args()).unwrap());
+        assert!(!is_json_artifact(
+            &InputCatalog::with_builtins(),
+            &empty,
+            &QueryDecodeArgs::DESKTOP
+        )
+        .unwrap());
     }
 
     #[test]
@@ -368,7 +359,12 @@ mod tests {
         let mut bytes = vec![b' '; DETECTION_PREFIX_LEN];
         bytes.push(b'{');
         std::fs::write(&path, bytes).unwrap();
-        assert!(!is_json_artifact(&InputCatalog::with_builtins(), &path, &decode_args()).unwrap());
+        assert!(!is_json_artifact(
+            &InputCatalog::with_builtins(),
+            &path,
+            &QueryDecodeArgs::DESKTOP
+        )
+        .unwrap());
     }
 
     #[test]
@@ -376,8 +372,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("doc.json");
         std::fs::write(&path, b"\n{\"ir_version\":\"11\"}").unwrap();
-        let input =
-            load_query_input(&InputCatalog::with_builtins(), &path, &decode_args()).unwrap();
+        let input = load_query_input(
+            &InputCatalog::with_builtins(),
+            &path,
+            &QueryDecodeArgs::DESKTOP,
+        )
+        .unwrap();
         assert!(matches!(input, QueryInput::Json(_)));
     }
 
@@ -388,8 +388,12 @@ mod tests {
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
         bytes.extend_from_slice(b"\n{\"ir_version\":\"11\"}");
         std::fs::write(&path, bytes).unwrap();
-        let input =
-            load_query_input(&InputCatalog::with_builtins(), &path, &decode_args()).unwrap();
+        let input = load_query_input(
+            &InputCatalog::with_builtins(),
+            &path,
+            &QueryDecodeArgs::DESKTOP,
+        )
+        .unwrap();
         let QueryInput::Json(read) = input else {
             panic!("a BOM-prefixed object is a JSON artifact");
         };

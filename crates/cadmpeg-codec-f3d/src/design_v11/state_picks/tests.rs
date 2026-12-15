@@ -1062,6 +1062,7 @@ mod tail_bodies {
     }
 }
 
+mod loft_sections;
 mod unstored;
 
 fn reverse_normal_body_pick(

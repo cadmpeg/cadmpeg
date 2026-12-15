@@ -409,6 +409,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         DesignOperandRole::BODIES_B | DesignOperandRole::ROLE_0X43
                     ) && group.extrude_role().is_none()
                 }
+                Some(design::DesignFeatureFamily::SheetMetalContourFlange) => {
+                    group.role() == DesignOperandRole::PROFILE && group.extrude_role().is_none()
+                }
                 Some(design::DesignFeatureFamily::Emboss) =>
                 {
                     scope.emboss_operand_construction().is_some_and(|construction| {

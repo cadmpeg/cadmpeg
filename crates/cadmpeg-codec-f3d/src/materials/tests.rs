@@ -1883,3 +1883,30 @@ fn generic_transparency_absence_preserves_carrier_alpha() {
     let (appearances, _) = schema_appearances(&[record]).unwrap();
     assert_eq!(appearances[0].base_color.unwrap().a(), 0.5);
 }
+
+#[test]
+fn split_decode_assets_and_bind_match_monolithic_decode() {
+    let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    with_scan(&archive, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let combined = super::decode_with_body_bindings(&ctx, scan, &[]).unwrap();
+        let assets = super::decode_assets(&ctx, scan).unwrap();
+        let assignments = super::decode_design_assignments(scan).unwrap();
+        let split = super::bind_with_body_bindings(&ctx, scan, assets, &assignments, &[]).unwrap();
+        assert_eq!(split.appearances, combined.appearances);
+        assert_eq!(split.bindings, combined.bindings);
+        assert_eq!(split.face_assignments, combined.face_assignments);
+        assert_eq!(
+            split.has_topology_assignments,
+            combined.has_topology_assignments
+        );
+        assert_eq!(
+            split.untyped_distance_properties,
+            combined.untyped_distance_properties
+        );
+        assert_eq!(split.given_up.len(), combined.given_up.len());
+        assert_eq!(split.physical_materials, combined.physical_materials);
+        assert_eq!(split.mass_properties, combined.mass_properties);
+        assert_eq!(split.losses, combined.losses);
+    });
+}

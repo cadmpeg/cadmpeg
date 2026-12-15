@@ -2018,8 +2018,9 @@ pub fn decode_par_int_cur_isoline(
     .transpose()
 }
 
-/// Decode a form-2 `par_int_cur` scope into the curve it denotes. Token-space
-/// counterpart of [`decode_par_int_cur_isoline`].
+/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
+/// Token-space counterpart of [`decode_par_int_cur_isoline`], extended with
+/// analytic support isolines and planar linear pcurves.
 pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
@@ -2036,14 +2037,523 @@ pub(crate) fn par_int_cur_isoline(
     let [slot] = occupied.as_slice() else {
         return None;
     };
-    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
+    let (Some(SurfaceGeometry::Solved(support)), Some(pcurve)) =
         (&supports[*slot], &pcurves[*slot])
     else {
         return None;
     };
-    surface_isoline_along(ctx.into(), support, pcurve)
-        .transpose()
-        .map(|result| result.map_err(Into::into))
+    match support {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => surface_isoline_along(ctx.into(), nurbs, pcurve)
+            .transpose()
+            .map(|result| result.map_err(Into::into)),
+        other => analytic_surface_isoline_along(other, pcurve).map(Ok),
+    }
+}
+
+/// Embedded support surfaces, normalized pcurves, and optional parameter range
+/// extracted from a cacheless procedural `intcurve` construction.
+#[derive(Clone)]
+pub(crate) struct CachelessCurveSupports {
+    pub(crate) surfaces: [Option<SurfaceGeometry>; 2],
+    pub(crate) pcurves: [Option<PcurveNurbs>; 2],
+    pub(crate) parameter_range: Option<[f64; 2]>,
+}
+
+/// Extract embedded support surfaces and pcurves from a cacheless procedural
+/// `intcurve` record, following subtype-table references.
+pub(crate) fn cacheless_curve_supports_resolving_refs(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    cacheless_curve_supports_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+}
+
+fn cacheless_curve_supports_recursive(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+    seen: &mut std::collections::HashSet<usize>,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    let _depth = propagate_resource!(ctx.enter_nested("resolve ASM cacheless curve supports"));
+    if let Some(supports) = cacheless_curve_supports(ctx, toks, table) {
+        return Some(supports);
+    }
+    for index in crate::nurbs::toks::subtype_refs(toks) {
+        if seen.contains(&index) {
+            continue;
+        }
+        seen.insert(index);
+        let target = table.span(index)?;
+        if let Some(decoded) = cacheless_curve_supports_recursive(ctx, target.tokens(), table, seen)
+        {
+            return Some(decoded);
+        }
+    }
+    None
+}
+
+fn cacheless_curve_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
+    let (marker, name) = crate::nurbs::toks::find_owned_subtype_marker(
+        toks,
+        &[
+            "int_int_cur",
+            "surf_surf_int_cur",
+            "surfintcur",
+            "blend_int_cur",
+            "bldcur",
+            "surf_int_cur",
+            "surfcur",
+            "par_int_cur",
+            "parcur",
+            "skin_int_cur",
+            "d5c2_cur",
+            "off_surf_int_cur",
+            "offsurfintcur",
+            "spring_int_cur",
+            "blndsprngcur",
+            "defm_int_cur",
+            "exact_int_cur",
+            "exactcur",
+            "off_int_cur",
+            "offintcur",
+            "proj_int_cur",
+            "projcur",
+            "sss_int_cur",
+            "law_int_cur",
+            "lawintcur",
+            "silh_int_cur",
+            "para_silh_int_cur",
+            "parasil",
+            "taper_silh_int_cur",
+        ],
+    )?;
+    let mut cur = Cur::at(toks, marker + 2);
+    // Cache-first forms begin with a positive revision integer and a leading
+    // cache-form enum (1 = summary, 2 = parameterization without a solved cache).
+    if matches!(cur.peek(), Some(Token::Long(rev)) if *rev > 0) {
+        cur.take_long()?;
+        let cache_enum = cur.take_enum()?;
+        let cache_interval = match cache_enum {
+            1 => {
+                cur.take_long()?;
+                cur.take_long()?;
+                let lo = cur.take_f64()?;
+                let hi = cur.take_f64()?;
+                cur.take_f64()?;
+                cur.take_enum()?;
+                (lo.is_finite() && hi.is_finite()).then_some([lo, hi])
+            }
+            2 => {
+                let lo = cur.take_optional_range_value()?.value();
+                let hi = cur.take_optional_range_value()?.value();
+                cur.take_enum()?;
+                lo.zip(hi).map(|(a, b)| [a, b])
+            }
+            _ => return None,
+        };
+        let first =
+            propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+        let second =
+            propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
+        let mut pcurves = [
+            nullable_embedded_pcurve(&mut cur)?.value(),
+            nullable_embedded_pcurve(&mut cur)?.value(),
+        ];
+        for (pcurve, chart) in pcurves.iter_mut().zip([first.chart, second.chart]) {
+            if let Some(pcurve) = pcurve {
+                chart.normalize(pcurve)?;
+            }
+        }
+        let solved_range = [
+            cur.take_optional_range_value()?.value(),
+            cur.take_optional_range_value()?.value(),
+        ];
+        let parameter_range = solved_range[0]
+            .zip(solved_range[1])
+            .map(|(a, b)| [a, b])
+            .or(cache_interval);
+        let surfaces = [
+            first
+                .into_curve_support(pcurves[0].is_some())
+                .into_surface(),
+            second
+                .into_curve_support(pcurves[1].is_some())
+                .into_surface(),
+        ];
+        return Some(Ok(CachelessCurveSupports {
+            surfaces,
+            pcurves,
+            parameter_range,
+        }));
+    }
+    match name {
+        "off_int_cur" | "offintcur" => {
+            let supports = [
+                optional_embedded_surface(&mut cur)?.value(),
+                optional_embedded_surface(&mut cur)?.value(),
+            ];
+            let mut pcurves = [
+                optional_pcurve(&mut cur)?.value(),
+                optional_pcurve(&mut cur)?.value(),
+            ];
+            for (pcurve, support) in pcurves.iter_mut().zip(&supports) {
+                if let (Some(pcurve), Some(support)) = (pcurve, support) {
+                    support.chart.normalize(pcurve)?;
+                }
+            }
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: supports.map(|s| s.map(|s| s.surface)),
+                pcurves,
+                parameter_range,
+            }))
+        }
+        "spring_int_cur" | "blndsprngcur" => {
+            let mut take_support = || -> Option<(Option<SurfaceGeometry>, SupportChart)> {
+                let saved = cur.pos();
+                if cur.take_ident() == Some("null_surface") {
+                    for _ in 0..4 {
+                        cur.take_range_value()?;
+                    }
+                    Some((None, SupportChart::Canonical))
+                } else {
+                    cur.set_pos(saved);
+                    let EmbeddedSupport { surface, chart, .. } = embedded_support(&mut cur)?;
+                    Some((Some(surface), chart))
+                }
+            };
+            let [(s0, c0), (s1, c1)] = [take_support()?, take_support()?];
+            let saved = cur.pos();
+            let p0 = if cur.take_ident() == Some("nullbs") {
+                cur.take_range_value()?;
+                cur.take_range_value()?;
+                None
+            } else {
+                cur.set_pos(saved);
+                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
+                cur.set_pos(end);
+                c0.normalize(&mut p)?;
+                Some(p)
+            };
+            let saved = cur.pos();
+            let p1 = if cur.take_ident() == Some("nullbs") {
+                None
+            } else {
+                cur.set_pos(saved);
+                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
+                cur.set_pos(end);
+                c1.normalize(&mut p)?;
+                Some(p)
+            };
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: [s0, s1],
+                pcurves: [p0, p1],
+                parameter_range,
+            }))
+        }
+        "law_int_cur" | "lawintcur" | "exact_int_cur" | "exactcur" | "defm_int_cur" => None,
+        _ => {
+            let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            Some(Ok(CachelessCurveSupports {
+                surfaces: surfaces.map(Some),
+                pcurves: pcurves.map(Some),
+                parameter_range,
+            }))
+        }
+    }
+}
+
+/// Build an exact degree-1 NURBS line segment over `[domain[0], domain[1]]`.
+pub(crate) fn exact_line_nurbs(start: Point3, end: Point3, domain: [f64; 2]) -> Option<NurbsCurve> {
+    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
+        return None;
+    }
+    NurbsCurve::new(
+        1,
+        vec![domain[0], domain[0], domain[1], domain[1]],
+        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+            points: vec![start, end],
+        },
+        false,
+    )
+    .ok()
+}
+
+/// Build an exact degree-2 rational NURBS arc for `C(theta) = center + cos(theta)*major + sin(theta)*minor`
+/// as `theta` sweeps linearly from `theta0` to `theta1` over `[domain[0], domain[1]]`.
+pub(crate) fn exact_conic_arc_nurbs(
+    center: Point3,
+    major: Vector3,
+    minor: Vector3,
+    theta0: f64,
+    theta1: f64,
+    domain: [f64; 2],
+) -> Option<NurbsCurve> {
+    const EPS_CONIC_ARC_MIN: f64 = 1.0e-12;
+    if !(domain[0].is_finite()
+        && domain[1].is_finite()
+        && domain[0] < domain[1]
+        && theta0.is_finite()
+        && theta1.is_finite())
+    {
+        return None;
+    }
+    let delta = theta1 - theta0;
+    if !delta.is_finite() || delta.abs() <= EPS_CONIC_ARC_MIN {
+        return None;
+    }
+    let spans = (1_usize..=16).find(|&k| {
+        f64::from(u32::try_from(k).unwrap_or(16)) * std::f64::consts::FRAC_PI_2
+            >= delta.abs() - EPS_CONIC_ARC_MIN
+    })?;
+    let span_angle = delta / f64::from(u32::try_from(spans).ok()?);
+    let half_angle = 0.5 * span_angle;
+    let w_mid = cadmpeg_ir::scalar::NonZeroReal::new(half_angle.cos())?;
+    let w_end = cadmpeg_ir::scalar::NonZeroReal::ONE;
+    let eval = |angle: f64| {
+        let (s, c) = angle.sin_cos();
+        Point3::new(
+            center.x + c * major.x + s * minor.x,
+            center.y + c * major.y + s * minor.y,
+            center.z + c * major.z + s * minor.z,
+        )
+    };
+    let mut poles = Vec::with_capacity(2 * spans + 1);
+    let mut knots = Vec::with_capacity(2 * spans + 4);
+    knots.push(domain[0]);
+    knots.push(domain[0]);
+    knots.push(domain[0]);
+    poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+        point: eval(theta0),
+        weight: w_end,
+    });
+    let span_count = f64::from(u32::try_from(spans).ok()?);
+    for k in 0..spans {
+        let a = theta0 + span_angle * f64::from(u32::try_from(k).ok()?);
+        let b = theta0 + span_angle * f64::from(u32::try_from(k + 1).ok()?);
+        let mid = 0.5 * (a + b);
+        let (sm, cm) = mid.sin_cos();
+        let inv_w = 1.0 / w_mid.get();
+        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+            point: Point3::new(
+                center.x + (cm * major.x + sm * minor.x) * inv_w,
+                center.y + (cm * major.y + sm * minor.y) * inv_w,
+                center.z + (cm * major.z + sm * minor.z) * inv_w,
+            ),
+            weight: w_mid,
+        });
+        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
+            point: eval(b),
+            weight: w_end,
+        });
+        let knot = if k + 1 == spans {
+            domain[1]
+        } else {
+            domain[0]
+                + (domain[1] - domain[0]) * (f64::from(u32::try_from(k + 1).ok()?) / span_count)
+        };
+        knots.push(knot);
+        knots.push(knot);
+    }
+    knots.push(domain[1]);
+    NurbsCurve::new(
+        2,
+        knots,
+        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points: poles },
+        false,
+    )
+    .ok()
+}
+
+/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface (plane
+/// line, or constant-parameter ruling / circle / ellipse on cylinder, cone,
+/// sphere, or torus).
+pub(crate) fn analytic_surface_isoline_along(
+    support: &SolvedSurfaceGeometry,
+    pcurve: &PcurveNurbs,
+) -> Option<NurbsCurve> {
+    let poles = pcurve.pole_rows();
+    if pcurve.degree() != 1 || poles.count() != 2 || poles.weight_at(0).is_some() {
+        return None;
+    }
+    let start = poles.point_at(0)?.get();
+    let end = poles.point_at(1)?.get();
+    let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
+    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
+        return None;
+    }
+    match support {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let u_axis = *plane.frame().reference().as_raw();
+            let v_axis = plane.frame().axis().as_raw().cross(u_axis);
+            let origin = plane.origin().get();
+            let at = |u: f64, v: f64| {
+                Point3::new(
+                    origin.x + u * u_axis.x + v * v_axis.x,
+                    origin.y + u * u_axis.y + v * v_axis.y,
+                    origin.z + u * u_axis.z + v * v_axis.z,
+                )
+            };
+            exact_line_nurbs(at(start.u, start.v), at(end.u, end.v), domain)
+        }
+        SolvedSurfaceGeometry::Cylinder(cyl) => {
+            let axis = *cyl.frame().axis().as_raw();
+            let ref_dir = *cyl.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let r = cyl.radius().get();
+            let origin = cyl.origin().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let at = |v: f64| {
+                    Point3::new(
+                        origin.x + r * (cu * ref_dir.x + su * v_dir.x) + v * axis.x,
+                        origin.y + r * (cu * ref_dir.y + su * v_dir.y) + v * axis.y,
+                        origin.z + r * (cu * ref_dir.z + su * v_dir.z) + v * axis.z,
+                    )
+                };
+                exact_line_nurbs(at(start.v), at(end.v), domain)
+            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
+                let center = Point3::new(
+                    origin.x + start.v * axis.x,
+                    origin.y + start.v * axis.y,
+                    origin.z + start.v * axis.z,
+                );
+                let major = Vector3::new(r * ref_dir.x, r * ref_dir.y, r * ref_dir.z);
+                let minor = Vector3::new(r * v_dir.x, r * v_dir.y, r * v_dir.z);
+                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            let axis = *cone.frame().axis().as_raw();
+            let ref_dir = *cone.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let origin = cone.origin().get();
+            let tan_half = cone.half_angle().get().tan();
+            let base_r = cone.radius().get();
+            let ratio = cone.ratio().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let at = |v: f64| {
+                    let lr = base_r + v * tan_half;
+                    Point3::new(
+                        origin.x + lr * (cu * ref_dir.x + ratio * su * v_dir.x) + v * axis.x,
+                        origin.y + lr * (cu * ref_dir.y + ratio * su * v_dir.y) + v * axis.y,
+                        origin.z + lr * (cu * ref_dir.z + ratio * su * v_dir.z) + v * axis.z,
+                    )
+                };
+                exact_line_nurbs(at(start.v), at(end.v), domain)
+            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
+                let lr = base_r + start.v * tan_half;
+                let center = Point3::new(
+                    origin.x + start.v * axis.x,
+                    origin.y + start.v * axis.y,
+                    origin.z + start.v * axis.z,
+                );
+                let major = Vector3::new(lr * ref_dir.x, lr * ref_dir.y, lr * ref_dir.z);
+                let minor = Vector3::new(
+                    lr * ratio * v_dir.x,
+                    lr * ratio * v_dir.y,
+                    lr * ratio * v_dir.z,
+                );
+                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Sphere(sphere) => {
+            let axis = *sphere.frame().axis().as_raw();
+            let ref_dir = *sphere.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let r = sphere.radius().get();
+            let center = sphere.center().get();
+            if agree(start.u, end.u, std::f64::consts::TAU) {
+                let (su, cu) = start.u.sin_cos();
+                let radial = Vector3::new(
+                    r * (cu * ref_dir.x + su * v_dir.x),
+                    r * (cu * ref_dir.y + su * v_dir.y),
+                    r * (cu * ref_dir.z + su * v_dir.z),
+                );
+                let minor = Vector3::new(r * axis.x, r * axis.y, r * axis.z);
+                exact_conic_arc_nurbs(center, radial, minor, start.v, end.v, domain)
+            } else if agree(start.v, end.v, std::f64::consts::PI) {
+                let (sv, cv) = start.v.sin_cos();
+                let ring_r = r * cv;
+                let ring_center = Point3::new(
+                    center.x + r * sv * axis.x,
+                    center.y + r * sv * axis.y,
+                    center.z + r * sv * axis.z,
+                );
+                let major =
+                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
+                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
+                exact_conic_arc_nurbs(ring_center, major, minor, start.u, end.u, domain)
+            } else {
+                None
+            }
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let (u0, v0, u1, v1) = if torus.parameter_frame_reversed() {
+                (
+                    start.u + std::f64::consts::PI,
+                    std::f64::consts::PI - start.v,
+                    end.u + std::f64::consts::PI,
+                    std::f64::consts::PI - end.v,
+                )
+            } else {
+                (start.u, start.v, end.u, end.v)
+            };
+            let axis = *torus.frame().axis().as_raw();
+            let ref_dir = *torus.frame().reference().as_raw();
+            let v_dir = axis.cross(ref_dir);
+            let center = torus.center().get();
+            let major_r = torus.major_radius().get();
+            let minor_r = torus.minor_radius().get();
+            if agree(u0, u1, std::f64::consts::TAU) {
+                let (su, cu) = u0.sin_cos();
+                let radial_unit = Vector3::new(
+                    cu * ref_dir.x + su * v_dir.x,
+                    cu * ref_dir.y + su * v_dir.y,
+                    cu * ref_dir.z + su * v_dir.z,
+                );
+                let tube_center = Point3::new(
+                    center.x + major_r * radial_unit.x,
+                    center.y + major_r * radial_unit.y,
+                    center.z + major_r * radial_unit.z,
+                );
+                let major = Vector3::new(
+                    minor_r * radial_unit.x,
+                    minor_r * radial_unit.y,
+                    minor_r * radial_unit.z,
+                );
+                let minor = Vector3::new(minor_r * axis.x, minor_r * axis.y, minor_r * axis.z);
+                exact_conic_arc_nurbs(tube_center, major, minor, v0, v1, domain)
+            } else if agree(v0, v1, std::f64::consts::TAU) {
+                let (sv, cv) = v0.sin_cos();
+                let ring_r = major_r + minor_r * cv;
+                let ring_center = Point3::new(
+                    center.x + minor_r * sv * axis.x,
+                    center.y + minor_r * sv * axis.y,
+                    center.z + minor_r * sv * axis.z,
+                );
+                let major =
+                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
+                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
+                exact_conic_arc_nurbs(ring_center, major, minor, u0, u1, domain)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 struct ParametricCurveSupports {

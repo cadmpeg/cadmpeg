@@ -399,7 +399,7 @@ fn geometry_diff_names_a_refused_face() {
         .collect();
     sides.sort_unstable();
     assert_eq!(sides, ["a", "b"]);
-    assert!(rows.iter().all(|row| row["body"] == body));
+    assert!(rows.iter().all(|row| row["a"] == body && row["b"] == body));
     assert!(report["geometry"]["comparison"]["inconclusive_causes"]
         .as_array()
         .unwrap()
@@ -481,4 +481,28 @@ fn mesh_instances_scope_is_unaffected_by_edge_or_face_selectors() {
         "{face_report:#}"
     );
     assert_eq!(face_report["measure"]["mesh"]["summary"]["refused"], 1);
+}
+
+/// The box has six plane faces; `--mesh --tsv` prints one row per face.
+#[cfg(feature = "step")]
+#[test]
+fn mesh_tsv_prints_one_row_per_face() {
+    let path =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre/box.stp");
+    let text = measure_text(&[path.to_str().unwrap(), "--mesh", "--tsv"]);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("body\tface\tstatus\ttriangles\tvertices\tmax_boundary_deviation\treason")
+    );
+    let rows: Vec<Vec<&str>> = lines.map(|line| line.split('\t').collect()).collect();
+    assert_eq!(rows.len(), 6, "{text}");
+    let faces: BTreeSet<&str> = rows.iter().map(|row| row[1]).collect();
+    assert_eq!(faces.len(), 6);
+    for row in &rows {
+        assert_eq!(row.len(), 7, "{row:?}");
+        assert_eq!(row[2], "meshed");
+        assert!(row[3].parse::<usize>().unwrap() >= 2);
+        assert_eq!(row[6], "");
+    }
 }

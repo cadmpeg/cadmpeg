@@ -837,8 +837,9 @@ pub(super) fn exact_path_feature_construction(
             let compact = bytes
                 .get(start + compact_loft::ZERO_RUN_10..start + compact_loft::ONE_RUN_4)
                 == Some(&[0; 10])
-                && bytes.get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
-                    == Some(&[1; 4])
+                && bytes
+                    .get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
+                    .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
             let compact_three = bytes.get(
