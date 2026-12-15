@@ -33,7 +33,7 @@ use serde_json::Value;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
-use crate::test_support::history::resolved_feature_classes_with_ids;
+use crate::test_support::history::{resolved_feature_classes_with_ids, resolved_feature_objects};
 use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
@@ -275,6 +275,44 @@ fn a_feature_rename_of_a_nist_part_is_written_and_nothing_else_changes() {
             report.losses
         );
     }
+}
+
+/// An edit of a suppression that a lane's flag states writes the flag of
+/// each lane that follows the base, and the written part reads the edit.
+#[test]
+fn an_edit_of_a_lane_suppression_writes_the_lane_flag() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">8mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, 1)]),
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
+    ));
+    let source = decode(native_envelope_fixture(&source));
+    let built = Some(Dimension::Literal(false));
+    assert_eq!(
+        feature(source.ir(), "Boss").suppressed,
+        Some(Dimension::Literal(true))
+    );
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .suppressed
+        .clone_from(&built);
+    let (_, written) = carried(&ir, &source);
+    assert_eq!(feature(written.ir(), "Boss").suppressed, built);
 }
 
 #[test]

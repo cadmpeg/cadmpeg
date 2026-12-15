@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -17,13 +18,16 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
+use crate::design_read::configurations::Configuration;
+use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
     evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
 };
 use crate::native::SldprtNative;
-use crate::records::FeatureInputScalarRole;
+use crate::records::{FeatureInputScalarRole, FeatureSource};
+use crate::resolved_features::suppression::{self, Field};
 
 /// A request to rewrite one serialized object name.
 ///
@@ -379,7 +383,29 @@ impl Patcher<'_> {
         flag: bool,
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
-        self.native.feature_histories[history].features[at].suppressed = flag;
+        let record = &mut self.native.feature_histories[history].features[at];
+        record.suppressed = flag;
+        let object = record.source_id.and_then(FeatureSource::value);
+        // The lane of each configuration that builds or suppresses the
+        // feature as the base does follows the base (`sldprt.md` §2.3).
+        let (Some(object), Some(Dimension::Literal(base))) = (object, &feature.suppressed) else {
+            return Ok(());
+        };
+        let lanes = configuration_lane_assignments(
+            self.source.configurations.iter().map(Configuration::slot),
+            &self.native.feature_input_lanes,
+        );
+        for (_, lane) in lanes {
+            let lane = &mut self.native.feature_input_lanes[lane];
+            let Some(Field::At(field)) = suppression::fields(lane).get(&object).copied() else {
+                continue;
+            };
+            let stored = lane.native_payload.get_mut(field..field + 2);
+            if let Some(stored) = stored.filter(|stored| **stored == u16::from(*base).to_le_bytes())
+            {
+                stored.copy_from_slice(&u16::from(flag).to_le_bytes());
+            }
+        }
         Ok(())
     }
 }
