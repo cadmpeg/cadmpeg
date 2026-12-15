@@ -198,6 +198,30 @@ fn through_all_cutout_cuts_through_all() {
 }
 
 #[test]
+fn side_six_runs_a_through_extent_to_both_sides() {
+    for (kind, wanted) in [(16.0, Limit::ThroughAll), (14.0, Limit::Next)] {
+        let result = extrusion(CUTOUT, kind, 6.0, Slot::Empty);
+        let extrude = extrude_of(&result);
+        match extrude.span.as_ref().unwrap() {
+            Span::Between { start, end } => {
+                assert_eq!(**start, wanted);
+                assert_eq!(**end, wanted);
+            }
+            other => panic!("expected a span between two limits, found {other:?}"),
+        }
+        assert!(is_cut(extrude));
+    }
+}
+
+#[test]
+fn side_six_of_a_finite_extent_stays_unresolved() {
+    let result = extrusion(CUTOUT, 13.0, 6.0, Slot::Dim(0.004));
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
+}
+
+#[test]
 fn through_next_protrusion_ends_at_the_next_face() {
     let result = extrusion(EXTRUDE, 14.0, 2.0, Slot::Dim(0.005));
     let extrude = extrude_of(&result);

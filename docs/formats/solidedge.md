@@ -434,7 +434,8 @@ The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
 value `3` extends it to both sides of the profile plane. For a revolved
 feature, value `2` sweeps towards the profile normal and value `1` away
-from it.
+from it. Value `6` extends a cutout of kind `14` or `16` to both sides of the
+profile plane.
 
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
