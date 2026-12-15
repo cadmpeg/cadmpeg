@@ -275,8 +275,12 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The size of a chamfer by the kinds of its dimensions: one length is the
+/// distance on both faces, a length and an angle a distance and an angle, two
+/// lengths the first and the second distance in the order of their names.
 fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
-    let dimensions = reader.dimensions();
+    let mut dimensions = reader.dimensions();
+    dimensions.sort_unstable();
     let held = |kind| {
         let names = dimensions.iter().copied();
         names

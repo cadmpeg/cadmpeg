@@ -661,27 +661,33 @@ fn a_chamfer_of_one_length_states_its_distance() {
 }
 
 #[test]
-fn a_chamfer_of_two_lengths_states_its_distances_and_an_unread_reference() {
-    let lengths = [("D1", "2mm"), ("D3", "3mm")];
-    dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
-        let distances = ChamferSize::Distances {
-            first: Some(Dimension::Parameter(id("D1"))),
-            second: Some(Dimension::Parameter(id("D3"))),
-        };
-        assert_eq!(chamfer_size(feature), Some(&distances));
-        assert!(unread(feature, typed).contains("reference face and the flip"));
-    });
+fn a_chamfer_of_two_lengths_states_them_in_the_order_of_their_names() {
+    let orders = [
+        [("D1", "2mm"), ("D3", "3mm")],
+        [("D3", "3mm"), ("D1", "2mm")],
+    ];
+    for lengths in orders {
+        dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
+            let distances = ChamferSize::Distances {
+                first: Some(Dimension::Parameter(id("D1"))),
+                second: Some(Dimension::Parameter(id("D3"))),
+            };
+            assert_eq!(chamfer_size(feature), Some(&distances));
+            assert!(unread(feature, typed).contains("reference face and the flip"));
+        });
+    }
 }
 
 #[test]
 fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
     let orders = [
         [("D1", "2mm"), ("D2", "45\u{b0}")],
+        [("D2", "45\u{b0}"), ("D1", "2mm")],
         [("Angle", "45\u{b0}"), ("Length", "2mm")],
     ];
     for dimensions in orders {
         let mut names = dimensions.map(|(name, _)| name);
-        if names[0] == "Angle" {
+        if names[0] == "Angle" || names[0] == "D2" {
             names.reverse();
         }
         dressed(CHAMFER, &dimensions, one_edge, |feature, id, typed| {
