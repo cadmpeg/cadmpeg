@@ -7,11 +7,11 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -19,16 +19,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::features::{self, Bodies, Sweep};
 use super::parameters::Parameters;
 use super::sketch::{self, SketchPlan};
-use super::{omitted_fields, unsupported};
+use super::{local_settings, omitted_fields, unsupported};
 use crate::writer::synthesis::dropped;
 
 pub(super) struct Plan<'a> {
-    pub(super) sheet_label: Option<&'a str>,
+    pub(super) sheet: Option<&'a Feature>,
     pub(super) parameters: Parameters,
     pub(super) steps: Vec<Step<'a>>,
 }
 
 pub(super) struct Step<'a> {
+    pub(super) sketch_feature: &'a Feature,
     pub(super) sketch_label: Option<&'a str>,
     pub(super) body: usize,
     pub(super) sketch: SketchPlan,
@@ -122,7 +123,10 @@ fn history<'a>(
                 (parameter.decimals.is_some(), "decimal places"),
                 (parameter.value.is_some(), "cached value"),
                 (parameter.unit.is_some(), "separate unit declaration"),
-                (!parameter.source_settings.is_empty(), "source settings"),
+                (
+                    local_settings(&parameter.source_settings).next().is_some(),
+                    "source settings",
+                ),
                 (parameter.native_ref.is_some(), "native reference"),
             ],
         );
@@ -325,7 +329,23 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                     CodecError::NotImplemented(reason) => refuse(&reason),
                     other => other,
                 };
-                let (profile, region) = features::profile(extrude).map_err(context)?;
+                let boundary;
+                let (profile, region) = match features::profile(extrude).map_err(context)? {
+                    PickTarget::Sketch(id) => (id, None),
+                    PickTarget::SketchRegion { sketch, region } => (sketch, Some(region)),
+                    PickTarget::SketchLoopRegion {
+                        sketch,
+                        outer,
+                        holes,
+                    } => {
+                        let (source, _) = sketches
+                            .get(sketch)
+                            .ok_or_else(|| refuse("missing profile sketch"))?;
+                        boundary = source.loop_region(*outer, holes).map_err(refuse)?;
+                        (sketch, Some(&boundary))
+                    }
+                    _ => return Err(refuse("Extrude requires a sketch or sketch region")),
+                };
                 let Some((owner, sketch_feature)) = available.remove(profile) else {
                     return Err(refuse("missing, shared or out-of-order profile sketch"));
                 };
@@ -352,6 +372,10 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                             "explicit profile boundary replaced by whole sketch",
                         ),
                         (
+                            extrude.loops == Some(LoopNesting::EveryLevel),
+                            "every-level nesting replaced by one-level nesting for a single loop",
+                        ),
+                        (
                             !extrude.native_options.is_empty(),
                             "native extrusion options",
                         ),
@@ -371,6 +395,7 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
                     body: index,
                     sketch,
                     sweep,
+                    sketch_feature,
                     sketch_label,
                     feature,
                 });
@@ -449,8 +474,8 @@ pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Pla
         );
     }
     Ok(Plan {
+        sheet,
         parameters,
         steps,
-        sheet_label: sheet.and_then(|feature| feature.name.as_deref()),
     })
 }

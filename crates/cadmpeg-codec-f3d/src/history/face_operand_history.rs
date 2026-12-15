@@ -67,6 +67,7 @@ enum RecipeReading {
     /// Its nodes bind several complete face boundaries, and one of them binds
     /// faces that carry every persistent name of their operands.
     EveryName,
+    StaleReference,
 }
 
 fn select_recipe_face(
@@ -78,6 +79,9 @@ fn select_recipe_face(
     operand.resolved_face_slots = vec![face];
     let loss = match reading {
         RecipeReading::Unique => return,
+        RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
+            "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
+        )),
         RecipeReading::PriorFeature => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
@@ -88,6 +92,41 @@ fn select_recipe_face(
         )),
     };
     withdrawals.losses.push(loss);
+}
+
+fn stale_reference_face(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+) -> Result<Option<i64>, cadmpeg_core::CodecError> {
+    if operand.recipe_references.is_empty()
+        || operand.recipe_references.iter().any(|reference| {
+            reference.design_reference < 0 || !reference.candidate_faces.is_empty()
+        })
+    {
+        return Ok(None);
+    }
+    let mut candidate = operand.clone();
+    for reference in &mut candidate.recipe_references {
+        for tag in &topology.persistent_subentity_tags {
+            if tag.entity_kind == AsmHistoricalEntityKind::Face
+                && tag.token == reference.token
+                && tag.token_integer == reference.token_integer
+            {
+                reference
+                    .candidate_faces
+                    .push(historical_face_id(tag.entity_ref)?);
+            }
+        }
+        reference
+            .candidate_faces
+            .sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        reference.candidate_faces.dedup();
+        if reference.candidate_faces.is_empty() {
+            return Ok(None);
+        }
+    }
+    Ok(index.resolve(&candidate))
 }
 
 /// Retain the complete face boundaries that the counted recipe of `operand`
@@ -518,6 +557,10 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         {
             recipe_face = recipe_index.resolve_prior_feature(operand);
             reading = RecipeReading::PriorFeature;
+        }
+        if recipe_face.is_none() && has_extrude_face_group {
+            recipe_face = stale_reference_face(operand, topology, recipe_index)?;
+            reading = RecipeReading::StaleReference;
         }
         if recipe_face.is_none() && has_extrude_face_group {
             recipe_face = recipe_index.resolve_every_name(operand);

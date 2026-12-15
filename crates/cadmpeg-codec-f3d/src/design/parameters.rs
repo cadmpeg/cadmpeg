@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters that the records of a Fusion design state (f3d.md §3.1).
 
+pub(crate) mod lex;
 mod order;
 
 #[cfg(test)]
@@ -41,7 +42,7 @@ pub(crate) fn design_length_unit(unit: &str) -> bool {
     matches!(unit, "mm" | "cm" | "m" | "in" | "ft")
 }
 
-pub(super) fn design_angle_unit(unit: &str) -> bool {
+pub(crate) fn design_angle_unit(unit: &str) -> bool {
     matches!(unit, "deg" | "rad")
 }
 
@@ -345,7 +346,8 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
 
 /// Bind the names in each expression. A name is that of a parameter of the
 /// same owner, else of the document, else of the one earlier feature that has
-/// a parameter of that name.
+/// a parameter of that name. A unique model name also binds without an
+/// earlier owner, but never across streams or past a shadowing ambiguity.
 fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u64>) {
     let mut document = HashMap::<(&str, &str), Option<usize>>::new();
     let mut local = HashMap::<(&str, &FeatureId, &str), Option<usize>>::new();
@@ -372,14 +374,18 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             Owner::Unresolved(_) => {}
         }
     }
-    let precedes = |parameter: usize, consumer: &FeatureId| {
-        parameters[parameter]
+    let order = |index: usize| {
+        parameters[index]
             .owner
             .feature()
             .and_then(|owner| feature_order.get(owner))
-            .zip(feature_order.get(consumer))
-            .is_some_and(|(owner, consumer)| owner < consumer)
     };
+    for candidates in owned.values_mut() {
+        candidates.sort_unstable_by_key(|&index| {
+            let position = order(index);
+            (position.is_none(), position)
+        });
+    }
     let dependencies = parameters
         .iter()
         .map(|parameter| {
@@ -389,26 +395,33 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             else {
                 return dependencies;
             };
+            let mut seen = HashSet::new();
             for name in expression_identifiers(&parameter.expression) {
-                let found = match parameter.owner.feature() {
-                    Some(consumer) => local
-                        .get(&(stream, consumer, name))
-                        .or_else(|| document.get(&(stream, name)))
-                        .copied()
-                        .unwrap_or_else(|| {
-                            let mut earlier = owned
-                                .get(&(stream, name))?
-                                .iter()
-                                .copied()
-                                .filter(|candidate| precedes(*candidate, consumer));
-                            earlier.next().filter(|_| earlier.next().is_none())
-                        }),
-                    None => document.get(&(stream, name)).copied().flatten(),
-                };
+                if !seen.insert(name) {
+                    continue;
+                }
+                let owner = parameter.owner.feature();
+                let found = owner
+                    .and_then(|consumer| local.get(&(stream, consumer, name)))
+                    .or_else(|| document.get(&(stream, name)))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let candidates = owned.get(&(stream, name))?;
+                        let first = *candidates.first()?;
+                        if let Some(&second) = candidates.get(1) {
+                            let consumer = feature_order.get(owner?)?;
+                            if order(first)? >= consumer
+                                || order(second).is_some_and(|at| at < consumer)
+                            {
+                                return None;
+                            }
+                        }
+                        Some(first)
+                    });
                 let Some(found) = found.map(|found| &parameters[found].id) else {
                     continue;
                 };
-                if found != &parameter.id && !dependencies.contains(found) {
+                if found != &parameter.id {
                     dependencies.push(found.clone());
                 }
             }
@@ -421,47 +434,5 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
 }
 
 pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
-    let identifier_character = |character: char| {
-        character.is_alphanumeric() || matches!(character, '_' | '"' | '$' | '°' | 'µ')
-    };
-    let mut start = None;
-    let mut characters = expression
-        .char_indices()
-        .chain(std::iter::once((expression.len(), '\0')));
-    std::iter::from_fn(move || {
-        for (offset, character) in characters.by_ref() {
-            if identifier_character(character) {
-                start.get_or_insert(offset);
-                continue;
-            }
-            let Some(token_start) = start.take() else {
-                continue;
-            };
-            let token = &expression[token_start..offset];
-            if !token
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_alphabetic() || character == '_')
-            {
-                continue;
-            }
-            let next = expression[offset..]
-                .chars()
-                .find(|character| !character.is_whitespace());
-            if next == Some('(') {
-                continue;
-            }
-            let previous = expression[..token_start]
-                .chars()
-                .rev()
-                .find(|character| !character.is_whitespace());
-            if matches!(token, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
-                && previous.is_some_and(|character| character.is_ascii_digit() || character == ')')
-            {
-                continue;
-            }
-            return Some(token);
-        }
-        None
-    })
+    lex::lex(expression).filter_map(|(_, word, kind)| (kind == lex::Kind::Name).then_some(word))
 }

@@ -2,14 +2,18 @@
 //! Lower operations on bodies.
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
 use cadmpeg_ir::design::options::Boolean;
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
 use serde_json::Value;
 
 use super::lower::Lineage;
+use super::planes::{fixed, has_native_options};
 
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
@@ -21,7 +25,7 @@ pub(super) fn bodies(
     lineage: &Lineage,
     selection: &cadmpeg_ir::design::selection::SetSelection,
 ) -> Result<Vec<String>, CodecError> {
-    if selection.at != Anchor::Input || selection.native.is_some() {
+    if selection.at != Anchor::Input {
         return Err(refuse());
     }
     let Picks::Named(picks) = &selection.picks else {
@@ -31,10 +35,13 @@ pub(super) fn bodies(
         .as_slice()
         .iter()
         .map(|pick| {
-            if pick.context.is_some() || pick.native.is_some() {
+            if pick.context.is_some() || pick.domain.is_some() {
                 return Err(refuse());
             }
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
+            let sole_candidate = picks.as_slice().len() == 1
+                && pick.resolved.is_none()
+                && matches!(pick.target, PickTarget::Native { within: None });
+            super::extrude::resolve_body(lineage, pick, sole_candidate)?
                 .filter(|body| lineage.active_bodies.contains(body))
                 .cloned()
                 .ok_or_else(refuse)
@@ -56,7 +63,6 @@ fn seeds(
     pattern_id: u64,
 ) -> Result<LoweredSeeds, CodecError> {
     use cadmpeg_ir::design::ops::body::PatternSeeds;
-    use cadmpeg_ir::design::selection::PickTarget;
     match seeds {
         PatternSeeds::Bodies {
             bodies: selection,
@@ -73,9 +79,7 @@ fn seeds(
                 join: join.unwrap_or(false),
             })
         }
-        PatternSeeds::Features { features, method }
-            if features.at == Anchor::Input && features.native.is_none() =>
-        {
+        PatternSeeds::Features { features, method } if features.at == Anchor::Input => {
             let Picks::Named(picks) = &features.picks else {
                 return Err(refuse());
             };
@@ -128,61 +132,35 @@ fn run_supported<Q>(run: &cadmpeg_ir::design::ops::shared::PatternRun<Q>) -> boo
         && run.increments.is_empty()
 }
 
-/// A second axis Fusion stores for a one-direction pattern: no resolved
-/// direction, one instance, and a zero pitch or span.
-fn inactive_linear(
-    ir: &cadmpeg_ir::document::CadIr,
-    linear: &cadmpeg_ir::design::ops::shared::LinearRun,
-) -> bool {
-    use cadmpeg_ir::design::ops::shared::Spacing;
-    if linear.direction.resolved.is_some() {
-        return false;
-    }
-    let (count, distance) = match &linear.run.spacing {
-        Spacing::Pitch { count, pitch } => (count.as_ref(), pitch.as_ref()),
-        Spacing::Span { count, span } => (count.as_ref(), span.as_ref()),
-        _ => return false,
-    };
-    count_is_one(ir, count) && length_is_zero(ir, distance)
-}
-
-fn count_is_one(
-    ir: &cadmpeg_ir::document::CadIr,
-    count: Option<&cadmpeg_ir::design::dimension::Dimension<u32>>,
-) -> bool {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    match count {
-        Some(Dimension::Literal(1)) => true,
-        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
-            &parameter.id == id
-                && match parameter.value.as_ref() {
-                    Some(ParameterValue::Integer(1)) => true,
-                    Some(ParameterValue::Number(number)) => number.get() == 1.0,
-                    _ => false,
-                }
-        }),
-        _ => false,
-    }
-}
-
-fn length_is_zero(
-    ir: &cadmpeg_ir::document::CadIr,
-    distance: Option<&cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>>,
-) -> bool {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    match distance {
-        Some(Dimension::Literal(length)) => length.get() == 0.0,
-        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
-            &parameter.id == id
-                && matches!(
-                    parameter.value.as_ref(),
-                    Some(ParameterValue::Number(number)) if number.get() == 0.0
-                )
-        }),
-        _ => false,
-    }
+fn inactive_linear(linear: &LinearRun) -> bool {
+    let direction = &linear.direction;
+    direction.resolved.is_none()
+        && direction.resolved_in.is_empty()
+        && direction.after.is_empty()
+        && direction.solution.is_none()
+        && matches!(
+            direction.inputs.as_slice(),
+            [] | [ConstructionInput {
+                reference: Some(InputReference::Picks(Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native: None,
+                })),
+                role: None,
+                value: None,
+                reversed: None,
+            }]
+        )
+        && matches!(
+            &linear.run.spacing,
+            Spacing::Pitch {
+                count: Some(Dimension::Literal(1)),
+                pitch: Some(Dimension::Literal(distance)),
+            } | Spacing::Span {
+                count: Some(Dimension::Literal(1)),
+                span: Some(Dimension::Literal(distance)),
+            } if distance.get() == 0.0
+        )
 }
 
 pub(super) fn pattern(
@@ -195,9 +173,7 @@ pub(super) fn pattern(
     suppressed: bool,
 ) -> Result<Value, CodecError> {
     use cadmpeg_ir::design::ops::body::PatternInstances;
-    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
     if !pattern.native_options.is_empty()
-        || !pattern.source_settings.is_empty()
         || !matches!(&pattern.instances, PatternInstances::Implicit(items) if items.is_empty())
     {
         return Err(refuse());
@@ -225,18 +201,14 @@ pub(super) fn pattern(
             ) =>
         {
             let mut output = json!({"type":"rectangular"});
-            let mut emitted = false;
-            for (index, linear) in [Some(&layout.first), layout.second.as_ref()]
-                .into_iter()
+            for (index, linear) in std::iter::once(&layout.first)
+                .chain(layout.second.as_ref())
                 .enumerate()
             {
-                let Some(linear) = linear else {
-                    continue;
-                };
-                if !run_supported(&linear.run) {
+                if !run_supported(&linear.run) || has_native_options(&linear.direction) {
                     return Err(refuse());
                 }
-                if inactive_linear(ir, linear) {
+                if index == 1 && inactive_linear(linear) {
                     continue;
                 }
                 let direction = linear.direction.resolved.ok_or_else(refuse)?;
@@ -256,16 +228,13 @@ pub(super) fn pattern(
                     }
                     _ => return Err(refuse()),
                 }
-                emitted = true;
-            }
-            if !emitted {
-                return Err(refuse());
             }
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"pattern","features":features,"bodies":bodies,"join":join,"pattern":output})
         }
         PatternLayout::Circular(layout)
             if layout.radial.is_none()
                 && layout.orientation.is_none()
+                && !has_native_options(&layout.axis)
                 && run_supported(&layout.angular) =>
         {
             let axis = layout.axis.resolved.as_ref().ok_or_else(refuse)?;
@@ -300,59 +269,7 @@ pub(super) fn pattern(
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"pattern","features":features,"bodies":bodies,"join":join,"pattern":{"type":"circular","origin":[origin.x,origin.y,origin.z],"axis":[direction.x,direction.y,direction.z],"count":c,"angle":angle}})
         }
         PatternLayout::Mirror(layout) if layout.stitch_tolerance.is_none() => {
-            use cadmpeg_ir::design::construction::InputReference;
-            use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
-            let plane = &layout.plane;
-            let reference = if plane.after.is_empty() {
-                if let [input] = plane.inputs.as_slice() {
-                    if input.value.is_some() || input.reversed == Some(true) {
-                        return Err(refuse());
-                    }
-                    if let Some(InputReference::Picks(selection)) = &input.reference {
-                        if selection.at != Anchor::Input || selection.native.is_some() {
-                            return Err(refuse());
-                        }
-                        if let Picks::Named(picks) = &selection.picks {
-                            if let [pick] = picks.as_slice() {
-                                match &pick.target {
-                                    PickTarget::Principal {
-                                        entity,
-                                        container: None,
-                                    } => Some(
-                                        json!({"type":"origin","name":match entity { PrincipalEntity::XyPlane => "XY", PrincipalEntity::XzPlane => "XZ", PrincipalEntity::YzPlane => "YZ", _ => return Err(refuse()) }}),
-                                    ),
-                                    PickTarget::Datum {
-                                        feature,
-                                        part: None,
-                                    } => Some(
-                                        json!({"type":"construction","feature":lineage.datum_planes.get(feature).ok_or_else(refuse)?}),
-                                    ),
-                                    _ => None,
-                                }
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let plane = if let Some(reference) = reference {
-                reference
-            } else {
-                let plane = plane.resolved.as_ref().ok_or_else(refuse)?;
-                let o = plane.origin.get();
-                let x = cadmpeg_ir::math::Vector3::from(plane.x_axis);
-                let y = cadmpeg_ir::math::Vector3::from(plane.normal).cross(x);
-                json!({"type":"custom","plane":{"origin":[o.x,o.y,o.z],"x_dir":[x.x,x.y,x.z],"y_dir":[y.x,y.y,y.z]}})
-            };
+            let plane = super::planes::mirror_plane_ref(ir, &layout.plane, lineage)?;
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"mirror","features":features,"bodies":bodies,"combine":join,"plane":plane})
         }
         _ => return Err(refuse()),
@@ -431,9 +348,7 @@ pub(super) fn scale(
 ) -> Result<Value, CodecError> {
     use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformMode, TransformStep};
     use cadmpeg_ir::design::ops::shared::Locus;
-    if !matches!(transform.mode, Some(TransformMode::Move))
-        || !transform.native_options.is_empty()
-        || !transform.source_settings.is_empty()
+    if !matches!(transform.mode, Some(TransformMode::Move)) || !transform.native_options.is_empty()
     {
         return Err(refuse());
     }
@@ -473,11 +388,11 @@ pub(super) fn scale(
     }
     match center {
         None => {}
-        Some(Locus::Point(point)) => {
+        Some(Locus::Point(point)) if fixed(point) => {
             let p = point.resolved.as_ref().ok_or_else(refuse)?.get();
             output["origin"] = json!([p.x, p.y, p.z]);
         }
-        Some(Locus::Centroid) => return Err(refuse()),
+        Some(_) => return Err(refuse()),
     }
     Ok(output)
 }
@@ -492,27 +407,10 @@ pub(super) fn remove(
     let refuse = || {
         CodecError::NotImplemented("SolidCraft remove has unsupported selection or options".into())
     };
-    if delete.retain != Some(Retention::DeleteSelected)
-        || !delete.native_options.is_empty()
-        || !delete.source_settings.is_empty()
-        || delete.bodies.at != Anchor::Input
-        || delete.bodies.native.is_some()
-    {
+    if delete.retain != Some(Retention::DeleteSelected) || !delete.native_options.is_empty() {
         return Err(refuse());
     }
-    let Picks::Named(picks) = &delete.bodies.picks else {
-        return Err(refuse());
-    };
-    let bodies = picks
-        .as_slice()
-        .iter()
-        .map(|pick| {
-            super::extrude::resolve_body(lineage, pick, picks.as_slice().len() == 1)?
-                .filter(|body| lineage.active_bodies.contains(body))
-                .cloned()
-                .ok_or_else(refuse)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let bodies = bodies(lineage, &delete.bodies)?;
     if bodies.is_empty() {
         return Err(refuse());
     }
@@ -536,9 +434,8 @@ pub(super) fn motion(
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
-    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::body::{TransformMode, TransformStep};
-    if !transform.native_options.is_empty() || !transform.source_settings.is_empty() {
+    if !transform.native_options.is_empty() {
         return Err(refuse());
     }
     let copy = match &transform.mode {
@@ -556,11 +453,7 @@ pub(super) fn motion(
     let mut output = json!({"id":id,"name":name,"suppressed":suppressed,"type":"move","bodies":selected,"copy":copy});
     let mut steps = transform.transformation.steps.as_slice();
     if let Some(TransformStep::Rotate { axis, angle }) = steps.first() {
-        if !axis.inputs.is_empty()
-            || !axis.after.is_empty()
-            || axis.mode.is_some()
-            || axis.solution.is_some()
-        {
+        if !fixed(axis) {
             return Err(refuse());
         }
         let axis = axis.resolved.as_ref().ok_or_else(refuse)?;
@@ -605,7 +498,15 @@ pub(super) fn motion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Selection};
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{LinearLayout, PatternRun};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{Members, PickDomain, Picked};
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design;
 
     fn deletion() -> DeleteBodies {
         DeleteBodies {
@@ -656,5 +557,119 @@ mod tests {
             remove(&mut Lineage::default(), &delete, 1, "Remove", false),
             Err(CodecError::NotImplemented(_))
         ));
+    }
+
+    #[test]
+    fn typed_body_picks_ignore_source_names_and_settings_but_not_options_or_domains() {
+        let seed = design::feature_id("Box");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into(), "Body2".into()],
+            feature_bodies: [(seed.clone(), "Body2".into())].into(),
+            ..Default::default()
+        };
+        let mut delete = deletion();
+        delete.bodies = design::picked(PickTarget::FeatureResult(seed));
+        let expected = remove(&mut lineage, &delete, 3, "Remove", true).unwrap();
+        assert_eq!(expected["bodies"], json!(["Body2"]));
+        delete.source_settings.insert(
+            cadmpeg_ir::codec_name!("test:display"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+        delete.bodies.native = Some(vec!["group".to_owned()].try_into().unwrap());
+        let Picks::Named(picks) = &delete.bodies.picks else {
+            panic!()
+        };
+        let mut pick = picks.as_slice()[0].clone();
+        pick.native = Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("test"),
+            value: NativeNameValue::Integers(vec![1]),
+        });
+        delete.bodies.picks = Picks::Named(Members::new(vec![pick.clone()]).unwrap());
+        assert_eq!(
+            remove(&mut lineage, &delete, 3, "Remove", true).unwrap(),
+            expected
+        );
+        delete.native_options = std::mem::take(&mut delete.source_settings);
+        assert!(remove(&mut lineage, &delete, 3, "Remove", false).is_err());
+        delete.native_options.clear();
+        pick.domain = Some(PickDomain::Limits {
+            start: None,
+            end: None,
+        });
+        delete.bodies.picks = Picks::Named(Members::new(vec![pick]).unwrap());
+        assert!(remove(&mut lineage, &delete, 3, "Remove", false).is_err());
+        assert_eq!(lineage.active_bodies, ["Body1", "Body2"]);
+    }
+
+    #[test]
+    fn unresolved_second_axis_cannot_drop_a_bound_zero_pitch() {
+        let mut ir = design::cube();
+        let pitch = design::push_length::<Length>(&mut ir, "Pattern", "pitch", 0.0);
+        let Dimension::Parameter(id) = &pitch else {
+            panic!()
+        };
+        let seed = design::feature_id("Box");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into()],
+            feature_bodies: [(seed.clone(), "Body1".into())].into(),
+            parameters: [(id.clone(), "pitch".into())].into(),
+            ..Default::default()
+        };
+        let axis = |resolved, count, pitch| LinearRun {
+            direction: Construction {
+                inputs: vec![],
+                after: vec![],
+                solution: None,
+                mode: None,
+                resolved,
+                resolved_in: std::collections::BTreeMap::new(),
+            },
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(Dimension::Literal(count)),
+                    pitch: Some(pitch),
+                },
+                sides: None,
+                seed: None,
+                increments: vec![],
+            },
+        };
+        let feature = design::feature_id("Pattern");
+        let mut write = |second| {
+            let value = Pattern {
+                seeds: PatternSeeds::Bodies {
+                    bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
+                    join: Some(false),
+                },
+                layout: PatternLayout::Linear(LinearLayout {
+                    first: axis(
+                        Some(UnitVector3::X_AXIS),
+                        2,
+                        Dimension::Literal(Length::new(5.0).unwrap()),
+                    ),
+                    second: Some(second),
+                    seed_only: None,
+                }),
+                instances: PatternInstances::Implicit(vec![]),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            };
+            pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
+        };
+        let mut placeholder = axis(None, 1, Dimension::Literal(Length::ZERO));
+        placeholder.direction.inputs.push(ConstructionInput {
+            role: None,
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
+            value: None,
+            reversed: None,
+        });
+        assert!(write(placeholder).unwrap()["pattern"].get("dir2").is_none());
+        assert!(write(axis(None, 1, pitch.clone())).is_err());
+        let output = write(axis(Some(UnitVector3::Y_AXIS), 1, pitch)).unwrap();
+        assert_eq!(output["pattern"]["spacing2"], "pitch");
     }
 }
