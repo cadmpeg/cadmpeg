@@ -988,9 +988,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         );
     }
     for history in &mut design.asm_histories {
-        if history.states().len() > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES {
-            history.release_topologies();
-        }
+        history.release_topologies();
     }
     design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
