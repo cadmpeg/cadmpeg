@@ -139,3 +139,86 @@ fn origin_rejects_nonfinite_and_truncated_coordinates() {
     assert!(origin(cluster.object(21).unwrap().bytes).is_none());
     assert!(origin(&[]).is_none());
 }
+
+fn decode(factors: [Option<f64>; 3]) -> cadmpeg_ir::codec::DecodeResult {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let result = crate::SolidEdgeCodec
+        .decode(
+            &mut std::io::Cursor::new(crate::test_support::scale::document(factors)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate decoded design")
+        .is_ok());
+    result
+}
+
+fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: SolidEdgeLossCode) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.note("").code)
+}
+
+#[test]
+fn decoded_scale_feature_states_per_axis_factors_and_reports_the_selection() {
+    let result = decode([Some(2.0), Some(3.0), Some(4.0)]);
+    let FeatureOperation::TransformBodies(transform) =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected body transform");
+    };
+    let [TransformStep::Scale {
+        center: None,
+        factors: Some(ScaleFactors::PerAxis { factors, frame }),
+    }] = transform.transformation.steps.as_slice()
+    else {
+        panic!("expected one per-axis scale");
+    };
+    assert_eq!(
+        *factors,
+        [2.0_f64, 3.0, 4.0].map(|value| Some(Dimension::Literal(NonZeroReal::new(value).unwrap())))
+    );
+    assert!(frame.as_ref().unwrap().resolved.is_some());
+    assert_eq!(transform.bodies.picks, Picks::Unread);
+    assert!(charged(&result, SolidEdgeLossCode::ScaleBodyUnread));
+    assert!(charged(&result, SolidEdgeLossCode::ScaleOriginUnread));
+    assert!(!charged(&result, SolidEdgeLossCode::ScaleFactorInvalid));
+}
+
+#[test]
+fn unresolved_scale_factor_keeps_the_feature_untyped_and_reports_it() {
+    for factors in [
+        [None, Some(3.0), Some(4.0)],
+        [Some(2.0), None, Some(4.0)],
+        [Some(2.0), Some(3.0), None],
+        [Some(0.0), Some(3.0), Some(4.0)],
+    ] {
+        let result = decode(factors);
+        let FeatureOperation::TransformBodies(transform) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected retained body transform");
+        };
+        let [TransformStep::Scale {
+            factors:
+                Some(ScaleFactors::PerAxis {
+                    factors: decoded, ..
+                }),
+            ..
+        }] = transform.transformation.steps.as_slice()
+        else {
+            panic!("expected retained per-axis scale");
+        };
+        assert_eq!(
+            *decoded,
+            factors.map(|factor| factor.and_then(NonZeroReal::new).map(Dimension::Literal))
+        );
+        assert!(charged(&result, SolidEdgeLossCode::ScaleFactorInvalid));
+        assert!(charged(&result, SolidEdgeLossCode::ScaleBodyUnread));
+        assert!(charged(&result, SolidEdgeLossCode::ScaleOriginUnread));
+    }
+}

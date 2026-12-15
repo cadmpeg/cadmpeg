@@ -417,6 +417,9 @@ pub(crate) mod parts_lite_body_name {
 ///
 /// Spec §7.7. Record length 260 B.
 pub(crate) mod scale_body {
+    /// Record length in bytes. Spec §7.7.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 260;
     /// Offset of `body` (`u32`, little-endian). Spec §7.7.
     pub(crate) const BODY: usize = 72;
     /// Offset of `origin` (`u32`, little-endian). Spec §7.7.

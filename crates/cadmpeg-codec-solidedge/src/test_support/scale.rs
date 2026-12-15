@@ -7,12 +7,10 @@ pub(crate) fn cluster(
     center: [f64; 3],
     key: u32,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let mut body = part_body("JMScaleBodyFunction");
-    let end = body.len() + 8;
-    body.resize(body.len() + 260, 0);
-    for (offset, id) in [(72, 20), (100, 21), (160, 22), (180, 23), (200, 24)] {
-        put_words(&mut body, end + offset, &[id]);
-    }
+    let mut body = scale_body([22, 23, 24]);
+    let end = part_body("JMScaleBodyFunction").len() + 8;
+    put_words(&mut body, end + crate::layout::scale_body::BODY, &[20]);
+    put_words(&mut body, end + crate::layout::scale_body::ORIGIN, &[21]);
     let mut proxy = vec![0; 25 - 8];
     put_words(&mut proxy, 21, &[key]);
     let mut vertex = vec![0; 160 - 8];
@@ -58,4 +56,39 @@ pub(crate) fn cluster(
             &[],
         ),
     )
+}
+
+/// A Scale Body record with factor references relative to the function-name end.
+pub(crate) fn scale_body(ids: [u32; 3]) -> Vec<u8> {
+    use crate::layout::scale_body;
+
+    let mut body = part_body("JMScaleBodyFunction");
+    let end = body.len() + 8;
+    body.resize(body.len() + scale_body::LEN, 0);
+    for (offset, id) in [scale_body::SX, scale_body::SY, scale_body::SZ]
+        .into_iter()
+        .zip(ids)
+    {
+        put_words(&mut body, end + offset, &[id]);
+    }
+    body
+}
+
+/// A navigator-listed scale with absent body and origin references.
+pub(crate) fn document(factors: [Option<f64>; 3]) -> Vec<u8> {
+    let mut ids = [0_u32; 3];
+    let mut extra = Vec::new();
+    for (index, factor) in factors.into_iter().enumerate() {
+        if let Some(value) = factor {
+            let id = 600 + u32::try_from(index).unwrap();
+            ids[index] = id;
+            extra.push(Object {
+                id,
+                form: 14,
+                flags: 0,
+                body: value.to_le_bytes().to_vec(),
+            });
+        }
+    }
+    super::feature_with_groups(scale_body(ids), extra, &super::DRESSUP_CLASSES)
 }
