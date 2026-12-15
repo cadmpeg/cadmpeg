@@ -1467,7 +1467,7 @@ fn the_parameters_of_a_cadir_read_without_its_sidecar_are_written() {
 fn a_driven_parameter_keeps_its_native_parameter_record() {
     let mut ir = sketched();
     let record = f3d_native(&ir).design_parameters[0].clone();
-    let parameter = crate::ids::neutral_parameter_id(&record);
+    let parameter = crate::record_ids::neutral_parameter_id(&record);
     if let Some(row) = ir
         .design
         .parameters
@@ -1484,7 +1484,7 @@ fn a_driven_parameter_keeps_its_native_parameter_record() {
         written
             .design_parameters
             .iter()
-            .any(|written| crate::ids::neutral_parameter_id(written) == parameter),
+            .any(|written| crate::record_ids::neutral_parameter_id(written) == parameter),
         "{:?}",
         written.design_parameters
     );

@@ -60,6 +60,7 @@ pub mod helix_nurbs;
 mod analytic_partials;
 mod basis;
 mod bezier;
+pub(crate) mod composition_bounds;
 mod depth;
 mod fast_nurbs;
 mod model_surface_point;
@@ -72,7 +73,7 @@ mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
 mod surface_local;
-pub(crate) use spine_rolling_ball::with_section_memo;
+pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, surface_intersection_point_near,

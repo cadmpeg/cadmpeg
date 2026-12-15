@@ -1132,7 +1132,8 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         mirrored: sketch.mirrored,
     };
     let arrangement = Arrangement::new(&entities, sketch.sketch)?;
-    Ok(profile(&planned, &arrangement, &whole(sketch.sketch))?.loops)
+    let regions = arrangement.taken(&whole(sketch.sketch))?;
+    Ok(profile(&planned, &arrangement, &regions)?.loops)
 }
 
 /// The one loop of `sketch`'s profile.

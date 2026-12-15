@@ -10,6 +10,7 @@ mod declared_measures;
 mod general_tolerance;
 mod header_attributes;
 mod item_names;
+mod length_units;
 mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
@@ -278,5 +279,7 @@ mod tolerance_order;
 
 mod near_coincident_edges;
 mod reflected_and_visibility;
+
+mod tolerant_edges;
 
 mod projection_offsets;

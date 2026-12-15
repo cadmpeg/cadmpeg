@@ -20,7 +20,7 @@ fn a_bound_definition_retains_its_identity_without_an_occurrence() {
         limits: cadmpeg_core::decode::ResourceLimits::default(),
     };
     let projection = super::super::project_local_components(&sources).unwrap();
-    let id = crate::ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
+    let id = crate::record_ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
     assert!(projection.occurrences.is_empty());
     assert!(projection.losses.is_empty());
     assert_eq!(projection.definitions.len(), 2);
@@ -70,7 +70,7 @@ fn an_unplaced_definition_retains_its_owned_body() {
         (super::COMPONENT_CONTEXT, super::COMPONENT_BODY),
         (super::ROOT_CONTEXT, super::ROOT_BODY),
     ] {
-        let id = crate::ids::neutral_component_id(&super::guid(context));
+        let id = crate::record_ids::neutral_component_id(&super::guid(context));
         let definition = projection
             .definitions
             .iter()
@@ -107,7 +107,7 @@ fn an_identity_owner_carrier_places_external_members_when_body_projection_is_def
     };
     let local = super::super::project_local_components(&sources).unwrap();
     assert!(local.occurrences.is_empty());
-    let projection = crate::xref::project_occurrences(
+    let projection = crate::xref_compose::project_occurrences(
         &external_owner_table(COMPONENT_ROOT),
         &sources,
         &local.occurrences,
@@ -145,9 +145,12 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
             bodies: Some(&bodies),
             limits: cadmpeg_core::decode::ResourceLimits::default(),
         };
-        let projection =
-            crate::xref::project_occurrences(&external_owner_table(COMPONENT_ROOT), &sources, &[])
-                .unwrap();
+        let projection = crate::xref_compose::project_occurrences(
+            &external_owner_table(COMPONENT_ROOT),
+            &sources,
+            &[],
+        )
+        .unwrap();
         if case == "unique" {
             assert!(projection.losses.is_empty());
             assert_eq!(projection.occurrences.len(), 1);
@@ -253,7 +256,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
         pair(3000),
         super::super::HistoryPairOwner {
             peers: BTreeSet::from([in_component]),
-            definition: Some(crate::ids::neutral_component_id(&super::guid(
+            definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::COMPONENT_CONTEXT
             ))),
         }
@@ -262,7 +265,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
         pair(4000),
         super::super::HistoryPairOwner {
             peers: BTreeSet::from([in_root]),
-            definition: Some(crate::ids::neutral_component_id(&super::guid(
+            definition: Some(crate::record_ids::neutral_component_id(&super::guid(
                 super::ROOT_CONTEXT
             ))),
         }
@@ -326,7 +329,7 @@ fn candidate_owners_that_all_sit_at_the_stored_frame_place_the_fallback_body_in_
         &projection,
         F3dLossCode::ComponentBodyOwnerFallback
     ));
-    let cluster = crate::ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
+    let cluster = crate::record_ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
     let definition = projection
         .definitions
         .iter()
