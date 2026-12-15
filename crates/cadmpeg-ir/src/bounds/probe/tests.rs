@@ -176,3 +176,173 @@ fn the_probe_stops_where_the_limited_walk_stops() {
     assert!(measured.0.is_err());
     assert_same(admission, Floats::Refused, &document);
 }
+
+#[test]
+fn parallel_probe_matches_serial_depth_and_non_finite() {
+    #[derive(Serialize)]
+    struct Geometry<'a> {
+        points: &'a [Value],
+    }
+    #[derive(Serialize)]
+    struct Doc<'a> {
+        ir_version: &'static str,
+        geometry: Geometry<'a>,
+    }
+    impl Serialize for ArenaDoc<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            struct Arena<'a>(&'a [Value]);
+            impl Serialize for Arena<'_> {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    crate::document::records::records_with_standard_for_test(self.0, serializer, 4)
+                }
+            }
+            struct Geom<'a>(&'a [Value]);
+            impl Serialize for Geom<'_> {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    let mut g = serializer.serialize_struct("Geometry", 1)?;
+                    g.serialize_field("points", &Arena(self.0))?;
+                    g.end()
+                }
+            }
+            let mut root = serializer.serialize_struct("Doc", 2)?;
+            root.serialize_field("ir_version", "11")?;
+            root.serialize_field("geometry", &Geom(self.0))?;
+            root.end()
+        }
+    }
+    struct ArenaDoc<'a>(&'a [Value]);
+    #[derive(Serialize)]
+    struct FloatRow {
+        id: String,
+        val: f64,
+        x: Value,
+    }
+    struct FloatArenaDoc<'a>(&'a [FloatRow]);
+    impl Serialize for FloatArenaDoc<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            struct Arena<'a>(&'a [FloatRow]);
+            impl Serialize for Arena<'_> {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    crate::document::records::records_with_standard_for_test(self.0, serializer, 4)
+                }
+            }
+            struct Geom<'a>(&'a [FloatRow]);
+            impl Serialize for Geom<'_> {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    let mut g = serializer.serialize_struct("Geometry", 1)?;
+                    g.serialize_field("points", &Arena(self.0))?;
+                    g.end()
+                }
+            }
+            let mut root = serializer.serialize_struct("Doc", 2)?;
+            root.serialize_field("ir_version", "11")?;
+            root.serialize_field("geometry", &Geom(self.0))?;
+            root.end()
+        }
+    }
+
+    let mut rows: Vec<Value> = (0..600)
+        .map(|i| {
+            let depth = if i == 11 || i == 450 {
+                MAX_DOCUMENT_DEPTH - 3
+            } else {
+                i % 5
+            };
+            json!({"id": format!("p{i}"), "x": nest(depth)})
+        })
+        .collect();
+    let doc = ArenaDoc(&rows);
+    let write = |s: SerAdapter<'_>| doc.serialize(s);
+    let serial = described(super::probe_with_workers(
+        unlimited(),
+        Floats::Refused,
+        1,
+        &write,
+    ));
+    let parallel = described(super::probe_with_workers(
+        unlimited(),
+        Floats::Refused,
+        4,
+        &write,
+    ));
+    assert_eq!(parallel.0, serial.0);
+    assert_eq!(parallel.1.records, serial.1.records);
+    assert_eq!(parallel.1.outside, serial.1.outside);
+
+    // Also match Measure on the plain Doc.
+    let plain = Doc {
+        ir_version: "11",
+        geometry: Geometry { points: &rows },
+    };
+    let (measured, _) = walks(unlimited(), Floats::Refused, &plain);
+    assert_eq!(parallel.1.records, measured.1.records);
+
+    // Refusal via recursion depth cap matches serial.
+    for max_depth in [8_u64, 16, 64] {
+        let arena_s = DecodeArena::new();
+        let mut pol = DecodePolicy::service();
+        pol.limits.max_recursion_depth = max_depth;
+        let ctx_s = DecodeContext::new(&arena_s, &pol, cadmpeg_core::decode::DecodeDepth::Design);
+        let serial_lim = described(super::probe_with_workers(
+            CanonicalAdmission::limited(&ctx_s, "probe"),
+            Floats::Refused,
+            1,
+            &write,
+        ));
+        let arena_p = DecodeArena::new();
+        let ctx_p = DecodeContext::new(&arena_p, &pol, cadmpeg_core::decode::DecodeDepth::Design);
+        let par_lim = described(super::probe_with_workers(
+            CanonicalAdmission::limited(&ctx_p, "probe"),
+            Floats::Refused,
+            4,
+            &write,
+        ));
+        assert_eq!(par_lim.0, serial_lim.0, "max_depth={max_depth}");
+        assert_eq!(par_lim.1.records, serial_lim.1.records);
+    }
+
+    // Non-finite float inside an arena element matches serial first error and partial bounds.
+    let float_rows: Vec<FloatRow> = (0..600)
+        .map(|i| FloatRow {
+            id: format!("f{i}"),
+            val: if i == 333 { f64::NAN } else { 1.0 },
+            x: if i == 11 || i == 450 {
+                nest(MAX_DOCUMENT_DEPTH - 3)
+            } else {
+                Value::Null
+            },
+        })
+        .collect();
+    let float_doc = FloatArenaDoc(&float_rows);
+    let write_float = |s: SerAdapter<'_>| float_doc.serialize(s);
+    let serial_nf = described(super::probe_with_workers(
+        unlimited(),
+        Floats::Refused,
+        1,
+        &write_float,
+    ));
+    let par_nf = described(super::probe_with_workers(
+        unlimited(),
+        Floats::Refused,
+        4,
+        &write_float,
+    ));
+    assert!(serial_nf.0.is_err());
+    assert_eq!(par_nf.0, serial_nf.0);
+    assert_eq!(par_nf.1.records, serial_nf.1.records);
+    rows.clear();
+}

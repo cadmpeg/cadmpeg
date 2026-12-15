@@ -220,9 +220,6 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
     let members_id = View::u32_le_at(object.bytes, profile::PROFILE_2D)
         .ok_or_else(|| "the profile object is too short".to_owned())?;
-    if id.checked_add(1) != Some(members_id) {
-        return Err("its member list is not the next object".to_owned());
-    }
     let list = cluster
         .object(members_id)
         .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))

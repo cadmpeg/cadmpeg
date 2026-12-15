@@ -8,7 +8,7 @@ use crate::feature::operation::{
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
     ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
+    CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
 };
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -92,7 +92,14 @@ fn fixture(
     let source = test_feature(
         100,
         16,
-        &[(0, if class == CHAMFER_CLASS_ID { 2 } else { 0 })],
+        &[(
+            0,
+            if matches!(class, CHAMFER_CLASS_ID | CORNER_CHAMFER_CLASS_ID) {
+                2
+            } else {
+                0
+            },
+        )],
     );
     let label = test_label(100, 1, class, &[]);
     let feature = FeatureRead {
@@ -143,7 +150,12 @@ fn nonempty_missing_and_ambiguous_items_do_not_claim_the_empty_item_cause() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for class in [FILLET_CLASS_ID, CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID] {
+    for class in [
+        FILLET_CLASS_ID,
+        CHAMFER_CLASS_ID,
+        CORNER_ROUND_CLASS_ID,
+        CORNER_CHAMFER_CLASS_ID,
+    ] {
         for lists in [&[][..], &[&[7][..]][..]] {
             let (inventory, feature) = fixture(&ctx, class, lists);
             assert!(native_losses(&inventory, &[feature]).is_empty());
@@ -155,7 +167,11 @@ fn nonempty_missing_and_ambiguous_items_do_not_claim_the_empty_item_cause() {
         assert!(native_losses(&inventory, &[feature]).is_empty());
 
         let (mut inventory, feature) = fixture(&ctx, class, &[&[]]);
-        let root = if class == CHAMFER_CLASS_ID { 2 } else { 0 };
+        let root = if matches!(class, CHAMFER_CLASS_ID | CORNER_CHAMFER_CLASS_ID) {
+            2
+        } else {
+            0
+        };
         let PmDcFeaturePropertyKind::References { items, .. } = &inventory.properties[root].kind
         else {
             panic!("selection collection")
@@ -172,13 +188,15 @@ fn nonempty_missing_and_ambiguous_items_do_not_claim_the_empty_item_cause() {
 }
 
 #[test]
-fn a_corner_round_keeps_only_its_sheet_metal_operand_loss() {
+fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for lists in [&[&[][..]][..], &[&[7][..], &[][..]][..]] {
-        let (inventory, feature) = fixture(&ctx, CORNER_ROUND_CLASS_ID, lists);
-        assert!(native_losses(&inventory, &[feature]).is_empty());
+    for class in [CORNER_ROUND_CLASS_ID, CORNER_CHAMFER_CLASS_ID] {
+        for lists in [&[&[][..]][..], &[&[7][..], &[][..]][..]] {
+            let (inventory, feature) = fixture(&ctx, class, lists);
+            assert!(native_losses(&inventory, &[feature]).is_empty());
+        }
     }
 }
 

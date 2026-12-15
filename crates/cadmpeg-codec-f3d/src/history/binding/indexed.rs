@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{FastMap, Slots};
+use super::Slots;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -928,9 +929,9 @@ mod tests {
                 topology: &newer,
                 versions: &newer_versions,
             };
-            let older_fast: super::FastMap<i64, i64> =
+            let older_fast: crate::history_records::fast_map::FastMap<i64, i64> =
                 older_versions.iter().map(|(&k, &v)| (k, v)).collect();
-            let newer_fast: super::FastMap<i64, i64> =
+            let newer_fast: crate::history_records::fast_map::FastMap<i64, i64> =
                 newer_versions.iter().map(|(&k, &v)| (k, v)).collect();
             assert_eq!(
                 super::super::transition_for_changes(

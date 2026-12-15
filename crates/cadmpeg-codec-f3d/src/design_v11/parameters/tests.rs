@@ -1,12 +1,188 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{parse, Expression, ExpressionDialect, ExpressionToken, Neutral};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
+use super::formula::Vocabulary;
 use crate::design::parameters::Parameter;
-use crate::design_v11::tests::parameter;
+use crate::design_v11::tests::{parameter, parameter_id};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+
+fn projected(parameters: &[Parameter]) -> Vec<DesignParameter> {
+    super::project(
+        parameters,
+        &HashMap::new(),
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    )
+}
+
+fn width() -> ParameterRef {
+    ParameterRef {
+        target: RefTarget::Parameter(parameter_id("Width")),
+        through: None,
+    }
+}
+
+#[test]
+fn fusion_arithmetic_uses_typed_chains_calls_and_localized_numbers() {
+    let records = projected(&[
+        parameter("Width", None, "4 mm", "mm", 0.4),
+        parameter("Result", None, "1", "", 1.0),
+    ]);
+    let vocabulary = Vocabulary::new(&records);
+    for (source, canonical, quantity) in [
+        ("-2^2 + +2^3^2 - 1", "-2^2 + 2^3^2 - 1", Quantity::REAL),
+        ("2(3 + 4) PI / pi", "2 * (3 + 4) * pi / pi", Quantity::REAL),
+        ("2Width + 5mm", "2 * $0 + 5[mm]", Quantity::LENGTH),
+        ("Width(2 + .5)", "$0 * (2 + 0.5)", Quantity::LENGTH),
+        (
+            "1,5e-2 cm + 1in + 2 ft + 1 m",
+            "0.015[cm] + 1[in] + 2[ft] + 1[m]",
+            Quantity::LENGTH,
+        ),
+        (
+            "max(Width, min((0,5 mm), 2 mm), 1 mm)",
+            "max($0, min(0.5[mm], 2[mm]), 1[mm])",
+            Quantity::LENGTH,
+        ),
+        ("min(Width)", "$0", Quantity::LENGTH),
+        (
+            "sqrt(Width^2) + abs(-Width)",
+            "sqrt($0^2) + abs(-$0)",
+            Quantity::LENGTH,
+        ),
+        (
+            "sin(1 rad)cos(30deg) + tan(0 deg)",
+            "sin(1[rad]) * cos(30[deg]) + tan(0[deg])",
+            Quantity::REAL,
+        ),
+        (
+            "asin(0) + acos(0) + atan(1)",
+            "asin(0) + acos(0) + atan(1)",
+            Quantity::ANGLE,
+        ),
+        (
+            "floor(1.5) + ceil(2) + round(3)",
+            "floor(1.5) + ceil(2) + round(3)",
+            Quantity::REAL,
+        ),
+    ] {
+        let mut result = records[1].clone();
+        result.kind = Some(ValueKind::Quantity(quantity));
+        let expected = Expression::Neutral(Neutral(parse(canonical, &[width()], &[]).unwrap()));
+        assert_eq!(vocabulary.expression(source, &result), expected, "{source}");
+        let text = crate::design_v11::configurations::spelled(
+            &expected,
+            &HashMap::from([(&records[0].id, "Width")]),
+        )
+        .unwrap();
+        assert_eq!(vocabulary.expression(&text, &result), expected, "{text}");
+    }
+}
+
+#[test]
+fn fusion_arithmetic_keeps_unknown_or_ambiguous_text_and_every_known_reference() {
+    let mut records = projected(&[
+        parameter("Width", None, "4 mm", "mm", 0.4),
+        parameter("Depth", None, "1 mm", "mm", 0.1),
+    ]);
+    records[0].value = None;
+    let vocabulary = Vocabulary::new(&records);
+    let depth = &records[1];
+    assert!(matches!(
+        vocabulary.expression("Width - 1 mm", depth),
+        Expression::Neutral(_)
+    ));
+    for text in [
+        "min(1,2) * 1 mm",
+        "max(0,50 mm, 1,00 mm)",
+        "sqrt(0,5) * 1 mm",
+        "Width + 1",
+        "Width + 1 deg",
+        "1e+ mm",
+        "1e999 mm",
+        "2 furlong",
+        "Width / Width",
+        "sin(1) * Width",
+        "round(Width)",
+        "sin(1 deg, 2 deg) * Width",
+        "sqrt(Width)",
+        "Width^Width",
+        "unknown(Width)",
+        "Width % 2",
+        "1 ? Width : 3",
+        "Width +",
+        "Width)",
+    ] {
+        let Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens,
+            unplaced,
+        } = vocabulary.expression(text, depth)
+        else {
+            panic!("{text}")
+        };
+        assert!(unplaced.is_empty());
+        assert_eq!(
+            tokens.iter().filter_map(ExpressionToken::reference).count(),
+            text.matches("Width").count()
+        );
+        let source = Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens,
+            unplaced,
+        };
+        assert_eq!(
+            crate::design_v11::configurations::spelled(
+                &source,
+                &HashMap::from([(&records[0].id, "Width")]),
+            )
+            .as_deref(),
+            Some(text)
+        );
+    }
+    for text in [
+        format!("{}Width", "-".repeat(64)),
+        format!("{}Width", "1 * ".repeat(4096)),
+    ] {
+        let Expression::Source { tokens, .. } = vocabulary.expression(&text, depth) else {
+            panic!("bound")
+        };
+        assert_eq!(tokens.last().unwrap().reference(), Some(&width()));
+    }
+    let mut angle = depth.clone();
+    angle.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(
+        vocabulary.expression("Width", &angle),
+        Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text("Width".into())],
+            unplaced: vec![width()],
+        }
+    );
+}
+
+#[test]
+fn fusion_arithmetic_never_guesses_between_repeated_names() {
+    let mut second = parameter("Second", None, "2 mm", "mm", 0.2);
+    second.name = "Width".into();
+    let mut depth = parameter("Depth", None, "Width - 1 mm", "mm", 0.3);
+    depth.dependencies = vec![parameter_id("Width"), second.id.clone()];
+    let records = projected(&[parameter("Width", None, "4 mm", "mm", 0.4), second, depth]);
+    let expression = Vocabulary::new(&records).expression("Width - 1 mm", &records[2]);
+    assert!(matches!(expression, Expression::Source { tokens, .. }
+        if matches!(tokens.as_slice(), [ExpressionToken::Text(text)] if text == "Width - 1 mm")));
+    assert!(matches!(&records[2].definition,
+        ParameterDefinition::Expression(Expression::Source { unplaced, .. }) if unplaced.len() == 2));
+}
 
 /// A parameter whose owner is a Thread with no timeline item belongs to the
 /// Hole that the Thread names, without a position; the Hole's own parameters

@@ -141,6 +141,7 @@ pub(super) enum Output {
 }
 
 pub(super) struct Operands {
+    pub(super) profile_normal: Option<bool>,
     pub(super) op: BodyBoolean,
     pub(super) direction: UnitVector3,
     pub(super) origin: ExtrudeOrigin,
@@ -397,7 +398,29 @@ pub(super) fn indexed_operands(
     {
         return None;
     }
+    let profile_normal = (|| {
+        if !native_direction_controls(
+            direction_record.entity_flags,
+            direction_record.parameter.get(),
+            direction_record.extension,
+        ) {
+            return None;
+        }
+        let [participant] = label.participants.references() else {
+            return None;
+        };
+        let sketch = index
+            .sketches
+            .get(&(
+                source.identity.segment_token.as_str(),
+                participant.record_ordinal()?,
+            ))?
+            .as_ref()?;
+        let axes = crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?;
+        normal_sense(direction, axes.normal.get())
+    })();
     Some(Operands {
+        profile_normal,
         op,
         direction,
         origin,
@@ -672,4 +695,30 @@ pub(super) fn plane_surface_controls(
     zero_surface_controls(version, references, extension, state)
         && form == super::PLANE_SURFACE_FORM
         && value == 0
+}
+
+fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
+    let travel = *direction.as_raw();
+    (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_normal_sense_requires_parallel_travel() {
+        assert_eq!(
+            normal_sense(UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
+            Some(false)
+        );
+        assert_eq!(
+            normal_sense(UnitVector3::Z_AXIS.reversed(), Vector3::new(0.0, 0.0, 1.0)),
+            Some(true)
+        );
+        assert_eq!(
+            normal_sense(UnitVector3::X_AXIS, Vector3::new(0.0, 0.0, 1.0)),
+            None
+        );
+    }
 }

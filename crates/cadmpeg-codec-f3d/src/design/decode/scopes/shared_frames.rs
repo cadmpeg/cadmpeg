@@ -5,8 +5,8 @@
 use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::take_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;

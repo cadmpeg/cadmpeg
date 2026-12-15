@@ -25,12 +25,12 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     }
     for require_direct in [true, false] {
         let mut pairs = histories.iter().filter_map(|history| {
-            let pair = super::history_states::state_pair_by(
+            let pair = crate::history_records::states::state_pair_by(
                 history,
                 state_id,
                 previous_state_id,
                 require_direct,
-                super::history_states::transition_or_header_previous_state_id,
+                crate::history_records::states::transition_or_header_previous_state_id,
             )?;
             let source = super::face_resolution::historical_brep_source(&pair.2.id)?;
             faces

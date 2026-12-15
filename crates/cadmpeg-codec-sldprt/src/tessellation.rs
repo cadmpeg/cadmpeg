@@ -1531,14 +1531,20 @@ fn assign_unique_surface_owners_with_workers(
         Ok(())
     };
 
+    let workers = workers.min(8);
     let start_serial = if workers > 1
         && target_indices.len() >= 16
         && (ir.geometry.faces.len() >= 64 || ir.model.tessellations.len() >= 64)
         && !work.exhausted()
     {
-        let remaining_budget = work.remaining();
-        let mut forked = ctx
-            .fork_each(workers, &target_indices, |fork_ctx, &mesh_idx| {
+        const OWNER_WAVE: usize = 512;
+        let mut committed_count = 0_usize;
+        for wave in target_indices.chunks(OWNER_WAVE) {
+            if work.exhausted() {
+                break;
+            }
+            let remaining_budget = work.remaining();
+            let forked = ctx.fork_each(workers, wave, |fork_ctx, &mesh_idx| {
                 let local_work = WorkBudget::new(remaining_budget);
                 let matched = find_mesh_surface_owner(
                     fork_ctx,
@@ -1552,27 +1558,28 @@ fn assign_unique_surface_owners_with_workers(
                     return None;
                 }
                 Some((matched, local_work.consumed()))
-            })
-            .into_iter();
-        let mut committed_count = 0_usize;
-        for _ in &target_indices {
-            let Some(fork) = forked.next() else {
-                break;
-            };
-            let work_used = fork.value.1;
-            if work.exhausted()
-                || work_used > work.remaining()
-                || !ctx.commit_fork(&fork)
-                || !work.charge_by(work_used)
-            {
+            });
+            let mut wave_committed = 0_usize;
+            for fork in forked {
+                let work_used = fork.value.1;
+                if work.exhausted()
+                    || work_used > work.remaining()
+                    || !ctx.commit_fork(&fork)
+                    || !work.charge_by(work_used)
+                {
+                    break;
+                }
+                apply_match(
+                    &mut ir.model.tessellations[wave[wave_committed]],
+                    fork.value.0,
+                    &mut assigned,
+                )?;
+                wave_committed += 1;
+                committed_count += 1;
+            }
+            if wave_committed < wave.len() {
                 break;
             }
-            apply_match(
-                &mut ir.model.tessellations[target_indices[committed_count]],
-                fork.value.0,
-                &mut assigned,
-            )?;
-            committed_count += 1;
         }
         committed_count
     } else {

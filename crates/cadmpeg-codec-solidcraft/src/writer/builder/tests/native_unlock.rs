@@ -111,6 +111,7 @@ fn a_canvas_is_omitted_without_a_step_import() {
         "Canvas",
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+            marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -236,20 +237,17 @@ fn a_multi_entity_coincident_sketch_solves() {
             PlanarCurve::Point(design::point(at[0], at[1])),
         ));
     }
-    design::push_constraint(
-        &mut ir,
-        "Sketch",
-        "corners",
-        SketchRelation::Native {
-            kind: cadmpeg_core::text::NonBlankString::new("f3d:coincident").unwrap(),
-            operands: vec![
-                point("corner0"),
-                point("corner1"),
-                Operand::Entity(design::entity_id("Sketch-0")),
-            ],
-            values: Vec::new(),
-        },
-    );
+    for (name, other) in [("corners", "corner1"), ("on_line", "Sketch-0")] {
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            name,
+            SketchRelation::Coincident {
+                a: point("corner0"),
+                b: point(other),
+            },
+        );
+    }
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported, "{losses:?}");
     let constraints = output["features"][0]["sketch"]["constraints"]
@@ -268,6 +266,7 @@ fn a_multi_entity_coincident_sketch_solves() {
 fn canvas_operation() -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+        marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
