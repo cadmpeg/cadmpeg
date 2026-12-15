@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sorted historical row diffs and lazy chain materialization.
+use super::archive::{HistoricalRecordArchive, KEEP_MATERIALIZED_MAX_STATES};
+use super::fast_map::{FastBuildHasher, FastMap};
+use super::tail::{compact, TailRecord};
 use super::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalEntityDelta, AsmHistoricalEntityTags,
     AsmHistoricalEnvelopeCache, AsmHistoricalPersistentSubentityTag, AsmHistoricalRow,
@@ -13,6 +16,30 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 mod membership;
 use membership::Memberships;
+
+/// Membership in one topology family. Replayed families are in slot order and
+/// are searched in place; any other family is hashed.
+pub(crate) enum FamilySlots<'a> {
+    Sorted(&'a [i64]),
+    Hashed(HashSet<i64>),
+}
+
+impl<'a> FamilySlots<'a> {
+    pub(crate) fn new(family: &'a [i64]) -> Self {
+        if family.is_sorted() {
+            Self::Sorted(family)
+        } else {
+            Self::Hashed(family.iter().copied().collect())
+        }
+    }
+
+    pub(crate) fn contains(&self, slot: i64) -> bool {
+        match self {
+            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
+            Self::Hashed(family) => family.contains(&slot),
+        }
+    }
+}
 
 /// One complete state as the diff reads it.
 #[derive(Clone, Copy)]
@@ -32,17 +59,23 @@ pub(crate) struct AsmIdentityMemberships {
 /// Cached decoded ASM record archive and subtype table reused between
 /// historical topology binding and historical body extraction.
 pub(crate) struct CachedRecordArchive {
-    pub(crate) archive: crate::history::HistoricalRecordArchive,
+    pub(crate) archive: HistoricalRecordArchive,
+    pub(crate) active_count: i64,
+    pub(crate) archived_ids: Vec<i64>,
     pub(crate) subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable,
 }
+
+type TailRecords = FastMap<i64, TailRecord>;
 
 /// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
     states: Mutex<StateCache>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
+    unique_state_ids: OnceLock<bool>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
+    tail_records: Option<TailRecords>,
 }
 
 impl Clone for MaterializedTopologies {
@@ -73,7 +106,7 @@ const CHECKPOINT_SPACING: usize = 32;
 /// The materialized member states. A state stays materialized while a caller
 /// holds it, while it is among the latest materializations, or while it is a
 /// checkpoint of a long history. A history of at most
-/// [`crate::history::KEEP_MATERIALIZED_MAX_STATES`] states keeps every
+/// [`KEEP_MATERIALIZED_MAX_STATES`] states keeps every
 /// materialization.
 #[derive(Default)]
 struct StateCache {
@@ -113,7 +146,7 @@ impl StateCache {
         }
         self.recent.retain(|&(recent, _)| recent != index);
         self.recent.push_back((index, Arc::clone(topology)));
-        let kept = if self.held.len() <= crate::history::KEEP_MATERIALIZED_MAX_STATES {
+        let kept = if self.held.len() <= KEEP_MATERIALIZED_MAX_STATES {
             self.held.len()
         } else {
             RECENT_TOPOLOGIES
@@ -301,10 +334,7 @@ fn replace_key_runs<'a, R: Clone + 'a>(
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let run = |family: &[R], target: i64| {
-        let start = family.partition_point(|row| key(row) < target);
-        start..start + family[start..].partition_point(|row| key(row) <= target)
-    };
+    let mut cursor = 0;
     let mut set = set.into_iter().peekable();
     let mut removed = removed.iter().copied().peekable();
     let mut resized = Vec::new();
@@ -323,7 +353,12 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         if remove {
             removed.next();
         }
-        let run = run(family, target);
+        let start = cursor + family[cursor..].partition_point(|row| key(row) < target);
+        cursor = start;
+        while cursor < family.len() && key(&family[cursor]) == target {
+            cursor += 1;
+        }
+        let run = start..cursor;
         if remove && run.is_empty() {
             return Err(AsmTransitionError::RemovedRowAbsent);
         }
@@ -1446,16 +1481,30 @@ impl AsmHistory {
         &self.validity_and_retained(order).0
     }
 
-    /// State indexes of the bound chain, oldest first.
-    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
-        let order = self
-            .materialized
+    fn bound_chain_newest_first(&self) -> Option<&[usize]> {
+        self.materialized
             .order
             .get_or_init(|| self.bound_chain())
             .as_ref()
             .ok()?
-            .as_ref()?;
-        Some(order.iter().rev().copied().collect())
+            .as_deref()
+    }
+
+    /// State indexes of the bound chain, newest first, if the chain is valid
+    /// and every state holds a distinct `state_id`.
+    pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
+        let order = self.bound_chain_newest_first()?;
+        let unique = *self.materialized.unique_state_ids.get_or_init(|| {
+            let mut seen = HashSet::with_capacity(self.states.len());
+            self.states.iter().all(|state| seen.insert(state.state_id))
+        });
+        unique.then_some(order)
+    }
+
+    /// State indexes of the bound chain, oldest first.
+    pub(crate) fn states_oldest_first(&self) -> Option<Vec<usize>> {
+        self.bound_chain_newest_first()
+            .map(|order| order.iter().rev().copied().collect())
     }
 
     /// Drop cached materializations except the state at `index`.
@@ -1470,6 +1519,20 @@ impl AsmHistory {
                 cache.forget(ordinal);
             }
         }
+    }
+
+    pub(crate) fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {
+        let cache = self
+            .materialized
+            .states
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if position.is_multiple_of(CHECKPOINT_SPACING) {
+            if let Some(topology) = cache.get(index) {
+                cache.checkpoint(index, &topology);
+            }
+        }
+        cache.recent.retain(|&(ordinal, _)| ordinal == index);
     }
 
     /// Materialize the member state at `index` by applying its transitions to
@@ -1502,7 +1565,9 @@ impl AsmHistory {
         else {
             return;
         };
-        cache.forget(order[older]);
+        if !cache.checkpoints.contains_key(&order[older]) {
+            cache.forget(order[older]);
+        }
         let mut materialized = Arc::try_unwrap(base).unwrap_or_else(|shared| (*shared).clone());
         let slice = &order[position..older];
         reserve_topology_prefix(&self.states, slice, &mut materialized);
@@ -1560,7 +1625,7 @@ impl AsmHistory {
                 .unwrap_or((None, order.len()))
         };
         let checkpointed = |at: usize| {
-            self.states.len() > crate::history::KEEP_MATERIALIZED_MAX_STATES
+            self.states.len() > KEEP_MATERIALIZED_MAX_STATES
                 && (order.len() - 1 - at).is_multiple_of(CHECKPOINT_SPACING)
         };
         let mut checkpoints = Vec::new();
@@ -1650,6 +1715,7 @@ impl AsmHistory {
         requested: &std::collections::HashSet<i64>,
         entities: &std::collections::HashSet<i64>,
     ) -> AsmIdentityMemberships {
+        type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [
             AsmHistoricalEntityKind::Body,
             AsmHistoricalEntityKind::Region,
@@ -1675,7 +1741,7 @@ impl AsmHistory {
             return AsmIdentityMemberships::default();
         };
         let (validity, retained) = self.validity_and_retained(order);
-        let mut tracked = entities.clone();
+        let mut tracked: Slots = entities.iter().copied().collect();
         if !requested.is_empty() {
             for &index in order.iter().rev() {
                 if !validity[index] {
@@ -1690,8 +1756,8 @@ impl AsmHistory {
                 }
             }
         }
-        let mut active: [HashSet<i64>; 12] = std::array::from_fn(|_| HashSet::new());
-        let mut selected: HashMap<i64, i64> = HashMap::new();
+        let mut active: [Slots; 12] = std::array::from_fn(|_| Slots::default());
+        let mut selected = FastMap::default();
         let mut result = AsmIdentityMemberships::default();
         let mut available = 0;
         for &index in order.iter().rev() {
@@ -1820,6 +1886,24 @@ impl AsmHistory {
     /// Borrow the cached record archive and subtype table, when present.
     pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
         self.materialized.record_archive.get().map(Box::as_ref)
+    }
+
+    /// After the last possible body extraction, only comparisons between
+    /// revisions of the same slot still need the decoded records.
+    pub(crate) fn compact_record_archive(&mut self) {
+        if let Some(cached) = self.materialized.record_archive.take() {
+            self.materialized.tail_records = Some(compact(cached.archive));
+        }
+    }
+
+    pub(crate) fn tail_records(&self) -> Option<&TailRecords> {
+        self.materialized.tail_records.as_ref()
+    }
+
+    /// Drop the cached record archive and subtype table.
+    pub(crate) fn release_record_archive(&mut self) {
+        self.materialized.record_archive = OnceLock::new();
+        self.materialized.tail_records = None;
     }
 
     /// The native ids of the states that hold a body.

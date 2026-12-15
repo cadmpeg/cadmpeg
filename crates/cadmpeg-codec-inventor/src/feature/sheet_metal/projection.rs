@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{
     flange::Flange,
-    operands,
+    operands::{self, JOINED_EDGE_SLOT, SELECTION_LIST_SLOT},
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
@@ -126,14 +126,48 @@ pub(crate) fn style<'a>(styles: &'a [Style], token: &str) -> Option<&'a Style> {
     candidates.next().is_none().then_some(first)
 }
 
-/// The edge collections of the slot-12 attachment selection list.
+/// Whether a plate slot holds the null reference.
+fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
+    source
+        .properties
+        .references()
+        .get(slot)
+        .is_some_and(|reference| reference.index() == 0)
+}
+
+/// The edge collections that hold the attachment edges of a plate.
+///
+/// A plate with a slot-12 selection list selects its edges through that list.
+/// A 17-property plate with a null slot 12 and a slot-5 edge collection of one
+/// edge item selects the joined edge through that collection. A plate with
+/// null slots 5 and 12 stores no attachment selection.
 fn attachment_collections<'a>(
     source: &PmDcFeature,
     index: &'a ProjectionIndex<'a>,
 ) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
     let token = source.identity.segment_token.as_str();
-    let selection =
-        crate::feature::slot_property(source, 12, index).refuse(PlateRefusal::SelectionList)?;
+    if slot_is_null(source, SELECTION_LIST_SLOT) {
+        return match (
+            operands::PlateForm::of(source),
+            slot_is_null(source, JOINED_EDGE_SLOT),
+        ) {
+            (Some(_), true) => Err(PlateRefusal::AttachmentNotStored),
+            (Some(operands::PlateForm::Collection), false) => {
+                let collection = crate::feature::slot_property(source, JOINED_EDGE_SLOT, index)
+                    .refuse(PlateRefusal::SelectionList)?;
+                match &collection.kind {
+                    PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::EdgeCollection,
+                        items,
+                    } if items.references().len() == 1 => Ok((collection, vec![collection])),
+                    _ => Err(PlateRefusal::SelectionList),
+                }
+            }
+            _ => Err(PlateRefusal::SelectionList),
+        };
+    }
+    let selection = crate::feature::slot_property(source, SELECTION_LIST_SLOT, index)
+        .refuse(PlateRefusal::SelectionList)?;
     let PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
         items,
@@ -256,7 +290,6 @@ fn attachment(
     })
 }
 
-/// Whether every selected attachment edge has stored input geometry.
 fn attachment_geometry(
     attachment: &EdgeRead,
     token: &str,
@@ -266,7 +299,7 @@ fn attachment_geometry(
     inputs.iter().all(|source| {
         let key = (token.to_owned(), *source);
         match attachment {
-            EdgeRead::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
+            EdgeRead::Generated { .. } => true,
             EdgeRead::Historical { .. } => inventory.edge_inputs.historical.contains_key(&key),
             EdgeRead::Native(_) => false,
         }
@@ -347,6 +380,140 @@ fn plate_result(
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     form_result(ctx, source, operands::PlateForm::of(source)?, false, index)
+}
+
+pub(in crate::feature) fn project_partial_plate(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    inventory: &FeatureInventory,
+) -> Option<Result<FeatureResult, CodecError>> {
+    let token = source.identity.segment_token.as_str();
+    let control = plate_attachment(source, |reference| {
+        resolve_property(token, reference.index(), index)
+    })?;
+    let selection = match attachment(source, index, inventory) {
+        Ok(selection) => Some(selection),
+        Err(PlateError::Refused(_)) => None,
+        Err(PlateError::Codec(error)) => return Some(Err(error)),
+    };
+    let profile = partial_plate_profile(source, index)?;
+    let thickness = cadmpeg_ir::scalar::PositiveLength::try_from(crate::feature::length_parameter(
+        source, 3, index,
+    )?)
+    .ok()?;
+    let side = crate::feature::plate_side(source, index);
+    let result = match plate_result(ctx, source, index)? {
+        Ok(result) => result,
+        Err(error) => return Some(Err(error)),
+    };
+    if let Err(error) = ctx.charge_entities(1, "project Inventor face with unread attachment") {
+        return Some(Err(error));
+    }
+    index.note_operation(
+        &source.id(),
+        Operation::WallWithUnreadAttachment {
+            profile,
+            thickness,
+            side,
+            attachment: control.id(),
+            selection,
+        },
+    );
+    Some(Ok(result))
+}
+
+fn partial_plate_profile(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<ProfileRead> {
+    let token = source.identity.segment_token.as_str();
+    let selection = crate::feature::slot_property(source, 0, index)?;
+    let native = || ProfileRead::Native(selection.id());
+    let Some(ordinal) = index
+        .plate_sketches
+        .get(&(token, source.identity.record_ordinal))
+        .copied()
+    else {
+        return Some(native());
+    };
+    let Some(source_sketch) = index
+        .sketches
+        .get(&(token, ordinal))
+        .and_then(Option::as_ref)
+    else {
+        return Some(native());
+    };
+    let link = match &selection.kind {
+        crate::feature::PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } => {
+            entity_link.index().checked_sub(1)
+        }
+        _ => None,
+    };
+    Some(
+        index
+            .sketch_ids
+            .get(source_sketch.id().as_str())
+            .and_then(|id| index.sketches_by_id.get(id.as_str()))
+            .and_then(|sketch| {
+                link.and_then(|link| index.profiles.material(token, ordinal, sketch, &[link]))
+                    .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
+            })
+            .unwrap_or_else(|| ProfileRead::Native(source_sketch.id())),
+    )
+}
+
+fn plate_attachment<'a>(
+    source: &PmDcFeature,
+    property: impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<&'a PmDcFeatureProperty> {
+    let slots = source.properties.references();
+    let form = operands::PlateForm::of(source)?;
+    if form == operands::PlateForm::Collection
+        && !matches!(
+            property(slots[16]).map(|property| &property.kind),
+            Some(PmDcFeaturePropertyKind::Enumeration {
+                family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value: 3,
+            })
+        )
+    {
+        return None;
+    }
+    let attachment = property(slots[4])?;
+    matches!(
+        operands::sheet(attachment),
+        Some(super::SheetMetalProperty::Attachment { .. })
+    )
+    .then_some(attachment)
+}
+
+pub(in crate::feature) fn project_bend_with_unread_line(
+    ctx: &DecodeContext<'_>,
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Option<Result<FeatureResult, CodecError>> {
+    let form = match source.properties.references().len() {
+        9 => operands::PlateForm::Body,
+        11 => operands::PlateForm::Collection,
+        _ => return None,
+    };
+    let inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(
+        crate::feature::length_parameter(source, 1, index)?.get(),
+    )?;
+    let result = match form_result(ctx, source, form, true, index)? {
+        Ok(result) => result,
+        Err(error) => return Some(Err(error)),
+    };
+    if let Err(error) = ctx.charge_entities(1, "project Inventor bend with unread line") {
+        return Some(Err(error));
+    }
+    index.note_operation(
+        &source.id(),
+        Operation::BendWithUnreadLine {
+            native: source.id(),
+            inside_radius,
+        },
+    );
+    Some(Ok(result))
 }
 
 fn plate_values(
@@ -452,8 +619,8 @@ pub(in crate::feature) fn reject_unresolved_inputs(
 }
 
 /// The features that generate the historical attachment edges of a plate:
-/// the generator array of each edge's direct selector, as feature records of
-/// the plate's segment.
+/// the generator array of each edge's direct selector, as feature and pattern
+/// feature records of the plate's segment.
 fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
@@ -484,14 +651,25 @@ fn historical_producers(
             return Ok(None);
         };
         for generator in generators {
-            let mut records = inventory.features.iter().filter(|record| {
-                record.identity.segment_token.as_str() == token
-                    && record.header.source_index == *generator
-            });
-            let (Some(record), None) = (records.next(), records.next()) else {
+            let in_segment = |identity: &crate::record_identity::RecordIdentity, source: u32| {
+                identity.segment_token.as_str() == token && source == *generator
+            };
+            let mut records = inventory
+                .features
+                .iter()
+                .filter(|record| in_segment(&record.identity, record.header.source_index))
+                .map(|record| &record.identity)
+                .chain(
+                    inventory
+                        .pattern_features
+                        .iter()
+                        .filter(|record| in_segment(&record.identity, record.header.source_index))
+                        .map(|record| &record.identity),
+                );
+            let (Some(identity), None) = (records.next(), records.next()) else {
                 return Ok(None);
             };
-            features.push(crate::feature::history_feature_id(&record.identity)?);
+            features.push(crate::feature::history_feature_id(identity)?);
         }
     }
     Ok(Some(features))
@@ -530,6 +708,15 @@ impl Refusals {
             .native()
             .filter_map(|(node, _)| {
                 let refusal = self.0.get(node.record.as_str())?;
+                if *refusal == PlateRefusal::AttachmentNotStored {
+                    return Some(
+                        crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
+                            .note(format!(
+                                "Retained {} as native: the plate stores no attachment selection.",
+                                node.id
+                            )),
+                    );
+                }
                 Some(
                     crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
                         "Retained {} as native: the first refused attached-plate check is {}.",

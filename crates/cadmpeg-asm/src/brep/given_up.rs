@@ -11,9 +11,10 @@
 //! shell of a withheld face states unstated members, and the face's part
 //! lists it as marked.
 
-use std::collections::HashMap;
-
-use super::annotations::IdPrefix;
+use super::dense::{
+    IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_EDGE, R_EMITTED_ENTITY,
+    R_FACE, R_LOOP, R_POINT, R_VERTEX,
+};
 use super::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -23,12 +24,8 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
 use super::attributes::unknown_record_id;
-use super::geometry::{
-    coedge_pcurve_ref, collect_carrier, is_analytic_curve, is_coedge_record, is_edge_record,
-    is_vertex_record, vertex_point_ref,
-};
-use super::topology::{owned_child, subshell_ancestor_shells};
-use super::{id, AsmBrep, Reachable};
+use super::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
+use super::AsmBrep;
 use crate::ids::IdFormat;
 use crate::sab::Record;
 
@@ -94,44 +91,55 @@ impl WithheldRecord {
 /// [`CodecError::Malformed`] when a record index exceeds the `i64` range or
 /// a listed record's span leaves the stream, and a refusal of the allocation
 /// that keeps a record's bytes.
-pub(super) fn list_withheld(
+#[derive(Clone, Copy)]
+pub(super) struct WithheldDenseInputs<'a> {
+    pub(super) source: Option<(&'a [u8], bool)>,
+    pub(super) view: &'a RecordTableView,
+    pub(super) subshell_shells: &'a FastMap<i64, i64>,
+    pub(super) reach: &'a ReachableBits,
+    pub(super) format: IdFormat,
+}
+
+pub(super) fn list_withheld_dense(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,
-    records: &[Record],
-    source: Option<(&[u8], bool)>,
-    by_index: &HashMap<i64, &Record>,
-    reach: &Reachable,
-    format: IdFormat,
+    records: &[impl AsRef<Record>],
+    inputs: WithheldDenseInputs<'_>,
+    id_cache: &mut IdCache,
 ) -> Result<(), CodecError> {
+    const CANDIDATE_MASK: u32 = R_FACE | R_LOOP | R_COEDGE | R_EDGE | R_VERTEX | R_POINT;
+    let WithheldDenseInputs {
+        source,
+        view,
+        subshell_shells,
+        reach,
+        format,
+    } = inputs;
     let bytes = source.map(|(bytes, _)| bytes);
     let keep = source.is_some_and(|(_, keep)| keep);
-    // The graph's ids, read as the record indices they name.
-    let entity = IdPrefix::of(id(format, 0).as_str())
-        .ok_or_else(|| CodecError::malformed("an ASM id names no record index"))?;
-    let emitted = out
-        .faces
-        .iter()
-        .map(|record| record.id.as_str())
-        .chain(out.loops.iter().map(|record| record.id.as_str()))
-        .chain(out.coedges.iter().map(|record| record.id.as_str()))
-        .chain(out.edges.iter().map(|record| record.id.as_str()))
-        .chain(out.vertices.iter().map(|record| record.id.as_str()))
-        .chain(out.points.iter().map(|record| record.id.as_str()))
-        .chain(out.curves.iter().map(|record| record.id.as_str()))
-        .chain(out.pcurves.iter().map(|record| record.id.as_str()))
-        .chain(out.regions.iter().map(|record| record.id.as_str()))
-        .filter_map(|emitted| entity.index(emitted))
-        .collect::<FastSet<_>>();
     let mut withheld = Vec::new();
-    for r in records {
-        let i = i64::try_from(r.index)
-            .map_err(|_| CodecError::malformed("ASM record index exceeds the i64 range"))?;
-        if emitted.contains(&i) {
+    for (pos, raw) in records.iter().enumerate() {
+        let canon = view.canon_pos(pos);
+        let bits = reach.bits(canon);
+        if (bits & R_EMITTED_ENTITY) != 0 {
             continue;
         }
-        if let Some((kind, cause, reason)) = withheld_cause(r, i, by_index, reach) {
-            withheld.push((r, kind, cause, reason, id(format, i)));
+        let kind = view.kinds[pos];
+        if (bits & CANDIDATE_MASK) == 0
+            && !matches!(kind, RecordKind::Face | RecordKind::RegionOrLump)
+        {
+            continue;
         }
+        let r = raw.as_ref();
+        if let Some((withheld_kind, cause, reason)) =
+            withheld_cause_dense(pos, canon, kind, r, view, reach)
+        {
+            let own = id_cache.for_pos(canon, view.indices[pos]);
+            withheld.push((pos, r, withheld_kind, cause, reason, own));
+        }
+    }
+    if withheld.is_empty() {
+        return Ok(());
     }
     let mut named = FastSet::default();
     let mut retained = FastSet::default();
@@ -139,15 +147,11 @@ pub(super) fn list_withheld(
         named.extend(withheld.iter().map(|(.., own)| own.as_str().to_owned()));
         retained.extend(out.unknowns.iter().map(|record| record.id().as_str()));
     }
-    let shells = if withheld.iter().any(|(_, kind, ..)| *kind == "face") {
-        subshell_ancestor_shells(records, by_index)?
-    } else {
-        FastMap::default()
-    };
-    for (r, kind, cause, reason, own) in withheld {
+    for (pos, r, kind, cause, reason, own) in withheld {
         let mut marked = None;
-        if let ("face", Some(owner)) = (kind, r.ref_at(5)) {
-            let shell = id(format, shells.get(&owner).copied().unwrap_or(owner));
+        if let ("face", Some(owner)) = (kind, view.ref_at(pos, r, 5)) {
+            let shell_idx = subshell_shells.get(&owner).copied().unwrap_or(owner);
+            let shell = id_cache.for_index(&view.lookup, shell_idx);
             let shell_id = ShellId::from(shell.clone());
             if let Some(record) = out.shells.iter_mut().find(|record| record.id == shell_id) {
                 record.unstated = Some(Unstated::Members);
@@ -159,13 +163,13 @@ pub(super) fn list_withheld(
         };
         let mut dropped = vec![own];
         if kind == "face" {
-            for (index, child) in face_children(r, by_index) {
-                if emitted.contains(&index)
+            for (c_pos, index, child) in face_children_dense(pos, r, records, view) {
+                if reach.has(c_pos, R_EMITTED_ENTITY)
                     || retained.contains(unknown_record_id(child, format)?.as_str())
                 {
                     continue;
                 }
-                let child_id = id(format, index);
+                let child_id = id_cache.for_pos(c_pos, index);
                 if named.insert(child_id.as_str().to_owned()) {
                     dropped.push(child_id);
                 }
@@ -190,36 +194,32 @@ pub(super) fn list_withheld(
     Ok(())
 }
 
-/// The part kind of record `r`, the cause of its give-up and why the decode
-/// leaves it out, where it does. A null or dangling topology reference
-/// breaks the format; a record that needs a record the decode reads and
-/// does not state is undecoded.
-fn withheld_cause(
+fn withheld_cause_dense(
+    pos: usize,
+    canon: usize,
+    kind: RecordKind,
     r: &Record,
-    i: i64,
-    by_index: &HashMap<i64, &Record>,
-    reach: &Reachable,
+    view: &RecordTableView,
+    reach: &ReachableBits,
 ) -> Option<(&'static str, Cause, &'static str)> {
     use Cause::{Undecoded, Unreadable};
-    match r.head() {
-        // A face with no shell is retained as a source record; a face the
-        // face pass kept that no emit states has no other cause.
-        "face" if reach.faces.contains(&i) => Some((
+    match kind {
+        RecordKind::Face if reach.has(canon, R_FACE) => Some((
             "face",
             Undecoded,
             "the face record names no shell or no surface",
         )),
-        "face" if r.ref_at(5).is_none() => None,
-        "face" => match r.ref_at(7) {
+        RecordKind::Face if view.ref_at(pos, r, 5).is_none() => None,
+        RecordKind::Face => match view.ref_at(pos, r, 7) {
             None => Some(("face", Unreadable, "the face record states no surface")),
-            Some(surface) if !by_index.contains_key(&surface) => Some((
+            Some(surface) if view.pos_of(surface).is_none() => Some((
                 "face",
                 Unreadable,
                 "the face record's surface reference names no record",
             )),
             Some(_) => None,
         },
-        "loop" if reach.loops.contains(&i) => Some(if r.ref_at(5).is_none() {
+        RecordKind::Loop if reach.has(canon, R_LOOP) => Some(if view.ref_at(pos, r, 5).is_none() {
             ("loop", Unreadable, "the loop record names no face")
         } else {
             (
@@ -228,13 +228,16 @@ fn withheld_cause(
                 "the loop record's coedge ring holds no coedge the loop owns",
             )
         }),
-        _ if is_coedge_record(r) && reach.coedges.contains(&i) => {
-            let held = |slot: usize, set: &FastSet<i64>| r.ref_at(slot).map(|at| set.contains(&at));
+        _ if kind.is_coedge() && reach.has(canon, R_COEDGE) => {
+            let held = |slot: usize, flag: u32| {
+                view.ref_at(pos, r, slot)
+                    .map(|at| view.pos_of(at).is_some_and(|p| reach.has(p, flag)))
+            };
             let (cause, reason) = match (
-                held(3, &reach.coedges),
-                held(4, &reach.coedges),
-                held(6, &reach.edges),
-                held(8, &reach.loops),
+                held(3, R_COEDGE),
+                held(4, R_COEDGE),
+                held(6, R_EDGE),
+                held(8, R_LOOP),
             ) {
                 (None, ..) => (Unreadable, "the coedge record states no next coedge"),
                 (_, None, ..) => (Unreadable, "the coedge record states no previous coedge"),
@@ -253,7 +256,10 @@ fn withheld_cause(
                     "the coedge record's edge reference names no edge record",
                 ),
                 (.., Some(false)) => (
-                    if r.ref_at(8).is_some_and(|at| by_index.contains_key(&at)) {
+                    if view
+                        .ref_at(pos, r, 8)
+                        .is_some_and(|at| view.pos_of(at).is_some())
+                    {
                         Undecoded
                     } else {
                         Unreadable
@@ -267,114 +273,125 @@ fn withheld_cause(
             };
             Some(("coedge", cause, reason))
         }
-        _ if is_edge_record(r) && reach.edges.contains(&i) => Some((
+        _ if kind.is_edge() && reach.has(canon, R_EDGE) => Some((
             "edge",
             Unreadable,
-            if r.ref_at(3).is_none() || r.ref_at(5).is_none() {
+            if view.ref_at(pos, r, 3).is_none() || view.ref_at(pos, r, 5).is_none() {
                 "the edge record states no start or end vertex"
             } else {
                 "the edge record's vertex reference names no vertex record"
             },
         )),
-        _ if is_vertex_record(r) && reach.vertices.contains(&i) => {
-            Some(match vertex_point_ref(r) {
-                None => ("vertex", Unreadable, "the vertex record states no point"),
-                Some(_) => (
-                    "vertex",
-                    Undecoded,
-                    "the vertex record's point reference names no point the decode holds",
-                ),
-            })
-        }
-        "point" if reach.points.contains(&i) && collect_carrier(r).positions.is_empty() => {
+        _ if kind.is_vertex() && reach.has(canon, R_VERTEX) => Some(match vertex_point_ref(r) {
+            None => ("vertex", Unreadable, "the vertex record states no point"),
+            Some(_) => (
+                "vertex",
+                Undecoded,
+                "the vertex record's point reference names no point the decode holds",
+            ),
+        }),
+        RecordKind::Point
+            if reach.has(canon, R_POINT) && collect_carrier(r).first_position().is_none() =>
+        {
             Some(("point", Unreadable, "the point record states no position"))
         }
-        "region" | "lump" if r.ref_at(5).is_none() => {
+        RecordKind::RegionOrLump if view.ref_at(pos, r, 5).is_none() => {
             Some(("region", Unreadable, "the region record names no body"))
         }
         _ => None,
     }
 }
 
-/// The loops of `face`'s loop chain that it owns, the coedges of each
-/// loop's ring that the loop owns, and each coedge's pcurve, edge, the
-/// edge's curve and vertices, and each vertex's point: the records the face
-/// reaches, with their indices.
-fn face_children<'record>(
+fn face_children_dense<'record>(
+    face_pos: usize,
     face: &Record,
-    by_index: &HashMap<i64, &'record Record>,
-) -> Vec<(i64, &'record Record)> {
-    let mut children = Children {
-        by_index,
+    records: &'record [impl AsRef<Record>],
+    view: &RecordTableView,
+) -> Vec<(usize, i64, &'record Record)> {
+    let mut children = ChildrenDense {
+        records,
+        view,
         reached: Vec::new(),
         seen: FastSet::default(),
     };
-    let mut next_loop = face.ref_at(4);
+    let face_index = view.indices[face_pos];
+    let mut next_loop = view.ref_at(face_pos, face, 4);
     while let Some(loop_index) = next_loop {
-        let Some(lp) = owned_child(by_index, loop_index, &["loop"], 5, face) else {
+        let Some(lp_pos) = view.pos_of(loop_index).filter(|&p| {
+            view.kinds[p] == RecordKind::Loop
+                && view.ref_at(p, records[p].as_ref(), 5) == Some(face_index)
+        }) else {
             break;
         };
-        if !children.first_reach(loop_index, lp) {
+        let lp = records[lp_pos].as_ref();
+        if !children.first_reach(lp_pos, loop_index, lp) {
             break;
         }
-        let mut next_coedge = lp.ref_at(4);
+        let mut next_coedge = view.ref_at(lp_pos, lp, 4);
         while let Some(coedge_index) = next_coedge {
-            let Some(coedge) = owned_child(by_index, coedge_index, &["coedge", "tcoedge"], 8, lp)
-            else {
+            let Some(ce_pos) = view.pos_of(coedge_index).filter(|&p| {
+                view.kinds[p].is_coedge()
+                    && view.ref_at(p, records[p].as_ref(), 8) == Some(loop_index)
+            }) else {
                 break;
             };
-            if !children.first_reach(coedge_index, coedge) {
+            let coedge = records[ce_pos].as_ref();
+            if !children.first_reach(ce_pos, coedge_index, coedge) {
                 break;
             }
-            children.reach(coedge_pcurve_ref(coedge), |record| {
-                record.head() == "pcurve"
-            });
-            if let Some(edge) = children.reach(coedge.ref_at(6), is_edge_record) {
-                children.reach(edge.ref_at(8), |record| {
-                    is_analytic_curve(record.head()) || record.head() == "intcurve"
+            children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
+            if let Some((e_pos, edge)) = children.reach(
+                view.ref_at(ce_pos, coedge, 6),
+                super::dense::RecordKind::is_edge,
+            ) {
+                children.reach(view.ref_at(e_pos, edge, 8), |k| {
+                    k.is_analytic_curve() || k == RecordKind::Intcurve
                 });
                 for slot in [3, 5] {
-                    if let Some(vertex) = children.reach(edge.ref_at(slot), is_vertex_record) {
-                        children.reach(vertex_point_ref(vertex), |record| record.head() == "point");
+                    if let Some((_, vertex)) = children.reach(
+                        view.ref_at(e_pos, edge, slot),
+                        super::dense::RecordKind::is_vertex,
+                    ) {
+                        children.reach(vertex_point_ref(vertex), |k| k == RecordKind::Point);
                     }
                 }
             }
-            next_coedge = coedge.ref_at(3);
+            next_coedge = view.ref_at(ce_pos, coedge, 3);
         }
-        next_loop = lp.ref_at(3);
+        next_loop = view.ref_at(lp_pos, lp, 3);
     }
     children.reached
 }
 
-/// The records a face walk reaches, each once.
-struct Children<'a, 'record> {
-    by_index: &'a HashMap<i64, &'record Record>,
-    reached: Vec<(i64, &'record Record)>,
-    seen: FastSet<i64>,
+struct ChildrenDense<'a, 'record, R> {
+    records: &'record [R],
+    view: &'a RecordTableView,
+    reached: Vec<(usize, i64, &'record Record)>,
+    seen: FastSet<usize>,
 }
 
-impl<'record> Children<'_, 'record> {
-    /// Lists `record` at `index` and returns whether the walk had not
-    /// reached it before.
-    fn first_reach(&mut self, index: i64, record: &'record Record) -> bool {
-        let first = self.seen.insert(index);
+impl<'record, R: AsRef<Record>> ChildrenDense<'_, 'record, R> {
+    fn first_reach(&mut self, canon_pos: usize, index: i64, record: &'record Record) -> bool {
+        let first = self.seen.insert(canon_pos);
         if first {
-            self.reached.push((index, record));
+            self.reached.push((canon_pos, index, record));
         }
         first
     }
 
-    /// Lists the record that `index` names where it is of the `kind` the
-    /// reference needs, and returns it.
-    fn reach(&mut self, index: Option<i64>, kind: fn(&Record) -> bool) -> Option<&'record Record> {
+    fn reach(
+        &mut self,
+        index: Option<i64>,
+        kind_ok: fn(RecordKind) -> bool,
+    ) -> Option<(usize, &'record Record)> {
         let index = index?;
-        let record = self
-            .by_index
-            .get(&index)
-            .copied()
-            .filter(|record| kind(record))?;
-        self.first_reach(index, record);
-        Some(record)
+        let pos = self
+            .view
+            .pos_of(index)
+            .filter(|&p| kind_ok(self.view.kinds[p]))?;
+        let record = self.records[pos].as_ref();
+        self.first_reach(pos, index, record);
+        Some((pos, record))
     }
 }
 

@@ -85,6 +85,22 @@ pub(crate) enum SolidcraftLossCode {
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
+    /// A split piece named a side that was read from its saved witness point.
+    SplitSideInferred,
+    /// The writer replaced an unsupported result or history prefix with STEP.
+    WriterHistoryStepFallback,
+    /// A text parameter has no numeric value, so the writer omits it.
+    WriterTextParameterOmitted,
+    /// The sheet's parameters remain editable without the sheet layout.
+    WriterSpreadsheetLayoutOmitted,
+    /// No constraint, role or feature uses the omitted sketch text.
+    WriterSketchTextOmitted,
+    /// A presentation feature has no geometric effect, so the writer omits it.
+    WriterPresentationFeatureOmitted,
+    /// Component and occurrence records replace an assembly timeline marker.
+    WriterAssemblyMarkerOmitted,
+    /// Occurrence transforms retain only the final captured position.
+    WriterPositionHistoryBaked,
 }
 
 impl SolidcraftLossCode {
@@ -122,6 +138,14 @@ impl SolidcraftLossCode {
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
+        Self::SplitSideInferred,
+        Self::WriterHistoryStepFallback,
+        Self::WriterTextParameterOmitted,
+        Self::WriterSpreadsheetLayoutOmitted,
+        Self::WriterSketchTextOmitted,
+        Self::WriterPresentationFeatureOmitted,
+        Self::WriterAssemblyMarkerOmitted,
+        Self::WriterPositionHistoryBaked,
     ];
 
     #[must_use]
@@ -159,6 +183,14 @@ impl SolidcraftLossCode {
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
+            Self::SplitSideInferred => "history.split-side-inferred",
+            Self::WriterHistoryStepFallback => "writer.history-step-fallback",
+            Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
+            Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
+            Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
+            Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
+            Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
+            Self::WriterPositionHistoryBaked => "writer.position-history-baked",
         }
     }
 
@@ -170,7 +202,11 @@ impl SolidcraftLossCode {
             | Self::EntryRetained
             | Self::PcurveOmitted
             | Self::BlendReduced
-            | Self::SweepReduced => Severity::Info,
+            | Self::SweepReduced
+            | Self::SplitSideInferred
+            | Self::WriterSpreadsheetLayoutOmitted
+            | Self::WriterPresentationFeatureOmitted
+            | Self::WriterAssemblyMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
@@ -195,7 +231,11 @@ impl SolidcraftLossCode {
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyLinksUndecoded
-            | Self::PendingChangeUnread => Severity::Warning,
+            | Self::PendingChangeUnread
+            | Self::WriterHistoryStepFallback
+            | Self::WriterSketchTextOmitted
+            | Self::WriterPositionHistoryBaked
+            | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -214,13 +254,19 @@ impl SolidcraftLossCode {
             | Self::ModelCacheUndecoded
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
-            | Self::SketchConstraintNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::SketchConstraintNative
+            | Self::SplitSideInferred
+            | Self::WriterHistoryStepFallback
+            | Self::WriterPresentationFeatureOmitted
+            | Self::WriterAssemblyMarkerOmitted
+            | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::ParametersUndecoded
+            | Self::WriterTextParameterOmitted
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
@@ -232,6 +278,9 @@ impl SolidcraftLossCode {
             | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
+            }
+            Self::WriterSketchTextOmitted | Self::WriterSpreadsheetLayoutOmitted => {
+                LossTaxonomy::MetadataNotTransferred
             }
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
@@ -319,6 +368,14 @@ mod tests {
                 "assembly.occurrence-unplaced",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
+                "history.split-side-inferred",
+                "writer.history-step-fallback",
+                "writer.text-parameter-omitted",
+                "writer.spreadsheet-layout-omitted",
+                "writer.sketch-text-omitted",
+                "writer.presentation-feature-omitted",
+                "writer.assembly-marker-omitted",
+                "writer.position-history-baked",
             ]
         );
     }

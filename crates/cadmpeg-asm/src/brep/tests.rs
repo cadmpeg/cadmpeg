@@ -24,7 +24,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Loop, Shell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
@@ -712,7 +712,7 @@ fn nested_attributes_inherit_their_topology_owner() {
     };
     let parent = current_attribute(7, 3);
     let child = legacy_attribute(8, 7);
-    let records = HashMap::from([(7, &parent), (8, &child)]);
+    let records = super::FastMap::from_iter([(7, &parent), (8, &child)]);
     let expected =
         AttributeTarget::Edge(EdgeId::mint("test:model:edge#0").expect("identity grammar"));
     let targets = HashMap::from([(3, expected.clone())]);
@@ -728,7 +728,7 @@ fn nested_attributes_inherit_their_topology_owner() {
 
     let cycle_left = current_attribute(9, 10);
     let cycle_right = legacy_attribute(10, 9);
-    let cycle = HashMap::from([(9, &cycle_left), (10, &cycle_right)]);
+    let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
     assert_eq!(inherited_attribute_target(9, &cycle, &targets), None);
 }
 
@@ -810,7 +810,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             let index = i64::try_from(attribute.index).expect("index fits");
             (index, attribute)
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
 
     let (carrier, decoded) = attribute_chain_color_carrier(&entity, by_index.len(), |index| {
         by_index.get(&index).copied()
@@ -831,7 +831,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
         (64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0)
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -922,7 +922,7 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
         Some("legacy face")
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -984,7 +984,7 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         }],
         ..AsmBrep::default()
     };
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
@@ -996,7 +996,7 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
     assert_eq!(
         emit_attributes(&mut brep, &records, &by_index, &reach, FORMAT)
             .expect("finite attribute values"),
-        HashSet::from([1, 2])
+        FastSet::from_iter([1, 2])
     );
     assert!(brep
         .attributes
@@ -1059,7 +1059,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             ],
         ),
     ];
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
@@ -1091,7 +1091,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
     )
     .expect("finite attribute values");
 
-    assert_eq!(emitted, HashSet::from([3]));
+    assert_eq!(emitted, FastSet::from_iter([3]));
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
@@ -1149,7 +1149,7 @@ fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let kept = [4, 5].into_iter().collect::<FastSet<_>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
 
@@ -1184,7 +1184,7 @@ fn subshell_wires_project_onto_the_nearest_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
     assert_eq!(
         shell_wire_roots(&records[1], &by_index, &subshells),
@@ -1262,7 +1262,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
         edges: FastSet::from_iter([1]),
@@ -1276,8 +1276,8 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
         &by_index,
         &reach,
         CurveSenseRefs {
-            reversed_curve_refs: &HashSet::new(),
-            forward_curve_refs: &HashSet::new(),
+            reversed_curve_refs: &FastSet::default(),
+            forward_curve_refs: &FastSet::default(),
         },
         FORMAT,
     )
@@ -1327,7 +1327,7 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
         let by_index = records
             .iter()
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-            .collect::<HashMap<_, _>>();
+            .collect::<super::FastMap<_, _>>();
         let reach = Reachable {
             edges: FastSet::from_iter([1]),
             vertices: FastSet::from_iter([2, 3]),
@@ -1340,8 +1340,8 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
             &by_index,
             &reach,
             CurveSenseRefs {
-                reversed_curve_refs: &HashSet::new(),
-                forward_curve_refs: &HashSet::new(),
+                reversed_curve_refs: &FastSet::default(),
+                forward_curve_refs: &FastSet::default(),
             },
             FORMAT,
         )
@@ -1686,4 +1686,91 @@ fn straight_parameter_scale_multiplies_direction_length_by_the_explicit_scale() 
     // A present range bound is not a scale.
     let bound = vec![Token::True, Token::Double(7.0), Token::False];
     near(with([1.0, 0.0, 0.0], bound), 1.0);
+}
+
+#[test]
+fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let text = concat!(
+        "700 0 1 0\n",
+        "10 cadmpeg_test 11 ASM_VERSION 24 Thu Jan  1 00:00:00 1970\n",
+        "10 9.9999999999999995e-07 1e-10\n",
+        "asmheader $-1 -1 $-1 224 0 0 #\n",
+        "body $1 -1 $-1 $-1 $2 $-1 $-1 #\n",
+        "text_attrib $-1 -1 $-1 $0 $0 0 @4 name #\n",
+        "lump $-1 -1 $-1 $-1 $3 $0 #\n",
+        "shell $-1 -1 $-1 $-1 $-1 $4 $2 #\n",
+        "face $-1 -1 $-1 $-1 $2 $-1 $5 forward single #\n",
+        "plane $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n",
+        "End-of-ASM-data\n",
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &policy).expect("root bytes");
+    let parsed = crate::sat::parse(&ctx, text.as_bytes()).expect("SAT parses");
+    let table = nurbs::toks::SubtypeTable::from_records(&parsed.records)
+        .with_save_format_version(Some(224));
+
+    let model = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Model,
+    )
+    .expect("Model decode");
+    let neutral = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Neutral,
+    )
+    .expect("Neutral decode");
+    let history = super::decode_history_with_header_and_subtypes(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        FORMAT,
+        &table,
+    )
+    .expect("History decode");
+
+    let carriers = super::carriers::StreamCarriers::new(&table);
+    let state = super::decode_with_carriers(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        &carriers,
+        "test",
+        FORMAT,
+    )
+    .expect("State decode");
+    let unit = ctx
+        .scratch(text.len(), |scratch| {
+            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+        })
+        .expect("scratch context")
+        .expect("Unit inspect");
+
+    // Same geometric & topological skeleton across all 5 purposes.
+    for other in [&neutral, &state, &history, &unit] {
+        assert_eq!(model.bodies.len(), other.bodies.len());
+        assert_eq!(model.faces.len(), other.faces.len());
+        assert_eq!(model.surfaces.len(), other.surfaces.len());
+        assert_eq!(model.shells.len(), other.shells.len());
+        assert_eq!(model.regions.len(), other.regions.len());
+    }
+    // Model keeps withheld/annotation/attribute tables; Neutral/State omit annotations.
+    assert!(neutral.annotation_records.is_empty());
+    assert!(state.annotation_records.is_empty());
+    assert!(history.withheld.is_empty());
 }

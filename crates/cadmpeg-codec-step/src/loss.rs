@@ -91,6 +91,8 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     /// The document length unit did not resolve.
     DocumentLengthUnitUnresolved,
+    /// No document length unit was declared; coordinates use millimetre default.
+    DocumentLengthUnitAssumed,
     /// The document plane-angle unit did not resolve.
     DocumentAngleUnitUnresolved,
     /// A LINE parameter scale did not resolve.
@@ -225,6 +227,9 @@ pub(crate) enum StepLossCode {
     UnknownSurfaceFaceOmitted,
     /// Geometry carriers were not written.
     GeometryCarrierNotWritten,
+    /// Construction-only carriers were not written; the geometry written for
+    /// the shape does not depend on them.
+    GeometryConstructionCarrierNotWritten,
     /// Coedge pcurve carriers use unwritable geometry or surface references.
     PcurveCarrierUnwritable,
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
@@ -524,6 +529,7 @@ impl StepLossCode {
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
+            Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -598,6 +604,9 @@ impl StepLossCode {
             Self::CurvelessEdgeOmitted => "geometry.curveless-edge-omitted",
             Self::UnknownSurfaceFaceOmitted => "geometry.unknown-surface-face-omitted",
             Self::GeometryCarrierNotWritten => "geometry.carrier-not-written",
+            Self::GeometryConstructionCarrierNotWritten => {
+                "geometry.construction-carrier-not-written"
+            }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
@@ -781,6 +790,7 @@ impl StepLossCode {
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::OccurrencePlacementInferred => Severity::Info,
             _ => Severity::Warning,
         }
@@ -858,6 +868,7 @@ impl StepLossCode {
             | Self::PmiLengthUnitUnresolved
             | Self::PmiAngleUnitUnresolved
             | Self::GeometryCarrierNotWritten
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::HelixFitFailed
             | Self::InstancePrototypeBodiesOmitted
             | Self::ProceduralDefinitionNotWritten => LossTaxonomy::GeometryNotTransferred,
@@ -926,6 +937,7 @@ impl StepLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::CsgProfileGapClosed
+            | Self::DocumentLengthUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
@@ -1078,6 +1090,7 @@ mod tests {
                 "geometry.uncertainty-length-ambiguous",
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
+                "geometry.document-length-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",
@@ -1142,6 +1155,7 @@ mod tests {
                 "geometry.curveless-edge-omitted",
                 "geometry.unknown-surface-face-omitted",
                 "geometry.carrier-not-written",
+                "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "assembly.occurrence-omitted-no-parent-product",

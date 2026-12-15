@@ -129,7 +129,11 @@ fn fillet_edge_overflow_keeps_history_and_reports_parameter() {
     let result = decode(&bytes);
     let operation = crate::test_support::review::design_operation(result.ir(), "Corner round");
     assert_eq!(operation["kind"], "fillet", "{:?}", result.report().losses);
-    assert!(result
+    assert_eq!(
+        operation["value"]["controls"]["overflow"],
+        json!({"kind": "default"})
+    );
+    assert!(!result
         .report()
         .losses
         .iter()

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of borrowed annotations and native product links.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
-use crate::annotations::{AnnotationKey, AnnotationTarget};
+use crate::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
 use crate::document::CadIr;
 use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::FastBuildHasher;
 use crate::native::view::{NativeEntity, NativeView};
 use crate::report::{
     check::{Check, Finding},
@@ -14,31 +15,54 @@ use crate::report::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-enum AnnotatedEntity<'ir> {
-    Projected(serde_json::Value),
-    Product(&'ir crate::native::NativeRecord),
-    Source(&'ir crate::unknown::UnknownRecord),
+/// Keep only field matches, in the order of the note's field paths. Native
+/// fields are read in reporting order, and only if no model record projected.
+enum Candidate<'ir> {
+    Native(NativeEntity<'ir>),
+    Model(Vec<bool>),
+}
+
+struct Requested<'a, 'ir> {
+    note: &'a ExactnessNote,
+    candidate: Option<Candidate<'ir>>,
+}
+
+impl Requested<'_, '_> {
+    fn include(&mut self, value: &serde_json::Value) {
+        let paths = self.note.fields().keys();
+        if let Some(Candidate::Model(matches)) = &mut self.candidate {
+            // A design scope and its definition share an id. A field of
+            // either satisfies the annotation.
+            for (found, path) in matches.iter_mut().zip(paths) {
+                *found = *found || field_path_resolves(value, path.as_str());
+            }
+        } else {
+            let matches = paths
+                .map(|path| field_path_resolves(value, path.as_str()))
+                .collect();
+            self.candidate = Some(Candidate::Model(matches));
+        }
+    }
 }
 
 macro_rules! define_entity_projection {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        /// Adds each record of `ir` that `wanted` names. A design scope
-        /// shares the id of its definition, so both are added.
-        fn entity_projection<'ir>(
+        /// Project one record at a time in arena order so the depth
+        /// account sees the same requests regardless of field matches.
+        fn entity_projection(
             ctx: &DecodeContext<'_>,
-            ir: &'ir CadIr,
-            wanted: &BorrowedIdentities<'_, bool>,
-            add: &mut dyn FnMut(&'ir str, AnnotatedEntity<'ir>),
+            ir: &CadIr,
+            wanted: &mut BorrowedIdentities<'_, Requested<'_, '_>>,
         ) -> Result<(), CodecError> {
             $(for entity in &ir.$home.$field {
                 let id = crate::schema::ArenaRecord::record_identity(entity);
-                if wanted.contains(id) {
+                if let Some(request) = wanted.get_mut(id) {
                     let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
                         Ok(value) => value,
                         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                         Err(_) => continue,
                     };
-                    add(id, AnnotatedEntity::Projected(value));
+                    request.include(&value);
                 }
             })*
             Ok(())
@@ -48,46 +72,41 @@ macro_rules! define_entity_projection {
 crate::document::classified_arena_registry!(define_entity_projection);
 
 /// The records that annotation keys name outside `all_ids`: the records of
-/// the design and process arenas, and the records of the deltas of the
-/// evaluations and process states that have content, with the structural
-/// JSON value of each delta record that an exactness key with field
-/// overrides names, or `None` where it could not be serialized.
+/// the design and process arenas, built when a key first names an entity
+/// outside `all_ids`, and the records of the deltas of the evaluations and
+/// process states that have content, with the structural JSON value of each
+/// delta record that an exactness key with field overrides names, or `None`
+/// where it could not be serialized.
 struct Unindexed<'ir> {
-    records: BTreeSet<&'ir str>,
-    ids: BTreeSet<(&'ir str, &'ir str)>,
-    projected: BTreeMap<(&'ir str, &'ir str), Option<serde_json::Value>>,
+    ir: &'ir CadIr,
+    records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
+    ids: HashMap<&'ir str, HashSet<&'ir str, FastBuildHasher>, FastBuildHasher>,
+    projected: HashMap<(&'ir str, &'ir str), Option<serde_json::Value>, FastBuildHasher>,
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the design and process records of `ir` where a key of
-    /// `annotations` names an entity outside `all_ids`, and the deltas of
-    /// `ir` where a key names a delta record.
+    /// Indexes the deltas of `ir` where a key of `annotations` names a
+    /// delta record.
     fn of(
         ctx: &DecodeContext<'_>,
         ir: &'ir CadIr,
         annotations: &crate::Annotations,
-        all_ids: &dyn IdentitySet,
     ) -> Result<Self, CodecError> {
         let mut unindexed = Self {
-            records: BTreeSet::new(),
-            ids: BTreeSet::new(),
-            projected: BTreeMap::new(),
+            ir,
+            records: std::cell::OnceCell::new(),
+            ids: HashMap::default(),
+            projected: HashMap::default(),
         };
-        let keys = || {
-            annotations
-                .provenance
-                .keys()
-                .chain(annotations.exactness().keys())
-        };
-        if keys().any(
-            |key| matches!(key.target(), AnnotationTarget::Entity(id) if !all_ids.contains(id)),
-        ) {
-            unindexed.records = crate::annotations::design_and_process_records(ir);
-        }
-        if !keys().any(|key| matches!(key.target(), AnnotationTarget::Delta { .. })) {
+        if !annotations
+            .provenance
+            .keys()
+            .chain(annotations.exactness().keys())
+            .any(|key| matches!(key.target(), AnnotationTarget::Delta { .. }))
+        {
             return Ok(unindexed);
         }
-        unindexed.ids = crate::annotations::delta_records(ir);
+        unindexed.ids = crate::annotations::delta_records_map(ir);
         let wanted = annotations
             .exactness()
             .iter()
@@ -97,20 +116,22 @@ impl<'ir> Unindexed<'ir> {
                 }
                 _ => None,
             })
-            .collect::<BTreeSet<_>>();
-        for (qualifier, records) in crate::annotations::deltas(ir) {
-            for (record, value) in
-                records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
-            {
-                let value = match value {
-                    Ok(value) => Some(value),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                unindexed
-                    .projected
-                    .entry((qualifier, record))
-                    .or_insert(value);
+            .collect::<HashSet<_, FastBuildHasher>>();
+        if !wanted.is_empty() {
+            for (qualifier, records) in crate::annotations::deltas(ir) {
+                for (record, value) in
+                    records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
+                {
+                    let value = match value {
+                        Ok(value) => Some(value),
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(_) => None,
+                    };
+                    unindexed
+                        .projected
+                        .entry((qualifier, record))
+                        .or_insert(value);
+                }
             }
         }
         Ok(unindexed)
@@ -120,67 +141,55 @@ impl<'ir> Unindexed<'ir> {
     /// process record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
-            AnnotationTarget::Entity(id) => all_ids.contains(id) || self.records.contains(id),
-            AnnotationTarget::Delta { qualifier, record } => {
-                self.ids.contains(&(qualifier, record))
+            AnnotationTarget::Entity(id) => {
+                all_ids.contains(id)
+                    || self
+                        .records
+                        .get_or_init(|| crate::annotations::design_and_process_records_set(self.ir))
+                        .contains(id)
             }
+            AnnotationTarget::Delta { qualifier, record } => self
+                .ids
+                .get(qualifier)
+                .is_some_and(|records| records.contains(record)),
         }
     }
 }
 
-pub(super) fn check_annotations<'ir>(
+pub(super) fn check_annotations(
     ctx: &DecodeContext<'_>,
-    view: NativeView<'ir>,
+    view: NativeView<'_>,
     annotations: &crate::Annotations,
     all_ids: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    let mut has_wanted = false;
     let mut wanted = BorrowedIdentities::build(|add| {
         for (key, note) in annotations.exactness() {
             if let (AnnotationTarget::Entity(id), false) = (key.target(), note.fields().is_empty())
             {
-                add(id, false);
+                has_wanted = true;
+                add(
+                    id,
+                    Requested {
+                        note,
+                        candidate: None,
+                    },
+                );
             }
         }
     });
-    let mut values = Vec::new();
-    // Sort small identity slots rather than moving projected payloads. An id
-    // holds each neutral record of that id, else its native record.
-    let mut entities = BorrowedIdentities::<Vec<usize>>::new();
-    let mut add = |id, value: AnnotatedEntity<'ir>| {
-        let neutral = matches!(value, AnnotatedEntity::Projected(_));
-        let position = values.len();
-        values.push(value);
-        match entities.get_mut(id) {
-            Some(positions)
-                if neutral && !matches!(values[positions[0]], AnnotatedEntity::Projected(_)) =>
-            {
-                *positions = vec![position];
+    if has_wanted {
+        view.for_each(|_, _, records| {
+            for record in records.records() {
+                if let Some(request) = wanted.get_mut(record.id()) {
+                    request.candidate.get_or_insert(Candidate::Native(record));
+                }
             }
-            Some(positions) => positions.push(position),
-            None => {
-                entities.insert(id, vec![position]);
-            }
-        }
-    };
-    view.for_each(|_, _, records| {
-        for record in records.records() {
-            let Some(seen) = wanted.get_mut(record.id()) else {
-                continue;
-            };
-            if *seen {
-                continue;
-            }
-            *seen = true;
-            let value = match record {
-                NativeEntity::Product(product) => AnnotatedEntity::Product(product),
-                NativeEntity::Source(source) => AnnotatedEntity::Source(source),
-            };
-            add(record.id(), value);
-        }
-    });
-    entity_projection(ctx, view.ir, &wanted, &mut add)?;
-    let mut unindexed = Unindexed::of(ctx, view.ir, annotations, all_ids)?;
+        });
+        entity_projection(ctx, view.ir, &mut wanted)?;
+    }
+    let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
     for key in annotations.provenance.keys() {
         if !unindexed.resolves(key, all_ids) {
             super::record_finding(
@@ -213,25 +222,24 @@ pub(super) fn check_annotations<'ir>(
         if note.fields().is_empty() {
             continue;
         }
-        let projected;
-        let candidates = match key.target() {
-            AnnotationTarget::Entity(id) => entities.get(id).map(|positions| {
-                positions
-                    .iter()
-                    .map(|position| &values[*position])
-                    .collect()
-            }),
-            AnnotationTarget::Delta { qualifier, record } => {
-                match unindexed.projected.remove(&(qualifier, record)).flatten() {
-                    Some(value) => {
-                        projected = AnnotatedEntity::Projected(value);
-                        Some(vec![&projected])
-                    }
-                    None => None,
-                }
-            }
+        let candidate = match key.target() {
+            AnnotationTarget::Entity(id) => wanted
+                .get_mut(id)
+                .and_then(|request| request.candidate.take()),
+            AnnotationTarget::Delta { qualifier, record } => unindexed
+                .projected
+                .remove(&(qualifier, record))
+                .flatten()
+                .map(|value| {
+                    Candidate::Model(
+                        note.fields()
+                            .keys()
+                            .map(|path| field_path_resolves(&value, path.as_str()))
+                            .collect(),
+                    )
+                }),
         };
-        let Some(candidates) = candidates else {
+        let Some(candidate) = candidate else {
             super::record_finding(
                 findings,
                 Check::Annotations,
@@ -244,28 +252,20 @@ pub(super) fn check_annotations<'ir>(
             );
             continue;
         };
-        let candidates = candidates
-            .into_iter()
-            .map(|entity| {
-                let product_fields = match entity {
-                    AnnotatedEntity::Product(product) => Some(product.fields()?),
-                    AnnotatedEntity::Projected(_) | AnnotatedEntity::Source(_) => None,
-                };
-                Ok::<_, CodecError>((entity, product_fields))
-            })
-            .collect::<Result<Vec<_>, CodecError>>()?;
-        for path in note.fields().keys() {
-            let resolves = candidates
-                .iter()
-                .any(|(entity, product_fields)| match entity {
-                    AnnotatedEntity::Projected(value) => field_path_resolves(value, path.as_str()),
-                    AnnotatedEntity::Product(_) => product_fields
-                        .as_ref()
-                        .is_some_and(|fields| native_field_path_resolves(fields, path.as_str())),
-                    AnnotatedEntity::Source(source) => {
-                        source_field_path_resolves(source, path.as_str())
-                    }
-                });
+        let paths = note.fields().keys();
+        let matches = match candidate {
+            Candidate::Model(matches) => matches,
+            Candidate::Native(NativeEntity::Product(product)) => {
+                let fields = product.fields()?;
+                paths
+                    .map(|path| native_field_path_resolves(&fields, path.as_str()))
+                    .collect()
+            }
+            Candidate::Native(NativeEntity::Source(source)) => paths
+                .map(|path| source_field_path_resolves(source, path.as_str()))
+                .collect(),
+        };
+        for (path, resolves) in note.fields().keys().zip(matches) {
             if !resolves {
                 super::record_finding(
                     findings,

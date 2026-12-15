@@ -28,8 +28,6 @@ cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_hande
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignThreadExtended {
-    /// Thread class, such as `6g` or `6H`.
-    pub(crate) class: String,
     /// Whether the thread is external rather than internal.
     pub(crate) external: bool,
     /// Whether an extended standard thread runs along the full face length.
@@ -58,14 +56,15 @@ pub(crate) enum DesignThreadForm {
     Standard,
     /// Compact construction with an optional reference to its owning Hole scope.
     Compact(Option<Located<NonZeroU32>>),
-    /// Direct standard prefix with the legacy compact scalar and trailer lanes.
+    /// Standard prefix with the legacy construction marker and a counted face-group trailer.
     StandardLegacy,
-    /// Compact prefix with the legacy scalar and no-reference trailer lanes.
+    /// Compact prefix with the legacy construction marker and a counted face-group trailer.
     CompactLegacy,
-    /// Standard prefix with the compact construction marker and a reference trailer.
+    /// Standard prefix with the compact construction marker and a counted face-group trailer.
     StandardCompact,
     /// Extended standard prefix with offset and length owner references.
     StandardExtended,
+    StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     /// Compact Hole companion with two owners before its face-selection pairs.
@@ -80,38 +79,41 @@ impl DesignThreadForm {
         }
     }
 
-    pub(crate) fn class_pair_holds(self, class: &str, paired: &str) -> bool {
-        match self {
-            Self::StandardLegacy => class == "334" && paired == "262",
-            Self::CompactLegacy => class == "414" && paired == "263",
-            Self::CompactOwnersLeading
-            | Self::CompactOwnersTrailing
-            | Self::Standard
-            | Self::Compact(_)
-            | Self::CompactExtended(_)
-            | Self::StandardCompact
-            | Self::StandardExtended => true,
-        }
-    }
-
-    pub(crate) fn designation_offset_holds(self, designation: u64, scope: u64) -> bool {
+    /// Whether the designation of a thread of `class` starts where this
+    /// form's prefix ends.
+    ///
+    /// A non-extended prefix stores the class units at a fixed offset, and the
+    /// designation follows them.
+    pub(crate) fn designation_offset_holds(
+        self,
+        designation: u64,
+        scope: u64,
+        class: &str,
+    ) -> bool {
         let Some(delta) = designation
             .checked_sub(scope)
             .and_then(|delta| usize::try_from(delta).ok())
         else {
             return false;
         };
+        let after_class = |class_at: usize| {
+            class
+                .encode_utf16()
+                .count()
+                .checked_mul(2)
+                .and_then(|width| class_at.checked_add(width))
+                == Some(delta)
+        };
+        let direct_or_owner = after_class(direct_prefix::LEN) || after_class(owner_prefix::LEN);
         match self {
-            Self::CompactOwnersLeading | Self::CompactOwnersTrailing => delta == compact_owned::LEN,
-            Self::CompactExtended(_)
-                if [direct_prefix::LEN, owner_prefix::LEN].contains(&delta) =>
-            {
-                true
+            Self::CompactOwnersLeading | Self::CompactOwnersTrailing => {
+                after_class(compact_owned::LEN)
             }
+            Self::CompactExtended(_) if direct_or_owner => true,
             Self::StandardExtended | Self::CompactExtended(_) => {
                 delta >= extended_prefix::LEN + SHORTEST_EXTENDED_CLASS_AND_COPY
             }
-            _ => [direct_prefix::LEN, owner_prefix::LEN].contains(&delta),
+            _ => direct_or_owner,
         }
     }
 
@@ -119,6 +121,7 @@ impl DesignThreadForm {
         count.is_multiple_of(2)
             && match self {
                 Self::StandardExtended
+                | Self::StandardOwnersLeading
                 | Self::CompactOwnersLeading
                 | Self::CompactOwnersTrailing => count >= 4,
                 Self::CompactExtended(_) => count >= 4,
@@ -139,8 +142,10 @@ impl DesignThreadForm {
         let count = scope.reference_members().len();
         match self {
             Self::CompactOwnersTrailing => Some((count.checked_sub(2)?, count.checked_sub(1)?)),
-            Self::CompactExtended(_) | Self::CompactOwnersLeading => Some((0, 1)),
-            Self::StandardExtended => {
+            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
+                Some((0, 1))
+            }
+            Self::Standard | Self::StandardExtended => {
                 let ordinal_of = |local_ordinal: u32| {
                     let mut ordinals = (0..count).filter(|ordinal| {
                         thread_owner_at(scope, owners, *ordinal)
@@ -163,6 +168,7 @@ impl DesignThreadForm {
         if !matches!(
             self,
             Self::StandardExtended
+                | Self::StandardOwnersLeading
                 | Self::CompactOwnersTrailing
                 | Self::CompactExtended(_)
                 | Self::CompactOwnersLeading
@@ -179,7 +185,12 @@ impl DesignThreadForm {
             (Some(offset), Some(length)) => {
                 let offset_value = offset.evaluated_value().get();
                 offset.local_ordinal() == 0
-                    && if matches!(self, Self::StandardExtended | Self::CompactExtended(_)) {
+                    && if matches!(
+                        self,
+                        Self::StandardExtended
+                            | Self::StandardOwnersLeading
+                            | Self::CompactExtended(_)
+                    ) {
                         offset_value >= 0.0
                     } else {
                         offset_value == 0.0
@@ -206,9 +217,36 @@ impl DesignThreadForm {
             .collect()
     }
 
+    pub(crate) fn scoped_face_groups(
+        self,
+        scope: &super::scope::DesignParameterScope,
+        owners: &[crate::records::parameters::DesignParameterOwner],
+    ) -> Vec<u32> {
+        let references = scope
+            .reference_members()
+            .values()
+            .copied()
+            .collect::<Vec<_>>();
+        match (self, self.owner_ordinals(scope, owners)) {
+            (Self::StandardExtended, Some(ordinals)) => {
+                Self::extended_standard_face_groups(&references, ordinals)
+            }
+            (Self::Standard, Some((offset, length))) => references
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, _)| *ordinal != offset && *ordinal != length)
+                .map(|(_, reference)| *reference)
+                .take(1)
+                .collect(),
+            _ => self.face_groups(&references),
+        }
+    }
+
     pub(crate) const fn face_reference_start(self) -> usize {
         match self {
-            Self::CompactExtended(_) | Self::CompactOwnersLeading => 2,
+            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
+                2
+            }
             _ => 0,
         }
     }
@@ -224,7 +262,8 @@ impl DesignThreadForm {
             | Self::CompactLegacy
             | Self::CompactOwnersLeading
             | Self::CompactOwnersTrailing
-            | Self::StandardExtended => false,
+            | Self::StandardExtended
+            | Self::StandardOwnersLeading => false,
         }
     }
 
@@ -273,8 +312,10 @@ fn thread_owner_at<'a>(
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignThreadConstructionWire")]
 pub(crate) struct DesignThreadConstruction {
-    /// Standard, compact, or class-specific legacy construction form.
+    /// Standard, compact, or legacy construction form.
     pub(crate) form: DesignThreadForm,
+    /// Thread class, such as `6g`, `6H`, or `2B`.
+    pub(crate) class: cadmpeg_core::text::NonBlankString,
     /// Byte offset of the designation LP-UTF16 field.
     pub(crate) designation_offset: u64,
     /// Standard thread designation.
@@ -293,27 +334,11 @@ pub(crate) struct DesignThreadConstruction {
     pub(crate) angle: DesignThreadAngle,
     /// Ordered counted face-selection groups referenced by the scope.
     pub(crate) face_group_record_indices: Vec<u32>,
-    /// Class, sense, and length flag of an extended prefix.
+    /// Side, length flag, and hand of an extended prefix.
     pub(crate) extended: Option<DesignThreadExtended>,
 }
 
 impl DesignThreadConstruction {
-    pub(crate) fn class(&self) -> Option<&str> {
-        self.extended
-            .as_ref()
-            .map(|value| value.class.as_str())
-            .or(match self.form {
-                DesignThreadForm::Standard
-                | DesignThreadForm::StandardLegacy
-                | DesignThreadForm::StandardCompact => Some("6g"),
-                DesignThreadForm::Compact(_)
-                | DesignThreadForm::CompactLegacy
-                | DesignThreadForm::CompactOwnersLeading
-                | DesignThreadForm::CompactOwnersTrailing => Some("6H"),
-                _ => None,
-            })
-    }
-
     pub(crate) fn external(&self) -> Option<bool> {
         self.extended.as_ref().map(|value| value.external)
     }
@@ -451,6 +476,9 @@ impl Serialize for DesignThreadConstruction {
             DesignThreadForm::CompactLegacy => (DesignThreadFormWire::CompactLegacy, None),
             DesignThreadForm::StandardCompact => (DesignThreadFormWire::StandardCompact, None),
             DesignThreadForm::StandardExtended => (DesignThreadFormWire::StandardExtended, None),
+            DesignThreadForm::StandardOwnersLeading => {
+                (DesignThreadFormWire::StandardOwnersLeading, None)
+            }
             DesignThreadForm::CompactOwnersLeading => {
                 (DesignThreadFormWire::CompactOwnersLeading, None)
             }
@@ -460,10 +488,11 @@ impl Serialize for DesignThreadConstruction {
         };
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            13 + if trailing_reference.is_some() { 2 } else { 0 }
+            14 + if trailing_reference.is_some() { 2 } else { 0 }
                 + usize::from(self.extended.is_some()),
         )?;
         fields.serialize_field("form", &form)?;
+        fields.serialize_field("class", self.class.as_str())?;
         fields.serialize_field("designation_offset", &self.designation_offset)?;
         fields.serialize_field("designation", self.designation.as_str())?;
         fields.serialize_field("nominal_size_text", &self.nominal_size.0)?;
@@ -494,13 +523,14 @@ enum DesignThreadFormWire {
     Standard,
     /// Compact prefix, construction marker, and trailer layout.
     Compact,
-    /// Direct standard prefix with the legacy compact scalar and trailer lanes.
+    /// Standard prefix with the legacy construction marker.
     StandardLegacy,
-    /// Compact prefix with the legacy scalar and no-reference trailer lanes.
+    /// Compact prefix with the legacy construction marker.
     CompactLegacy,
-    /// Standard prefix with the compact construction marker and a reference trailer.
+    /// Standard prefix with the compact construction marker.
     StandardCompact,
     StandardExtended,
+    StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
     CompactExtended,
@@ -508,8 +538,10 @@ enum DesignThreadFormWire {
 
 #[derive(Serialize, Deserialize)]
 struct DesignThreadConstructionWire {
-    /// Standard, compact, or class-specific legacy construction form.
+    /// Standard, compact, or legacy construction form.
     form: DesignThreadFormWire,
+    /// Thread class.
+    class: String,
     /// Byte offset of the designation LP-UTF16 field.
     designation_offset: u64,
     /// Standard thread designation.
@@ -548,7 +580,7 @@ struct DesignThreadConstructionWire {
     trailing_reference_offset: Option<u64>,
     /// Ordered counted face-selection groups referenced by the scope.
     face_group_record_indices: Vec<u32>,
-    /// Class, sense, and length flag of an extended prefix.
+    /// Side, length flag, and hand of an extended prefix.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -596,6 +628,9 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             (DesignThreadFormWire::CompactLegacy, None) => DesignThreadForm::CompactLegacy,
             (DesignThreadFormWire::StandardCompact, None) => DesignThreadForm::StandardCompact,
             (DesignThreadFormWire::StandardExtended, None) => DesignThreadForm::StandardExtended,
+            (DesignThreadFormWire::StandardOwnersLeading, None) => {
+                DesignThreadForm::StandardOwnersLeading
+            }
             (DesignThreadFormWire::CompactOwnersLeading, None) => {
                 DesignThreadForm::CompactOwnersLeading
             }
@@ -608,6 +643,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
         };
         Ok(Self {
             form,
+            class: cadmpeg_core::text::NonBlankString::new(value.class).ok_or("class must not be empty")?,
             designation_offset: value.designation_offset,
             designation: cadmpeg_core::text::NonBlankString::new(value.designation).ok_or("designation must not be empty")?,
             nominal_size,

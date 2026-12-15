@@ -8,7 +8,6 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::design::decode::text::design_record_id;
 use crate::ids::{self, native_stream};
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
@@ -28,6 +27,7 @@ use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_reference_companion_prefix as typed_companion;
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::{
     decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,
@@ -1347,6 +1347,25 @@ pub(crate) struct DecodedParameterOwners {
     pub(crate) unparsed: Vec<String>,
     /// Per-stream counts of owners whose compact trailer sets its final flag byte.
     pub(crate) trailer_flags: Vec<StreamParameterCount>,
+}
+
+/// The owner records that witness occurrence placement at geometry depth.
+/// No sketch entity index or unrelated record headers are needed.
+pub(crate) fn placement_owners(
+    scan: &ContainerScan,
+) -> Result<Vec<DesignParameterOwner>, CodecError> {
+    let parameters = decode_parameters(scan)?.parameters;
+    let indices = parameters
+        .iter()
+        .filter_map(|parameter| {
+            Some((
+                native_stream(&parameter.id)?.to_owned(),
+                parameter.owner_record_index()?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let headers = super::sketch::decode_related_record_headers(scan, &indices)?;
+    Ok(decode_parameter_owners(scan, &parameters, &headers)?.owners)
 }
 
 /// Decode the exact same-index-delimited owner frame for every owned Design

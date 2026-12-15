@@ -83,3 +83,75 @@ fn lane_indexes_match_the_name_and_feature_scans() {
         }
     }
 }
+
+#[test]
+fn native_appearance_index_matches_linear_scan() {
+    use cadmpeg_ir::annotations::Annotations;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::topology::Color;
+    use cadmpeg_ir::StreamName;
+
+    let mut ir = CadIr::empty();
+    let mut annotations = Annotations::default();
+    let mut index = super::super::DisplayAppearanceIndex::from_ir(&ir);
+
+    let definitions = [
+        crate::appearance::AppearanceDefinition {
+            name: "Steel".to_owned(),
+            color: Color::from_rgba8(120, 130, 140, 255),
+            packed_hex: "78828cff".to_owned(),
+            source_name: StreamName::try_from("DisplayLists".to_owned()).unwrap(),
+            record_offset: 16,
+        },
+        crate::appearance::AppearanceDefinition {
+            name: "Steel".to_owned(),
+            color: Color::from_rgba8(120, 130, 140, 255),
+            packed_hex: "78828cff".to_owned(),
+            source_name: StreamName::try_from("VisualStates".to_owned()).unwrap(),
+            record_offset: 32,
+        },
+        crate::appearance::AppearanceDefinition {
+            name: "Steel".to_owned(),
+            color: Color::from_rgba8(200, 10, 10, 255),
+            packed_hex: "c80a0aff".to_owned(),
+            source_name: StreamName::try_from("VisualStates".to_owned()).unwrap(),
+            record_offset: 48,
+        },
+    ];
+
+    let mut indexed_ids = Vec::new();
+    for (ord, def) in definitions.iter().enumerate() {
+        let origin = if ord == 0 {
+            super::super::ScopedAppearanceOrigin::DisplayList
+        } else {
+            super::super::ScopedAppearanceOrigin::VisualState
+        };
+        indexed_ids.push(
+            super::super::ensure_display_appearance(
+                &mut ir,
+                def,
+                ord,
+                &mut annotations,
+                origin,
+                &mut index,
+            )
+            .unwrap(),
+        );
+    }
+
+    assert_eq!(indexed_ids[0], indexed_ids[1]);
+    assert_ne!(indexed_ids[0], indexed_ids[2]);
+    assert_eq!(ir.model.appearances.len(), 2);
+
+    for (def, got_id) in definitions.iter().zip(&indexed_ids) {
+        let linear = ir
+            .model
+            .appearances
+            .iter()
+            .find(|a| {
+                a.name.as_deref() == Some(def.name.as_str()) && a.base_color == Some(def.color)
+            })
+            .unwrap();
+        assert_eq!(&linear.id, got_id);
+    }
+}

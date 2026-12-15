@@ -113,7 +113,7 @@ fn selector_bytes_with_words(
     for word in [0x8000_000a_u32, topology] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    if !matches!(version, 16 | 19..=21) {
+    if !matches!(version, 16 | 17 | 19..=21) {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
     bytes.extend_from_slice(&naming.to_le_bytes());
@@ -141,7 +141,7 @@ fn selector_bytes_with_words(
 
 #[test]
 fn secondary_names_are_distinct_nonzero_feature_sources_that_leave_the_join_unchanged() {
-    for version in [19, 23, 29] {
+    for version in [17, 19, 23, 29] {
         let bytes = selector_bytes(&[31, 37], &[3, 5], version);
         let selector = parse(View::over_retained(&bytes), version)
             .expect("framed")
@@ -592,6 +592,7 @@ pub(crate) fn fixture(
             item,
             geometry: sample,
             faces: None,
+            fitted: false,
         },
     );
     (inventory, feature)
@@ -693,7 +694,7 @@ fn historical_selector_references_require_qualified_typed_targets() {
 
 #[test]
 fn the_body_words_name_the_selected_body_in_any_segment_version() {
-    for version in [16, 19, 20, 21, 23, 25, 29] {
+    for version in [16, 17, 19, 20, 21, 23, 25, 29] {
         let bytes = selector_bytes_with_words(&[31], &[], version, 5, 53, 53);
         let selector = parse(View::over_retained(&bytes), version)
             .expect("framed")
@@ -1042,6 +1043,7 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 item: first.item,
                 geometry: first.geometry.clone(),
                 faces: None,
+                fitted: false,
             };
             if change != 1 {
                 inventory.edge_inputs.historical.insert((token, 10), second);
@@ -1176,6 +1178,48 @@ fn secondary_names_charge_an_assumption_only_for_selected_operands() {
                     "feature.edge-selector-secondary-assumed"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
+    let ctx = crate::native::test_ctx();
+    for chamfer in [false, true] {
+        for (fitted, joined) in [(false, true), (true, true), (true, false)] {
+            let (mut inventory, mut feature) = fixture(&ctx, chamfer);
+            let token = inventory.features[0]
+                .identity
+                .segment_token
+                .as_str()
+                .to_owned();
+            let edge = inventory
+                .edge_inputs
+                .historical
+                .get_mut(&(token, 9))
+                .expect("revision");
+            edge.fitted = fitted;
+            if !joined {
+                edge.item = 100;
+            }
+            assert!(
+                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
+                    .is_empty()
+            );
+            let groups =
+                project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+            assert_eq!(groups.len(), usize::from(joined));
+            let losses =
+                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
+            assert_eq!(losses.len(), usize::from(fitted && joined));
+            if let Some(loss) = losses.first() {
+                assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
+            }
+            // An operand whose revision does not join keeps the native selection.
+            assert_eq!(
+                native_losses(std::slice::from_ref(&feature)).len(),
+                usize::from(!joined)
+            );
         }
     }
 }

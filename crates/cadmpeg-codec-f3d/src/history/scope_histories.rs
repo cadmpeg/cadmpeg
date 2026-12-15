@@ -2,9 +2,8 @@
 //! Scope history binding.
 
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::history_states::{
-    history_state_pair, insert_scope_history_binding, unique_history_state_in,
-};
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,34 +16,47 @@ pub(crate) fn bind_scope_histories(
     histories: &[AsmHistory],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> HashMap<String, String> {
+    let lookup = StateLookup::new(histories);
+    let mut by_occurrence = FastMap::<_, Vec<_>>::default();
+    for scope in scopes {
+        by_occurrence
+            .entry(crate::ids::member_key(&scope.id))
+            .or_default()
+            .push(scope.record_index);
+    }
+    for indices in by_occurrence.values_mut() {
+        indices.sort_unstable();
+    }
+    let mut bindings = FastMap::<_, Vec<_>>::default();
+    for binding in body_bindings {
+        bindings
+            .entry(crate::ids::member_key(binding.id()))
+            .or_default()
+            .push(binding);
+    }
+    for group in bindings.values_mut() {
+        group.sort_unstable_by_key(|binding| binding.entity_suffix);
+    }
+    let mut recipes = FastMap::<_, Vec<_>>::default();
+    for operand in body_recipe_operands {
+        recipes
+            .entry((
+                crate::ids::member_key(&operand.id),
+                operand.scope_record_index,
+            ))
+            .or_default()
+            .push(operand);
+    }
     let mut candidates = Vec::new();
     for scope in scopes {
         let Some(state_id) = scope.history_state_id() else {
             continue;
         };
-        let scope_candidates = if let Some(previous_state_id) = scope.previous_history_state_id() {
-            let direct = histories
-                .iter()
-                .filter(|history| {
-                    history_state_pair(history, state_id, previous_state_id, true).is_some()
-                })
-                .collect::<Vec<_>>();
-            if direct.is_empty() {
-                histories
-                    .iter()
-                    .filter(|history| {
-                        history_state_pair(history, state_id, previous_state_id, false).is_some()
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                direct
-            }
-        } else {
-            histories
-                .iter()
-                .filter(|history| unique_history_state_in(history, state_id))
-                .collect::<Vec<_>>()
-        };
+        let scope_candidates = lookup
+            .candidates(state_id, scope.previous_history_state_id())
+            .into_iter()
+            .map(|index| &histories[index])
+            .collect::<Vec<_>>();
         if !scope_candidates.is_empty() {
             candidates.push((scope, scope_candidates));
         }
@@ -61,6 +73,7 @@ pub(crate) fn bind_scope_histories(
                 .or_insert(scope.id.as_str());
         }
     }
+    let edge_index = std::cell::OnceCell::new();
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
     for (scope, candidates) in &candidates {
@@ -68,27 +81,24 @@ pub(crate) fn bind_scope_histories(
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
-        if let Some(history_id) = stored_result_history(scope, body_bindings, candidates) {
+        let occurrence = crate::ids::member_key(&scope.id);
+        let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
+        if let Some(history_id) = stored_result_history(scope, group, candidates) {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
             continue;
         }
-        let next_scope_record_index = scopes
+        let indices = &by_occurrence[&occurrence];
+        let next = indices.get(indices.partition_point(|&id| id <= scope.record_index));
+        let start =
+            group.partition_point(|binding| binding.entity_suffix <= u64::from(scope.record_index));
+        let mut output_bindings = group[start..]
             .iter()
-            .filter(|candidate| {
-                crate::ids::same_native_occurrence(&candidate.id, &scope.id)
-                    && candidate.record_index > scope.record_index
-            })
-            .map(|candidate| candidate.record_index)
-            .min();
-        let mut output_bindings = body_bindings.iter().filter(|binding| {
-            crate::ids::same_native_occurrence(binding.id(), &scope.id)
-                && binding.entity_suffix > u64::from(scope.record_index)
-                && next_scope_record_index
-                    .is_none_or(|next| binding.entity_suffix < u64::from(next))
-                && stored_results
+            .take_while(|binding| next.is_none_or(|&next| binding.entity_suffix < u64::from(next)))
+            .filter(|binding| {
+                stored_results
                     .get(&(crate::ids::member_key(binding.id()), binding.entity_suffix))
                     .is_none_or(|&owner| owner == scope.id)
-        });
+            });
         if let Some(binding) = output_bindings.next() {
             if output_bindings.next().is_none() {
                 let mut matching = candidates.iter().filter(|history| {
@@ -102,12 +112,11 @@ pub(crate) fn bind_scope_histories(
                 }
             }
         }
-        let candidate_faces = body_recipe_operands
-            .iter()
-            .filter(|operand| {
-                crate::ids::same_native_occurrence(&operand.id, &scope.id)
-                    && operand.scope_record_index == scope.record_index
-            })
+        let candidate_faces = recipes
+            .get(&(occurrence, scope.record_index))
+            .into_iter()
+            .flatten()
+            .copied()
             .flat_map(crate::records::topology::body_recipe::DesignBodyRecipeOperand::references)
             .flat_map(|reference| &reference.candidate_faces);
         if candidate_faces.clone().next().is_some() {
@@ -123,7 +132,10 @@ pub(crate) fn bind_scope_histories(
                 continue;
             }
         }
-        if let Some(history) = super::edge_recipe_scope::select(scope, edge_recipes, candidates) {
+        if let Some(history) = edge_index
+            .get_or_init(|| super::edge_recipe_scope::Index::new(edge_recipes))
+            .select(scope, candidates)
+        {
             insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
             inferred_scopes.insert(scope.id.clone());
             losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
@@ -206,17 +218,17 @@ pub(crate) fn bind_scope_histories(
 /// of a Base Feature scope.
 fn stored_result_history<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
-    body_bindings: &[crate::records::bodies::DesignBodyBinding],
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
     candidates: &[&'h AsmHistory],
 ) -> Option<&'h str> {
     let construction = scope.base_feature_construction()?;
     let referenced_histories = construction
         .body_entity_suffixes()
         .map(|suffix| {
-            let mut bindings = body_bindings.iter().filter(|binding| {
-                crate::ids::same_native_occurrence(binding.id(), &scope.id)
-                    && binding.entity_suffix == suffix
-            });
+            let start = body_bindings.partition_point(|binding| binding.entity_suffix < suffix);
+            let mut bindings = body_bindings[start..]
+                .iter()
+                .take_while(|binding| binding.entity_suffix == suffix);
             let binding = bindings.next()?;
             if bindings.next().is_some() {
                 return None;

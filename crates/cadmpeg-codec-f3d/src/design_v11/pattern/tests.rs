@@ -137,7 +137,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     use cadmpeg_ir::scalar::FiniteReal;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
-    let feature = crate::ids::neutral_feature_id(&scope);
+    let feature = crate::record_ids::neutral_feature_id(&scope);
     let stream = crate::ids::native_stream(&scope.id).unwrap();
     let mut places = HashMap::new();
     let mut legacy = Vec::new();
@@ -172,6 +172,10 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         &BTreeSet::from([feature.as_str()]),
         &mut Vec::new(),
     );
+    places
+        .get_mut(parameters[0].native_ref.as_ref().unwrap().as_str())
+        .unwrap()
+        .ordinal = 4;
     let mut document = document(scope);
     let feature = pattern_feature(feature);
     type_counts(
@@ -199,6 +203,17 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
             count: Some(Dimension::Parameter(parameters[1].id.clone())),
             span: Some(Dimension::Negated(parameters[3].id.clone()))
         }
+    );
+    let dimension = json::to_value(&first.run.spacing).unwrap()["value"]["count"].clone();
+    let mut edited = cadmpeg_core::json!({"design": {"parameters": parameters}});
+    assert_eq!(
+        crate::test_support::design_facts::scalar(&edited, &dimension),
+        3.0
+    );
+    edited["design"]["parameters"][0]["value"]["value"] = cadmpeg_core::json!(5);
+    assert_eq!(
+        crate::test_support::design_facts::scalar(&edited, &dimension),
+        5.0
     );
     // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
@@ -289,6 +304,54 @@ fn circular_pattern_count_keeps_its_integer_kind() {
             evaluated: FiniteReal::new(3.0).unwrap(),
         },
     )]);
+    let parameters = super::super::parameters::project(
+        &[row],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature_id.as_str()]),
+        &mut Vec::new(),
+    );
+    for ordinal in [0, 2] {
+        let mut places = places.clone();
+        places
+            .get_mut(parameters[0].native_ref.as_ref().unwrap().as_str())
+            .unwrap()
+            .ordinal = ordinal;
+        let mut parameters = parameters.clone();
+        type_counts(
+            &[pattern_feature(feature_id.clone())],
+            &[scope.clone()],
+            &mut parameters,
+            &places,
+        );
+        assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
+        assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+    }
+}
+
+#[test]
+fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
+    use crate::design::sketches::{
+        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+        SketchConstraintDefinition, Sketches,
+    };
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::scalar::{Angle, FiniteReal, NonZeroAngle};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    let feature_id = FeatureId::mint("f3d:model:feature#sketch").unwrap();
+    let stream = "f3d:Design/BulkStream.dat";
+    let mut row = super::super::tests::parameter("count", Some(feature_id.as_str()), "4", "", 4.0);
+    row.record = format!("{stream}:design-parameter#count");
+    let places = HashMap::from([(
+        row.record.clone(),
+        OwnerPlace {
+            list: (stream.to_owned(), 10),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(4.0).unwrap(),
+        },
+    )]);
     let mut parameters = super::super::parameters::project(
         &[row],
         &places,
@@ -297,14 +360,33 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &BTreeSet::from([feature_id.as_str()]),
         &mut Vec::new(),
     );
-    type_counts(
-        &[pattern_feature(feature_id)],
-        &[scope],
-        &mut parameters,
-        &places,
-    );
+    let entity =
+        |key: &str| SketchEntityId::mint(format!("f3d:model:sketch-entity#{key}")).unwrap();
+    let sketches = Sketches {
+        constraints: vec![SketchConstraint {
+            id: SketchConstraintId::mint("f3d:model:sketch-constraint#pattern").unwrap(),
+            sketch: SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: SketchConstraintDefinition::CircularPattern {
+                pattern: SketchCircularPattern {
+                    center: entity("center"),
+                    angle: Angle::FULL_TURN,
+                    angle_parameter: None,
+                    count_parameter: Some(parameters[0].id.clone()),
+                    seed: vec![entity("seed")],
+                    instances: vec![SketchCircularPatternInstance {
+                        angle: NonZeroAngle::new(std::f64::consts::PI).unwrap(),
+                        entities: vec![entity("copy")],
+                    }],
+                },
+            },
+            driving: None,
+            native_ref: None,
+        }],
+        ..Sketches::default()
+    };
+    type_sketch_counts(&sketches, &mut parameters, &places);
     assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
-    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
 }
 
 #[test]

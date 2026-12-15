@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, UnorderedKind};
@@ -165,12 +165,22 @@ impl AssemblyProjection {
                 .retain(|loss| !absent.contains(&loss.code));
         }
         decoded.ir.model.occurrences.extend(self.occurrences);
-        if !self.links.is_empty() {
+        if ctx.wants_native("sldprt") && !self.links.is_empty() {
             decoded
                 .ir
                 .native
                 .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
                 .set_arena(ctx, "assembly_links", &self.links)?;
+        }
+        if !ctx.wants_native("sldprt") {
+            let referenced = self
+                .joints
+                .iter()
+                .filter_map(|joint| joint.native_ref.as_ref())
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                .collect::<BTreeSet<_>>();
+            self.mates
+                .retain(|mate| referenced.contains(mate.id.as_str()));
         }
         if !self.mates.is_empty() {
             decoded
@@ -588,10 +598,12 @@ pub(crate) fn read(
     }
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
-    projection.state_listed_mirrors(
-        &listed_mirrors(ctx, keywords)?,
-        mirror_streams(&configuration_payloads, active_configuration_index(scan)),
-    );
+    if ctx.wants(Product::ModelingHistory) {
+        projection.state_listed_mirrors(
+            &listed_mirrors(ctx, keywords)?,
+            mirror_streams(&configuration_payloads, active_configuration_index(scan)),
+        );
+    }
     Ok(Some(projection))
 }
 
@@ -805,7 +817,7 @@ fn walk_mate_list(
     else {
         return Ok(None);
     };
-    crate::carchive::walk_mates(ctx, &map, resolved, payload, Some(version))
+    crate::carchive::walk_mates(ctx, &map.classes, resolved, payload, Some(version))
 }
 
 /// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another

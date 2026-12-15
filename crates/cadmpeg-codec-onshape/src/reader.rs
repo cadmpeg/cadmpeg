@@ -24,6 +24,7 @@ mod snapshot;
 mod sweep;
 mod thin;
 pub(super) mod topology;
+mod variables;
 
 use operation::Operation;
 use serde_json::Value;
@@ -699,6 +700,7 @@ fn studio_in(
                     feature.get("featureType").and_then(Value::as_str),
                     Some("newSketch" | "assignVariable")
                 )
+                && !variables::is_reference(feature)
         }) && !bundle.omitted(&step_path)
         {
             report.push_coded(
@@ -780,6 +782,21 @@ fn studio_in(
     let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
+    let studio_manifest = bundle
+        .json(&format!("{folder}manifest.json"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let timeline_vars =
+        variables::timeline_defined_names(bundle, &studio_manifest, folder, &prefix, features);
+    variables::load_local_table(
+        bundle,
+        &prefix,
+        eid,
+        &timeline_vars,
+        &mut history,
+        &mut sources.ambiguous_variables,
+        report,
+    );
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -858,9 +875,49 @@ fn studio_in(
         let mut result = None;
         let mut plane = None;
         let mut reference = None;
-        let mut dependencies = std::collections::BTreeMap::new();
+        let mut dependencies = features::ValidatedDependencies {
+            producers: std::collections::BTreeMap::new(),
+            identities: design::DependencyIdentities::default(),
+        };
+        let mut ref_loss: Option<OnshapeLossCode> = None;
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
+        } else if variables::is_reference(feature) {
+            match variables::map_reference(
+                variables::ReferenceContext {
+                    bundle,
+                    manifest: &studio_manifest,
+                    folder,
+                    prefix: &prefix,
+                    feature,
+                    feature_native: native,
+                    ordinal,
+                    suppressed: suppressed == Ok(true),
+                    usage: &usage,
+                },
+                &mut variables::ReferenceState {
+                    history: &mut history,
+                    staged: &mut staged,
+                    ambiguous: &mut sources.ambiguous_variables,
+                    report,
+                },
+            ) {
+                Ok(Some(ext)) => {
+                    if !sources
+                        .external_variable_studios
+                        .iter()
+                        .any(|known| known.definition == ext.definition)
+                    {
+                        sources.external_variable_studios.push(ext);
+                    }
+                    Ok(Operation::Variable)
+                }
+                Ok(None) => Ok(Operation::Variable),
+                Err(err) => {
+                    ref_loss = Some(err.code);
+                    Err(refusal::Refusal::from(err.reason))
+                }
+            }
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
             derived::reference(feature)
                 .map(|_| Operation::StoredGeometry)
@@ -910,7 +967,8 @@ fn studio_in(
                 Ok(operation)
             })
         };
-        if dependencies.is_empty()
+        if dependencies.producers.is_empty()
+            && dependencies.identities.is_empty()
             && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
             && sweep::validate_record(feature).is_ok()
         {
@@ -937,6 +995,7 @@ fn studio_in(
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
                 (Some(plane), _) => design::Read::Plane(plane),
                 (None, Some("assignVariable")) => design::Read::Variable,
+                (None, _) if variables::is_reference(feature) => design::Read::Variable,
                 (None, _) => design::Read::Stated,
             },
         };
@@ -950,8 +1009,9 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code =
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
+                let code = ref_loss.unwrap_or_else(|| {
+                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
+                });
                 loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();
@@ -993,7 +1053,8 @@ fn studio_in(
         let mut source =
             design::Source::read(feature_id.clone(), name, feature, ordinal, usage, &history);
         source.legacy = legacy;
-        source.dependencies = dependencies;
+        source.dependencies = dependencies.producers;
+        source.dependency_identities = dependencies.identities;
         if suppressed.is_ok() && !features::is_custom(feature) {
             if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
@@ -1005,6 +1066,7 @@ fn studio_in(
                 feature.get("featureType").and_then(Value::as_str),
                 Some("newSketch" | "assignVariable")
             )
+            && !variables::is_reference(feature)
         {
             if let Err(reason) =
                 features::report_evaluated_variables(feature, &history, &source.parameters, report)
@@ -1012,8 +1074,15 @@ fn studio_in(
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
-        if let Some(bodies) = reference {
-            result = Some(bodies);
+        if let Some(captured) = reference {
+            result = Some(
+                captured
+                    .bodies
+                    .iter()
+                    .map(|body| body.host_native.clone())
+                    .collect(),
+            );
+            source.derived = Some(captured);
         }
         // Historical bodies can be consumed by a later Boolean and absent from final STEP.
         // Keep their proven rollback identities; names without a current body are lost.
@@ -1084,10 +1153,86 @@ fn studio_in(
         .notes
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
+    if !model.ir.design.features.is_empty() {
+        retain_derived_studios(ctx, &mut model, &sources)?;
+    }
     if depth > 0 {
         model.ir.finalize();
     }
     Ok(model)
+}
+
+fn retain_derived_studios(
+    ctx: &DecodeContext<'_>,
+    model: &mut Model,
+    sources: &design::Sources<'_>,
+) -> Result<(), Error> {
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    let mut existing_definitions: std::collections::BTreeSet<_> = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    for source in &sources.features {
+        let Some(captured) = &source.derived else {
+            continue;
+        };
+        if !existing_definitions.insert(captured.definition.clone()) {
+            continue;
+        }
+        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
+        let rescope = |text: &str| Ok(rehome.map(text));
+        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
+        let mut annotations = captured.studio.source_fidelity.annotations.clone();
+        annotations
+            .map_ids(rescope)?
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        for definition in &mut ir.model.product_definitions {
+            if definition.id == captured.definition {
+                let source_meta = ir
+                    .source
+                    .clone()
+                    .or_else(|| model.ir.source.clone())
+                    .ok_or_else(|| {
+                        Error::Decode(
+                            "derived Part Studio has no decoded STEP source metadata".to_owned(),
+                        )
+                    })?;
+                definition.storage = Storage::File {
+                    document: ExternalDocument {
+                        path: NonBlankString::new(captured.step_path.clone()),
+                        document_id: NonBlankString::new(captured.document_id.clone()),
+                        version: NonBlankString::new(captured.version_id.clone()),
+                        object: NonBlankString::new(captured.element_id.clone()),
+                        ..ExternalDocument::default()
+                    },
+                    source: Some(source_meta),
+                };
+            }
+        }
+        existing_definitions.extend(
+            ir.model
+                .product_definitions
+                .iter()
+                .map(|definition| definition.id.clone()),
+        );
+        model
+            .source_fidelity
+            .annotations
+            .append(annotations)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        assembly::merge_design(&mut model.ir.design, ir.design);
+        model
+            .ir
+            .try_append(ir.geometry, ir.model, ir.native, |_| {
+                Ok(Ok::<(), Error>(()))
+            })??;
+    }
+    Ok(())
 }
 
 /// Project the design layer of the Part Studio `ir` as one part. A thin

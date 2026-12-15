@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: Apache-2.0
+
+mod boundary;
+mod constraints;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{
+    ConstructionInput, FrameValue, InputReference, PostStep, Relation, ScalarDimension, Subject,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity,
+    SketchPlane, SolveState,
+};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity, SketchRegion};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+
+use self::constraints::{Constraint, Selector};
+use super::parameters::Parameters;
+use super::{expressions, local_settings, unsupported};
+use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
+use crate::loss::FreecadLossCode;
+use crate::writer::synthesis::{dropped, placement, value};
+
+#[derive(Clone, Debug)]
+enum Curve {
+    Line {
+        start: FinitePoint2,
+        end: FinitePoint2,
+        construction: bool,
+    },
+    Circle {
+        center: FinitePoint2,
+        radius: f64,
+        construction: bool,
+    },
+    Point {
+        point: FinitePoint2,
+        construction: bool,
+    },
+}
+
+#[derive(Debug)]
+pub(super) struct SketchPlan {
+    placement: Transform,
+    offset: Transform,
+    geometry: Vec<Curve>,
+    constraints: Vec<Constraint>,
+}
+
+fn refuse(reason: impl Into<String>) -> CodecError {
+    unsupported(format!("sketch: {}", reason.into()))
+}
+
+fn frame_transform(frame: &FrameValue) -> Result<Transform, CodecError> {
+    let origin = frame.origin.get();
+    let x = frame.x_axis.as_raw();
+    let y = frame.y_axis.as_raw();
+    let z = frame.z_axis.as_raw();
+    Transform::affine([
+        [x.x, y.x, z.x, origin.x],
+        [x.y, y.y, z.y, origin.y],
+        [x.z, y.z, z.z, origin.z],
+    ])
+    .filter(Transform::is_proper_rigid)
+    .ok_or_else(|| refuse("placement is not a proper rigid frame"))
+}
+
+fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
+    let Some(role) = &input.role else {
+        return false;
+    };
+    if role.subject != Subject::Whole
+        || !matches!(role.relation, Relation::Coincident | Relation::Offset)
+        || input.reversed == Some(true)
+    {
+        return false;
+    }
+    match (&input.reference, &role.relation, &input.value) {
+        (Some(InputReference::Picks(selection)), Relation::Coincident, None)
+        | (
+            Some(InputReference::Picks(selection)),
+            Relation::Offset,
+            Some(ScalarDimension::Length(Dimension::Literal(_))),
+        ) => {
+            if !matches!(&selection.at, Anchor::Input | Anchor::Current) {
+                return false;
+            }
+            let Picks::Named(picks) = &selection.picks else {
+                return false;
+            };
+            let [pick] = picks.as_slice() else {
+                return false;
+            };
+            pick.context.is_none()
+                && pick.domain.is_none()
+                && matches!(
+                    &pick.target,
+                    PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane, container
+                    } if container.is_none() || container.as_ref() == owner
+                )
+        }
+        _ => false,
+    }
+}
+
+fn literal_step(step: &PostStep) -> bool {
+    match step {
+        PostStep::Fixed(frame) => frame.is_proper_rigid(),
+        PostStep::Flip(value) => matches!(value, Dimension::Literal(_)),
+        PostStep::Translate { distance, .. } => matches!(distance, Dimension::Literal(_)),
+        PostStep::Rotate { angle, .. } => matches!(angle, Dimension::Literal(_)),
+        PostStep::AxisRotate { axis, angle } => {
+            matches!(angle, Dimension::Literal(_))
+                && axis.iter().all(|x| matches!(x, Dimension::Literal(_)))
+        }
+    }
+}
+
+fn sketch_frame(
+    ir: &CadIr,
+    sketch: &Sketch,
+    owner: Option<&ContainerId>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Transform, CodecError> {
+    if !sketch.native_options.is_empty() || local_settings(&sketch.source_settings).next().is_some()
+    {
+        return Err(refuse("sketch has unsupported native options"));
+    }
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        return Err(refuse("block sketch is unsupported"));
+    };
+    if !plane.after.iter().all(literal_step)
+        || plane.solution.is_some()
+        || !plane.resolved_in.is_empty()
+    {
+        return Err(refuse(
+            "plane has a nonliteral post-step, selected solution, or configuration placement",
+        ));
+    }
+    if plane.mode.as_ref().is_some_and(|mode| {
+        !mode.native_options.is_empty() || local_settings(&mode.source_settings).next().is_some()
+    }) {
+        return Err(refuse("plane has unsupported mode settings"));
+    }
+    let frame = plane
+        .resolved
+        .as_ref()
+        .ok_or_else(|| refuse("plane has no resolved frame"))?;
+    if !frame.is_orthonormal(&ir.tolerances) {
+        return Err(refuse("plane frame is not orthonormal"));
+    }
+    let desired = frame_transform(frame)?;
+    if matches!(
+        sketch.solve.state,
+        Some(SolveState::Over | SolveState::Inconsistent | SolveState::Native(_))
+    ) || sketch.solve.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Failed
+    {
+        return Err(refuse("sketch solver state is unresolved or inconsistent"));
+    }
+    match plane.inputs.as_slice() {
+        [] if frame.z_axis == UnitVector3::Z_AXIS => (),
+        [input] if xy_support(input, owner) => (),
+        [ConstructionInput {
+            role: None,
+            reference: Some(InputReference::Picks(selection)),
+            value: None,
+            reversed: None,
+        }] if ir.design.sketches.len() == 1
+            && desired == Transform::identity()
+            && plane.mode.is_none()
+            && plane.after.is_empty()
+            && selection.at == Anchor::Input
+            && selection.native.is_none()
+            && matches!(selection.picks, Picks::Unread) =>
+        {
+            losses.push(FreecadLossCode::WriterPlaneAssumed.note(format!(
+                    "FCStd export assumes the origin XY plane for sketch {} with unread support and an identity frame",
+                    sketch.id
+                )));
+        }
+        _ => return Err(refuse("support must resolve to the XY plane")),
+    }
+    if plane.mode.is_some()
+        || !plane.after.is_empty()
+        || plane.inputs.iter().any(|input| input.role.is_some())
+    {
+        dropped(
+            losses,
+            sketch.id.as_str(),
+            "source plane construction details replaced by XY attachment and a fixed offset",
+        );
+    }
+    if sketch.native_ref.is_some()
+        || sketch.solve.state.is_some()
+        || sketch.solve.status != cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+    {
+        dropped(
+            losses,
+            sketch.id.as_str(),
+            "source solver metadata or native reference",
+        );
+    }
+    Ok(desired)
+}
+
+fn check_region(
+    region: Option<&SketchRegion>,
+    curves: &BTreeSet<&SketchEntityId>,
+) -> Result<(), CodecError> {
+    if let Some(region) = region {
+        if !region.holes.is_empty() || region.outer.iter().any(|edge| edge.fragment.is_some()) {
+            return Err(refuse("profile has holes or fragmented curves"));
+        }
+        if region.outer.len() != curves.len()
+            || region
+                .outer
+                .iter()
+                .map(|edge| &edge.entity)
+                .collect::<BTreeSet<_>>()
+                != *curves
+        {
+            return Err(refuse("region must use each profile curve once"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Members<'a> {
+    pub(super) entities: Vec<&'a SketchEntity<Planar>>,
+    pub(super) constraints: Vec<&'a SketchConstraint<Planar>>,
+}
+
+pub(super) fn lower(
+    ir: &CadIr,
+    sketch: &Sketch,
+    members: Members<'_>,
+    region: Option<&SketchRegion>,
+    parameters: &Parameters,
+    owner: Option<&ContainerId>,
+    losses: &mut Vec<LossNote>,
+) -> Result<SketchPlan, CodecError> {
+    let placement = sketch_frame(ir, sketch, owner, losses)?;
+    let offset = super::xy_plane()
+        .try_inverse_affine()
+        .and_then(|inverse| inverse.compose(placement))
+        .map_err(|_| refuse("invalid local attachment offset"))?;
+    let mut geometry = Vec::new();
+    let mut selectors = BTreeMap::new();
+    let mut curves = BTreeSet::new();
+    let mut role_points = Vec::new();
+    for entity in members.entities {
+        let id = &entity.id;
+        let EntityDefinition::Free(curve) = &entity.definition else {
+            return Err(refuse(format!("Defined sketch entity {id}")));
+        };
+        if !entity.native_options.is_empty()
+            || local_settings(&entity.source_settings).next().is_some()
+            || entity.centerline == Some(true)
+        {
+            return Err(refuse(format!(
+                "unsupported options or centerline on entity {id}"
+            )));
+        }
+        if entity.native_ref.is_some() || entity.native.is_some() {
+            dropped(losses, id.as_str(), "sketch entity native identity");
+        }
+        if !entity.roles.is_empty() {
+            if !matches!(curve, PlanarCurve::Point(_)) {
+                return Err(refuse(format!("unsupported non-point role on entity {id}")));
+            }
+            dropped(
+                losses,
+                id.as_str(),
+                "independent point record replaced by curve point selectors",
+            );
+            role_points.push(entity);
+            continue;
+        }
+        let construction = entity.construction == Some(true);
+        let item = match curve {
+            PlanarCurve::Line { start, end } if start != end => Curve::Line {
+                start: *start,
+                end: *end,
+                construction,
+            },
+            PlanarCurve::Circle { center, radius } => Curve::Circle {
+                center: *center,
+                radius: radius.get(),
+                construction,
+            },
+            PlanarCurve::Point(point) if construction => Curve::Point {
+                point: *point,
+                construction,
+            },
+            _ => {
+                return Err(refuse(format!(
+                    "unsupported or degenerate curve on entity {id}"
+                )))
+            }
+        };
+        if !construction {
+            curves.insert(id);
+        }
+        selectors.insert(
+            id,
+            Selector::new(
+                geometry.len(),
+                i32::from(matches!(item, Curve::Point { .. })),
+            )?,
+        );
+        geometry.push(item);
+    }
+    check_region(region, &curves)?;
+    boundary::check(&geometry)?;
+    if !sketch.loops.is_empty() {
+        dropped(
+            losses,
+            sketch.id.as_str(),
+            "sketch loop inventory replaced by a single profile",
+        );
+    }
+    let mut joins = Vec::new();
+    for point in role_points {
+        let mut selected = BTreeSet::new();
+        for role in &point.roles {
+            let target = selectors
+                .get(&role.of)
+                .ok_or_else(|| refuse(format!("unresolved role target {}", role.of)))?;
+            let position = match (target.curve(&geometry), &role.role) {
+                (Some(Curve::Line { .. }), DefiningRole::Start) => 1,
+                (Some(Curve::Line { .. }), DefiningRole::End) => 2,
+                (Some(Curve::Circle { .. }), DefiningRole::Center) => 3,
+                _ => return Err(refuse(format!("invalid point role on {}", point.id))),
+            };
+            selected.insert(Selector {
+                position,
+                ..*target
+            });
+        }
+        let first = selected
+            .pop_first()
+            .ok_or_else(|| refuse("empty point role"))?;
+        selectors.insert(&point.id, first);
+        joins.extend(
+            selected
+                .into_iter()
+                .map(|other| Constraint::coincident(first, other)),
+        );
+    }
+    let mut lowered_constraints = members
+        .constraints
+        .into_iter()
+        .map(|record| {
+            if record.native_ref.is_some() {
+                dropped(losses, record.id.as_str(), "constraint native reference");
+            }
+            constraints::lower(record, parameters, &selectors, &geometry)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    lowered_constraints.extend(joins);
+    Ok(SketchPlan {
+        placement,
+        offset,
+        geometry,
+        constraints: lowered_constraints,
+    })
+}
+
+impl SketchPlan {
+    pub(super) fn emit(
+        &self,
+        builder: &mut FcstdDocumentBuilder,
+        name: &str,
+        xy: &str,
+    ) -> Result<(), CodecError> {
+        builder
+            .add_object(name, "Sketcher::SketchObject")?
+            .add_dependency(name, xy)?
+            .add_property(
+                name,
+                "AttachmentSupport",
+                "App::PropertyLinkSubList",
+                vec![value(
+                    "LinkSubList",
+                    &[("count", "1".into())],
+                    vec![value(
+                        "Link",
+                        &[("obj", xy.to_owned()), ("sub", String::new())],
+                        vec![],
+                    )],
+                )],
+            )?
+            .add_property(
+                name,
+                "MapMode",
+                "App::PropertyEnumeration",
+                vec![FcstdPropertyValue::attribute("Integer", "value", "5")],
+            )?;
+        placement(builder, name, "AttachmentOffset", self.offset)?;
+        placement(builder, name, "Placement", self.placement)?;
+        let geometry = self
+            .geometry
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| {
+                let id = (index + 1).to_string();
+                let (type_name, carrier, construction) = match curve {
+                    Curve::Line {
+                        start,
+                        end,
+                        construction,
+                    } => {
+                        let start = start.get();
+                        let end = end.get();
+                        (
+                            "Part::GeomLineSegment",
+                            value(
+                                "LineSegment",
+                                &[
+                                    ("StartX", start.u.to_string()),
+                                    ("StartY", start.v.to_string()),
+                                    ("StartZ", "0".into()),
+                                    ("EndX", end.u.to_string()),
+                                    ("EndY", end.v.to_string()),
+                                    ("EndZ", "0".into()),
+                                ],
+                                vec![],
+                            ),
+                            *construction,
+                        )
+                    }
+                    Curve::Circle {
+                        center,
+                        radius,
+                        construction,
+                    } => {
+                        let center = center.get();
+                        (
+                            "Part::GeomCircle",
+                            value(
+                                "Circle",
+                                &[
+                                    ("CenterX", center.u.to_string()),
+                                    ("CenterY", center.v.to_string()),
+                                    ("CenterZ", "0".into()),
+                                    ("NormalX", "0".into()),
+                                    ("NormalY", "0".into()),
+                                    ("NormalZ", "1".into()),
+                                    ("AngleXU", "0".into()),
+                                    ("Radius", radius.to_string()),
+                                ],
+                                vec![],
+                            ),
+                            *construction,
+                        )
+                    }
+                    Curve::Point {
+                        point,
+                        construction,
+                    } => {
+                        let point = point.get();
+                        (
+                            "Part::GeomPoint",
+                            value(
+                                "GeomPoint",
+                                &[
+                                    ("X", point.u.to_string()),
+                                    ("Y", point.v.to_string()),
+                                    ("Z", "0".into()),
+                                ],
+                                vec![],
+                            ),
+                            *construction,
+                        )
+                    }
+                };
+                let mode = if construction {
+                    "00000000000000000000000000000010"
+                } else {
+                    "00000000000000000000000000000000"
+                };
+                value(
+                    "Geometry",
+                    &[
+                        ("type", type_name.into()),
+                        ("id", id.clone()),
+                        ("migrated", "1".into()),
+                    ],
+                    vec![
+                        value(
+                            "GeoExtensions",
+                            &[("count", "1".into())],
+                            vec![value(
+                                "GeoExtension",
+                                &[
+                                    ("type", "Sketcher::SketchGeometryExtension".into()),
+                                    ("id", id),
+                                    ("internalGeometryType", "0".into()),
+                                    ("geometryModeFlags", mode.into()),
+                                    ("geometryLayer", "0".into()),
+                                ],
+                                vec![],
+                            )],
+                        ),
+                        carrier,
+                        FcstdPropertyValue::attribute(
+                            "Construction",
+                            "value",
+                            if construction { "1" } else { "0" },
+                        ),
+                    ],
+                )
+            })
+            .collect::<Vec<_>>();
+        builder.add_property(
+            name,
+            "Geometry",
+            "Part::PropertyGeometryList",
+            vec![value(
+                "GeometryList",
+                &[("count", geometry.len().to_string())],
+                geometry,
+            )],
+        )?;
+        let constraints = self
+            .constraints
+            .iter()
+            .map(Constraint::xml)
+            .collect::<Vec<_>>();
+        builder.add_property(
+            name,
+            "Constraints",
+            "Sketcher::PropertyConstraintList",
+            vec![value(
+                "ConstraintList",
+                &[("count", constraints.len().to_string())],
+                constraints,
+            )],
+        )?;
+        let bindings = self
+            .constraints
+            .iter()
+            .enumerate()
+            .filter_map(|(index, constraint)| {
+                constraint
+                    .expression()
+                    .map(|expression| (format!("Constraints[{index}]"), expression.clone()))
+            })
+            .collect::<Vec<_>>();
+        expressions(builder, name, &bindings)?;
+        Ok(())
+    }
+}

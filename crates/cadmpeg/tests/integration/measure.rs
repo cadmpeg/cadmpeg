@@ -79,7 +79,6 @@ fn measure_text(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-#[cfg(any(feature = "step", feature = "iges", feature = "fcstd"))]
 /// Assert a measured quantity within its numeric error plus the test floor
 /// relative to `max(|expected|, scale)`.
 fn assert_measured(quantity: &Value, expected: f64, scale: f64) {
@@ -185,8 +184,11 @@ fn dump(input: &Path, output: &Path, extra: &[&str]) {
 mod check;
 #[cfg(feature = "fcstd")]
 mod freecad;
+mod history;
 #[cfg(feature = "iges")]
 mod iges;
+mod instances;
+mod mesh;
 #[cfg(feature = "step")]
 mod occurrence;
 
@@ -697,8 +699,18 @@ fn suffix_resolution() {
         .args(["--face", "absent", "--edge", "missing"])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("geometry.faces (3 entries)"))
-        .stderr(predicate::str::contains("geometry.edges (3 entries)"));
+        .stderr(predicate::str::contains(
+            "no face matches \"absent\" (--face)",
+        ))
+        .stderr(predicate::str::contains(
+            "geometry.faces --head 3 --fields id` lists all 3",
+        ))
+        .stderr(predicate::str::contains(
+            "no edge matches \"missing\" (--edge)",
+        ))
+        .stderr(predicate::str::contains(
+            "geometry.edges --head 3 --fields id` lists all 3",
+        ));
 }
 
 #[cfg(feature = "step")]
@@ -737,22 +749,29 @@ fn container_only_is_rejected() {
 
 #[cfg(feature = "step")]
 #[test]
-fn report_flag_aliases() {
+fn report_flag_names_the_report_file() {
     let dir = tempdir().unwrap();
     let plate = fixture("measure_plane_hole.p21");
-    for flag in ["-o", "--output", "--report"] {
-        let report = dir.path().join(format!("report{flag}.json"));
+    let report = dir.path().join("report--report.json");
+    cadmpeg()
+        .arg("measure")
+        .arg(&plate)
+        .arg("--report")
+        .arg(&report)
+        .assert()
+        .success();
+    let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(value["command"], "measure");
+    assert_eq!(value["status"], "ok");
+    assert!(value["measure"]["bodies"].is_array());
+    for flag in ["-o", "--output"] {
         cadmpeg()
             .arg("measure")
             .arg(&plate)
             .arg(flag)
-            .arg(&report)
+            .arg(dir.path().join("other.json"))
             .assert()
-            .success();
-        let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
-        assert_eq!(value["command"], "measure");
-        assert_eq!(value["status"], "ok");
-        assert!(value["measure"]["bodies"].is_array());
+            .code(2);
     }
     let report = dir.path().join("tsv.json");
     let output = cadmpeg()
@@ -925,7 +944,7 @@ fn json_refusal_envelope() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["status"], "refused");
+    assert_eq!(value["status"], "failed");
     assert_eq!(value["command"], "measure");
     let mut keys: Vec<&str> = value
         .as_object()
@@ -1125,4 +1144,46 @@ fn vertex_loop_sphere() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cadmpeg-codec-step/tests/fixtures/ap242_vertex_loop.p21");
     assert_whole_sphere(&path, 5.0);
+}
+
+#[test]
+fn measure_help_groups_its_flags_under_headings() {
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["measure", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let heading = |name: &str| {
+        help.find(&format!("\n{name}:\n"))
+            .unwrap_or_else(|| panic!("no {name} heading in {help}"))
+    };
+    assert!(heading("Selection") < heading("Design state"));
+    assert!(heading("Design state") < heading("Output"));
+    let mesh = heading("Mesh");
+    assert!(help[mesh..].contains("--chord <FLOAT>"), "{help}");
+    let input = heading("Input");
+    assert!(help[input..].contains("--no-salvage"), "{help}");
+}
+
+#[test]
+fn container_only_help_names_the_target_only_on_convert() {
+    for (command, names_target) in [("convert", true), ("check", false), ("dump", false)] {
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            help.contains("Read the container only"),
+            "{command}: {help}"
+        );
+        assert_eq!(
+            help.contains("The target holds what the container read gives"),
+            names_target,
+            "{command}: {help}"
+        );
+    }
 }

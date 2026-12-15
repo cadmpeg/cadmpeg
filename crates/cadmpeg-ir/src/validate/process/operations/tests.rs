@@ -673,6 +673,7 @@ fn a_tool_axis_control_picks_entities_of_its_kind() {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         );

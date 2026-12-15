@@ -8,31 +8,82 @@ use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, Identity, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
-use std::collections::{hash_map::RandomState, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// Follow `entity`'s attribute chain, emitting each record not yet in
 /// `emitted` as a [`SourceAttribute`] bound to `target`.
 pub fn collect_attributes(
     entity: &Record,
     target: &AttributeTarget,
-    by_index: &HashMap<i64, &Record, RandomState>,
-    emitted: &mut HashSet<i64, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
+    emitted: &mut HashSet<i64, impl std::hash::BuildHasher>,
     out: &mut Vec<SourceAttribute>,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut current = entity.ref_at(0);
-    let mut chain = HashSet::new();
-    while let Some(index) = current {
-        if !chain.insert(index) {
+    let Some(first) = entity.ref_at(0) else {
+        return Ok(());
+    };
+    collect_attributes_with(
+        first,
+        target,
+        |index| by_index.get(&index).copied(),
+        |index, _record| emitted.insert(index),
+        out,
+        None,
+        format,
+    )
+}
+
+pub(super) fn collect_attributes_with<'r>(
+    first: i64,
+    target: &AttributeTarget,
+    mut lookup: impl FnMut(i64) -> Option<&'r Record>,
+    mut mark_emitted: impl FnMut(i64, &'r Record) -> bool,
+    out: &mut Vec<SourceAttribute>,
+    mut id_cache: Option<&mut super::dense::IdCache>,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut current = first;
+    let mut inline = [0_i64; 8];
+    let mut inline_len = 0_usize;
+    let mut overflow: Option<super::FastSet<i64>> = None;
+    loop {
+        let fresh = match &mut overflow {
+            Some(set) => set.insert(current),
+            None => {
+                if inline[..inline_len].contains(&current) {
+                    false
+                } else if inline_len < inline.len() {
+                    inline[inline_len] = current;
+                    inline_len += 1;
+                    true
+                } else {
+                    let mut set = super::FastSet::default();
+                    set.extend(inline);
+                    let inserted = set.insert(current);
+                    overflow = Some(set);
+                    inserted
+                }
+            }
+        };
+        if !fresh {
             break;
         }
-        let Some(record) = by_index.get(&index) else {
+        let Some(record) = lookup(current) else {
             break;
         };
-        if emitted.insert(index) {
-            out.push(source_attribute(record, target.clone(), format)?);
+        if mark_emitted(current, record) {
+            out.push(source_attribute_inner(
+                record,
+                target.clone(),
+                id_cache.as_deref_mut(),
+                format,
+            )?);
         }
-        current = attribute_next(record);
+        let Some(next) = attribute_next(record) else {
+            break;
+        };
+        current = next;
     }
     Ok(())
 }
@@ -149,12 +200,21 @@ pub fn source_attribute(
     target: AttributeTarget,
     format: IdFormat,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    source_attribute_inner(record, target, None, format)
+}
+
+pub(super) fn source_attribute_inner(
+    record: &Record,
+    target: AttributeTarget,
+    mut id_cache: Option<&mut super::dense::IdCache>,
+    format: IdFormat,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     // Chunks, not raw tokens: the serialized value list is defined over the
     // value tokens, and a payload identifier names an embedded construction
     // rather than carrying an attribute value.
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(record.tokens.len());
     for token in record.chunks() {
-        let value = attribute_value(token, format).ok_or_else(|| {
+        let value = attribute_value(token, id_cache.as_deref_mut(), format).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",
                 record.index, record.name
@@ -172,7 +232,11 @@ pub fn source_attribute(
 
 /// The attribute value one token carries, or `None` for a number that is not
 /// finite.
-fn attribute_value(token: &Token, format: IdFormat) -> Option<AttributeValue> {
+fn attribute_value(
+    token: &Token,
+    id_cache: Option<&mut super::dense::IdCache>,
+    format: IdFormat,
+) -> Option<AttributeValue> {
     Some(match token {
         Token::Char(value) => AttributeValue::Integer(i64::from(*value)),
         Token::Short(value) => AttributeValue::Integer(i64::from(*value)),
@@ -184,11 +248,15 @@ fn attribute_value(token: &Token, format: IdFormat) -> Option<AttributeValue> {
         Token::Str(value) => AttributeValue::String(value.to_owned()),
         Token::True => AttributeValue::Boolean(true),
         Token::False => AttributeValue::Boolean(false),
-        Token::Ref(value) => AttributeValue::Reference(
-            brep_id!(format, Identity, "entity", value)
-                .as_str()
-                .to_owned(),
-        ),
+        Token::Ref(value) => {
+            let text = match id_cache {
+                Some(cache) => cache.for_raw_index(*value).as_str().to_owned(),
+                None => brep_id!(format, Identity, "entity", value)
+                    .as_str()
+                    .to_owned(),
+            };
+            AttributeValue::Reference(text)
+        }
         Token::SubtypeOpen => AttributeValue::String("subtype_open".into()),
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
         Token::Position(value) | Token::Vector3(value) => AttributeValue::vector(*value)?,
@@ -394,7 +462,7 @@ pub fn attribute_chain_color_carrier<'a>(
 /// The first well-formed exact direct color on `entity`'s attribute chain.
 pub fn attribute_chain_color(
     entity: &Record,
-    by_index: &HashMap<i64, &Record, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
 ) -> Option<Color> {
     attribute_chain_color_carrier(entity, by_index.len(), |index| {
         by_index.get(&index).copied()
@@ -405,7 +473,7 @@ pub fn attribute_chain_color(
 /// The first non-empty name attribute on `entity`'s attribute chain.
 pub fn attribute_chain_name(
     entity: &Record,
-    by_index: &HashMap<i64, &Record, RandomState>,
+    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
 ) -> Option<String> {
     attribute_chain_name_text(entity, by_index).map(str::to_owned)
 }
@@ -414,11 +482,21 @@ pub fn attribute_chain_name(
 /// from the record that holds it.
 pub(crate) fn attribute_chain_name_text<'a>(
     entity: &Record,
-    by_index: &HashMap<i64, &'a Record, RandomState>,
+    by_index: &HashMap<i64, &'a Record, impl std::hash::BuildHasher>,
+) -> Option<&'a str> {
+    attribute_chain_name_with(entity, by_index.len(), |index| {
+        by_index.get(&index).copied()
+    })
+}
+
+pub(super) fn attribute_chain_name_with<'a>(
+    entity: &Record,
+    max_steps: usize,
+    mut by_index: impl FnMut(i64) -> Option<&'a Record>,
 ) -> Option<&'a str> {
     let mut current = entity.ref_at(0)?;
-    for _ in 0..by_index.len() {
-        let record: &'a Record = by_index.get(&current)?;
+    for _ in 0..max_steps {
+        let record: &'a Record = by_index(current)?;
         if record.name == "string_attrib-name_attrib-gen-attrib" {
             let mut values = record.tokens.iter().filter_map(|token| match token {
                 Token::Str(value) => Some(value.as_str()),

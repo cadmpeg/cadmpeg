@@ -288,6 +288,109 @@ fn f() {
         self.assertEqual(len(self.findings("foreign_native_namespace")), 1)
 
 
+class ForeignCodecSemanticsTests(TempSourceCase):
+    src = "crates/cadmpeg-codec-solidcraft/src"
+
+    def test_named_expression_dialects_belong_to_their_writers(self) -> None:
+        for codec, variants in (
+            ("f3d", ["Fusion", "FusionCam"]), ("freecad", ["FreeCad"]),
+            ("sldprt", ["SolidWorks"]), ("inventor", ["Inventor"]),
+            ("catia", ["Catia"]), ("nx", ["Nx"]), ("creo", ["Creo"]),
+        ):
+            source = "".join(f"consume(ExpressionDialect :: {v});\n" for v in variants)
+            self.write(f"crates/cadmpeg-codec-{codec}/src/writer.rs", source)
+            self.write(f"{self.src}/writer/nested/expr.rs", source)
+            with self.subTest(codec=codec):
+                findings = self.findings("foreign_codec_semantics")
+                self.assertEqual([(f.path, f.line) for f in findings],
+                                 [(f"{self.src}/writer/nested/expr.rs", i + 1)
+                                  for i in range(len(variants))])
+
+    def test_native_kind_dispatch(self) -> None:
+        self.write(f"{self.src}/writer.rs", '''fn write() {
+    if kind.as_str() == /* name */ "f3d:coincident" {}
+    if r##"sldprt:angle"## != key {}
+    match key {
+        "fcstd:Mode" |
+        "iges:curve" if enabled => emit(),
+        _ => skip(),
+    }
+    matches!(kind.as_str(), "f3d:Canvas" | "solidcraft:other");
+    if key == cadmpeg_ir::codec_name!("nx:Flip") {}
+    if id.starts_with("f3d:") {}
+    if let Some(x) = id.strip_prefix("inventor:") {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 3, 5, 6, 9, 10, 11, 12])
+
+    def test_source_format_dispatch(self) -> None:
+        self.write(f"{self.src}/writer/mod.rs", '''fn write() {
+    if source.format == cadmpeg_ir::codec_id!("f3d") {}
+    if ir.source . format.as_str() !=
+        /* foreign */ r#"fcstd"# {}
+    if codec_id!("sldprt") == ir.source.format {}
+    if source.format.as_str().eq_ignore_ascii_case("step") {}
+    match ir.source.format.as_str() {
+        "f3d" | "fcstd" => synthesize(),
+        "solidcraft" => replay(),
+        _ => report("iges"),
+    }
+    matches!(source.format, codec_id!("nx"));
+    ir.source.as_ref().filter(|source| source.format() == "f3d");
+    match source.format() { "step" => step(), _ => skip() }
+    if source.format.eq(&codec_id!("iges")) {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 4, 5, 6, 8, 8, 12, 13, 14, 15])
+
+    def test_grouped_imports_and_nested_patterns(self) -> None:
+        self.write(f"{self.src}/writer.rs", '''use cadmpeg_ir::design::expr::ExpressionDialect::{
+    Fusion as Other, Native,
+    FreeCad,
+};
+fn write() {
+    match pair { ("f3d:Canvas", _) => emit(), _ => skip() }
+    if matches!(key, Some("fcstd:Mode")) {}
+    if let Some("sldprt:draft") = kind {}
+    if let "f3d" = ir.source.format.as_str() {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 3, 6, 7, 8, 9])
+
+    def test_own_format_and_opaque_metadata_pass(self) -> None:
+        self.write("crates/cadmpeg-codec-freecad/src/writer.rs", '''fn write() {
+    if source.format == cadmpeg_ir::codec_id!("fcstd") { patch(); }
+    if source.format() == "fcstd" { patch(); }
+    if key.as_str() == "fcstd:Mode" { replay(); }
+    match source.format.as_str() { "fcstd" => own(), _ => generic() }
+    match source.format() { key if log(key, "f3d:Canvas") => own(), _ => generic() }
+    report(source.format, "f3d:Canvas", "f3d");
+    if matches!(source.format, key if log(key, "nx")) {}
+    if matches!("f3d:Canvas", _name) {}
+    let name = match label { "step" => "f3d:Canvas", _ => "nx" };
+    let enabled = label == "step" || matches!(label, "nx" | "f3d");
+    if key == "custom:foo" || key == "f3d_extra:foo" {}
+    if source.format != target { report(key); }
+    consume(ExpressionDialect::Native(name), ExpressionDialect::Spreadsheet);
+}''')
+        self.assertEqual(self.findings("foreign_codec_semantics"), [])
+
+    def test_masks_literals_comments_and_tests_and_skips_non_writers(self) -> None:
+        violation = 'fn f() { if x == "f3d:Canvas" { emit(ExpressionDialect::Fusion); } }\n'
+        self.write(f"{self.src}/writer.rs", f'''
+// {violation}
+/* {violation} */
+const EXAMPLE: &str = r#"{violation}"#;
+#[test] {violation}
+#[cfg(test)] mod tests {{ {violation} }}
+''')
+        for name in ("reader.rs", "writer/tests.rs", "writer/tests/expr.rs",
+                     "integration_tests/encode.rs", "writer_helpers.rs"):
+            self.write(f"{self.src}/{name}", violation)
+        self.write("crates/cadmpeg-ir/src/writer.rs", violation)
+        self.assertEqual(self.findings("foreign_codec_semantics"), [])
+
+
 class AnalysisCacheTests(unittest.TestCase):
     def test_session_reuses_analysis_and_releases_it(self):
         source = 'fn f() { /* comment */ }'

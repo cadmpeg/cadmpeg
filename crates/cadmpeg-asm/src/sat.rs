@@ -20,6 +20,8 @@
 //! is typed by lexical form alone: every field stays one token, so record
 //! indexing and reference resolution hold for every record.
 
+use std::borrow::Cow;
+
 use crate::kernel_header::KernelHeader;
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
@@ -272,7 +274,7 @@ struct FieldReader<'a> {
     invalid_utf8: Option<(usize, usize)>,
 }
 
-impl FieldReader<'_> {
+impl<'a> FieldReader<'a> {
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && is_ws(self.bytes[self.pos]) {
             self.pos += 1;
@@ -281,7 +283,7 @@ impl FieldReader<'_> {
 
     /// Read one raw field bounded by whitespace or a SAT delimiter. Counted
     /// payloads are read separately and can contain either kind of boundary.
-    fn next_field(&mut self) -> Option<(usize, String)> {
+    fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
             return None;
@@ -297,22 +299,24 @@ impl FieldReader<'_> {
                 self.pos += 1;
             }
         }
-        let word = self.text(start, self.pos).into_owned();
-        Some((start, word))
+        Some((start, self.text(start, self.pos)))
     }
 
     /// The field bytes `start..end` as text. A field that is not valid UTF-8
     /// keeps its framed boundary; it is read with replacement characters and
     /// reported once per stream.
-    fn text(&mut self, start: usize, end: usize) -> std::borrow::Cow<'_, str> {
+    fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
         let raw = &self.bytes[start..end];
-        if let Err(error) = std::str::from_utf8(raw) {
-            let (_, count) = self
-                .invalid_utf8
-                .get_or_insert((start + error.valid_up_to(), 0));
-            *count += 1;
+        match std::str::from_utf8(raw) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(error) => {
+                let (_, count) = self
+                    .invalid_utf8
+                    .get_or_insert((start + error.valid_up_to(), 0));
+                *count += 1;
+                String::from_utf8_lossy(raw)
+            }
         }
-        String::from_utf8_lossy(raw)
     }
 
     /// Consume the `@N` payload after its length field: one separator byte,
@@ -754,12 +758,19 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         invalid_utf8: None,
     };
     let mut records = Vec::new();
+    if let Some(avail) = bytes.len().checked_sub(pos) {
+        if let Ok(count) = usize::try_from(header.entity_count) {
+            records.reserve(count.min(avail / 4));
+        }
+    }
     let mut terminator = None;
     let mut framing = Vec::new();
     let mut incomplete = None;
     let mut unread = None;
     let mut unread_stream_layout = false;
     let mut admitted_entities = 0_u64;
+    let mut prims: Vec<Prim> = Vec::with_capacity(32);
+    let mut tokens: Vec<Token> = Vec::with_capacity(32);
     ctx.admit_entities(
         header.entity_count,
         &mut admitted_entities,
@@ -838,9 +849,10 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             concatenated_streams = true;
             continue;
         }
-        let Some((rec_start, mut name)) = reader.next_field() else {
+        let Some((rec_start, name)) = reader.next_field() else {
             break;
         };
+        let mut name = name.into_owned();
         // A stream saved with sequence numbers writes `-N` before each record
         // name. The record table index remains the file-order position.
         if is_sequence_number(&name) {
@@ -848,7 +860,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                 incomplete = Some((rec_start, name));
                 break;
             };
-            name = record_name;
+            name = record_name.into_owned();
         }
         match name.as_str() {
             "End-of-ASM-data" | "End-of-ACIS-data" => {
@@ -865,7 +877,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             _ => {}
         }
         // Payload fields until the `#` terminator.
-        let mut prims = Vec::new();
+        prims.clear();
         let mut subtype_depth = 0usize;
         loop {
             let Some((at, field)) = reader.next_field() else {
@@ -900,22 +912,28 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             prims.push(prim);
         }
         let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
-        let tokens = type_record(ctx, head, &prims, scale, header.save_format_version).map_err(
-            |failure| match failure {
-                TypedRecordFailure::Resource(error) => StreamFailure::from_operation(error),
-                TypedRecordFailure::Type(failure) => {
-                    let error = StreamError {
-                        format: StreamFormat::Text,
-                        offset: rec_start,
-                        reason: failure.reason().to_string(),
-                    };
-                    match failure {
-                        TypeFailure::UnrepresentableLength => StreamFailure::NotImplemented(error),
-                        TypeFailure::InvalidSplineCount => StreamFailure::Malformed(error),
-                    }
+        type_record(
+            ctx,
+            head,
+            &prims,
+            scale,
+            header.save_format_version,
+            &mut tokens,
+        )
+        .map_err(|failure| match failure {
+            TypedRecordFailure::Resource(error) => StreamFailure::from_operation(error),
+            TypedRecordFailure::Type(failure) => {
+                let error = StreamError {
+                    format: StreamFormat::Text,
+                    offset: rec_start,
+                    reason: failure.reason().to_string(),
+                };
+                match failure {
+                    TypeFailure::UnrepresentableLength => StreamFailure::NotImplemented(error),
+                    TypeFailure::InvalidSplineCount => StreamFailure::Malformed(error),
                 }
-            },
-        )?;
+            }
+        })?;
         let population = cadmpeg_core::decode::u64_from_index(records.len() + 1);
         if population > admitted_entities {
             ctx.admit_entities(
@@ -926,11 +944,17 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             .map_err(StreamFailure::from_operation)?;
         }
 
+        let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
+        if prims.capacity() > 4096 {
+            prims = Vec::with_capacity(32);
+        }
+        if tokens.capacity() > 4096 {
+            tokens = Vec::with_capacity(32);
+        }
         records.push(Record {
             index: records.len(),
             name,
-
-            tokens: tokens.into(),
+            tokens: record_tokens,
             offset: rec_start,
             len: reader.pos - rec_start,
         });
@@ -1020,7 +1044,11 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     })
 }
 
-fn lex_prim(reader: &mut FieldReader<'_>, at: usize, field: String) -> Result<Prim, StreamFailure> {
+fn lex_prim(
+    reader: &mut FieldReader<'_>,
+    at: usize,
+    field: Cow<'_, str>,
+) -> Result<Prim, StreamFailure> {
     if let Some(rest) = field.strip_prefix('$') {
         let index = rest.parse::<i64>().map_err(|_| StreamError {
             format: StreamFormat::Text,
@@ -1060,7 +1088,7 @@ fn lex_prim(reader: &mut FieldReader<'_>, at: usize, field: String) -> Result<Pr
     if let Ok(value) = field.parse::<f64>() {
         return Ok(Prim::Real(value));
     }
-    Ok(Prim::Word(field))
+    Ok(Prim::Word(field.into_owned()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1526,7 +1554,8 @@ fn try_shape(
     scale: f64,
     slots: &[Slot],
     save_format: u32,
-) -> Result<Option<Vec<Token>>, TypedRecordFailure> {
+    out: &mut Vec<Token>,
+) -> Result<bool, TypedRecordFailure> {
     let mut cur = Cur {
         prims,
         pos: 0,
@@ -1536,12 +1565,12 @@ fn try_shape(
         resource: None,
         ctx,
     };
-    let mut out = Vec::new();
-    let matched = run_shape(&mut cur, slots, &mut out).is_some() && cur.done();
+    out.clear();
+    let matched = run_shape(&mut cur, slots, out).is_some() && cur.done();
     match (cur.resource, cur.failure) {
         (Some(error), _) => Err(TypedRecordFailure::Resource(error)),
         (None, Some(failure)) => Err(TypedRecordFailure::Type(failure)),
-        (None, None) => Ok(matched.then_some(out)),
+        (None, None) => Ok(matched),
     }
 }
 
@@ -2222,20 +2251,19 @@ fn type_record(
     prims: &[Prim],
     scale: f64,
     save_format: u32,
-) -> Result<Vec<Token>, TypedRecordFailure> {
-    if save_format < 700 {
-        if let Some(tokens) = legacy::type_record(ctx, head, prims, scale, save_format)? {
-            return Ok(tokens);
-        }
+    tokens: &mut Vec<Token>,
+) -> Result<(), TypedRecordFailure> {
+    if save_format < 700 && legacy::type_record(ctx, head, prims, scale, save_format, tokens)? {
+        return Ok(());
     }
-    if (1100..10_000).contains(&save_format) {
-        if let Some(tokens) = legacy::type_extended_record(ctx, head, prims, scale, save_format)? {
-            return Ok(tokens);
-        }
+    if (1100..10_000).contains(&save_format)
+        && legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
+    {
+        return Ok(());
     }
     for slots in head_shapes(head) {
-        if let Some(tokens) = try_shape(ctx, prims, scale, slots, save_format)? {
-            return Ok(tokens);
+        if try_shape(ctx, prims, scale, slots, save_format, tokens)? {
+            return Ok(());
         }
     }
     let mut cur = Cur {
@@ -2247,14 +2275,14 @@ fn type_record(
         resource: None,
         ctx,
     };
-    let mut tokens = Vec::new();
+    tokens.clear();
     for prim in prims {
-        cur.push_lexical_token(&mut tokens, prim);
+        cur.push_lexical_token(tokens, prim);
     }
     if let Some(error) = cur.resource {
         return Err(TypedRecordFailure::Resource(error));
     }
-    Ok(tokens)
+    Ok(())
 }
 
 #[cfg(test)]

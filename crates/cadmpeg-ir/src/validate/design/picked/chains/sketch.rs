@@ -218,7 +218,11 @@ pub(super) fn shape<'a, O: MemberOrder>(
 ) -> Option<Shape> {
     let picked = picks(selection);
     let regions = picked.iter().all(|pick| {
-        pick.context.is_none() && matches!(pick.target, PickTarget::SketchRegion { .. })
+        pick.context.is_none()
+            && matches!(
+                pick.target,
+                PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. }
+            )
     });
     if !picked.is_empty() && regions {
         return Some(Shape::Closed);

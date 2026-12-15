@@ -1964,7 +1964,7 @@ pub(crate) mod reference_plane_data_head {
 /// Spec §2. Record length 121 B.
 ///
 /// ```text
-/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, or `moPerLinePtRefPlnData_c` class name.
+/// Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
 /// ```
 pub(crate) mod constructed_reference_plane_matrix_frame {
     /// Record length in bytes. Spec §2.
@@ -3884,6 +3884,8 @@ pub(crate) mod extrusion_compact_operation_trailer {
 /// Offsets from the end-spec anchor: the class token, or the final `_c` bytes of a direct `moEndSpec_c` declaration. The compact blind form omits the second-direction word and begins its display-distance dimension child at +22; the other forms begin their continuation at +26.
 /// ```
 pub(crate) mod extrusion_end_spec_header {
+    /// Offset of `boolean_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const BOOLEAN_WORD: usize = 8;
     /// Offset of `reversal` (`u32`, little-endian). Spec §2.
     pub(crate) const REVERSAL: usize = 12;
 }
@@ -4911,4 +4913,18 @@ pub(crate) mod extrusion_drafted_compact_tail {
     pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
     /// Offset of `trailing_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
     pub(crate) const TRAILING_ZEROS: usize = 24;
+}
+
+/// Byte offsets for the `sheet_metal_convert_parameters_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 121 B.
+///
+/// ```text
+/// The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+/// ```
+pub(crate) mod sheet_metal_convert_parameters_head {
+    /// Offset of `thickness` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const THICKNESS: usize = 111;
+    /// Offset of `fixed_face_class` (`bytes[2]`). Spec §Extrusion feature objects.
+    pub(crate) const FIXED_FACE_CLASS: usize = 119;
 }

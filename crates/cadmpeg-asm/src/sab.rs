@@ -114,13 +114,8 @@ pub(crate) fn scan_history_boundary(
 /// Whether a record name chain is the history-section wrapper of a
 /// construction-history archive: `End-of-ASM-History-Section` on the ASM
 /// branch or `End-of-ACIS-History-Section` on the ACIS branch.
-fn history_section_chain(parts: &[String]) -> bool {
-    matches!(parts, [end, of, branch, history, section]
-        if end == "End"
-            && of == "of"
-            && (branch == "ASM" || branch == "ACIS")
-            && history == "History"
-            && section == "Section")
+fn history_section_chain(parts: &[&str]) -> bool {
+    matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
 
 /// A decoded SAB token. The codec assigns typed values to the payload it
@@ -197,6 +192,12 @@ pub struct Record {
     pub offset: usize,
     /// Byte length of the record including its terminator.
     pub len: usize,
+}
+
+impl AsRef<Record> for Record {
+    fn as_ref(&self) -> &Record {
+        self
+    }
 }
 
 impl Record {
@@ -507,6 +508,13 @@ fn untagged_naming_block_at(bytes: &[u8], pos: usize) -> bool {
         && tail.get(block::CLASS_ID..block::LEN) == Some(&UNTAGGED_NAMING_CLASS_ID[..])
 }
 
+#[cold]
+#[inline(never)]
+fn skip_untagged_naming_block(bytes: &[u8], pos: usize) -> Option<usize> {
+    untagged_naming_block_at(bytes, pos)
+        .then_some(pos + crate::layout::acis_untagged_naming_block::LEN)
+}
+
 /// Read the token at `pos`. An untagged naming block (asm.md §2.5) at `pos`
 /// is not a token: the token starts after the block, and the returned end
 /// includes the block.
@@ -515,17 +523,53 @@ pub(crate) fn lex(
     pos: usize,
     ref_width: RefWidth,
 ) -> Result<(Lexed<'_>, usize), StreamError> {
-    let pos = if untagged_naming_block_at(bytes, pos) {
-        pos + crate::layout::acis_untagged_naming_block::LEN
-    } else {
-        pos
-    };
+    match ref_width {
+        RefWidth::Four => lex_fast::<false>(bytes, pos),
+        RefWidth::Eight => lex_fast::<true>(bytes, pos),
+    }
+}
+
+#[inline]
+fn lex_fast<const WIDE: bool>(
+    bytes: &[u8],
+    mut pos: usize,
+) -> Result<(Lexed<'_>, usize), StreamError> {
+    const fn ref_width_const<const WIDE: bool>() -> RefWidth {
+        if WIDE {
+            RefWidth::Eight
+        } else {
+            RefWidth::Four
+        }
+    }
+    const fn int_bytes_const<const WIDE: bool>() -> usize {
+        if WIDE {
+            8
+        } else {
+            4
+        }
+    }
+    let ref_width = ref_width_const::<WIDE>();
+    let int_bytes = int_bytes_const::<WIDE>();
+    let mut tag = *bytes.get(pos).ok_or_else(|| StreamError {
+        format: StreamFormat::Binary,
+        offset: pos,
+        reason: "end of stream".to_string(),
+    })?;
+    if tag == 0x00 {
+        if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
+            pos = next_pos;
+            tag = *bytes.get(pos).ok_or_else(|| StreamError {
+                format: StreamFormat::Binary,
+                offset: pos,
+                reason: "end of stream".to_string(),
+            })?;
+        }
+    }
     let err = |reason: &str| StreamError {
         format: StreamFormat::Binary,
         offset: pos,
         reason: reason.to_string(),
     };
-    let tag = *bytes.get(pos).ok_or_else(|| err("end of stream"))?;
     let p = pos + 1;
     let truncated = || StreamError {
         format: StreamFormat::Binary,
@@ -564,7 +608,7 @@ pub(crate) fn lex(
         ),
         0x04 => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Long(v)), p + ref_width.bytes())
+            (Lexed::Value(Token::Long(v)), p + int_bytes)
         }
         0x05 => (
             Lexed::Value(Token::Float(
@@ -590,15 +634,15 @@ pub(crate) fn lex(
             let len = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
             let len = usize::try_from(len).map_err(|_| err("negative string length"))?;
             (
-                Lexed::Str(payload(p + ref_width.bytes(), len)?),
-                p + ref_width.bytes() + len,
+                Lexed::Str(payload(p + int_bytes, len)?),
+                p + int_bytes + len,
             )
         }
         0x0a => (Lexed::Value(Token::True), p),
         0x0b => (Lexed::Value(Token::False), p),
         0x0c => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Ref(v)), p + ref_width.bytes())
+            (Lexed::Value(Token::Ref(v)), p + int_bytes)
         }
         0x0d => {
             let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
@@ -621,7 +665,7 @@ pub(crate) fn lex(
         ),
         0x15 => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Enum(v)), p + ref_width.bytes())
+            (Lexed::Value(Token::Enum(v)), p + int_bytes)
         }
         0x16 => {
             let u = View::f64_le_at(bytes, p).ok_or_else(truncated)?;
@@ -721,29 +765,29 @@ pub fn normalize_extended_base(
 
 /// Identifier intern table of a stream that writes `name%<u32 LE>` for the
 /// first use of an identifier and `%<u32 LE>` for each later use.
-struct NameTable {
+struct NameTable<'a> {
     enabled: bool,
-    entries: std::collections::BTreeMap<u32, String>,
+    entries: crate::brep::FastMap<u32, &'a str>,
 }
 
-impl NameTable {
+impl<'a> NameTable<'a> {
     /// The identifier text with its table suffix resolved.
-    fn resolve(&mut self, raw: RawIdent<'_>, offset: usize) -> Result<String, StreamError> {
+    fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
-            return raw.text().map(str::to_owned);
+            return raw.text();
         }
         let Some((name, id)) = raw.interned()? else {
-            return raw.text().map(str::to_owned);
+            return raw.text();
         };
         if name.is_empty() {
-            return self.entries.get(&id).cloned().ok_or_else(|| StreamError {
+            return self.entries.get(&id).copied().ok_or_else(|| StreamError {
                 format: StreamFormat::Binary,
                 offset,
                 reason: format!("identifier refers to undefined name-table entry {id}"),
             });
         }
-        self.entries.insert(id, name.to_owned());
-        Ok(name.to_owned())
+        self.entries.insert(id, name);
+        Ok(name)
     }
 }
 
@@ -845,6 +889,24 @@ fn frame_impl(
     declared_entities: Option<u64>,
     mode: FrameMode,
 ) -> Result<Vec<Record>, StreamFailure> {
+    match ref_width {
+        RefWidth::Four => {
+            frame_impl_wide::<false>(ctx, bytes, start, limit, declared_entities, mode)
+        }
+        RefWidth::Eight => {
+            frame_impl_wide::<true>(ctx, bytes, start, limit, declared_entities, mode)
+        }
+    }
+}
+
+fn frame_impl_wide<const WIDE: bool>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    declared_entities: Option<u64>,
+    mode: FrameMode,
+) -> Result<Vec<Record>, StreamFailure> {
     let FrameMode {
         eof_terminates_final_record,
         intern_names,
@@ -874,37 +936,40 @@ fn frame_impl(
             .map_err(StreamFailure::from_operation)?;
     }
     let mut records = Vec::new();
+    if let Some(count) = declared_entities.and_then(|c| usize::try_from(c).ok()) {
+        records.reserve(count.min((limit - start) / 2));
+    }
     let mut pos = start;
     let mut index = 0usize;
     let mut names = NameTable {
         enabled: intern_names,
-        entries: std::collections::BTreeMap::new(),
+        entries: crate::brep::FastMap::default(),
     };
 
+    let mut name_parts: Vec<&str> = Vec::with_capacity(8);
+    let mut tokens: Vec<Token> = Vec::with_capacity(32);
+    let mut embedded_history_parts: Vec<&str> = Vec::new();
+    let mut max_guards = Vec::new();
     while pos < limit {
         let rec_start = pos;
-        let mut name_parts: Vec<String> = Vec::new();
-        let mut tokens: Vec<Token> = Vec::new();
-        let mut depth_guards = Vec::new();
+        name_parts.clear();
+        tokens.clear();
+        embedded_history_parts.clear();
+        let mut depth = 0usize;
         let mut name_done = false;
         let mut is_delta = false;
         let mut embedded_history_name = None;
-        let mut embedded_history_parts = Vec::new();
         let mut payload_start = true;
 
         loop {
-            if eof_terminates_final_record
-                && pos == limit
-                && depth_guards.is_empty()
-                && !name_parts.is_empty()
-            {
+            if eof_terminates_final_record && pos == limit && depth == 0 && !name_parts.is_empty() {
                 break;
             }
             let token_offset = pos;
-            let (lexed, next) = lex(bytes, pos, ref_width)?;
+            let (lexed, next) = lex_fast::<WIDE>(bytes, pos)?;
             pos = next;
             match lexed {
-                Lexed::Terminator if depth_guards.is_empty() => break,
+                Lexed::Terminator if depth == 0 => break,
                 Lexed::Terminator => {
                     return Err(StreamError {
                         format: StreamFormat::Binary,
@@ -923,16 +988,15 @@ fn frame_impl(
                     name_done = true;
                     // The history partition opens with the delta_state record.
                     // Stop at its name; the active slice ends before its payload.
-                    if name_parts.first().is_some_and(|n| n == "delta_state") {
+                    if name_parts.first() == Some(&"delta_state") {
                         is_delta = true;
                         break;
                     }
                 }
                 Lexed::Ident(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
-                    let identifier = identifier.as_str();
                     if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier.to_owned());
+                        embedded_history_parts.push(identifier);
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
                     payload_start = false;
@@ -941,9 +1005,8 @@ fn frame_impl(
                 }
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
-                    let identifier = identifier.as_str();
                     if payload_start && history_section_chain(&name_parts) {
-                        embedded_history_parts.push(identifier.to_owned());
+                        embedded_history_parts.push(identifier);
                     } else {
                         payload_start = false;
                     }
@@ -958,23 +1021,27 @@ fn frame_impl(
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
-                    let guard = ctx
-                        .enter_nested("frame SAB subtype")
-                        .map_err(StreamFailure::from_operation)?;
-                    depth_guards.push(guard);
+                    depth += 1;
+                    if depth > max_guards.len() {
+                        let guard = ctx
+                            .enter_nested("frame SAB subtype")
+                            .map_err(StreamFailure::from_operation)?;
+                        max_guards.push(guard);
+                    }
                     name_done = true;
                     tokens.push(Token::SubtypeOpen);
                 }
                 Lexed::Value(Token::SubtypeClose) => {
                     payload_start = false;
-                    if depth_guards.pop().is_none() {
+                    let Some(next_depth) = depth.checked_sub(1) else {
                         return Err(StreamError {
                             format: StreamFormat::Binary,
                             offset: token_offset,
                             reason: "record closes an unopened subtype scope".to_string(),
                         }
                         .into());
-                    }
+                    };
+                    depth = next_depth;
                     tokens.push(Token::SubtypeClose);
                 }
                 Lexed::Value(v) => {
@@ -988,7 +1055,10 @@ fn frame_impl(
         if is_delta {
             break;
         }
-        let name = embedded_history_name.unwrap_or_else(|| name_parts.join("-"));
+        let name = embedded_history_name.unwrap_or_else(|| match name_parts.as_slice() {
+            [single] => (*single).to_owned(),
+            parts => parts.join("-"),
+        });
 
         let population = cadmpeg_core::decode::u64_from_index(index + 1);
         if population > admitted_entities {
@@ -999,11 +1069,17 @@ fn frame_impl(
             )
             .map_err(StreamFailure::from_operation)?;
         }
+        let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
+        if tokens.capacity() > 4096 {
+            tokens = Vec::with_capacity(32);
+        }
+        if name_parts.capacity() > 64 {
+            name_parts = Vec::with_capacity(8);
+        }
         records.push(Record {
             index,
             name,
-
-            tokens: tokens.into(),
+            tokens: record_tokens,
             offset: rec_start,
             len: pos - rec_start,
         });
@@ -2526,6 +2602,60 @@ mod tests {
             let removed = super::normalize_extended_base(&mut records, save_format);
             assert!(removed.is_empty(), "{save_format:?}");
             assert_eq!(records[0].tokens, record.tokens);
+        }
+    }
+
+    #[test]
+    fn hoisted_frame_and_high_watermark_depth_match_refusals_and_usage() {
+        for ref_width in [RefWidth::Four, RefWidth::Eight] {
+            let mut bytes = Vec::new();
+            let push_int = |buf: &mut Vec<u8>, tag: u8, val: i64| {
+                buf.push(tag);
+                let le = val.to_le_bytes();
+                buf.extend_from_slice(&le[..ref_width.bytes()]);
+            };
+
+            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
+            // that triggers the hoisted buffer capacity shrink path.
+            bytes.extend_from_slice(b"\x0d\x04face");
+            bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
+            bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
+            for i in 0..4200_i64 {
+                push_int(&mut bytes, 0x04, i);
+            }
+            bytes.push(0x11);
+
+            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
+            bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
+            bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
+            bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+            bytes.extend_from_slice(&super::UNTAGGED_NAMING_CLASS_ID);
+            bytes.push(0x11);
+
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_recursion_depth = 3;
+            let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+                .expect("stream fits service limits");
+            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+                .expect("depth 3 fits limit 3");
+            assert_eq!(framed.len(), 2);
+            assert_eq!(framed[0].name, "face");
+            assert_eq!(framed[1].name, "custom-attrib");
+            assert!(framed[0].tokens.len() > 4200);
+
+            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
+            let mut tight = *ctx.policy();
+            tight.limits.max_recursion_depth = 2;
+            let tight_arena = DecodeArena::new();
+            let (tight_ctx, _) = DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight)
+                .expect("stream fits input limit");
+            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width, None)
+                .expect_err("depth 3 must refuse under limit 2");
+            let StreamFailure::Resource(limit) = refused else {
+                panic!("expected resource limit refusal, got {refused:?}");
+            };
+            assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
         }
     }
 }

@@ -67,7 +67,7 @@ thread_local! {
 /// reuse. A section depends on `u` alone, and a sampled fit evaluates many `v` at each `u`, so
 /// within the scope each section is solved once. The scope is for reads of one unchanging
 /// model: the memo is keyed by payload address. Nested scopes share the outermost memo.
-pub(crate) fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
+pub fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
     struct Scope {
         opened: bool,
     }
@@ -219,6 +219,7 @@ struct Support<'surface, 'ctx, 'arena> {
     admission: admission::EvaluationAdmission<'ctx, 'arena>,
     geometry: &'surface SurfaceGeometry,
     parameters: Option<[f64; 2]>,
+    surface_token: Option<super::nurbs_projection::SurfaceToken>,
 }
 
 impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
@@ -230,18 +231,28 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             admission,
             geometry,
             parameters: None,
+            surface_token: None,
         }
     }
 
     fn closest_foot(&mut self, point: Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
         match self.geometry.solved() {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                let found = closest_nurbs_point(
+                let found = super::nurbs_projection::foot_with_token(
                     self.admission,
-                    self.geometry,
                     nurbs,
                     point,
                     self.parameters,
+                    &mut self.surface_token,
+                    || {
+                        closest_nurbs_point(
+                            self.admission,
+                            self.geometry,
+                            nurbs,
+                            point,
+                            self.parameters,
+                        )
+                    },
                 )?;
                 self.parameters = found.map(|(_, uv)| uv);
                 Ok(found.map(|(foot, _)| foot))
@@ -448,11 +459,33 @@ fn closest_on_blend(
     )))
 }
 
+/// The point and unit tangent on the intersection of two solved surfaces
+/// nearest `seed`, or `None` when the intersection does not converge or is
+/// tangential.
+pub fn surface_intersection_point_near(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    supports: [&SurfaceGeometry; 2],
+    seed: Point3,
+) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
+    let supports = supports.map(|geometry| Support::new(admission, geometry));
+    Ok(intersection_point_with_tangent(supports, seed)?
+        .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+}
+
 /// The point of the intersection of two solved surfaces nearest `seed`.
 fn intersection_point(
-    mut supports: [Support<'_, '_, '_>; 2],
+    supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+    Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
+}
+
+/// The point and optional unit tangent of the intersection of two solved surfaces
+/// nearest `seed`.
+fn intersection_point_with_tangent(
+    mut supports: [Support<'_, '_, '_>; 2],
+    seed: Point3,
+) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
     for _ in 0..SECTION_ITERATIONS {
         let [first_support, second_support] = &mut supports;
@@ -474,7 +507,7 @@ fn intersection_point(
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            return Ok(Some(point));
+            return Ok(Some((point, tangent)));
         }
         let Some(tangent) = tangent else {
             return Ok(None);
@@ -1327,6 +1360,58 @@ mod tests {
         assert!((section.center.x - 10.0).abs() < 1.0e-7);
         assert!(section.center.y.abs() < 1.0e-7);
         assert!((section.center.z - 1.0).abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn shared_support_feet_keep_the_point_seed_and_work_of_each_slice() {
+        use crate::eval::nurbs_projection::SupportFeet;
+        use cadmpeg_core::decode::WorkBudget;
+        use std::sync::Arc;
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let [_, wall] = plane_and_nurbs_wall();
+        let shared = Arc::new(SupportFeet::default());
+        let project = |limit, point, start| {
+            let budget = WorkBudget::new(limit);
+            let result =
+                EvaluationAdmission::Decode(&ctx).within_work_slice(&budget, |admission| {
+                    let mut support = Support::new(admission, &wall);
+                    support.parameters = start;
+                    let contact = support.closest_foot(point)?;
+                    Ok((contact, support.parameters))
+                });
+            (result, budget.consumed(), budget.exhausted())
+        };
+        let point = Point3::new(1.0, 0.0, 0.0);
+        let direct = project(100_000, point, None);
+        assert_eq!(direct.0.unwrap().0, Some(Point3::new(0.0, 0.0, 0.0)));
+        let work = direct.1;
+        assert!(work > 0);
+        assert_eq!(shared.scope(|| project(work, point, None)), direct);
+        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = wall.solved() else {
+            unreachable!()
+        };
+        let budget = WorkBudget::new(work);
+        let hit = shared.scope(|| {
+            EvaluationAdmission::Decode(&ctx).within_work_slice(&budget, |admission| {
+                crate::eval::nurbs_projection::foot(admission, nurbs, point, None, || {
+                    panic!("equal support query ran twice")
+                })
+            })
+        });
+        let (contact, seed) = direct.0.unwrap();
+        assert_eq!(hit.unwrap(), contact.zip(seed));
+        assert_eq!(budget.consumed(), work);
+        for (target, start) in [
+            (point, None),
+            (point, Some([50.0, 50.0])),
+            (Point3::new(1.0, 2.0, 3.0), None),
+        ] {
+            for limit in [work - 1, work, work + 1, 0, 100_000] {
+                let baseline = project(limit, target, start);
+                assert_eq!(shared.scope(|| project(limit, target, start)), baseline);
+            }
+        }
     }
 
     #[test]

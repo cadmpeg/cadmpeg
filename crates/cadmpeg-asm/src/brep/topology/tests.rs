@@ -9,7 +9,6 @@ use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use std::collections::HashSet;
 
 fn ref_record(index: usize, name: &str, refs: &[i64]) -> Record {
     Record {
@@ -47,19 +46,14 @@ fn chains_list_only_children_that_are_emitted() {
             1,
             "a lump owned by another body ends the chain"
         );
-        let shells = super::shell_chain(
-            &records[1],
-            &by_index,
-            &std::collections::HashSet::from([2]),
-            format,
-        );
+        let shells = super::shell_chain(&records[1], &by_index, &FastSet::from_iter([2]), format);
         assert_eq!(shells.len(), 1, "a face record is not a shell");
         let missing = ref_record(5, "body", &[-1, -1, -1, 7]);
         assert!(super::region_chain(&missing, &by_index, format).is_empty());
     };
 }
 
-fn index_records(records: &[Record]) -> std::collections::HashMap<i64, &Record> {
+fn index_records(records: &[Record]) -> FastMap<i64, &Record> {
     records
         .iter()
         .map(|record| {
@@ -570,8 +564,8 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
                 &mut carriers,
                 &reach,
                 crate::brep::emit::CurveSenseRefs {
-                    reversed_curve_refs: &HashSet::new(),
-                    forward_curve_refs: &HashSet::new(),
+                    reversed_curve_refs: &FastSet::default(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 format,
             )
@@ -830,6 +824,89 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
     }
 }
 
+#[test]
+fn referenced_solved_surface_keeps_a_typed_face_carrier() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut cache = vec![
+        Token::SubtypeOpen,
+        Token::Ident("spl_sur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Long(2),
+    ];
+    for _ in 0..2 {
+        cache.extend([
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+    }
+    for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
+        cache.extend(point.map(Token::Double));
+    }
+    cache.extend([Token::Double(0.025), Token::SubtypeClose]);
+    for named in [false, true] {
+        let mut reference = vec![Token::SubtypeOpen];
+        if named {
+            reference.push(Token::Ident("ref".into()));
+        }
+        reference.extend([Token::Long(0), Token::SubtypeClose]);
+        let mut definition = ref_record(0, "spline", &[]);
+        definition.tokens = cache.clone().into();
+        let mut surface = ref_record(1, "spline", &[]);
+        surface.tokens = reference.into();
+        let records = [
+            definition,
+            surface,
+            ref_record(2, "face", &[-1, -1, -1, -1, -1, 3, -1, 1]),
+        ];
+        let by_index = records
+            .iter()
+            .map(|record| (i64::try_from(record.index).expect("record index"), record))
+            .collect();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        let mut out = AsmBrep::default();
+        let mut carriers = Carriers::default();
+        let mut reach = Reachable::default();
+        keep_faces_and_carriers(
+            TopologyContext {
+                ctx: &ctx,
+                by_index: &by_index,
+                token_table: &table,
+                shared: None,
+                purpose: DecodePurpose::Model,
+                format: crate::asm_format!("f3d"),
+            },
+            &mut out,
+            &records,
+            &mut carriers,
+            &mut reach,
+        )
+        .unwrap();
+        assert!(matches!(
+            carriers.surface_geo.get(&1),
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
+        ));
+        assert!(reach.surfaces.contains(&1));
+        assert!(reach.unknown_surface_records.is_empty());
+        assert_eq!(out.stats.nurbs_surfaces, 1);
+        assert!(reach.cached_unknown_procedural_surfaces.contains_key(&1));
+    }
+}
+
 fn token_record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
     Record {
         index,
@@ -861,7 +938,7 @@ fn walked_pcurve(
                 record,
             )
         })
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let table = nurbs::toks::SubtypeTable::from_records(records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
@@ -926,35 +1003,481 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
     ];
     pcurve_tokens.extend([0.5, 0.25, 1.5, 0.75].map(Token::Double));
     pcurve_tokens.push(Token::SubtypeClose);
-    let records = [
-        face(0, -1),
-        face(1, plane),
-        lp(2, 0),
-        lp(3, 1),
-        coedge(4, 2),
-        coedge(5, 3),
-        token_record(6, "pcurve", pcurve_tokens),
-        token_record(
-            7,
-            "plane",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([0.0, 0.0, 0.0]),
-                Token::Vector3([0.0, 0.0, 1.0]),
-                Token::Vector3([2.0, 0.0, 0.0]),
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-                Token::False,
-            ],
-        ),
-    ];
-    let later = walked_pcurve(&records, &[1], pcurve);
-    assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
-    for _ in 0..16 {
-        assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+    for name in ["exp_par_cur", "exppc"] {
+        pcurve_tokens[6] = Token::Ident(name.into());
+        let mut records = vec![
+            face(0, -1),
+            face(1, plane),
+            lp(2, 0),
+            lp(3, 1),
+            coedge(4, 2),
+            coedge(5, 3),
+            token_record(6, "pcurve", pcurve_tokens.clone()),
+            token_record(
+                7,
+                "plane",
+                vec![
+                    Token::Ref(-1),
+                    Token::Long(-1),
+                    Token::Ref(-1),
+                    Token::Position([0.0, 0.0, 0.0]),
+                    Token::Vector3([0.0, 0.0, 1.0]),
+                    Token::Vector3([2.0, 0.0, 0.0]),
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                    Token::False,
+                ],
+            ),
+        ];
+        let later = walked_pcurve(&records, &[1], pcurve);
+        assert_ne!(walked_pcurve(&records, &[0], pcurve), later);
+        for _ in 0..16 {
+            assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
+        }
+        records.push(token_record(8, "pcurve", pcurve_tokens.clone()));
+        for reference in [
+            vec![Token::Long(0)],
+            vec![Token::Ident("ref".into()), Token::Long(0)],
+        ] {
+            let mut wrapper = pcurve_tokens[..6].to_vec();
+            wrapper.extend(reference);
+            wrapper.push(Token::SubtypeClose);
+            records[6] = token_record(6, "pcurve", wrapper);
+            assert_eq!(walked_pcurve(&records, &[1], pcurve), later);
+        }
     }
+}
+
+fn plane_record(index: usize, origin: [f64; 3], normal: [f64; 3], u_dir: [f64; 3]) -> Record {
+    token_record(
+        index,
+        "plane",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position(origin),
+            Token::Vector3(normal),
+            Token::Vector3(u_dir),
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+        ],
+    )
+}
+
+fn cylinder_record(index: usize, origin: [f64; 3], axis: [f64; 3], major: [f64; 3]) -> Record {
+    let radius = (major[0] * major[0] + major[1] * major[1] + major[2] * major[2]).sqrt();
+    token_record(
+        index,
+        "cone",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position(origin),
+            Token::Vector3(axis),
+            Token::Vector3(major),
+            Token::Double(1.0),
+            Token::False,
+            Token::False,
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(radius),
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+        ],
+    )
+}
+
+fn edge_with_endpoints(index: usize, v0: i64, t0: f64, v1: i64, t1: f64, curve: i64) -> Record {
+    token_record(
+        index,
+        "edge",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(v0),
+            Token::Double(t0),
+            Token::Ref(v1),
+            Token::Double(t1),
+            Token::Ref(-1),
+            Token::Ref(curve),
+            Token::False,
+        ],
+    )
+}
+
+fn vertex_and_point(v_idx: usize, p_idx: usize, owner_edge: i64, pos_cm: [f64; 3]) -> [Record; 2] {
+    let v = token_record(
+        v_idx,
+        "vertex",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(owner_edge),
+            Token::Long(0),
+            Token::Ref(as_ref(p_idx)),
+        ],
+    );
+    let p = token_record(
+        p_idx,
+        "point",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position(pos_cm),
+        ],
+    );
+    [v, p]
+}
+
+fn cacheless_int_int_cur_record(index: usize, t0: f64, t1: f64) -> Record {
+    token_record(
+        index,
+        "intcurve-curve",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("int_int_cur".into()),
+            Token::Long(22800),
+            Token::Enum(2),
+            Token::True,
+            Token::Double(t0),
+            Token::True,
+            Token::Double(t1),
+            Token::Enum(1),
+            Token::Ident("null_surface".into()),
+            Token::Ident("null_surface".into()),
+            Token::Ident("nullbs".into()),
+            Token::Ident("nullbs".into()),
+            Token::False,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ],
+    )
+}
+
+fn two_face_shared_edge_walk(
+    surf0: Record,
+    surf1: Record,
+    curve: Record,
+    p0_cm: [f64; 3],
+    p1_cm: [f64; 3],
+    range: [f64; 2],
+) -> (AsmBrep, Carriers, Reachable) {
+    // 0/1: faces, 2/3: loops, 4/5: coedges, 6: edge, 7: curve, 8/9: s0/s1,
+    // 10/11: v0/p0, 12/13: v1/p1.
+    let [v0, p0] = vertex_and_point(10, 11, 6, p0_cm);
+    let [v1, p1] = vertex_and_point(12, 13, 6, p1_cm);
+    let records = [
+        ref_record(0, "face", &[-1, -1, -1, -1, 2, 99, -1, 8]),
+        ref_record(1, "face", &[-1, -1, -1, -1, 3, 99, -1, 9]),
+        ref_record(2, "loop", &[-1, -1, -1, -1, 4, 0]),
+        ref_record(3, "loop", &[-1, -1, -1, -1, 5, 1]),
+        ref_record(4, "coedge", &[-1, -1, -1, 4, 4, 5, 6, -1, 2]),
+        ref_record(5, "coedge", &[-1, -1, -1, 5, 5, 4, 6, -1, 3]),
+        edge_with_endpoints(6, 10, range[0], 12, range[1], 7),
+        curve,
+        surf0,
+        surf1,
+        v0,
+        p0,
+        v1,
+        p1,
+    ];
+    let by_index = index_records(&records);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let table = nurbs::toks::SubtypeTable::from_records(&records);
+    let mut out = AsmBrep::default();
+    let (mut carriers, _) = super::decode_analytic_carriers(&records).unwrap();
+    let mut reach = Reachable {
+        faces: FastSet::from_iter([0, 1]),
+        ..Default::default()
+    };
+    keep_faces_and_carriers(
+        TopologyContext {
+            ctx: &ctx,
+            by_index: &by_index,
+            token_table: &table,
+            shared: None,
+            purpose: DecodePurpose::Model,
+            format: crate::asm_format!("f3d"),
+        },
+        &mut out,
+        &records,
+        &mut carriers,
+        &mut reach,
+    )
+    .unwrap();
+    walk_reachable_topology(
+        TopologyContext {
+            ctx: &ctx,
+            by_index: &by_index,
+            token_table: &table,
+            shared: None,
+            purpose: DecodePurpose::Model,
+            format: crate::asm_format!("f3d"),
+        },
+        &mut out,
+        &mut carriers,
+        &mut reach,
+    )
+    .unwrap();
+    super::super::emit::emit_edges(
+        &mut out,
+        &records,
+        &by_index,
+        &reach,
+        super::super::emit::CurveSenseRefs {
+            reversed_curve_refs: &FastSet::default(),
+            forward_curve_refs: &FastSet::from_iter([7]),
+        },
+        crate::asm_format!("f3d"),
+    )
+    .unwrap();
+    (out, carriers, reach)
+}
+
+#[test]
+fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
+
+    // Perpendicular plane z=2 ∩ unit-Z cylinder r=1 -> exact quarter circle (in mm: r=10, z=20).
+    let (out, carriers, reach) = two_face_shared_edge_walk(
+        plane_record(8, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cylinder_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cacheless_int_int_cur_record(7, 0.0, std::f64::consts::FRAC_PI_2),
+        [1.0, 0.0, 2.0],
+        [0.0, 1.0, 2.0],
+        [0.0, std::f64::consts::FRAC_PI_2],
+    );
+    assert!(reach.curves.contains(&7));
+    assert!(reach.undecoded_carriers.is_empty());
+    assert!(out.approximated_procedural_curve_edges.is_empty());
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(solved) = carriers.curve_geo.get(&7).unwrap()
+    else {
+        panic!("expected solved NURBS curve for plane-cylinder circle");
+    };
+    let mid =
+        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
+            .unwrap()
+            .get();
+    let s = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
+    assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z - 20.0).abs() < 1e-6);
+
+    // Oblique plane (normal=(0, 1, 1)/sqrt(2) through origin) ∩ unit-Z cylinder r=1 -> exact ellipse z=-y.
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+    let (out, carriers, reach) = two_face_shared_edge_walk(
+        plane_record(
+            8,
+            [0.0, 0.0, 0.0],
+            [0.0, inv_sqrt2, inv_sqrt2],
+            [1.0, 0.0, 0.0],
+        ),
+        cylinder_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cacheless_int_int_cur_record(7, 0.0, std::f64::consts::FRAC_PI_2),
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, -1.0],
+        [0.0, std::f64::consts::FRAC_PI_2],
+    );
+    assert!(reach.curves.contains(&7));
+    assert!(out.approximated_procedural_curve_edges.is_empty());
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(solved) = carriers.curve_geo.get(&7).unwrap()
+    else {
+        panic!("expected solved NURBS ellipse");
+    };
+    let mid =
+        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
+            .unwrap()
+            .get();
+    assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z + s).abs() < 1e-6);
+
+    // Parallel plane x=0 ∩ unit-Z cylinder r=1 -> exact line along (0, 1, z).
+    let (out, carriers, reach) = two_face_shared_edge_walk(
+        plane_record(8, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cacheless_int_int_cur_record(7, 0.0, 2.0),
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 2.0],
+        [0.0, 2.0],
+    );
+    assert!(reach.curves.contains(&7));
+    assert!(out.approximated_procedural_curve_edges.is_empty());
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(solved) = carriers.curve_geo.get(&7).unwrap()
+    else {
+        panic!("expected solved NURBS ruling line");
+    };
+    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 1.0)
+        .unwrap()
+        .get();
+    assert!((mid.x).abs() < 1e-6 && (mid.y - 10.0).abs() < 1e-6 && (mid.z - 10.0).abs() < 1e-6);
+}
+
+#[test]
+fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
+    // Partial domain isoline (0..pi/2 < full domain, so `par_int_cur_isoline` ignores it,
+    // and cacheless recovery Strategy 1A extracts the exact arc on the cylinder).
+    let curve = token_record(
+        7,
+        "intcurve-curve",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("par_int_cur".into()),
+            Token::Long(22800),
+            Token::Enum(2),
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Enum(1),
+            Token::Ident("cone".into()),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([1.0, 0.0, 0.0]),
+            Token::Double(1.0),
+            Token::False,
+            Token::False,
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(1.0),
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::Ident("null_surface".into()),
+            // Linear pcurve in native cylindrical chart (u, v) = (axial_cm, azimuth):
+            // axial_cm constant 2.0 (20.0 mm), azimuth from 0 to pi/2.
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Long(1),
+            Token::Double(2.0),
+            Token::Double(0.0),
+            Token::Double(2.0),
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Ident("nullbs".into()),
+            Token::False,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::True,
+            Token::False,
+            Token::SubtypeClose,
+        ],
+    );
+    let (out, carriers, reach) = two_face_shared_edge_walk(
+        plane_record(8, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        plane_record(9, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        curve,
+        [1.0, 0.0, 2.0],
+        [0.0, 1.0, 2.0],
+        [0.0, std::f64::consts::FRAC_PI_2],
+    );
+    assert!(reach.curves.contains(&7));
+    assert!(out.approximated_procedural_curve_edges.is_empty());
+    assert!(matches!(
+        carriers.curve_geo.get(&7),
+        Some(cadmpeg_ir::geometry::CurveGeometry::Solved(_))
+    ));
+}
+
+#[test]
+fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
+    // x^2 + y^2 = 1 and y^2 + z^2 = 4 intersect smoothly from (1, 0, 2) to (0, 1, sqrt(3)).
+    let (out, carriers, reach) = two_face_shared_edge_walk(
+        cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
+        cacheless_int_int_cur_record(7, 0.0, 1.0),
+        [1.0, 0.0, 2.0],
+        [0.0, 1.0, 3.0_f64.sqrt()],
+        [0.0, 1.0],
+    );
+    assert!(reach.curves.contains(&7));
+    assert!(reach.undecoded_carriers.is_empty());
+    assert_eq!(out.approximated_procedural_curve_edges.len(), 1);
+    assert_eq!(
+        out.approximated_procedural_curve_edges[0].edge,
+        out.edges[0].id
+    );
+    assert!(out.approximated_procedural_curve_edges[0].max_residual < 1e-2);
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(solved) = carriers.curve_geo.get(&7).unwrap()
+    else {
+        panic!("expected fitted NURBS curve for cylinder-cylinder SSI");
+    };
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
+    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5)
+        .unwrap()
+        .get();
+    let r1 = (mid.x * mid.x + mid.y * mid.y).sqrt();
+    let r2 = (mid.y * mid.y + mid.z * mid.z).sqrt();
+    assert!((r1 - 10.0).abs() < 1e-2 && (r2 - 20.0).abs() < 1e-2);
+}
+
+#[test]
+fn unrecoverable_cacheless_intcurve_records_edge_identity() {
+    // Two parallel identical planes have no curve intersection -> unrecoverable.
+    let (out, _carriers, reach) = two_face_shared_edge_walk(
+        plane_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        plane_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        cacheless_int_int_cur_record(7, 0.0, 1.0),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0],
+    );
+    assert!(reach.undecoded_carriers.contains(&7));
+    assert_eq!(out.undecoded_procedural_curve_edges.len(), 1);
+    assert_eq!(
+        out.undecoded_procedural_curve_edges[0].edge,
+        out.edges[0].id
+    );
+    assert_eq!(out.undecoded_procedural_curve_edges[0].kind, "intcurve");
 }

@@ -23,11 +23,10 @@ use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
-use std::collections::HashMap;
 
 use super::{FastMap, FastSet};
 
-use super::{id, AsmBrep};
+use super::AsmBrep;
 const EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9: f64 = 1.0e-9;
 const EPS_GEOMETRY_ANALYTIC_PROCEDURAL_SURFACE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_ANALYTIC_ROLLING_BALL_SURFACE_E10: f64 = 1.0e-10;
@@ -37,23 +36,45 @@ const EPS_GEOMETRY_RATIONAL_FOUR_ARC_CIRCLE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_REDUCE_HOMOGENEOUS_BEZIER_TO_QUADRATIC_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_CLAMP_EDGE_RANGES_TO_CARRIER_DOMAINS_E9: f64 = 1.0e-9;
 
-/// Ordered typed values pulled from a carrier record's payload.
+/// Ordered typed values pulled from a carrier record's payload on the stack.
 pub(in crate::brep) struct Carrier {
-    pub(super) positions: Vec<[f64; 3]>,
-    pub(super) vectors: Vec<[f64; 3]>,
-    doubles: Vec<f64>,
+    first_position: Option<[f64; 3]>,
+    vectors: [[f64; 3]; 2],
+    vector_len: u8,
+    doubles: [f64; 4],
+    double_len: u8,
+}
+
+impl Carrier {
+    #[inline]
+    pub(super) fn first_position(&self) -> Option<[f64; 3]> {
+        self.first_position
+    }
+
+    #[inline]
+    pub(super) fn vectors(&self) -> &[[f64; 3]] {
+        &self.vectors[..usize::from(self.vector_len)]
+    }
+
+    #[inline]
+    pub(super) fn doubles(&self) -> &[f64] {
+        &self.doubles[..usize::from(self.double_len)]
+    }
 }
 
 pub(super) fn collect_carrier(rec: &Record) -> Carrier {
     let mut c = Carrier {
-        positions: Vec::new(),
-        vectors: Vec::new(),
-        doubles: Vec::new(),
+        first_position: None,
+        vectors: [[0.0; 3]; 2],
+        vector_len: 0,
+        doubles: [0.0; 4],
+        double_len: 0,
     };
+    let is_cone = rec.head() == "cone";
     for (index, t) in rec.tokens.iter().enumerate() {
         // Cone interval endpoints precede sine and cosine. A present bound
         // is TRUE DOUBLE; it is not a cone carrier scalar.
-        if rec.head() == "cone"
+        if is_cone
             && matches!(t, Token::Double(_))
             && index > 0
             && matches!(rec.tokens[index - 1], Token::True)
@@ -62,13 +83,23 @@ pub(super) fn collect_carrier(rec: &Record) -> Carrier {
         }
         match t {
             Token::Position(p) => {
-                c.positions.push(*p);
+                if c.first_position.is_none() {
+                    c.first_position = Some(*p);
+                }
             }
             Token::Vector3(v) => {
-                c.vectors.push(*v);
+                let len = usize::from(c.vector_len);
+                if len < 2 {
+                    c.vectors[len] = *v;
+                    c.vector_len += 1;
+                }
             }
             Token::Double(d) => {
-                c.doubles.push(*d);
+                let len = usize::from(c.double_len);
+                if len < 4 {
+                    c.doubles[len] = *d;
+                    c.double_len += 1;
+                }
             }
             _ => {}
         }
@@ -117,11 +148,13 @@ fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFrame3> {
 }
 
 /// Whether a record name heads an analytic surface carrier.
+#[cfg(test)]
 pub(super) fn is_analytic_surface(head: &str) -> bool {
     matches!(head, "plane" | "cone" | "sphere" | "torus")
 }
 
 /// Whether a record name heads an analytic curve carrier.
+#[cfg(test)]
 pub(super) fn is_analytic_curve(head: &str) -> bool {
     matches!(head, "straight" | "ellipse" | "degenerate_curve")
 }
@@ -141,19 +174,21 @@ pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
 }
 
 fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeometry, bool)> {
-    let origin = *c.positions.first()?;
+    let origin = c.first_position()?;
+    let vectors = c.vectors();
+    let doubles = c.doubles();
     match rec.head() {
         "plane" => Some((
             SolvedSurfaceGeometry::Plane(PlaneSurface::new(
                 FinitePoint3::new(scale_point(origin))?,
-                frame(*c.vectors.first()?, *c.vectors.get(1)?)?,
+                frame(*vectors.first()?, *vectors.get(1)?)?,
             )),
             false,
         )),
         "cone" => {
-            let ratio = *c.doubles.first().unwrap_or(&1.0);
-            let axis = direction(*c.vectors.first()?)?;
-            let major = *c.vectors.get(1)?;
+            let ratio = *doubles.first().unwrap_or(&1.0);
+            let axis = direction(*vectors.first()?)?;
+            let major = *vectors.get(1)?;
             // Doubles are (ratio, sine, cosine, u_scale). `ratio` is the
             // minor/major radius ratio. `sine` selects cylinder vs cone. The
             // base radius is the major-axis vector's
@@ -162,8 +197,8 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             // offset-derived surfaces. The signed slope `sine / cosine` is the
             // radius change per unit axis distance, and a negative `cosine`
             // points the surface normal toward the axis.
-            let sine = *c.doubles.get(1).unwrap_or(&0.0);
-            let cosine = *c.doubles.get(2).unwrap_or(&1.0);
+            let sine = *doubles.get(1).unwrap_or(&0.0);
+            let cosine = *doubles.get(2).unwrap_or(&1.0);
             let radius = norm3(major) * LEN_TO_MM;
             (radius > f64::EPSILON).then_some(())?;
             let ref_direction = direction(major)?;
@@ -199,21 +234,21 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             }
         }
         "sphere" => {
-            let signed = *c.doubles.first()?;
+            let signed = *doubles.first()?;
             Some((
                 SolvedSurfaceGeometry::Sphere(SphereSurface::new(
                     FinitePoint3::new(scale_point(origin))?,
-                    frame(*c.vectors.get(1)?, *c.vectors.first()?)?,
+                    frame(*vectors.get(1)?, *vectors.first()?)?,
                     NonZeroLength::new(signed * LEN_TO_MM)?,
                 )),
                 false,
             ))
         }
         "torus" => {
-            let axis = *c.vectors.first()?;
-            let ref_direction = *c.vectors.get(1)?;
-            let major = *c.doubles.first()?;
-            let minor = *c.doubles.get(1)?;
+            let axis = *vectors.first()?;
+            let ref_direction = *vectors.get(1)?;
+            let major = *doubles.first()?;
+            let minor = *doubles.get(1)?;
             Some((
                 SolvedSurfaceGeometry::Torus(TorusSurface::new(
                     FinitePoint3::new(scale_point(origin))?,
@@ -250,16 +285,8 @@ pub(crate) fn coedge_pcurve_ref(record: &Record) -> Option<i64> {
     }
 }
 
-pub(super) fn is_vertex_record(record: &Record) -> bool {
-    matches!(record.head(), "vertex" | "tvertex")
-}
-
 pub(super) fn is_edge_record(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
-}
-
-pub(super) fn is_coedge_record(record: &Record) -> bool {
-    matches!(record.head(), "coedge" | "tcoedge")
 }
 
 pub(super) fn tolerant_coedge_extension(record: &Record) -> Option<TolerantCoedgeExtension> {
@@ -362,6 +389,7 @@ pub(super) fn tolerant_coedge_extension(record: &Record) -> Option<TolerantCoedg
 /// Carrier heads remain known even when no active topology references that
 /// particular record. Reachability determines transfer; it does not turn an
 /// unreferenced carrier into an application/refinement record.
+#[cfg(test)]
 pub(super) fn is_known_record_head(head: &str) -> bool {
     matches!(
         head,
@@ -448,18 +476,20 @@ pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
 }
 
 fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry> {
-    let base = *carrier.positions.first()?;
+    let base = carrier.first_position()?;
+    let vectors = carrier.vectors();
+    let doubles = carrier.doubles();
     match rec.head() {
         "straight" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::new(
                 FinitePoint3::new(scale_point(base))?,
-                direction(*carrier.vectors.first()?)?,
+                direction(*vectors.first()?)?,
             ),
         ))),
         "ellipse" => {
-            let axis = *carrier.vectors.first()?;
-            let reference = *carrier.vectors.get(1)?;
-            let ratio = *carrier.doubles.first()?;
+            let axis = *vectors.first()?;
+            let reference = *vectors.get(1)?;
+            let ratio = *doubles.first()?;
             let major_radius = norm3(reference) * LEN_TO_MM;
             let center = FinitePoint3::new(scale_point(base))?;
             let conic_frame = frame(axis, reference)?;
@@ -505,6 +535,7 @@ pub(crate) fn carrier_cache_reversed(records: &[Record], curve: &Record) -> bool
     let (mut forward, mut reversed) = (false, false);
     for (_, sense) in records
         .iter()
+        .map(AsRef::as_ref)
         .filter_map(edge_curve_sense)
         .filter(|(edge_curve, _)| *edge_curve == index)
     {
@@ -1086,8 +1117,11 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
             _ => None,
         })
         .collect::<FastMap<_, _>>();
+    if domains.is_empty() {
+        return Ok(());
+    }
     for edge in &mut out.edges {
-        let Some([mut start, mut end]) = edge.param_range().map(FiniteVector::get) else {
+        let Some([orig_start, orig_end]) = edge.param_range().map(FiniteVector::get) else {
             continue;
         };
         let Some([first, last]) = edge.curve().and_then(|curve| domains.get(curve.as_str())) else {
@@ -1095,15 +1129,19 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
         };
         let tolerance = (last * 0.5 - first * 0.5).abs()
             * (2.0 * EPS_GEOMETRY_CLAMP_EDGE_RANGES_TO_CARRIER_DOMAINS_E9);
+        let mut start = orig_start;
+        let mut end = orig_end;
         if start < *first && *first - start <= tolerance {
             start = *first;
         }
         if end > *last && end - *last <= tolerance {
             end = *last;
         }
-        edge.carrier =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some([start, end]))
-                .map_err(cadmpeg_core::CodecError::malformed)?;
+        if start != orig_start || end != orig_end {
+            edge.carrier =
+                cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some([start, end]))
+                    .map_err(cadmpeg_core::CodecError::malformed)?;
+        }
     }
     Ok(())
 }
@@ -1141,19 +1179,51 @@ pub fn faced_body_kind<'a>(
     }
 }
 
+pub(super) fn collapsed_edges_dense(
+    records: &[impl AsRef<Record>],
+    view: &super::dense::RecordTableView,
+    reach: &super::dense::ReachableBits,
+    id_cache: &mut super::dense::IdCache,
+) -> FastSet<EdgeId> {
+    let mut collapsed = FastSet::default();
+    for &pos in &view.edges {
+        let canon = view.canon_pos(pos);
+        if !reach.has(canon, super::dense::R_EDGE) {
+            continue;
+        }
+        let record = records[pos].as_ref();
+        let (Some(start), Some(end)) = (view.ref_at(pos, record, 3), view.ref_at(pos, record, 5))
+        else {
+            continue;
+        };
+        let point_carrier = match view.chunk(pos, record, 8) {
+            Some(Token::Ref(curve)) if *curve < 0 => true,
+            Some(Token::Ref(curve)) => view.pos_of(*curve).is_some_and(|c_pos| {
+                view.kinds[c_pos] == super::dense::RecordKind::DegenerateCurve
+            }),
+            _ => false,
+        };
+        if start == end && point_carrier {
+            collapsed.insert(EdgeId::from(id_cache.for_pos(canon, view.indices[pos])));
+        }
+    }
+    collapsed
+}
+
 /// Kept edges that collapse to one point: both vertex references name the
 /// same vertex and the curve reference is null or names a `degenerate_curve`.
 ///
 /// An undecoded curve also leaves the neutral edge without a carrier, so the
 /// test reads the native curve reference.
+#[cfg(test)]
 pub(super) fn collapsed_edges(
-    records: &[Record],
-    by_index: &HashMap<i64, &Record>,
+    records: &[impl AsRef<Record>],
+    by_index: &FastMap<i64, &Record>,
     kept_edges: &FastSet<i64>,
     format: IdFormat,
 ) -> Result<FastSet<EdgeId>, cadmpeg_core::CodecError> {
     let mut collapsed = FastSet::default();
-    for record in records {
+    for record in records.iter().map(AsRef::as_ref) {
         if !is_edge_record(record) {
             continue;
         }
@@ -1174,7 +1244,7 @@ pub(super) fn collapsed_edges(
             _ => false,
         };
         if start == end && point_carrier {
-            collapsed.insert(EdgeId::from(id(format, index)));
+            collapsed.insert(EdgeId::from(super::id(format, index)));
         }
     }
     Ok(collapsed)
@@ -1184,20 +1254,29 @@ pub(super) fn collapsed_edges(
 /// `edge` record whose curve reference is null and whose two vertex
 /// references are identical collapses to that vertex
 /// ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
-pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], format: IdFormat) {
-    let point_edges = records
-        .iter()
-        .filter(|record| {
-            record.head() == "edge"
-                && matches!(record.tokens.get(8), Some(Token::Ref(curve)) if *curve < 0)
-                && record.ref_at(3).is_some()
-                && record.ref_at(3) == record.ref_at(5)
-        })
-        .filter_map(|record| {
-            let index = i64::try_from(record.index).ok()?;
-            Some((EdgeId::from(id(format, index)), (index, record.index)))
-        })
-        .collect::<FastMap<_, _>>();
+pub(super) fn attach_point_edge_carriers_dense(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &super::dense::RecordTableView,
+    id_cache: &mut super::dense::IdCache,
+    format: IdFormat,
+) {
+    let mut point_edges: FastMap<EdgeId, (i64, usize)> = FastMap::default();
+    for &pos in &view.edges {
+        if view.kinds[pos] != super::dense::RecordKind::Edge {
+            continue;
+        }
+        let record = records[pos].as_ref();
+        if matches!(record.tokens.get(8), Some(Token::Ref(curve)) if *curve < 0) {
+            if let Some(start) = view.ref_at(pos, record, 3) {
+                if Some(start) == view.ref_at(pos, record, 5) {
+                    let index = view.indices[pos];
+                    let edge_id = EdgeId::from(id_cache.for_pos(view.canon_pos(pos), index));
+                    point_edges.insert(edge_id, (index, record.index));
+                }
+            }
+        }
+    }
     if point_edges.is_empty() {
         return;
     }
@@ -1246,88 +1325,102 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
-    let mut shell_bodies = FastMap::default();
+    if out.bodies.is_empty() {
+        return;
+    }
+    let body_count = out.bodies.len();
+    let mut body_ordinals = FastMap::with_capacity_and_hasher(
+        body_count,
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
+    for (ord, body) in out.bodies.iter().enumerate() {
+        body_ordinals.insert(&body.id, ord);
+    }
+    let mut shell_bodies = FastMap::with_capacity_and_hasher(
+        out.shells.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for region in &out.regions {
-        for shell in region.stated_shells() {
-            shell_bodies.insert(shell, &region.body);
+        if let Some(&body_ord) = body_ordinals.get(&region.body) {
+            for shell in region.stated_shells() {
+                shell_bodies.insert(shell, body_ord);
+            }
         }
     }
-    let mut body_has_faces = FastSet::default();
-    let mut body_has_wires = FastSet::default();
-    let mut face_bodies = FastMap::default();
+    let mut body_has_faces = vec![false; out.bodies.len()];
+    let mut body_has_wires = vec![false; out.bodies.len()];
+    let mut body_has_bounded_faces = vec![false; out.bodies.len()];
+    let mut body_uses: Vec<Vec<(&EdgeId, Sense)>> = vec![Vec::new(); out.bodies.len()];
+
     for shell in &out.shells {
-        let Some(body) = shell_bodies.get(&shell.id).copied() else {
-            continue;
-        };
-        if !shell.members.is_empty() {
-            body_has_wires.insert(body);
+        if let Some(&body_ord) = shell_bodies.get(&shell.id) {
+            if !shell.members.is_empty() {
+                body_has_wires[body_ord] = true;
+            }
         }
     }
+    let mut face_bodies = FastMap::with_capacity_and_hasher(
+        out.faces.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for face in &out.faces {
-        let Some(body) = shell_bodies.get(&face.shell).copied() else {
-            continue;
-        };
-        body_has_faces.insert(body);
-        face_bodies.insert(&face.id, body);
+        if let Some(&body_ord) = shell_bodies.get(&face.shell) {
+            body_has_faces[body_ord] = true;
+            face_bodies.insert(&face.id, body_ord);
+        }
     }
-    // A single-sided face without loops covers a whole closed surface (a
-    // full sphere or torus), so it bounds a volume by itself. On a plane,
-    // cylinder, or cone it is stated partial, and its sidedness is still the
-    // source's only statement about the volume: it has no edge to close. A
-    // body bounded only by such faces is a solid; any other face needs its
-    // edges closed.
     let double_sided = out
         .face_sidedness
         .iter()
         .filter(|sidedness| sidedness.containment.is_some())
         .map(|sidedness| &sidedness.face)
         .collect::<FastSet<_>>();
-    let mut body_has_bounded_faces = FastSet::default();
-    let mut loop_bodies = FastMap::default();
+    let mut loop_bodies = FastMap::with_capacity_and_hasher(
+        out.loops.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for face in &out.faces {
-        let Some(body) = face_bodies.get(&face.id).copied() else {
+        let Some(&body_ord) = face_bodies.get(&face.id) else {
             continue;
         };
         let loopless = face.loops.stated().next().is_none();
         if !loopless || double_sided.contains(&face.id) {
-            body_has_bounded_faces.insert(body);
+            body_has_bounded_faces[body_ord] = true;
         }
         for loop_id in face.loops.stated() {
-            loop_bodies.insert(loop_id, body);
+            loop_bodies.insert(loop_id, body_ord);
         }
     }
-    let mut coedge_bodies = FastMap::default();
+    let mut coedge_bodies = FastMap::with_capacity_and_hasher(
+        out.coedges.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for loop_ in &out.loops {
-        let Some(body) = loop_bodies.get(&loop_.id).copied() else {
+        let Some(&body_ord) = loop_bodies.get(&loop_.id) else {
             continue;
         };
         for coedge in loop_.coedges() {
-            coedge_bodies.insert(coedge, body);
+            coedge_bodies.insert(coedge, body_ord);
         }
     }
-    let mut body_uses = FastMap::<_, Vec<(&EdgeId, Sense)>>::default();
     for coedge in &out.coedges {
-        if let Some(body) = coedge_bodies.get(&coedge.id).copied() {
-            body_uses
-                .entry(body)
-                .or_default()
-                .push((&coedge.edge, coedge.sense));
+        if let Some(&body_ord) = coedge_bodies.get(&coedge.id) {
+            body_uses[body_ord].push((&coedge.edge, coedge.sense));
         }
     }
-    for body in &mut out.bodies {
-        if !body_has_faces.contains(&body.id) {
+    for (ord, body) in out.bodies.iter_mut().enumerate() {
+        if !body_has_faces[ord] {
             body.kind = BodyKind::Wire;
             continue;
         }
-        if body_has_wires.contains(&body.id) {
+        if body_has_wires[ord] {
             body.kind = BodyKind::General;
             continue;
         }
-        body.kind = if body_has_bounded_faces.contains(&body.id) {
-            faced_body_kind(
-                body_uses.get(&body.id).into_iter().flatten().copied(),
-                |edge| collapsed.contains(edge),
-            )
+        body.kind = if body_has_bounded_faces[ord] {
+            faced_body_kind(body_uses[ord].iter().copied(), |edge| {
+                collapsed.contains(edge)
+            })
         } else {
             BodyKind::Solid
         };
@@ -1378,7 +1471,7 @@ mod analytic_surface_tests {
         );
         {
             let carrier = collect_carrier(&record);
-            assert_eq!(carrier.doubles, [1.0, 0.0, 1.0, 7.0]);
+            assert_eq!(carrier.doubles(), [1.0, 0.0, 1.0, 7.0]);
             let (surface, _) = decode_surface(&record).unwrap();
             assert!(matches!(
                 surface,

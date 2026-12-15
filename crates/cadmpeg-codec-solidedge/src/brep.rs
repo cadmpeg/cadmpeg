@@ -121,6 +121,8 @@ fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
 }
 /// The key of the attribute definition that holds the role string of a body.
 const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
+/// The role number of a design body.
+const ROLE_DESIGN: u32 = 86;
 /// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
 
@@ -167,7 +169,7 @@ fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
-/// attribute on `body` (`docs/formats/solidedge.md` §8.1).
+/// attribute on `body` (`docs/formats/solidedge.md` §10.1).
 fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)
         .into_iter()
@@ -538,15 +540,15 @@ struct FaceRead {
 }
 
 /// The document of one partition, and the `res_linear` (metres) that each of
-/// its bodies stores. `displays` maps a body identifier to its display state
-/// (§8.2); a body whose identifier it does not name has no stated display
-/// state.
+/// its bodies stores. `displays` maps a body identifier to its body entry
+/// (§10.2); a body whose identifier it does not name has no stated display
+/// state or name.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
-    displays: &BTreeMap<u32, bool>,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -589,9 +591,29 @@ pub(crate) fn project(
         }
         // CADIR states no construction role for a body. The role stays in the
         // loss so that a consumer does not read the body as design geometry.
-        if body_role(&nodes, body.index()) == Some(ROLE_CONSTRUCTION) {
+        let role = body_role(&nodes, body.index());
+        if let Some(number) =
+            role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
+        {
+            losses.push(
+                SolidEdgeLossCode::BodyRoleAssumed
+                    .note(format!("body role {number} is read as design geometry")),
+            );
+        }
+        if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
                 "the body of node {} is a construction body, not design geometry",
+                body.index()
+            )));
+        }
+        let entry =
+            body_identifier(&nodes, body.index()).and_then(|identifier| displays.get(&identifier));
+        let name = entry
+            .and_then(|entry| entry.name.clone())
+            .filter(|name| !name.is_empty());
+        if name.is_some() {
+            losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
+                "the PartsLiteData body name of the body of node {} is read as the body name, not the display name",
                 body.index()
             )));
         }
@@ -599,10 +621,9 @@ pub(crate) fn project(
             id: body_id(stream, body.index()),
             kind: body_kind,
             transform: None,
-            name: None,
+            name,
             color: None,
-            visible: body_identifier(&nodes, body.index())
-                .and_then(|identifier| displays.get(&identifier).copied()),
+            visible: entry.map(|entry| entry.displayed),
             unstated: None,
         });
         let mut candidates = Vec::new();
@@ -880,9 +901,8 @@ pub(crate) fn project(
             });
             continue;
         };
-        if node.kind() == kind::SWEPT_SURF
-            && swept_surface(&nodes, &mut ir, &mut emitted, stream, surface, node)?
-        {
+        if node.kind() == kind::SWEPT_SURF {
+            swept_surface(&nodes, &mut ir, &mut emitted, stream, surface, node, losses)?;
             continue;
         }
         let geometry = geometry::surface(&nodes, node).unwrap_or_else(|| {
@@ -1407,11 +1427,13 @@ fn drop_unused_surfaces(
     }
 }
 
-/// A `SWEPT_SURF` with a null scale as the linear sweep of its section curve
-/// along its unit direction, at unit parameter speed. The section curve joins
-/// the model when no edge has introduced it yet. A stated scale, a section
-/// that has no curve carrier, or a degenerate sweep vector leaves the surface
-/// unsolved.
+/// A `SWEPT_SURF` as the linear sweep of its section curve along its unit
+/// direction, at unit parameter speed. The section curve joins the model when
+/// no edge has introduced it yet. A finite non-null `scale` uses that same
+/// linear sweep reading and charges `surface.swept-scale-assumed` (DR-1053). A
+/// non-finite or unreadable `scale`, a missing, unresolved, or unsupported
+/// section curve, or an unreadable, non-unit, or degenerate sweep vector keeps
+/// an unknown carrier with a specific loss.
 fn swept_surface(
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
@@ -1419,43 +1441,141 @@ fn swept_surface(
     stream: u32,
     index: u32,
     node: Node<'_>,
-) -> Result<bool, CodecError> {
-    let (Some(section), Some(direction)) = (ptr(node, "section"), node.vector("sweep")) else {
-        return Ok(false);
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let owner = surface_id(stream, index);
+    let push_unknown = |ir: &mut CadIr, losses: &mut Vec<LossNote>, note: LossNote| {
+        losses.push(note);
+        ir.geometry.surfaces.push(Surface {
+            id: owner.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: None,
+        });
     };
-    // A null scale leaves the sweep parameter equal to the distance along the
-    // unit direction. The role of a stated scale is open (DR-1053), so such a
-    // surface keeps an unsupported carrier.
-    if node.is_null("scale") != Some(true) {
-        return Ok(false);
-    }
-    let curve = curve_id(stream, section);
-    if !emitted.curves.contains_key(&curve) {
-        let Some(geometry) = nodes
-            .get(&section)
-            .and_then(|section| geometry::curve(nodes, *section))
-        else {
-            return Ok(false);
-        };
-        emitted.push_curve(
+
+    let stated_scale = match (node.is_null("scale"), node.real("scale")) {
+        (Some(true), _) => false,
+        (Some(false), Some(scale)) if scale.is_finite() => true,
+        _ => {
+            push_unknown(
+                ir,
+                losses,
+                SolidEdgeLossCode::SurfaceSweptScaleUnsupported.note(format!(
+                    "SWEPT_SURF surface node {index} has a non-finite or unreadable scale"
+                )),
+            );
+            return Ok(());
+        }
+    };
+
+    let Some(raw_sweep) = node.vector("sweep") else {
+        push_unknown(
             ir,
-            Curve {
-                id: curve.clone(),
-                geometry,
-                parameter_range: None,
-                source_object: None,
-            },
+            losses,
+            SolidEdgeLossCode::SurfaceSweptVectorUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} states no sweep vector"
+            )),
         );
-    }
+        return Ok(());
+    };
+    let sweep_vec = cadmpeg_ir::math::Vector3::new(raw_sweep[0], raw_sweep[1], raw_sweep[2]);
+    let Some(unit_sweep) = cadmpeg_ir::units::SumSquaresUnitVector3::new(sweep_vec) else {
+        let reason = if !sweep_vec.is_finite() {
+            "non-finite"
+        } else if sweep_vec.norm() <= f64::EPSILON {
+            "degenerate"
+        } else {
+            "non-unit"
+        };
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceSweptVectorUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} has a {reason} sweep vector"
+            )),
+        );
+        return Ok(());
+    };
+
+    let Some(section) = ptr(node, "section") else {
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} states no section curve"
+            )),
+        );
+        return Ok(());
+    };
+    let Some(section_node) = nodes.get(&section).copied() else {
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} names section curve node {section} that does not resolve"
+            )),
+        );
+        return Ok(());
+    };
+
+    let curve = curve_id(stream, section);
+    let pending_curve = if let Some(existing) = emitted.curve(ir, &curve) {
+        if matches!(
+            existing.geometry.solved(),
+            Some(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            push_unknown(
+                ir,
+                losses,
+                SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
+                    "SWEPT_SURF surface node {index} section curve node type {} has an unsupported carrier",
+                    section_node.kind()
+                )),
+            );
+            return Ok(());
+        }
+        None
+    } else {
+        let Some(geometry) = geometry::curve(nodes, section_node) else {
+            push_unknown(
+                ir,
+                losses,
+                SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
+                    "SWEPT_SURF surface node {index} section curve node type {} has an unsupported carrier",
+                    section_node.kind()
+                )),
+            );
+            return Ok(());
+        };
+        Some(Curve {
+            id: curve.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        })
+    };
+
     let Ok(definition) =
         cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-            curve,
-            cadmpeg_ir::math::Vector3::new(direction[0], direction[1], direction[2]),
+            curve.clone(),
+            *unit_sweep.as_raw(),
         )
     else {
-        return Ok(false);
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceSweptVectorUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} has a degenerate sweep vector"
+            )),
+        );
+        return Ok(());
     };
-    let owner = surface_id(stream, index);
+
+    let pushed_curve = pending_curve.is_some();
+    if let Some(pending) = pending_curve {
+        emitted.push_curve(ir, pending);
+    }
+
     let construction = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "surface-construction"),
         (u64::from(stream) << 32) | u64::from(index),
@@ -1481,12 +1601,29 @@ fn swept_surface(
                 None,
             ),
         )?;
-    if admitted.is_err() {
-        // The surface keeps an unsupported carrier.
+    if let Err(error) = admitted {
         ir.geometry.surfaces.pop();
-        return Ok(false);
+        if pushed_curve {
+            ir.geometry.curves.pop();
+            emitted.curves.remove(&curve);
+        }
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} construction is not admitted: {error}"
+            )),
+        );
+        return Ok(());
     }
-    Ok(true)
+    if stated_scale {
+        losses.push(
+            SolidEdgeLossCode::SurfaceSweptScaleAssumed.note(
+                "SWEPT_SURF stated scale is assumed not to scale the sweep parameter (DR-1053)",
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// The vertex that bounds a vertexless ring edge. Parasolid states a closed
@@ -1668,15 +1805,23 @@ fn periodic_range([start, end]: [f64; 2], lower: f64, period: f64) -> [f64; 2] {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_id, edge_id, periodic_range, point_id, role_number, trim_edges, vertex_id};
+    use super::{
+        curve_id, edge_id, periodic_range, point_id, role_number, swept_surface, trim_edges,
+        vertex_id, Emitted,
+    };
+    use crate::geometry::Nodes;
+    use crate::loss::SolidEdgeLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::report::loss::LossNote;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
+    use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
+    use std::ops::Range;
 
     #[test]
     fn closed_edge_on_a_nonperiodic_carrier_trims_without_failing() {
@@ -1744,5 +1889,110 @@ mod tests {
             [0.0, FRAC_PI_2]
         );
         assert_eq!(periodic_range([-1.0e-17, TAU], 0.0, TAU), [0.0, TAU]);
+    }
+
+    struct SweptFields {
+        section: Range<usize>,
+        sweep: usize,
+        scale: Range<usize>,
+    }
+
+    fn decode_swept_case(patch: impl FnOnce(&mut [u8], SweptFields)) -> (CadIr, Vec<LossNote>) {
+        let mut partition = crate::test_support::swept_ring_partition(-3.14158e13);
+        let fields = {
+            let records = PrimaryRecords::read(&partition)
+                .expect("header")
+                .expect("partition");
+            let swept = records
+                .nodes()
+                .find(|node| node.kind() == kind::SWEPT_SURF)
+                .expect("swept node");
+            SweptFields {
+                section: swept.field_range("section").expect("section field"),
+                sweep: swept.field_range("sweep").expect("sweep field").start,
+                scale: swept.field_range("scale").expect("scale field"),
+            }
+        };
+        patch(&mut partition, fields);
+        let records = PrimaryRecords::read(&partition)
+            .expect("header")
+            .expect("partition");
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let node = nodes[&5];
+        let mut ir = CadIr::empty();
+        let mut emitted = Emitted::default();
+        let mut losses = Vec::new();
+        swept_surface(&nodes, &mut ir, &mut emitted, 0, 5, node, &mut losses)
+            .expect("swept_surface");
+        (ir, losses)
+    }
+
+    #[test]
+    fn swept_surface_solves_null_and_finite_scale_and_rejects_invalid_fields() {
+        let (ir, losses) = decode_swept_case(|_, _| {});
+        assert_eq!(ir.geometry.surfaces.len(), 1);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        assert_eq!(ir.geometry.curves.len(), 1);
+        assert!(losses.is_empty());
+
+        for scale in [0.0_f64, 0.02, -1.5] {
+            let (ir, losses) = decode_swept_case(|bytes, fields| {
+                bytes[fields.scale].copy_from_slice(&scale.to_be_bytes());
+            });
+            assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                SolidEdgeLossCode::SurfaceSweptScaleAssumed.note("").code
+            );
+        }
+
+        for scale in [f64::NAN, f64::INFINITY] {
+            let (ir, losses) = decode_swept_case(|bytes, fields| {
+                bytes[fields.scale].copy_from_slice(&scale.to_be_bytes());
+            });
+            assert!(ir.geometry.procedural_surfaces.is_empty());
+            assert!(ir.geometry.curves.is_empty());
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                SolidEdgeLossCode::SurfaceSweptScaleUnsupported
+                    .note("")
+                    .code
+            );
+        }
+
+        for vector in [[0.0_f64, 0.0, 0.0], [f64::NAN, 0.0, 0.0], [0.0, 0.0, 2.0]] {
+            let (ir, losses) = decode_swept_case(|bytes, fields| {
+                for (slot, value) in vector.into_iter().enumerate() {
+                    let offset = fields.sweep + slot * 8;
+                    bytes[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+                }
+            });
+            assert!(ir.geometry.procedural_surfaces.is_empty());
+            assert!(ir.geometry.curves.is_empty());
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                SolidEdgeLossCode::SurfaceSweptVectorUnsupported
+                    .note("")
+                    .code
+            );
+        }
+
+        for target in [1u16, 999u16, 2u16] {
+            let (ir, losses) = decode_swept_case(|bytes, fields| {
+                bytes[fields.section].copy_from_slice(&target.to_be_bytes());
+            });
+            assert!(ir.geometry.procedural_surfaces.is_empty());
+            assert!(ir.geometry.curves.is_empty());
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                SolidEdgeLossCode::SurfaceSweptSectionUnsupported
+                    .note("")
+                    .code
+            );
+        }
     }
 }

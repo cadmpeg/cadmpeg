@@ -6,7 +6,7 @@ use crate::bytes::lp_utf16_bounded;
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
-use crate::design::decode::sketch::next_indexed_record_offset_with_index;
+use crate::metastream::next_indexed_record_offset_with_index;
 
 use crate::ids;
 use crate::records::{
@@ -300,7 +300,7 @@ fn parse_canvas_layout(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::parse_canvas_image;
     use cadmpeg_core::serde_erase::json;
 
@@ -315,7 +315,7 @@ mod tests {
         bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
     }
 
-    fn fixture() -> (
+    pub(crate) fn fixture() -> (
         Vec<u8>,
         crate::records::feature::scope::DesignParameterScope,
     ) {

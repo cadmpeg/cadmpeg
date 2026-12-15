@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::design::ops::sketch::{
-    AngleSector, DefiningRole, DerivationMode, DistanceAxis, EntityForm, Planar, SlotKind,
-    SolveState, Spatial, TextAlign,
+    AngleSector, DefiningRole, DerivationMode, DistanceAxis, EntityForm, Planar, SketchLoop,
+    SlotKind, SolveState, Spatial, TextAlign,
 };
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
 
@@ -20,12 +20,13 @@ fn source(name: &str) -> std::path::PathBuf {
 /// tagged enum is its `kind` alone and refuses a stated `value`.
 #[test]
 fn every_adjacent_unit_variant_refuses_a_stated_value() {
-    let readers: [(&'static str, Reader); 8] = [
+    let readers: [(&'static str, Reader); 9] = [
         ("AngleSector", reads::<AngleSector>),
         ("DefiningRole", reads::<DefiningRole>),
         ("DerivationMode", reads::<DerivationMode>),
         ("DistanceAxis", reads::<DistanceAxis<Planar>>),
         ("EntityForm", reads::<EntityForm<Spatial>>),
+        ("SketchLoop", reads::<SketchLoop>),
         ("SlotKind", reads::<SlotKind>),
         ("SolveState", reads::<SolveState>),
         ("TextAlign", reads::<TextAlign>),

@@ -14,6 +14,9 @@
 //! resolve an instance's placement, visibility, and colour. They read any
 //! document.
 //!
+//! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
+//! the history, dependency edges, and states for read-only queries.
+//!
 //! The edit helpers are the methods of an [`Editor`], which
 //! [`CadIr::edit`](crate::CadIr::edit) returns over a document with the
 //! findings validation reports on it. Each changes one canonical fact and keeps
@@ -52,10 +55,12 @@ mod tests;
 
 use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
+use crate::design::expr::Node;
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{ContainerId, ParameterProgramId};
 use crate::design::refs::Member;
+use crate::design::units::ValueKind;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
@@ -64,8 +69,30 @@ use crate::report::Severity;
 use crate::CadIr;
 
 pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
+pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
+pub(crate) use history::ContainerOrder;
+pub use history::{DependencyEdgeKind, DependencyNode};
+
+/// Whether a decoded parameter expression type-checks against its declared
+/// kind (§5.13). Each reference must have a known neutral kind. No cache is
+/// required, and this check does not evaluate the expression.
+#[must_use]
+pub fn parameter_expression_matches<'a>(
+    node: &Node<ParameterRef>,
+    kind: &ValueKind,
+    kind_of: &dyn Fn(&ParameterRef) -> Option<&'a ValueKind>,
+) -> bool {
+    check_types(node, ExpressionSite::Parameter, &|reference| {
+        kind_of(reference)
+            .and_then(Type::of_kind)
+            .ok_or_else(|| "the reference has no neutral kind".to_owned())
+    })
+    .and_then(|found| kind_type(kind, found))
+    .is_ok()
+}
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

@@ -99,11 +99,6 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
-/// The fit tolerance, in millimetres, of the cache the decoded blend holds.
-fn blend_cache_fit_tolerance(body: &[u8]) -> Option<f64> {
-    blend_cache(body).fit_tolerance
-}
-
 /// The decoded blend's cache and the losses that report on it.
 struct DecodedBlend {
     /// The fit tolerance of the cache.
@@ -205,11 +200,14 @@ fn a_blend_along_an_intersection_chart_solves_its_cache_on_the_chart() {
 }
 
 #[test]
-fn a_blend_on_a_sweep_that_no_face_carries_has_no_cache() {
-    assert_eq!(
-        blend_cache_fit_tolerance(&blend_on_swept_wall_body(false, 0.0)),
-        None
-    );
+fn a_blend_on_a_hidden_sweep_uses_the_blend_boundary_for_its_extent() {
+    let blend = blend_cache(&blend_on_swept_wall_body(false, 0.0));
+    let tolerance = blend
+        .fit_tolerance
+        .expect("the hidden wall spans the ball contacts");
+    assert!(tolerance < 1.0e-5);
+    assert_eq!(blend.unsolved, None);
+    assert_eq!(blend.approximate, None);
 }
 
 #[test]
@@ -220,7 +218,18 @@ fn a_blend_cache_within_the_vertex_floor_is_kept_with_its_miss() {
         .expect("a 0.5 um miss is the same branch");
     assert!(fit_tolerance >= 4.0e-4, "{fit_tolerance}");
     assert!(fit_tolerance <= 6.0e-4, "{fit_tolerance}");
-    assert_eq!(blend.approximate, None, "a 0.5 um miss is within 1e-3 mm");
+    let message = blend.approximate.expect("the boundary miss is reported");
+    let deviation: f64 = message
+        .split("misses a face vertex by ")
+        .nth(1)
+        .unwrap()
+        .split(" mm")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((deviation - 5.0e-4).abs() <= 1.0e-9);
+    assert!(message.contains("boundary check tolerance"), "{message}");
 }
 
 #[test]

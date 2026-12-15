@@ -441,7 +441,10 @@ fn box_hole_history_adds_a_through_hole_sketch_on_the_top_face() {
     assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
     let Picks::Named(points) = (match &hole.positions {
         cadmpeg_ir::design::ops::dressup::HolePositions::Points { points, .. } => &points.picks,
-        other @ cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_) => panic!("{other:?}"),
+        other @ (cadmpeg_ir::design::ops::dressup::HolePositions::Placed(_)
+        | cadmpeg_ir::design::ops::dressup::HolePositions::PointsAndPlaced { .. }) => {
+            panic!("{other:?}")
+        }
     }) else {
         panic!("named position");
     };
@@ -944,6 +947,7 @@ mod synthetic {
                     12,
                     "H1",
                     Operation::Hole {
+                        head: None,
                         sketch: 1,
                         diameter: 0,
                         end: End::ThroughAll,
@@ -960,6 +964,7 @@ mod synthetic {
                 ),
             ],
             indexed: std::collections::BTreeMap::new(),
+            first_unread: None,
             losses: Vec::new(),
         }
     }
@@ -1096,6 +1101,120 @@ mod synthetic {
                     && loss.message.contains(name)),
                 "{name}: {losses:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_initial_extrusion_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.features.push(feature(
+            30,
+            "E",
+            Operation::Extrude {
+                sketch: 1,
+                end: End::Blind(0),
+                reversed: false,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+            panic!("extrusion");
+        };
+        assert_eq!(
+            extrude.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
+    fn an_extrusion_after_an_unread_state_states_no_boolean() {
+        let mut h = history();
+        h.features.truncate(2);
+        // A state between the sketch and the extrusion did not read: it may
+        // have made the body that the extrusion joins or cuts.
+        h.first_unread = Some(2);
+        h.features.push(feature(
+            30,
+            "E",
+            Operation::Extrude {
+                sketch: 1,
+                end: End::Blind(0),
+                reversed: false,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.output.boolean, None);
+    }
+
+    #[test]
+    fn the_initial_revolution_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.parameters[0].kind = ParameterKind::Angle;
+        h.features.push(feature(
+            30,
+            "R",
+            Operation::Revolve {
+                sketch: 1,
+                axis_origin: [0.0; 3],
+                axis_direction: [0.0, 0.0, 1.0],
+                axis_feature: None,
+                angle: 0,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Revolve(revolve) = operation(&ir, "R") else {
+            panic!("revolution");
+        };
+        assert_eq!(
+            revolve.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
+    fn chamfer_distance_forms_keep_parameters_and_native_controls() {
+        use cadmpeg_ir::design::ops::dressup::ChamferSize;
+        for (second, angle, form) in [("$", "$", 0), ("#11", "$", 1), ("$", "#12", 2)] {
+            let text = format!(
+                "HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+                #1=DESIGNPARTSTATECONTEXT((#2),#2);
+                #2=DESIGNSTATE('C',1,#3,.T.,$,$,$,$,$);
+                #3=CHAMFERDDOPERATION((),(#4),#10,{second},{angle},.F.,.F.,3);
+                #4=OPERATIONTARGETPROXY($,#5,0,0,3,0);
+                #5=TOPOLOGYSIGNATURE('#0');
+                #10=DOUBLEPARAMETER('A','',$,$,$,0,$,$,$,$,$,0.4);
+                #11=DOUBLEPARAMETER('B','',$,$,$,0,$,$,$,$,$,0.2);
+                #12=ANGLEPARAMETER('T','',$,$,$,0,$,$,$,$,$,#13);
+                #13=ANGLEUV(0.6); ENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let h = crate::history::read(&part).unwrap().unwrap();
+            let (ir, losses) = project_of(&h);
+            let FeatureOperation::Chamfer(chamfer) = operation(&ir, "C") else {
+                panic!("chamfer");
+            };
+            let size = chamfer.sets[0].size.as_ref().unwrap();
+            assert!(matches!(
+                (form, size),
+                (0, ChamferSize::Distance(_))
+                    | (1, ChamferSize::Distances { .. })
+                    | (2, ChamferSize::DistanceAngle { .. })
+            ));
+            assert_eq!(h.parameters[0].value, 4.0);
+            assert!(chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("alibre:step-data-attributes")));
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == AlibreLossCode::HistoryChamferSettingsUnmapped.kind()));
         }
     }
 

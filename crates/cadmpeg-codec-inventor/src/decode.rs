@@ -678,6 +678,13 @@ fn decode_container<'a>(
             &feature_inventory.sheet_metal_flanges,
         )?;
     }
+    if !feature_inventory.sheet_metal_faces.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_sheet_metal_faces",
+            &feature_inventory.sheet_metal_faces,
+        )?;
+    }
     namespace.set_arena(
         ctx,
         "pm_dc_entity_style_links",
@@ -789,6 +796,8 @@ fn decode_container<'a>(
             annotation_records: kernel_annotations,
             unbounded_faces: kernel_unbounded_faces,
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("inventor"), kernel_brep)?;
     let history_framing = match &container.rse.active_carrier {
@@ -1281,6 +1290,33 @@ fn decode_container<'a>(
                 "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
             )));
         }
+        for segment in &container.rse.segments {
+            if segment.kind != crate::rse::SegmentKind::PmDc {
+                continue;
+            }
+            let Some(version) = segment.registry.map(|join| join.version_major) else {
+                continue;
+            };
+            if crate::pmdc::record_version_supported(version) {
+                continue;
+            }
+            let records = match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => {
+                        format!(
+                            "{} stored record(s)",
+                            table.records.len() + table.unread.len()
+                        )
+                    }
+                    crate::rse::RecordFrameState::Unavailable(_) => "unframed records".to_owned(),
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => "unframed records".to_owned(),
+            };
+            losses.push(InventorLossCode::RsePmDcVersionUnread.note(format!(
+                "PmDc segment {} has segment major version {version}, which has no record grammar; its {records}, with the feature timeline, sketches, and parameters, are retained unread.",
+                segment.pair.token.as_str()
+            )));
+        }
         if !segment_pairs.is_empty() {
             losses.push(InventorLossCode::RseSegmentPairUntyped.note(format!(
                 "Retained {} structurally paired RSe segment(s) without record semantics.",
@@ -1650,6 +1686,22 @@ fn decode_container<'a>(
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
+                if document.extended_lod_table_entries != 0 {
+                    losses.push(InventorLossCode::AssemblyLodTableUnattributed.note(format!(
+                        "Read {} extended level-of-detail table entries without neutral state semantics.",
+                        document.extended_lod_table_entries
+                    )));
+                }
+                let name_blocks = document
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.header_name.is_some())
+                    .count();
+                if name_blocks != 0 {
+                    losses.push(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.note(format!(
+                        "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
+                    )));
+                }
             }
             // An occurrence given up below has its one loss there.
             let mut kept = assembly_projection
@@ -1938,6 +1990,10 @@ fn decode_container<'a>(
             crate::coverage::PM_DC_SHEET_METAL_FLANGES,
             feature_inventory.sheet_metal_flanges.len(),
         ),
+        (
+            crate::coverage::PM_DC_SHEET_METAL_FACES,
+            feature_inventory.sheet_metal_faces.len(),
+        ),
     ];
     let mut coverage: cadmpeg_ir::report::decode::Coverage = coverage_entries
         .into_iter()
@@ -2014,7 +2070,14 @@ fn decode_container<'a>(
                 &mut state_unknowns,
                 losses,
             )?;
-            crate::design_v11::omissions::charge(ir, reads, &results, &joined, losses);
+            crate::design_v11::omissions::charge(
+                ir,
+                reads,
+                &results,
+                &joined,
+                &held_bodies,
+                losses,
+            );
             Ok(())
         })?;
     }
@@ -3008,6 +3071,7 @@ fn project_ufrx_occurrence(
         header_value: occurrence.header_value,
         title: occurrence.title.as_deref().map(str::to_owned),
         header_padding_words: occurrence.header_padding_words,
+        header_name: occurrence.header_name.clone(),
         prototype_document_id: occurrence
             .prototype_document_id
             .map(cadmpeg_ir::native::bytes::NativeBytes::from),

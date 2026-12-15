@@ -163,6 +163,7 @@ fn name_of(
             feature: Some(feature.clone()),
             from: Box::new(name),
             piece: discriminator(wall),
+            side: None,
         };
     }
     Some(name)
@@ -351,6 +352,7 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 
@@ -375,6 +377,7 @@ impl Selections {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
     }
 }

@@ -8,7 +8,7 @@ use crate::test_support::history::sldprt_with_keyword_classes;
 const ROOT: &str = "sldprt:model:product-definition#root";
 
 #[test]
-fn template_defaults_reference_the_projected_parameters_and_keep_the_native_operation() {
+fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="D2">0.31</Dimension><Dimension Name="Thickness">1.3mm</Dimension></Feature></Keywords>"#,
         &[("moTemplateSheetMetal_c", "Rule", 31)],
@@ -26,12 +26,23 @@ fn template_defaults_reference_the_projected_parameters_and_keep_the_native_oper
     let Some(Dimension::Parameter(radius)) = &rule.bend.radius else {
         panic!("parameter reference");
     };
-    for (id, name) in [(thickness, "Thickness"), (radius, "D1")] {
+    for (id, name, expected) in [(thickness, "Thickness", 1.3), (radius, "D1", 3.7)] {
         let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
         assert!(parameter
             .name
             .as_ref()
             .is_some_and(|stored| *stored == name));
+        assert_eq!(
+            parameter.kind,
+            Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                cadmpeg_ir::design::units::Quantity::LENGTH
+            ))
+        );
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value
+        else {
+            panic!("numeric length");
+        };
+        assert!((value.get() - expected).abs() < 1.0e-12);
     }
     let feature = ir
         .design
@@ -39,10 +50,35 @@ fn template_defaults_reference_the_projected_parameters_and_keep_the_native_oper
         .iter()
         .find(|feature| feature.native_ref.as_ref() == rule.native_ref.as_ref())
         .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
+        panic!("typed template");
+    };
     assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+        &sheet.kind,
+        cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
+        if id == &rule.id
     ));
+    for name in ["D1", "Thickness"] {
+        assert!(
+            sheet
+                .native_options
+                .keys()
+                .any(|key| key.as_str().ends_with(name)),
+            "template value {name} is stated"
+        );
+    }
+    // `D2` has no unit without a readable allowance form.
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
+            && loss.message.contains("native parameter D2")
+    }));
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetTemplateFieldsUnread.kind()
+    }));
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::FeatureNativeKindRetained.kind()
+    }));
+    crate::design_v11::tests::assert_no_design_findings(ir);
 }
 
 #[test]
@@ -53,6 +89,12 @@ fn a_template_without_defaults_states_no_rule() {
     ));
     let ir = decoded.ir();
     assert!(ir.design.sheet_metal_rules.is_empty());
+    assert!(ir.design.features.iter().all(|feature| {
+        !matches!(
+            feature.definition.operation,
+            FeatureOperation::SheetMetal(_)
+        )
+    }));
 }
 
 #[test]

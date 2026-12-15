@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    decode_slots, Binder, HistoricalRecordArchive, Slots, Statistics, MAX_HISTORY_BINDING_WORK,
-};
+use super::dense::DenseId;
+use super::{decode_slots, Binder, Slots, Statistics, MAX_HISTORY_BINDING_WORK};
+use crate::history_records::archive::HistoricalRecordArchive;
 use cadmpeg_asm::sab::{Record, Token};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use std::collections::BTreeMap;
 
 fn record(slot: i64, name: &str, tokens: Vec<Token>) -> Record {
@@ -194,7 +194,7 @@ fn compare_step(
         .map(|(&slot, record)| (slot, record.clone()))
         .collect();
     let versions_a: BTreeMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
-    let versions_a_fast: super::FastMap<i64, i64> =
+    let versions_a_fast: crate::history_records::fast_map::FastMap<i64, i64> =
         versions_a.iter().map(|(&k, &v)| (k, v)).collect();
     let mut versions_b = BTreeMap::new();
     for (&slot, record) in b {
@@ -206,7 +206,7 @@ fn compare_step(
         archive.insert(revision, record.clone());
         versions_b.insert(slot, revision);
     }
-    let versions_b_fast: super::FastMap<i64, i64> =
+    let versions_b_fast: crate::history_records::fast_map::FastMap<i64, i64> =
         versions_b.iter().map(|(&k, &v)| (k, v)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, saved_limit, &work);
@@ -232,11 +232,11 @@ fn compare_step(
     let expected = decode_slots(
         &ctx,
         &binder.live,
+        &binder.interner,
         &b.keys().copied().collect(),
         &bytes,
         &mut Statistics::default(),
         &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-        None,
     )
     .unwrap();
     assert_eq!(actual.as_ref().map(|_| previous.materialize()), expected);
@@ -357,19 +357,51 @@ fn clean_multi_loop_face_splits_per_loop() {
         )
         .unwrap();
     binder.rebuild_units();
-    let unit = &binder.units.faces[&10];
-    assert_eq!(unit.chain, vec![12, 30, 60]);
+    let face_10 = binder.interner.get(10).unwrap();
+    let unit = &binder.units.faces[&face_10];
     assert_eq!(
-        unit.parts.keys().copied().collect::<Vec<_>>(),
+        unit.chain
+            .iter()
+            .map(|&id| binder.interner.slot(id))
+            .collect::<Vec<_>>(),
+        vec![12, 30, 60]
+    );
+    assert_eq!(
+        unit.parts
+            .iter()
+            .map(|&pid| binder.interner.slot(binder.units.part(pid).unwrap().anchor))
+            .collect::<Vec<_>>(),
         vec![10, 12, 30, 60]
     );
-    assert_eq!(unit.context, Slots::from([10, 11, 12, 30, 60]));
-    assert!(!unit.parts[&30].contains(&10));
-    let neighbours = binder
-        .units
-        .neighbours(&[(10, 30)].into_iter().collect::<super::Parts>());
     assert_eq!(
-        neighbours,
+        unit.context
+            .iter()
+            .map(|&id| binder.interner.slot(id))
+            .collect::<Slots>(),
+        Slots::from([10, 11, 12, 30, 60])
+    );
+    assert!(binder
+        .units
+        .part(unit.parts[2])
+        .unwrap()
+        .slots
+        .binary_search(&face_10)
+        .is_err());
+    let mut seed = super::dense::MarkSet::with_capacity(binder.units.slab.len());
+    seed.insert(unit.parts[2]);
+    let mut neighbours = super::dense::MarkSet::with_capacity(binder.units.slab.len());
+    neighbours.clone_from(&seed);
+    binder.units.neighbours_into(&seed, &mut neighbours);
+    let neighbour_parts: super::Parts = neighbours
+        .items()
+        .iter()
+        .map(|&pid| {
+            let p = binder.units.part(pid).unwrap();
+            (binder.interner.slot(p.face), binder.interner.slot(p.anchor))
+        })
+        .collect();
+    assert_eq!(
+        neighbour_parts,
         [(10, 30), (50, 50)].into_iter().collect::<super::Parts>()
     );
 }
@@ -868,6 +900,145 @@ fn definition_reference_dependencies_propagate_between_records() {
 }
 
 #[test]
+fn face_attribute_change_keeps_container_membership_and_reads_current_records() {
+    let a = fixture();
+    let mut b = a.clone();
+    set_ref(&mut b, 10, 0, 40);
+    b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
+    std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+    let changed = Slots::from([10, 40]);
+    let stats = compare_step(&a, &b, &changed, None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    archive.insert(110, b[&10].clone());
+    archive.insert(40, b[&40].clone());
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut versions = a.keys().map(|&slot| (slot, slot)).collect();
+    binder
+        .update(&a.keys().copied().collect(), &versions)
+        .unwrap();
+    binder.rebuild_units();
+    versions.extend([(10, 110), (40, 40)]);
+    assert!(binder.keeps_container_links(&changed, &versions));
+    let plan = binder
+        .plan_incremental(
+            1,
+            0,
+            changed,
+            &versions,
+            vec![(10, Some(110)), (40, Some(40))],
+            MAX_HISTORY_BINDING_WORK,
+        )
+        .unwrap();
+    let Ok(super::ParallelStepPlan::Incremental {
+        container: super::ParallelContainerPlan::Fast { records, .. },
+        ordered_container_keys,
+        ..
+    }) = plan
+    else {
+        panic!("expected a face edit with container rows")
+    };
+    let body_1 = binder.interner.get(1).unwrap();
+    let mut cu_scratch = super::dense::MarkSet::with_capacity(binder.interner.len());
+    let mut cu_pending = Vec::new();
+    let expected_container = super::container_unit(
+        &binder.live,
+        &binder.interner,
+        body_1,
+        None,
+        &mut cu_scratch,
+        &mut cu_pending,
+    );
+    assert_eq!(
+        ordered_container_keys,
+        super::sorted_slice_i64(&expected_container.slots, &binder.interner)
+    );
+    assert_eq!(
+        records
+            .iter()
+            .find(|record| record.index == 10)
+            .unwrap()
+            .ref_at(0),
+        Some(40)
+    );
+}
+
+#[test]
+fn step_plans_stop_at_the_work_left() {
+    let a = fixture();
+    let mut b = a.clone();
+    set_ref(&mut b, 10, 0, 40);
+    b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
+    let changed = Slots::from([10, 40]);
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    archive.insert(110, b[&10].clone());
+    archive.insert(40, b[&40].clone());
+    let older: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&slot| (slot, slot)).collect();
+    let mut newer = older.clone();
+    newer.extend([(10, 110), (40, 40)]);
+    let diff = vec![(10, Some(110)), (40, Some(40))];
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let binder = || {
+        let mut binder = Binder::new(&archive, None, &work);
+        binder.update(&a.keys().copied().collect(), &older).unwrap();
+        binder.rebuild_units();
+        binder
+    };
+    let plan = |left| {
+        binder()
+            .plan_incremental(1, 0, changed.clone(), &newer, diff.clone(), left)
+            .unwrap()
+    };
+    let Ok(incremental @ super::ParallelStepPlan::Incremental { .. }) =
+        plan(MAX_HISTORY_BINDING_WORK)
+    else {
+        panic!("expected an incremental plan")
+    };
+    let cost = incremental.work_cost();
+    assert!(cost > 0);
+    assert!(plan(cost).is_ok());
+    assert!(plan(cost - 1).is_err());
+
+    let full = binder();
+    let cost = work_units(full.live.len());
+    let replace = |left| full.replace_full_plan(1, 0, changed.clone(), "test", diff.clone(), left);
+    assert!(matches!(
+        replace(cost),
+        Ok(super::ParallelStepPlan::ReplaceFull { records, .. }) if records.len() == full.live.len()
+    ));
+    assert!(replace(cost - 1).is_err());
+}
+
+#[test]
+fn container_membership_depends_on_face_links_and_incoming_owners() {
+    let a = fixture();
+    let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
+    for field in [3, 5, 7] {
+        let mut b = a.clone();
+        set_ref(&mut b, 10, field, -1);
+        archive.insert(100 + i64::try_from(field).unwrap(), b[&10].clone());
+    }
+    archive.insert(40, refs(40, "lump", &[(5, 1)]));
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let mut versions = a.keys().map(|&slot| (slot, slot)).collect();
+    binder
+        .update(&a.keys().copied().collect(), &versions)
+        .unwrap();
+    binder.rebuild_units();
+    for revision in [103, 105, 107] {
+        versions.insert(10, revision);
+        assert!(!binder.keeps_container_links(&Slots::from([10]), &versions));
+    }
+    versions.insert(10, 10);
+    versions.insert(40, 40);
+    assert!(!binder.keeps_container_links(&Slots::from([40]), &versions));
+}
+
+#[test]
 fn container_owner_insertion_updates_closure_without_a_forward_link() {
     let a = fixture();
     let mut b = a.clone();
@@ -901,7 +1072,8 @@ fn saved_container_before_later_body_binds_in_key_order() {
     assert_eq!(topology.bodies, vec![1, 40, 100]);
     assert!(super::IndexedTopology::ordered(&topology));
     let versions: BTreeMap<i64, i64> = records.keys().map(|&slot| (slot, slot)).collect();
-    let versions_fast: super::FastMap<i64, i64> = versions.iter().map(|(&k, &v)| (k, v)).collect();
+    let versions_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+        versions.iter().map(|(&k, &v)| (k, v)).collect();
     let snapshot = crate::history_records::AsmStateSnapshot {
         state_id: 1,
         topology: &topology,
@@ -994,7 +1166,10 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .into_iter()
         .map(|record| (i64::try_from(record.index).unwrap(), record))
         .collect();
-    let slots: Slots = archive.keys().copied().collect();
+    let slots: Slots = archive
+        .values()
+        .map(|record| i64::try_from(record.index).unwrap())
+        .collect();
     let versions = slots.iter().map(|&slot| (slot, slot)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
@@ -1011,4 +1186,314 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .unwrap();
     // The quadratic poles (0,0), (10,20), (20,0) give C(1/2) = (10,10).
     assert_eq!(sample.interior, cadmpeg_ir::math::Point3::new(10., 10., 0.));
+}
+
+#[test]
+fn dense_slot_interner_handles_sparse_and_negative_slots() {
+    let mut records = fixture();
+    let sparse_face = 5_000_000_i64;
+    let neg_slot = -17_i64;
+    let mut extra = refs(100, "face", &[(3, -1), (4, 102), (5, 3), (7, 101)]);
+    extra.index = usize::try_from(sparse_face).unwrap();
+    let archive: HistoricalRecordArchive = records
+        .iter()
+        .map(|(&s, r)| (s, r.clone()))
+        .chain([(sparse_face, extra)])
+        .collect();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    // Sparse max_slot triggers overflow interning with direct_cap == 0.
+    let ids = binder
+        .intern_slots([neg_slot, 20, 10, sparse_face])
+        .unwrap();
+    assert_eq!(ids.len(), 4);
+    assert!(binder.interner.has_overflow());
+    assert_eq!(
+        ids.iter()
+            .map(|&id| binder.interner.slot(id))
+            .collect::<Vec<_>>(),
+        vec![neg_slot, 20, 10, sparse_face]
+    );
+    let versions: crate::history_records::fast_map::FastMap<i64, i64> =
+        records.keys().map(|&s| (s, s)).collect();
+    binder
+        .update(&records.keys().copied().collect(), &versions)
+        .unwrap();
+    let mut mark = super::dense::MarkSet::with_capacity(binder.interner.len());
+    mark.insert(binder.interner.get(20).unwrap());
+    mark.insert(binder.interner.get(10).unwrap());
+    assert_eq!(
+        super::sorted_mark_i64(&mark, &binder.interner),
+        vec![10, 20]
+    );
+    let ordered = super::sorted_mark_records(&mark, &binder.live, &binder.interner);
+    assert_eq!(
+        ordered.iter().map(|r| r.index).collect::<Vec<_>>(),
+        vec![10, 20]
+    );
+    // Negative slot can be interned repeatedly to the same dense id.
+    let neg_a = binder.interner.intern(neg_slot).unwrap();
+    let neg_b = binder.interner.intern(neg_slot).unwrap();
+    assert_eq!(neg_a, neg_b);
+    records.clear();
+}
+
+#[test]
+fn mark_set_handles_generation_wraparound() {
+    let mut set = super::dense::MarkSet::<super::dense::SlotId>::with_capacity(8);
+    let id0 = super::dense::SlotId(0);
+    let id3 = super::dense::SlotId(3);
+    assert!(set.insert(id0));
+    assert!(!set.insert(id0));
+    assert!(set.insert(id3));
+    assert!(set.contains(id0));
+    assert!(set.contains(id3));
+    set.set_gen_max();
+    set.clear();
+    assert!(set.is_empty());
+    assert!(!set.contains(id0));
+    assert!(!set.contains(id3));
+    assert!(set.insert(id3));
+    assert!(set.contains(id3));
+    assert!(!set.contains(id0));
+}
+
+#[test]
+fn part_slab_reuses_freed_ids_across_rebuilds() {
+    let a = holed_fixture();
+    let mut b = a.clone();
+    // Dropping loop 30 forces face 10's split unit to drop parts for loops 30 and 60.
+    set_ref(&mut b, 30, 3, -1);
+    let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    archive.insert(1030, b[&30].clone());
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&s| (s, s)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.insert(30, 1030);
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let initial_slab_len = binder.units.slab.len();
+    assert!(binder.units.free_parts.is_empty());
+
+    let prepared = binder
+        .prepare_incremental(&Slots::from([30]), &versions_b)
+        .unwrap();
+    assert!(prepared.reason.is_none());
+    // Freed part slots from the dropped loops are returned to the free list after expansion.
+    assert!(!binder.units.free_parts.is_empty());
+    assert!(binder.units.pending_free_parts.is_empty());
+    let slab_after_drop = binder.units.slab.len();
+    assert_eq!(slab_after_drop, initial_slab_len);
+
+    // Restoring loop 30 reuses freed PartIds instead of growing the slab.
+    let prepared_back = binder
+        .prepare_incremental(&Slots::from([30]), &versions_a)
+        .unwrap();
+    assert!(prepared_back.reason.is_none());
+    assert_eq!(binder.units.slab.len(), slab_after_drop);
+}
+
+#[test]
+fn container_unit_merge_diff_and_single_body_borrow() {
+    let a = fixture();
+    let mut b = a.clone();
+    // Face 10 attribute edit reuses container membership via single-body borrow fast path.
+    set_ref(&mut b, 10, 0, 40);
+    b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
+    std::sync::Arc::make_mut(&mut b.get_mut(&40).unwrap().tokens)[1] = Token::Long(0);
+
+    // Step 2 adds a new shell slot 4 into body 1's closure, exercising container merge-diff.
+    let mut c = b.clone();
+    c.insert(4, refs(4, "shell", &[(7, 2)]));
+    set_ref(&mut c, 3, 3, 4);
+
+    let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    archive.insert(1010, b[&10].clone());
+    archive.insert(40, b[&40].clone());
+    archive.insert(1003, c[&3].clone());
+    archive.insert(4, c[&4].clone());
+
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+        a.keys().map(|&s| (s, s)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.extend([(10, 1010), (40, 40)]);
+    let mut versions_c = versions_b.clone();
+    versions_c.extend([(3, 1003), (4, 4)]);
+
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let body_1 = binder.interner.get(1).unwrap();
+
+    let prep_borrow = binder
+        .prepare_incremental(&Slots::from([10, 40]), &versions_b)
+        .unwrap();
+    assert!(prep_borrow.reason.is_none());
+    assert!(matches!(
+        prep_borrow.container,
+        super::ContainerOutcome::Borrowed(id) if id == body_1
+    ));
+    assert!(prep_borrow.fast_containers);
+
+    let prep_diff = binder
+        .prepare_incremental(&Slots::from([3, 4]), &versions_c)
+        .unwrap();
+    assert_eq!(prep_diff.reason, Some("empty-shell"));
+    let shell_4 = binder.interner.get(4).unwrap();
+    assert!(binder.containers[&body_1].slots.contains(&shell_4));
+    assert!(binder.container_reverse[shell_4.idx()].contains(&body_1));
+    assert!(binder.orphan_containers.is_empty());
+}
+
+#[test]
+fn global_dependency_predicates_match_oracle() {
+    // Exercise non-attrib ref_at(0) owner (Predicate 4a) and free-vertex target (Predicate 3).
+    let mut a = fixture();
+    a.insert(40, refs(40, "unused-tag", &[(0, 11)]));
+    a.insert(41, refs(41, "vertex", &[(4, 16)]));
+    let mut b = a.clone();
+    set_ref(&mut b, 13, 5, -1);
+    let stats = compare_step(&a, &b, &Slots::from([13]), None);
+    assert_eq!(stats.fallbacks.get("global-dependency"), Some(&1));
+
+    // Free edge pointing to an attribute owned by face 10: covered by Predicate 4, not Predicate 2.
+    let mut a2 = fixture();
+    set_ref(&mut a2, 10, 0, 50);
+    a2.insert(50, refs(50, "color-attrib", &[(4, 10)]));
+    a2.insert(51, refs(51, "edge", &[(3, 50), (5, 50), (8, 17)]));
+    let mut b2 = a2.clone();
+    set_ref(&mut b2, 13, 5, -1);
+    let stats2 = compare_step(&a2, &b2, &Slots::from([13]), None);
+    assert_eq!(stats2.fallbacks.get("global-dependency"), Some(&1));
+}
+
+#[test]
+fn over_budget_and_parallel_refusal_parity() {
+    use crate::history_records::AsmDeltaState;
+    use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+
+    let mut records = fixture();
+    for slot in (4..10).chain(18..20) {
+        records.insert(slot, record(slot, "unused", Vec::new()));
+    }
+    let active_count = 28_i64;
+    let mut archive: HistoricalRecordArchive =
+        records.iter().map(|(&s, r)| (s, r.clone())).collect();
+    let mut archived_ids = Vec::new();
+    let mut base_11 = records[&11].clone();
+    base_11.index = 11;
+    for i in 0..15_usize {
+        let rev = 100 + i64::try_from(i).unwrap();
+        archive.insert(rev, base_11.clone());
+        archived_ids.push(rev);
+    }
+    let mut views = Vec::new();
+    let mut states = Vec::new();
+    for i in 0..16_usize {
+        let node = i64::try_from(i).unwrap();
+        let changes = if i < 15 {
+            vec![EntityChange::Update {
+                old: 100 + node,
+                new: 11,
+            }]
+        } else {
+            (1..active_count)
+                .map(|slot| EntityChange::Insert { new: slot })
+                .collect()
+        };
+        views.push(DeltaStateView {
+            state_id: node + 1,
+            node_index: node,
+            previous_ref: i.checked_sub(1).map(|p| i64::try_from(p).unwrap()),
+            next_ref: (i + 1 < 16).then(|| node + 1),
+            changes,
+            records: Vec::new(),
+        });
+        states.push(AsmDeltaState {
+            id: format!("s{i}"),
+            parent: String::new(),
+            byte_offset: 0,
+            state_id: node + 1,
+            version_flag: 0,
+            state_flag: 0,
+            previous_ref: i.checked_sub(1).map(|p| i64::try_from(p).unwrap()),
+            next_ref: (i + 1 < 16).then(|| node + 1),
+            node_index: node,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        });
+    }
+
+    let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_definitions(Vec::new());
+    let env = super::ParallelBindEnv {
+        archive: &archive,
+        active_count,
+        archived_ids: &archived_ids,
+        source_subtypes: &subtypes,
+        header: None,
+        saved_limit: None,
+        bytes: &[],
+        work: &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
+        workers: 2,
+        started: crate::clock::Instant::now(),
+    };
+    let super::Planned::Fits { total_work, .. } = super::plan_steps(&views, &env) else {
+        panic!("expected plans to fit within full work budget");
+    };
+    assert!(total_work >= records.len());
+
+    // Exact work budget fits; one less trips OverBudget early cutoff and exhausts budget.
+    let exact_work = WorkBudget::new(total_work);
+    let exact_env = super::ParallelBindEnv {
+        work: &exact_work,
+        ..env
+    };
+    assert!(matches!(
+        super::plan_steps(&views, &exact_env),
+        super::Planned::Fits { .. }
+    ));
+
+    let tight_work = WorkBudget::new(total_work - 1);
+    let tight_env = super::ParallelBindEnv {
+        work: &tight_work,
+        ..env
+    };
+    assert!(matches!(
+        super::plan_steps(&views, &tight_env),
+        super::Planned::OverBudget
+    ));
+
+    let cached = crate::history_records::CachedRecordArchive {
+        archive,
+        active_count,
+        archived_ids,
+        subtypes,
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
+    let serial_work = WorkBudget::new(total_work - 1);
+    let mut serial_states = states;
+    let serial_stats = super::bind_with_views(
+        &ctx,
+        &mut serial_states,
+        &views,
+        &[],
+        &cached,
+        &serial_work,
+        1,
+    )
+    .unwrap();
+    assert!(serial_work.exhausted());
+    assert!(serial_states.iter().all(|s| s.transition.is_none()));
+    assert_eq!(serial_stats.decoded_records, 0);
 }

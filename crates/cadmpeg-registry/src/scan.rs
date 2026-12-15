@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry dispatch for bounded feature-only scans.
 
-use cadmpeg_container::compound::scan::ScanCompound;
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
 use cadmpeg_core::scan::{DesignScan, ScanBudget, ScanClock, ScanLimits, ScanReader, StopReason};
@@ -14,6 +13,34 @@ const DETECTION_STORAGE_BYTES: u64 = 8192;
 /// Detects and scans a native feature listing under one shared budget.
 pub fn scan_design(input: View<'_>, limits: ScanLimits, cancel: &dyn ScanClock) -> DesignScan {
     InputCatalog::with_builtins().scan_design(input, limits, cancel)
+}
+
+/// Scans one named reader and skips content detection.
+///
+/// A descriptor with no feature scan returns [`StopReason::Unsupported`] and
+/// an unstarted census.
+pub fn scan_design_as(
+    input: View<'_>,
+    limits: ScanLimits,
+    cancel: &dyn ScanClock,
+    forced: &crate::NativeDescriptor,
+) -> DesignScan {
+    let budget = ScanBudget::new(limits, cancel);
+    if let Err(reason) = budget.check() {
+        let mut scan = DesignScan::new(Some(forced.id().as_str()));
+        scan.finish(&budget, Err(reason));
+        return scan;
+    }
+    forced.scan_with_budget(input, &budget)
+}
+
+pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
+    let mut scan = DesignScan::new(Some(format));
+    scan.finish(
+        budget,
+        Err(StopReason::Unsupported("reader has no design scan".into())),
+    );
+    scan
 }
 
 impl InputCatalog {
@@ -63,20 +90,9 @@ fn detect(
         .window()
         .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
     {
-        let container = ScanCompound::new(input, budget)?;
-        let mut selected = None;
-        for descriptor in catalog.descriptors() {
-            budget.check()?;
-            if descriptor.scan_compound_match(container.entries(), budget)? {
-                if selected.is_some() {
-                    return Err(StopReason::Unrecognized);
-                }
-                selected = Some(descriptor.format_id().as_str().to_owned());
-            }
-        }
-        return selected.ok_or_else(|| {
-            StopReason::Unsupported("compound reader has no bounded feature scan".into())
-        });
+        return Err(StopReason::Unsupported(
+            "compound reader has no bounded feature scan".into(),
+        ));
     }
     if head.window().starts_with(b"PK\x03\x04") || head.window().starts_with(b"PK\x05\x06") {
         return detect_zip(catalog, input, budget);

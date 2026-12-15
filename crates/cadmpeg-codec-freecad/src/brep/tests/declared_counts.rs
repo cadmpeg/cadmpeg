@@ -5,8 +5,7 @@ use cadmpeg_core::CodecError;
 
 use super::super::{
     normalize_periodic_surface, parse_binary_surface, parse_knots, parse_nurbs_curve,
-    parse_nurbs_curve2d, parse_nurbs_surface, text_brep_section, BinaryCursor, TextCurve2d,
-    TokenCursor,
+    parse_nurbs_curve2d, parse_nurbs_surface, BinaryCursor, TextCurve2d, TextLexer,
 };
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
@@ -33,15 +32,19 @@ fn is_malformed(error: &CodecError, message: &str) -> bool {
 fn text_section_count_that_its_tokens_hold_is_read() {
     let tokens = text_section(ABOVE_A_MILLION);
     assert_eq!(
-        text_brep_section(&tokens, "TShapes", None).expect("count fits its tokens"),
-        (0, ABOVE_A_MILLION)
+        TextLexer::new(&tokens.join(" "))
+            .section("TShapes")
+            .expect("count fits its tokens"),
+        ABOVE_A_MILLION
     );
 }
 
 #[test]
 fn text_section_count_past_its_tokens_is_malformed() {
     let tokens = text_section(ABOVE_A_MILLION - 1);
-    let error = text_brep_section(&tokens, "TShapes", None).expect_err("count past its tokens");
+    let error = TextLexer::new(&tokens.join(" "))
+        .section("TShapes")
+        .expect_err("count past its tokens");
     assert!(
         is_malformed(&error, "TShapes count exceeds remaining input"),
         "{error}"
@@ -97,13 +100,13 @@ fn binary_element_count_is_bounded_by_element_size() {
 fn text_element_count_is_bounded_by_element_size() {
     let fits = ["2", "0", "0", "0", "1", "1", "1"];
     assert_eq!(
-        TokenCursor::new(&fits)
+        TextLexer::new(&fits.join(" "))
             .declared("node count", 3)
             .expect("two nodes of three tokens"),
         2
     );
 
-    let error = TokenCursor::new(&fits[..6])
+    let error = TextLexer::new(&fits[..6].join(" "))
         .declared("node count", 3)
         .expect_err("two nodes past five tokens");
     assert!(
@@ -135,10 +138,10 @@ fn binary_knots_number_at_most_their_maximum() {
 #[test]
 fn text_knots_number_at_most_their_maximum() {
     let tokens = ["0", "2", "0.5", "1", "1", "2"];
-    let knots =
-        parse_knots(&mut TokenCursor::new(&tokens), 3, 1, 5, "B-spline").expect("five knots");
+    let knots = parse_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 5, "B-spline")
+        .expect("five knots");
     assert_eq!(knots.len(), 5);
-    let error = parse_knots(&mut TokenCursor::new(&tokens), 3, 1, 4, "B-spline")
+    let error = parse_knots(&mut TextLexer::new(&tokens.join(" ")), 3, 1, 4, "B-spline")
         .expect_err("five knots past four");
     assert!(
         is_malformed(&error, "B-spline knot multiplicities exceed 4"),
@@ -178,7 +181,8 @@ fn curve_with_surplus_knots_is_malformed() {
     let tokens = [
         "0", "0", "1", "2", "3", "0", "0", "0", "1", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
-    let error = parse_nurbs_curve(&mut TokenCursor::new(&tokens)).expect_err("surplus knots");
+    let error =
+        parse_nurbs_curve(&mut TextLexer::new(&tokens.join(" "))).expect_err("surplus knots");
     assert!(matches!(error, CodecError::Malformed(_)), "{error}");
 }
 
@@ -188,7 +192,8 @@ fn parameter_curve_keeps_surplus_knots_for_the_transfer_to_refuse() {
     let tokens = [
         "0", "0", "1", "2", "3", "0", "0", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let curve = parse_nurbs_curve2d(&mut cursor).expect("the record is read");
     assert!(cursor.is_empty(), "every knot record is read");
     let knots = curve
@@ -209,7 +214,8 @@ fn surface_with_an_empty_pole_grid_is_malformed_before_its_knots() {
     let tokens = [
         "0", "0", "0", "0", "1", "1", "5", "0", "2", "0", "0", "2", "1", "2",
     ];
-    let error = parse_nurbs_surface(&mut TokenCursor::new(&tokens)).expect_err("empty grid");
+    let error =
+        parse_nurbs_surface(&mut TextLexer::new(&tokens.join(" "))).expect_err("empty grid");
     assert!(is_malformed(&error, "pole grid is empty"), "{error}");
 
     let mut bytes = vec![9, 0, 0, 0, 0];

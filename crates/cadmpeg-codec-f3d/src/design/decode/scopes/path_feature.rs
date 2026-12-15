@@ -8,18 +8,19 @@ use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::compact_loft_operation_prefix as compact_loft;
 use crate::layout::compact_sweep_prologue as compact_sweep;
 use crate::layout::direction_pair_revolve_scope_frame as direction_pair_revolve;
+use crate::layout::loft_rail_list_trailer as loft_trailer;
 use crate::layout::loft_scope_body_head as loft_body;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
+use crate::layout::standard_sweep_prologue as standard_sweep;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
 use crate::layout::two_lane_sweep_controls as two_lane_sweep;
@@ -28,6 +29,7 @@ use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_
 use crate::layout::unmarked_referenced_angle_revolve_prologue as unmarked_revolve;
 use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features;
 use crate::records::feature::path_features::DesignPathFeatureConstruction;
@@ -39,8 +41,6 @@ use cadmpeg_core::decode::View;
 /// Byte length of a marked record reference: marker `1`, the u32 record
 /// index, and six zero bytes.
 const MARKED_REFERENCE_LEN: usize = 11;
-
-const LOFT_RAIL_LIST_TRAILER_LEN: usize = 6;
 
 /// Prologue spelling of a to-object `Revolve` scope.
 #[derive(Clone, Copy)]
@@ -172,11 +172,42 @@ pub(super) fn referenced_revolve_reference_loss(
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve {
         return None;
     }
+    if let path_features::DesignRevolveTravel::ToTargets(targets) = construction.travel {
+        let reference_at = usize::try_from(
+            targets
+                .side_one
+                .offset
+                .checked_sub(u64::try_from(MARKED_REFERENCE_LEN + 1).ok()?)?,
+        )
+        .ok()?;
+        let reference = marked_record_reference(bytes, reference_at)?;
+        return (Some(reference) != scope.reference_members().values().last().copied())
+            .then(|| crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+                "Revolve scope {} reads the documented to-object fields when the inline scope reference is a non-final member of the ordered reference table.",
+                scope.id
+            )));
+    }
     let length = parameter_scope_payload_length(scope)?;
     construction.solid?;
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
+    if matches!(
+        (length, scope.reference_members().len()),
+        (350, 6) | (372, 8)
+    ) && construction.second_side.is_none()
+        && construction.opposite_angle.is_none()
+        && matches!(
+            &construction.travel,
+            path_features::DesignRevolveTravel::Angle(_)
+        )
+        && usize::try_from(operation).ok() == Some(referenced_revolve::OPERATION)
+    {
+        return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
+            "Revolve scope {} reads its {length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
+            scope.id
+        )));
+    }
     let base_length = match (length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
@@ -219,8 +250,9 @@ fn referenced_angle_revolve_construction(
                     count,
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION)
                 ),
-                (351, 6, Some(4))
-            ) || referenced_boolean_revolve_frame(length, count)
+                (350 | 351, 6, Some(4))
+            ) || (referenced_boolean_revolve_frame(length, count)
+                || (length, count) == (372, 8))
                 && matches!(
                     View::u32_le_at(bytes, start + referenced_revolve::OPERATION),
                     Some(1..=3)
@@ -462,7 +494,7 @@ fn to_object_revolve_construction(
         (None, side_two_at + 1)
     };
     if marked_record_reference(bytes, final_reference_at)
-        != scope.reference_members().values().last().copied()
+        .is_none_or(|reference| ordinal(reference).is_none())
     {
         return None;
     }
@@ -526,7 +558,7 @@ pub(super) fn loft_reference_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let target = construction.reference_target?;
     Some(crate::loss::F3dLossCode::FeatureLoftReferenceUnresolved.note(format!(
-        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses closed false, ruled false, and linearize false.",
+        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag.",
         scope.id
     )))
 }
@@ -564,11 +596,13 @@ pub(super) fn loft_lists_loss(
     })
 }
 
+/// The section list and the rail list of a Loft scope body that starts at
+/// `body`, with the offset of the six bytes after the rail list.
 fn loft_scope_lists(
     bytes: &[u8],
     scope: &DesignParameterScope,
     body: usize,
-) -> Option<(Vec<u32>, Vec<u32>)> {
+) -> Option<(Vec<u32>, Vec<u32>, usize)> {
     let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
@@ -583,7 +617,7 @@ fn loft_scope_lists(
         }
         Some(targets)
     };
-    let reading = |selector: bool| -> Option<(Vec<u32>, Vec<u32>)> {
+    let reading = |selector: bool| -> Option<(Vec<u32>, Vec<u32>, usize)> {
         let mut at = body.checked_add(loft_body::LEN)?;
         crate::bytes::take_reference(bytes, &mut at)?;
         if selector {
@@ -592,7 +626,8 @@ fn loft_scope_lists(
         }
         crate::bytes::take_reference(bytes, &mut at)?;
         let rails = counted(&mut at)?;
-        at = at.checked_add(LOFT_RAIL_LIST_TRAILER_LEN)?;
+        let trailer = at;
+        at = at.checked_add(loft_trailer::LEN)?;
         crate::bytes::take_reference(bytes, &mut at)?;
         let sections = counted(&mut at)?;
         let in_table =
@@ -602,7 +637,7 @@ fn loft_scope_lists(
             && sections
                 .iter()
                 .all(|section| in_table(section.checked_add(1))))
-        .then_some((sections, rails))
+        .then_some((sections, rails, trailer))
     };
     match (reading(true), reading(false)) {
         (Some(lists), None) | (None, Some(lists)) => Some(lists),
@@ -617,6 +652,10 @@ pub(super) fn exact_path_feature_construction(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignPathFeatureConstruction> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let scope_body = usize::try_from(scope.reference_count_offset())
+        .ok()
+        .and_then(|end| bytes.get(..end))
+        .unwrap_or_default();
     let operation = |offset| {
         Some(match View::u32_le_at(bytes, offset)? {
             1 => DesignExtrudeOperation::Join,
@@ -798,8 +837,9 @@ pub(super) fn exact_path_feature_construction(
             let compact = bytes
                 .get(start + compact_loft::ZERO_RUN_10..start + compact_loft::ONE_RUN_4)
                 == Some(&[0; 10])
-                && bytes.get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
-                    == Some(&[1; 4])
+                && bytes
+                    .get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
+                    .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
             let compact_three = bytes.get(
@@ -845,11 +885,12 @@ pub(super) fn exact_path_feature_construction(
                 ) == Some(&[0; 4])
                 && bytes.get(start + three_flag_standard_loft::NULL_REFERENCE) == Some(&0);
             [
-                compact.then_some((compact_loft::OPERATION, None, compact_loft::ALL_ONES)),
+                compact.then_some((compact_loft::OPERATION, None, compact_loft::ALL_ONES, true)),
                 compact_three.then_some((
                     three_flag_compact_loft::OPERATION,
                     None,
                     three_flag_compact_loft::ALL_ONES,
+                    false,
                 )),
                 standard.map(|target| {
                     let reference_len = if target.is_some() {
@@ -861,19 +902,41 @@ pub(super) fn exact_path_feature_construction(
                         standard_loft::OPERATION,
                         target,
                         standard_loft::MARKED_REFERENCE + reference_len,
+                        true,
                     )
                 }),
                 standard_three.then_some((
                     three_flag_standard_loft::OPERATION,
                     None,
                     three_flag_standard_loft::NULL_REFERENCE + 1,
+                    false,
                 )),
             ]
             .into_iter()
             .flatten()
-            .find_map(|(offset, reference_target, body)| {
-                let (section_records, rail_groups) =
-                    loft_scope_lists(bytes, scope, start + body).unwrap_or_default();
+            .find_map(|(offset, reference_target, body, states_flags)| {
+                let (section_records, rail_groups, trailer) =
+                    match loft_scope_lists(bytes, scope, start + body) {
+                        Some((sections, rails, trailer)) => (sections, rails, Some(trailer)),
+                        None => (Vec::new(), Vec::new(), None),
+                    };
+                let flag = |trailer: usize, field: usize| {
+                    let at = trailer.checked_add(field)?;
+                    Some(path_features::DesignStoredFlag {
+                        value: *scope_body.get(at)?,
+                        offset: u64::try_from(at).ok()?,
+                    })
+                };
+                let body_trailer =
+                    loft_scope_lists(scope_body, scope, start + body).map(|(_, _, at)| at);
+                let flags = trailer
+                    .filter(|trailer| states_flags && body_trailer == Some(*trailer))
+                    .and_then(|trailer| {
+                        Some((
+                            flag(trailer, loft_trailer::CLOSED_FLAG)?,
+                            flag(trailer, loft_trailer::SOLID_FLAG)?,
+                        ))
+                    });
                 Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
                         operation: operation(start + offset)?,
@@ -881,6 +944,8 @@ pub(super) fn exact_path_feature_construction(
                         reference_target,
                         section_records,
                         rail_groups,
+                        closed_flag: flags.map(|(closed, _)| closed),
+                        solid_flag: flags.map(|(_, solid)| solid),
                     },
                 ))
             })
@@ -906,6 +971,11 @@ pub(super) fn exact_path_feature_construction(
                 .get(start + compact_sweep::ZERO_RUN..start + compact_sweep::OPERATION)
                 == Some(&[0; 10])
                 && bytes.get(start + compact_sweep::MARKER) == Some(&1);
+            let standard = bytes
+                .get(start + standard_sweep::ZERO_RUN..start + standard_sweep::PRESENCE)
+                == Some(&[0; 9])
+                && bytes.get(start + standard_sweep::PRESENCE) == Some(&1)
+                && View::u32_le_at(bytes, start + standard_sweep::ZERO_WORD) == Some(0);
             match candidate_lanes.as_slice() {
                 [l0, l1, l2, l3, l4, l5] => {
                     let lanes = [*l0, *l1, *l2, *l3, *l4, *l5];
@@ -913,7 +983,7 @@ pub(super) fn exact_path_feature_construction(
                         + if compact {
                             compact_sweep::OPERATION
                         } else {
-                            25
+                            standard_sweep::OPERATION
                         };
                     Some(DesignPathFeatureConstruction::Sweep(
                         path_features::DesignSweepConstruction {
@@ -929,6 +999,15 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
+                            solid_flag: (compact || standard)
+                                .then(|| sweep_solid_flag_offset(scope_body, op_offset))
+                                .flatten()
+                                .and_then(|at| {
+                                    Some(path_features::DesignStoredFlag {
+                                        value: *scope_body.get(at)?,
+                                        offset: u64::try_from(at).ok()?,
+                                    })
+                                }),
                         },
                     ))
                 }
@@ -955,6 +1034,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 2),
+                            solid_flag: None,
                         },
                     ))
                 }
@@ -963,6 +1043,19 @@ pub(super) fn exact_path_feature_construction(
         }
         _ => None,
     }
+}
+
+/// Offset of the six-lane Sweep solid flag in `bytes` when the lead flag,
+/// lead word, and zero pair follow the result-operation u32 at `op_offset`.
+fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
+    (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
+        && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?) == Some(3)
+        && bytes.get(
+            op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
+                ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
+        ) == Some(&[0; 2]))
+    .then(|| op_offset.checked_add(six_lane_sweep::SOLID_FLAG))
+    .flatten()
 }
 
 /// The section-orientation word in the body of a Sweep scope with `lanes`

@@ -7,6 +7,9 @@ use crate::plane::{cross, dot, sub};
 use crate::{FaceMesh, Options, Tessellator};
 
 mod degenerate_edges;
+mod derived_pcurves;
+mod lune;
+mod placed_carriers;
 
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;
@@ -461,6 +464,10 @@ fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
     let options = Options::default();
     let mut tessellator = Tessellator::new(&ir, options);
     let mesh = tessellator.face(&face).unwrap();
+    assert!(mesh
+        .positions
+        .iter()
+        .all(|p| p.z == 0.0 || p.z == CYLINDER_LENGTH));
     let steps =
         std::f64::consts::FRAC_PI_2 / (2.0 * (1.0 - options.chord / CYLINDER_RADIUS).acos());
     assert!(
@@ -495,149 +502,12 @@ fn a_face_that_does_not_derive_meshes_under_the_display_options() {
     assert_eq!(kept, traced);
 }
 
-const LUNE_RADIUS: f64 = 2.0;
-const LUNE_GAP: f64 = 0.05;
-
-/// The sphere of radius `LUNE_RADIUS` about the origin less the thin lune
-/// between the meridians at `u = -LUNE_GAP` and `u = 0`: its one loop runs
-/// up the first meridian and down the second, with both junctions on poles.
-fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{
-        CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-    };
-    use cadmpeg_ir::topology::{
-        Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
-        Vertex,
-    };
-    use std::f64::consts::{FRAC_PI_2, PI};
-
-    let r = LUNE_RADIUS;
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let surface = SurfaceId::mint("test:model:surface#sphere").unwrap();
-    let face = FaceId::mint("test:model:face#lune").unwrap();
-    let loop_id = LoopId::mint("test:model:loop#lune").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        )),
-    });
-    let poles = [Point3::new(0.0, 0.0, -r), Point3::new(0.0, 0.0, r)];
-    let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
-    for (index, pole) in poles.iter().enumerate() {
-        let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(*pole).unwrap(),
-            None,
-        ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex(index),
-            point,
-            tolerance: None,
-        });
-    }
-    // A meridian at longitude `u` is the circle in the plane through `z`
-    // at that longitude, whose parameter runs from the south pole at
-    // `3π/2` to the north pole at `5π/2`.
-    let meridian = |u: f64| {
-        SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(u.sin(), -u.cos(), 0.0),
-                Vector3::new(u.cos(), u.sin(), 0.0),
-                r,
-            )
-            .unwrap(),
-        )
-    };
-    let sides = [
-        (meridian(-LUNE_GAP), Sense::Forward),
-        (meridian(0.0), Sense::Reversed),
-    ];
-    let mut ring = Vec::new();
-    for (index, (geometry, sense)) in sides.into_iter().enumerate() {
-        let curve = CurveId::mint(format!("test:model:curve#{index}")).unwrap();
-        let edge = EdgeId::mint(format!("test:model:edge#{index}")).unwrap();
-        let coedge = CoedgeId::mint(format!("test:model:coedge#{index}")).unwrap();
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(geometry),
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::new(Some(curve), Some([PI + FRAC_PI_2, 2.0 * PI + FRAC_PI_2]))
-                .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex(0), vertex(1))),
-            tolerance: None,
-        });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge.clone(),
-            owner_loop: loop_id.clone(),
-            edge,
-            radial_next: coedge.clone(),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-        ring.push(coedge);
-    }
-    ir.geometry.loops.push(Loop {
-        id: loop_id.clone(),
-        face: face.clone(),
-        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#lune").unwrap(),
-        surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![loop_id]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    (ir, face)
-}
-
-/// Going up the meridian at `-LUNE_GAP` and down the one at zero keeps
-/// the wide side on the left: the face is the lune of angle
-/// `2π - LUNE_GAP`, of area `2 r² (2π - LUNE_GAP)`.
-#[test]
-fn a_loop_between_two_meridians_bounds_the_side_its_direction_selects() {
-    let (ir, face) = sphere_less_a_lune();
-    let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = tessellator.face(&face).unwrap();
-    let expected = 2.0 * LUNE_RADIUS * LUNE_RADIUS * (std::f64::consts::TAU - LUNE_GAP);
-    assert!(
-        (area(&mesh) - expected).abs() <= FACETED_AREA_RATIO * expected,
-        "area {}, expected {expected}",
-        area(&mesh)
-    );
-}
-
 const TUBE_MAJOR: f64 = 40.0;
 const TUBE_MINOR: f64 = 6.0;
 const TUBE_SWEEP: [f64; 2] = [std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
 
-/// The upper half of the tube of the torus of radii `TUBE_MAJOR` and
-/// `TUBE_MINOR` about `z`, `0 <= v <= π`, over the longitudes `TUBE_SWEEP`:
-/// along the outer equator, up a meridian, back along the inner equator,
-/// and down the other meridian.
-fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
+/// A rectangular torus patch between two meridians.
+fn tube_patch(big: f64, small: f64, latitude: f64) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -649,15 +519,17 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
         Vertex,
     };
-    use std::f64::consts::PI;
-
-    let (big, small) = (TUBE_MAJOR, TUBE_MINOR);
     let [first, last] = TUBE_SWEEP;
     let on = |u: f64, v: f64| {
         let ring = big + small * v.cos();
         Point3::new(ring * u.cos(), ring * u.sin(), small * v.sin())
     };
-    let corners = [on(first, 0.0), on(last, 0.0), on(last, PI), on(first, PI)];
+    let corners = [
+        on(first, 0.0),
+        on(last, 0.0),
+        on(last, latitude),
+        on(first, latitude),
+    ];
     let mut ir = cadmpeg_ir::CadIr::empty();
     let surface = SurfaceId::mint("test:model:surface#torus").unwrap();
     let face = FaceId::mint("test:model:face#half-tube").unwrap();
@@ -690,10 +562,10 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
             tolerance: None,
         });
     }
-    let equator = |radius: f64| {
+    let parallel = |radius: f64, z: f64| {
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.0, 0.0, z),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 radius,
@@ -714,10 +586,22 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
         )
     };
     let sides = [
-        (equator(big + small), [first, last], 0, 1, Sense::Forward),
-        (meridian(last), [0.0, PI], 1, 2, Sense::Forward),
-        (equator(big - small), [first, last], 3, 2, Sense::Reversed),
-        (meridian(first), [0.0, PI], 0, 3, Sense::Reversed),
+        (
+            parallel(big + small, 0.0),
+            [first, last],
+            0,
+            1,
+            Sense::Forward,
+        ),
+        (meridian(last), [0.0, latitude], 1, 2, Sense::Forward),
+        (
+            parallel(big + small * latitude.cos(), small * latitude.sin()),
+            [first, last],
+            3,
+            2,
+            Sense::Reversed,
+        ),
+        (meridian(first), [0.0, latitude], 0, 3, Sense::Reversed),
     ];
     let mut ring = Vec::new();
     for (index, (geometry, range, start, end, sense)) in sides.into_iter().enumerate() {
@@ -773,7 +657,7 @@ fn half_tube() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
 /// `(u1 - u0) r R π`.
 #[test]
 fn a_patch_whose_bending_varies_meshes_its_area() {
-    let (ir, face) = half_tube();
+    let (ir, face) = tube_patch(TUBE_MAJOR, TUBE_MINOR, std::f64::consts::PI);
     let mut tessellator = Tessellator::new(&ir, Options::default());
     let mesh = tessellator.face(&face).unwrap();
     let expected = (TUBE_SWEEP[1] - TUBE_SWEEP[0]) * TUBE_MINOR * TUBE_MAJOR * std::f64::consts::PI;
@@ -1352,23 +1236,6 @@ fn a_cone_band_notched_along_its_axis_meshes_its_area_unfolded() {
     }
 }
 
-/// Work units that trace the lune's loop and run out during refinement.
-const SHORT_WORK: usize = 10_000;
-
-/// A face whose work runs out keeps the mesh refinement reached while that
-/// mesh stays on its surface: every triangle of the sphere faces outward.
-#[test]
-fn a_face_whose_work_runs_out_keeps_an_unfolded_mesh() {
-    let (ir, face) = sphere_less_a_lune();
-    let mut tessellator = Tessellator::new(&ir, Options::default());
-    let mesh = tessellator.face_within(&face, SHORT_WORK).unwrap();
-    for triangle in &mesh.triangles {
-        let corner = mesh.positions[triangle[0]];
-        let outward = Vector3::new(corner.x, corner.y, corner.z);
-        assert!(dot(facing(&mesh, *triangle), outward) > 0.0, "{triangle:?}");
-    }
-}
-
 /// The strip of a quadratic accordion profile folded `folds` times across
 /// `x ∈ [0, 1]` between `y = ±1`, swept from `z = 0` to `z = 1`, bounded
 /// between the knots `first` and `last` of the profile: along the profile
@@ -1909,4 +1776,82 @@ fn refinement_exhaustion_reports_budget_limits() {
     };
     let limited = Tessellator::new(&ir, capped).face(&face).unwrap();
     assert!(limited.refinement_exhausted);
+}
+
+#[test]
+fn a_quarter_round_fillet_meets_both_limits_without_isotropic_subdivision() {
+    let (ir, face) = tube_patch(50.0, 1.0, std::f64::consts::FRAC_PI_2);
+    let options = Options {
+        chord: 0.2,
+        angle: 0.3,
+        max_vertices: 4096,
+        pcurve_tolerance: None,
+    };
+    let mesh = Tessellator::new(&ir, options).face(&face).unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(
+        mesh.triangles.len() < 400,
+        "{} triangles",
+        mesh.triangles.len()
+    );
+    for &tri in &mesh.triangles {
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            assert!(dot(facing(&mesh, tri), mesh.normals[a]) > 0.0);
+            assert!(crate::plane::angle(mesh.normals[a], mesh.normals[b]) <= options.angle);
+            let p = crate::plane::mid3(mesh.positions[a], mesh.positions[b]);
+            let gap = ((p.x.hypot(p.y) - 50.0).hypot(p.z) - 1.0).abs();
+            assert!(gap <= options.chord);
+        }
+    }
+}
+
+#[test]
+fn a_batch_reuses_the_first_sampling_of_a_shared_edge() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let (ir, face) = long_quarter_cylinder();
+    let fine = Options::default();
+    let coarse = Options {
+        angle: 0.5,
+        chord: 0.1,
+        ..fine
+    };
+    let run = |workers| {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let mut tessellator = Tessellator::new(&ir, fine).within(EvaluationAdmission::Write(&ctx));
+        tessellator.schedule.workers = workers;
+        tessellator.map_batches(
+            &[fine, coarse, coarse],
+            3,
+            |_| 1,
+            |options, batch| {
+                batch.set_options(*options);
+                batch.faces(&[&face])
+            },
+        )
+    };
+    let serial = run(1);
+    assert_ne!(serial[1], Tessellator::new(&ir, coarse).faces(&[&face]));
+    assert_eq!(serial, run(3));
+}
+
+#[test]
+fn a_clockwise_patch_on_a_spindle_stays_on_one_sheet() {
+    let (mut ir, face) = tube_patch(1.0, 2.0, std::f64::consts::FRAC_PI_4);
+    ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+    let mesh = Tessellator::new(&ir, Options::default())
+        .face(&face)
+        .unwrap();
+    assert!(!mesh.refinement_exhausted);
+    assert!(!mesh.triangles.is_empty());
+    assert!(mesh.positions.iter().all(|p| p.x.hypot(p.y) > 2.0));
+    for &triangle in &mesh.triangles {
+        assert!(triangle
+            .iter()
+            .all(|&i| dot(facing(&mesh, triangle), mesh.normals[i]) > 0.0));
+    }
 }

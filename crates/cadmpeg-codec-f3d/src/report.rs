@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::dialect::DialectLayers;
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch, LayerInstance};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
@@ -11,6 +11,7 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
+use crate::loss::F3dLossCode;
 
 /// Identity owner of a decoded F3D member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +19,12 @@ pub(crate) enum ReportScope {
     /// The member is the decoded document and owns its classified layers.
     Standalone,
     /// The containing F3Z archive owns identity and classifies every member.
-    ArchiveMember(DialectLayers),
+    ArchiveMember {
+        layers: DialectLayers,
+        /// The archive delivers design, so the member decodes its design
+        /// intent below [`cadmpeg_core::decode::DecodeDepth::Design`] too.
+        design: bool,
+    },
 }
 
 /// Record source body counts independently of geometry transfer.
@@ -63,6 +69,63 @@ pub(crate) fn build_decode_report(
     })
 }
 
+/// Classify the document and every kernel carrier without refusing on a layer
+/// identity collision. Returns the layer set and any recoverable
+/// classification loss.
+pub(crate) fn classify_layers(
+    scan: &ContainerScan<'_>,
+) -> Result<(DialectLayers, Vec<LossNote>), cadmpeg_core::CodecError> {
+    let primary = scan.kind.dialect().clone();
+    let mut layers = DialectLayers::of(primary);
+    let mut losses = Vec::new();
+    let mut add_layer = |layer: DialectMatch| {
+        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = layers.insert(layer) {
+            let format = rejected.format();
+            let instance = rejected.instance().unwrap_or("unidentified");
+            losses.push(F3dLossCode::DialectLayerCollision.note(
+                format!("the document produced a duplicate {format} dialect layer at instance {instance}; the later layer was omitted"),
+            ));
+        }
+    };
+    let instance = if scan.breps.len() + crate::container::text_brep_names(scan).count() > 1 {
+        LayerInstance::Tagged
+    } else {
+        LayerInstance::Sole
+    };
+    for brep in &scan.breps {
+        let header = brep.kernel.as_ref().map_or(
+            cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+            crate::container::KernelFraming::as_header_ref,
+        );
+        add_layer(cadmpeg_asm::dialect::classify_layer(
+            header, &brep.name, instance,
+        )?);
+    }
+    for name in crate::container::text_brep_names(scan) {
+        let matched = match scan.text_breps.get(name) {
+            Some(crate::container::TextBrepFraming::Parsed(stream)) => {
+                let header = stream.header.as_kernel_header();
+                let reference = match stream.terminator {
+                    cadmpeg_asm::sat::Terminator::Asm => {
+                        cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(&header)
+                    }
+                    cadmpeg_asm::sat::Terminator::Acis => {
+                        cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(&header)
+                    }
+                };
+                cadmpeg_asm::dialect::classify_layer(reference, name, instance)?
+            }
+            _ => cadmpeg_asm::dialect::classify_layer(
+                cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+                name,
+                instance,
+            )?,
+        };
+        add_layer(matched);
+    }
+    Ok((layers, losses))
+}
+
 /// Constructs the document's source metadata once from route-owned identity.
 ///
 /// A standalone document classifies its own layers and charges classification
@@ -76,13 +139,13 @@ pub(crate) fn classify_document(
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let dialects = match scope {
         ReportScope::Standalone => {
-            let (dialects, mut losses) = crate::dialect::classify_layers(scan)?;
+            let (dialects, mut losses) = classify_layers(scan)?;
             losses.extend(crate::dialect::dialect_losses(&dialects));
             losses.append(&mut body.losses);
             body.losses = losses;
             dialects
         }
-        ReportScope::ArchiveMember(dialects) => dialects,
+        ReportScope::ArchiveMember { layers, .. } => layers,
     };
     Ok(SourceMeta::classified(
         dialects,
@@ -95,7 +158,7 @@ pub(crate) fn classify_document(
 pub(crate) fn build_inspection_summary(
     scan: &ContainerScan<'_>,
 ) -> Result<ContainerSummary, cadmpeg_core::CodecError> {
-    let (layers, mut losses) = crate::dialect::classify_layers(scan)?;
+    let (layers, mut losses) = classify_layers(scan)?;
     losses.extend(crate::dialect::dialect_losses(&layers));
     let mut summary = crate::container::summarize(scan, layers);
     header_losses(scan, &mut losses)?;

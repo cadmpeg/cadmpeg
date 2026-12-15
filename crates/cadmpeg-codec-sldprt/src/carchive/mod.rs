@@ -47,6 +47,14 @@ pub(crate) struct Walk {
     /// The sketch profile bodies read, each with the extent of the
     /// profile-family object that holds it.
     pub(crate) sketch_profiles: Vec<SketchProfile>,
+    /// The plane pointers of the `sgSketch` tails read, in stream order.
+    pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
+    /// Walked `moFaceRef_c` face references, in stream order.
+    pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
+    pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
+    /// Class names known from `Config-N` and walked declarations, by u16 map tag.
+    pub(crate) known_tags: std::collections::HashMap<u16, String>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -54,6 +62,8 @@ pub(crate) struct Walk {
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The scale factors of the `moScale_c` objects read.
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
+    /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
+    pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
@@ -113,6 +123,14 @@ pub(crate) struct PatternSeeds {
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
+    /// The serialized body list position and its member count.
+    pub(crate) body_sources: Option<(usize, usize)>,
+    /// The position of the serialized axis pointer.
+    pub(crate) axis_reference: Option<usize>,
+    /// The native values of a body pattern.
+    pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
+    /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
+    pub(crate) mirror_plane: Option<u32>,
 }
 
 /// The seeds of `lists`, named through `positions` and `names`.
@@ -138,6 +156,10 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            body_sources: list.body_sources,
+            axis_reference: list.axis_reference,
+            body_carrier: list.body_carrier.clone(),
+            mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
         })
         .collect()
 }
@@ -235,10 +257,19 @@ fn read<'b>(
             status = Status::Stop(refusal);
         }
     }
+    let known_tags = r
+        .known
+        .iter()
+        .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
+        .collect();
     let walk = Walk {
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
+        sketch_planes: r.sketch_planes,
+        face_refs: r.face_refs,
+        plane_face_refs: r.plane_face_refs,
+        known_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
@@ -249,6 +280,7 @@ fn read<'b>(
         native_body_lists: r.native_body_lists,
         cabinet_tails: r.cabinet_tails,
         scale_tails: r.scale_tails,
+        macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         #[cfg(test)]
         trace: r.trace,
@@ -328,8 +360,9 @@ pub(crate) fn walk_configuration(
     Ok(walk)
 }
 
-/// A class map, and whether it reconciles with its stream's map count.
-pub(crate) type ConfirmedMap = (BTreeMap<u32, String>, bool);
+/// A class map, and whether it reconciles with its stream's map count. The
+/// map names the readings its class-index walk assumed.
+pub(crate) type ConfirmedMap = (crate::archive::ClassIndexMap, bool);
 
 /// The class map of `config` that the walk of its `ResolvedFeatures` stream
 /// `resolved` reads with, and whether the map reconciles with the stream's
@@ -347,12 +380,14 @@ pub(crate) fn configuration_map(
     };
     let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
     Ok(Some(match exact {
-        ExactMap::Read(map) | ExactMap::Seeded(map) => Ok((map, true)),
+        ExactMap::Read(map) | ExactMap::Seeded(map) => {
+            Ok((crate::archive::ClassIndexMap::stated(map), true))
+        }
         ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
             Ok(map) => Ok((map, true)),
             Err(reached) => {
                 match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
-                    Some(map) => Ok((map, false)),
+                    Some(map) => Ok((crate::archive::ClassIndexMap::stated(map), false)),
                     None => Err(reached),
                 }
             }

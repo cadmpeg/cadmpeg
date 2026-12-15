@@ -1310,6 +1310,7 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
+          "loops": [],
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -3610,7 +3611,6 @@
           "applications": 11,
           "attachments": 9,
           "byte_coverage": 1,
-          "carrier_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -3633,11 +3633,10 @@
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "7d4748b4d1c6b960ebf7fadde14a1230937949f0d3a6e40026bef438467d57f1",
           "byte_coverage": "553ee006ffd3181aab7309e9fe8d32999a7d7240cacc341a49633584502acecc",
-          "carrier_census": "b9962b828875ebcfe17f4593e680fd2bfe4a59ec11b59934f936be2d7aa84161",
           "document": "8e4aa92a74dd06be87a94c23ca4cad8edc5d89f11046bf1f577b4bfe47afcda9",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "72519740aec74ccd68db8633ff61098bb158d1684cd32e9b53388754aeb562ee",
+          "entries": "8f667977abc9252d00f7582ba76adeca570463ac12f7eec2db40f95daef651c4",
           "extensions": "f79ab5cd49fbee78eda1eaf86884dc94a9b7ca5a7915fba7243cf69c48e19214",
           "gui_documents": "329737078129ac939236450271e4ee5fca49ef3c471f9ad26e593f62f3d9b01c",
           "gui_properties": "3e6ac60d8c810a8e108ed515ca39edcf445c609883c4d41a0e810c46a07f0ac6",

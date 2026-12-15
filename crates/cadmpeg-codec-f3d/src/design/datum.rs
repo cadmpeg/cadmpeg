@@ -61,6 +61,15 @@ pub(crate) fn position(stored: &DesignWorkPointConstruction) -> Option<FinitePoi
 }
 
 impl Frame {
+    /// The frame turned a half turn about its x axis.
+    pub(crate) fn turned_about_x(self) -> Self {
+        Self {
+            y: self.y.scale(-1.0),
+            z: self.z.scale(-1.0),
+            ..self
+        }
+    }
+
     /// The plane of the x and y axes, where the x axis lies in it.
     pub(crate) fn plane(self) -> Option<PlaneValue> {
         const EPS_PLANE_AXES_ORTHOGONAL: f64 = 1.0e-9;
@@ -110,7 +119,7 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
     matching.next().is_none().then_some(operand)
 }
 
-pub(in crate::design) fn work_point_input_history_state_id(
+pub(crate) fn work_point_input_history_state_id(
     scope: &DesignParameterScope,
     input: &DesignWorkPointInput,
     edge_operands: &[DesignEdgeOperand],

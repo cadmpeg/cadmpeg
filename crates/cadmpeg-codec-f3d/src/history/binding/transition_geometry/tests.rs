@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::history_records::tail::{payload, same_content};
 use crate::history_records::{AsmHistoricalEntityDelta, AsmHistoricalTopology, AsmStateSnapshot};
 
 fn record(attribute: i64, carrier: i64) -> Record {
@@ -49,7 +50,7 @@ fn transition_geometry_compares_updated_record_content() {
     assert!(unchanged(&transition, &older, &newer, &archive));
     archive.insert(11, record(21, 31));
     assert!(!unchanged(&transition, &older, &newer, &archive));
-    archive.remove(&10);
+    archive.0[10] = None;
     assert!(!unchanged(&transition, &older, &newer, &archive));
     transition.topology.faces = AsmHistoricalEntityDelta {
         inserted: vec![1],
@@ -378,4 +379,19 @@ fn transition_geometry_admits_a_timestamp_change_on_the_wrapped_snapshot_body() 
         (7, attribute(-1, 6)),
     ]);
     assert!(unchanged(&transition, &older, &newer, &archive));
+}
+
+#[test]
+fn a_wrapped_name_can_contain_hyphens_inside_an_identifier() {
+    let mut wrapped = record(1, 2);
+    wrapped.name = "a-b-c-d".into();
+    wrapped.tokens = vec![
+        Token::SubIdent("a-b".into()),
+        Token::Ident("c-d".into()),
+        Token::Long(7),
+    ]
+    .into();
+    assert_eq!(payload(&wrapped), &[Token::Long(7)]);
+    wrapped.name = "a-bc-d".into();
+    assert_eq!(payload(&wrapped), wrapped.tokens.as_ref());
 }
