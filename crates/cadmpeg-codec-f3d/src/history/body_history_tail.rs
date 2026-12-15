@@ -11,11 +11,11 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::BodyClosures;
-use super::history_states::PlacedState;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::states::PlacedState;
+use crate::history_records::tail::TailRecord;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
-
-pub(crate) mod records;
 
 /// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
@@ -184,7 +184,7 @@ fn collect_with_work(
                 let history = &histories[history_index];
                 // discarded-value: pre-warm validated oldest-first chain before spawning per-body jobs.
                 let _ = history.states_oldest_first();
-                let states = super::history_states::history_state_index(history);
+                let states = crate::history_records::states::history_state_index(history);
                 let state_indices = history
                     .states()
                     .iter()
@@ -284,7 +284,7 @@ fn collect_group(
         let history = &histories[history_index];
         let states = state_maps
             .entry(history_index)
-            .or_insert_with(|| super::history_states::history_state_index(history));
+            .or_insert_with(|| crate::history_records::states::history_state_index(history));
         let mut touch_store = TouchStore::Local(&mut touch_cache);
         let mut revisions = revision_maps.remove(&history_index);
         if let Some(tail) = eval_job(
@@ -479,7 +479,7 @@ fn changed_after(
     body: i64,
     work: &WorkBudget,
 ) -> bool {
-    let states = super::history_states::history_state_index(history);
+    let states = crate::history_records::states::history_state_index(history);
     let mut touch_cache = HashMap::new();
     changed_after_with_cache(
         history,
@@ -778,7 +778,7 @@ fn sorted_rows_equal<T: PartialEq>(
 struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
-    archive: &'s super::binding::FastMap<i64, records::TailRecord>,
+    archive: &'s FastMap<i64, TailRecord>,
     /// The slots of both topologies.
     cost: Option<usize>,
     left: &'s AsmHistoricalTopology,

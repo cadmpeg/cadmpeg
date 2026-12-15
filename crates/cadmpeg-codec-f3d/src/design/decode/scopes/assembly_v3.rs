@@ -5,13 +5,13 @@ use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
     DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun, DesignJointFrameSense,
@@ -792,7 +792,7 @@ fn alignment_layout_with_layout(
             .checked_sub(scope.feature_ordinal_offset())?,
     )
     .ok()?;
-    let closing = match super::parameter_scope::assemble_extended_tail(tail_length) {
+    let closing = match crate::records::feature::scope_layout::assemble_extended_tail(tail_length) {
         Some((_, true)) => stride - 1,
         _ => 0,
     };
