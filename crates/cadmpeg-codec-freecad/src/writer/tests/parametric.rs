@@ -6,25 +6,29 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, EncodeError, EncodeInput, Encoder,
 };
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, SourceMode};
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
+    self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SpreadsheetId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SpreadsheetId};
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, RadialMeasure, SketchPlane,
-    SketchRelation,
+    DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, RadialMeasure, SketchLoop,
+    SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeDraft};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
+};
 use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterDefinition, Tolerance};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
@@ -34,6 +38,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
+use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_test_support::design;
@@ -645,12 +650,251 @@ fn expect_refusal(ir: &cadmpeg_ir::CadIr, text: &str) {
     ));
 }
 
+fn formula(text: &str, ids: &[&ParameterId]) -> ParameterDefinition {
+    let refs = ids
+        .iter()
+        .map(|id| ParameterRef {
+            target: RefTarget::Parameter((*id).clone()),
+            through: None,
+        })
+        .collect::<Vec<_>>();
+    ParameterDefinition::Expression(Expression::Neutral(Neutral(
+        expr::parse(text, &refs, &[]).unwrap(),
+    )))
+}
+
+#[test]
+fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() {
+    let mut ir = design::cube();
+    ir.source = None;
+    ir.native = Native::default();
+    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.model.product_definitions[0].bodies.clear();
+    add_rectangle(&mut ir, "Outline", 0.0, 8.0, 5.0);
+    let depth = design::push_length(&mut ir, "Boss", "depth", 1.0);
+    design::push_length::<Length>(&mut ir, "Boss", "base", 4.0);
+    design::push_length::<Length>(&mut ir, "Boss", "offset", 1.0);
+    let records = &mut ir.design.parameters;
+    let expression = "($0 + $1) * 2 - $0 / 2";
+    records[0].definition = formula(expression, &[&records[1].id, &records[2].id]);
+    for record in records {
+        record.value = None;
+    }
+    add_pad(&mut ir, "Boss", "Outline", depth);
+    ir.design.features.reverse();
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    let lowering = plan.report().lowering().unwrap();
+    assert!(lowering.freeze_boundaries.is_empty());
+    assert_eq!(lowering.features.len(), 2);
+    for (row, (source, target)) in lowering
+        .features
+        .iter()
+        .zip([("Outline", "Sketch"), ("Boss", "Pad")])
+    {
+        assert_eq!(row.source_feature, design::feature_id(source));
+        assert_eq!(row.source_name.as_ref().unwrap().as_str(), source);
+        assert_eq!(
+            row.source_operation,
+            FeatureOperationKind::from_operation(
+                &design::feature(&mut ir, source).definition.operation
+            )
+        );
+        assert_eq!(row.outcome, LoweringOutcome::Editable);
+        assert_eq!(row.target_features, [NonBlankString::new(target).unwrap()]);
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let xml = xml_text(&bytes);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let length = doc
+        .descendants()
+        .find(|node| object_name(*node) == Some("Pad") && node.attribute("name") == Some("Length"))
+        .unwrap();
+    assert_eq!(
+        length.first_element_child().unwrap().attribute("value"),
+        Some("8")
+    );
+    let decoded = check_native_redecode(&bytes);
+    assert!(decoded.geometry.bodies.is_empty());
+    let cells = decoded.design.spreadsheets[0].cells();
+    let definition = |id: &ParameterId| {
+        &decoded
+            .design
+            .parameters
+            .iter()
+            .find(|p| &p.id == id)
+            .unwrap()
+            .definition
+    };
+    assert_eq!(
+        definition(&cells[1].parameter),
+        &formula(expression, &[&cells[0].parameter, &cells[2].parameter])
+    );
+    let pad = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str().ends_with("#Pad:Length"))
+        .unwrap();
+    assert_eq!(pad.definition, formula("$0", &[&cells[1].parameter]));
+}
+
+#[test]
+fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_caches() {
+    let mut ir = authored_design(false);
+    for (text, reason) in [
+        ("$0 / 0", "division by zero"),
+        ("$0 / 1[mm]", "incompatible expression quantity"),
+        ("$0 + 1[deg]", "operands of one quantity"),
+    ] {
+        ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
+        expect_refusal(&ir, reason);
+    }
+    ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
+    expect_refusal(&ir, "cyclic reference");
+}
+
+#[test]
+fn negated_pad_preserves_the_sign_and_power_on_the_live_cell() {
+    let mut ir = authored_design(false);
+    let height = ir.design.parameters[0].id.clone();
+    let text = "-($0 ^ 2) / 2[mm]";
+    ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
+    let Some(Span::Between { end, .. }) = &mut design::extrude(&mut ir, "Pad").span else {
+        unreachable!()
+    };
+    **end = Limit::Amount(Dimension::Negated(height));
+    let bytes = encoded(&ir);
+    let xml = xml_text(&bytes);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    assert!(doc.descendants().any(|node| {
+        object_name(node) == Some("Pad")
+            && node.attribute("path") == Some("Length")
+            && node.attribute("expression") == Some("-Parameters.p_1")
+    }));
+    let decoded = check_native_redecode(&bytes);
+    let cells = decoded.design.spreadsheets[0].cells();
+    let first = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id == cells[0].parameter)
+        .unwrap();
+    assert_eq!(first.definition, formula(text, &[&cells[1].parameter]));
+}
+
+#[test]
+fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still_refuse() {
+    let mut ir = authored_design(false);
+    let codec = cadmpeg_core::codec_id!("other");
+    let key = CodecName::new(&codec, "visible").unwrap();
+    let flag = NativeOption::Bool(Dimension::Literal(false));
+    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+        unreachable!()
+    };
+    plane.mode = Some(SourceMode {
+        codec,
+        method: NativeNameValue::Text(NonBlankString::new("Plane").unwrap()),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    });
+    let base = super::super::parametric::plan(&ir).unwrap();
+    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+        unreachable!()
+    };
+    plane
+        .mode
+        .as_mut()
+        .unwrap()
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    ir.design.parameters[0]
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    ir.design.sketches[0]
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    ir.design.sketch_entities[0]
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    ir.design.sketch_constraints[0]
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    design::extrude(&mut ir, "Pad")
+        .source_settings
+        .insert(key.clone(), flag.clone());
+    let with_settings = super::super::parametric::plan(&ir).unwrap();
+    assert_eq!(base.bytes, with_settings.bytes);
+    assert_eq!(base.losses, with_settings.losses);
+    let rows = with_settings.lowering.unwrap().features;
+    assert_eq!(rows.len(), ir.design.features.len());
+    for (row, name) in rows
+        .iter()
+        .zip(["Parameters", "Sketch", "Pad", "Sketch001", "Pocket"])
+    {
+        assert_eq!(row.source_feature, design::feature_id(name));
+        assert_eq!(row.target_features, [NonBlankString::new(name).unwrap()]);
+        assert_eq!(row.outcome, LoweringOutcome::Editable);
+    }
+    ir.design.sketch_constraints[0]
+        .native_options
+        .insert(key.clone(), flag.clone());
+    expect_refusal(&ir, "unsupported constraint option");
+    ir.design.sketch_constraints[0].native_options.clear();
+    design::extrude(&mut ir, "Pad")
+        .native_options
+        .insert(key, flag);
+    expect_refusal(&ir, "unsupported source options");
+}
+
+#[test]
+fn loop_region_must_resolve_to_the_entire_single_profile() {
+    let mut ir = single_profile();
+    let pick = |outer, holes| {
+        design::picked(PickTarget::SketchLoopRegion {
+            sketch: design::sketch_id("Profile"),
+            outer,
+            holes,
+        })
+    };
+    let edge = BoundaryUse::whole(design::entity_id("Profile-0"));
+    ir.design.sketches[0].loops = vec![SketchLoop::Unread, SketchLoop::Boundary(vec![edge])];
+    design::extrude(&mut ir, "Boss").profile = pick(1, vec![]);
+    let decoded = check_native_redecode(&encoded(&ir));
+    assert!(decoded
+        .design
+        .features
+        .iter()
+        .any(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_))));
+    for (outer, holes) in [(0, vec![]), (2, vec![]), (1, vec![1]), (1, vec![0])] {
+        design::extrude(&mut ir, "Boss").profile = pick(outer, holes);
+        assert_unsupported(&ir);
+    }
+}
+
 fn append_annulus(ir: &mut cadmpeg_ir::CadIr, offset: f64) {
     ir.design.sketch_entities.push(design::entity(
         &design::sketch_id("Sketch001"),
         "Sketch001-inner",
         design::circle([6.0 + offset, 5.0], 1.0),
     ));
+}
+
+#[test]
+fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
+    let mut ir = authored_design(false);
+    design::extrude(&mut ir, "Pad").loops = Some(LoopNesting::EveryLevel);
+    design::extrude(&mut ir, "Pocket").loops = Some(LoopNesting::EveryLevel);
+    let decoded = check_native_redecode(&encoded(&ir));
+    let rules = decoded.design.features.iter().filter_map(|feature| {
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            return None;
+        };
+        extrude.loops
+    });
+    assert!(rules.eq([LoopNesting::OneLevel; 2]));
+    append_annulus(&mut ir, 0.0);
+    expect_refusal(&ir, "one circle");
 }
 
 #[test]
@@ -716,14 +960,16 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
     *rollback = Some(Rollback::Before(Member::Feature(pad)));
     expect_refusal(&rolled_back, "rolled back");
 
-    let mut source_expression = base.clone();
-    let parameter = &mut source_expression.design.parameters[0];
-    parameter.definition = ParameterDefinition::Expression(Expression::Source {
-        dialect: ExpressionDialect::FreeCad,
-        tokens: vec![ExpressionToken::Text("10 mm".to_owned())],
-        unplaced: Vec::new(),
-    });
-    expect_refusal(&source_expression, "Expression::Source");
+    for dialect in [ExpressionDialect::FreeCad, ExpressionDialect::Spreadsheet] {
+        let mut source_expression = base.clone();
+        let parameter = &mut source_expression.design.parameters[0];
+        parameter.definition = ParameterDefinition::Expression(Expression::Source {
+            dialect,
+            tokens: vec![ExpressionToken::Text("10 mm".to_owned())],
+            unplaced: Vec::new(),
+        });
+        expect_refusal(&source_expression, "Expression::Source");
+    }
 
     for (fragment, holes, reason) in [
         (Some(Fragment::of(0, 2)), false, "fragmented"),

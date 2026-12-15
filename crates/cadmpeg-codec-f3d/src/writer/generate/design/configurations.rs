@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration documents bound to the records of a generated timeline.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::expr::Expression;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::CadIr;
 
 use super::frames::DesignRecords;
@@ -25,6 +27,8 @@ pub(super) const DESIGN_BULK: &str =
 #[derive(Default)]
 pub(in crate::writer::generate) struct Source {
     native: F3dNative,
+    /// Original spellings survive reduction of the native Design stream.
+    pub(in crate::writer::generate) expressions: BTreeMap<String, String>,
 }
 
 impl Source {
@@ -37,7 +41,19 @@ impl Source {
         };
         let documents: Vec<DesignConfiguration> =
             namespace.arena_as_for_decode(ctx, "design_configurations")?;
-        if documents.is_empty() {
+        let translated = target
+            .design
+            .parameters
+            .iter()
+            .filter_map(|parameter| {
+                matches!(
+                    parameter.definition,
+                    ParameterDefinition::Expression(Expression::Neutral(_))
+                )
+                .then_some(parameter.native_ref.as_ref()?.as_str())
+            })
+            .collect::<BTreeSet<_>>();
+        if documents.is_empty() && translated.is_empty() {
             return Ok(Self::default());
         }
         let mut direct = BTreeSet::new();
@@ -62,7 +78,7 @@ impl Source {
             }
         }
         let mut native = F3dNative {
-            design_parameters: if direct.is_empty() && owned.is_empty() {
+            design_parameters: if direct.is_empty() && owned.is_empty() && translated.is_empty() {
                 Vec::new()
             } else {
                 namespace.arena_as_for_decode(ctx, "design_parameters")?
@@ -79,6 +95,12 @@ impl Source {
             },
             ..Default::default()
         };
+        let expressions = native
+            .design_parameters
+            .iter()
+            .filter(|record| translated.contains(record.id.as_str()))
+            .map(|record| (record.id.clone(), record.expression().to_owned()))
+            .collect();
         native.design_parameters.retain(|record| {
             direct.contains(&record.record_index)
                 || record
@@ -92,6 +114,7 @@ impl Source {
             .design_parameter_scopes
             .retain(|record| scopes.contains(&record.record_index));
         Ok(Self {
+            expressions,
             native: F3dNative {
                 design_configurations: documents,
                 design_parameters: native.design_parameters,

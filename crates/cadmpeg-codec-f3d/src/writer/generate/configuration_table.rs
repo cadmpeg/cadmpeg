@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -32,6 +33,7 @@ use super::presentation::deterministic_guid;
 use crate::design::configurations::{table_at, CellValue, Configuration, OwnFeature, TableRows};
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design_v11::configurations::{agree, restate, ActiveRows, RestatedRows};
+use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::neutral_configuration_id;
 use crate::native::F3dNative;
 use crate::records::configuration::table::{
@@ -469,51 +471,45 @@ impl Stated {
         destinations: &DestinationParameters<'_>,
         losses: &mut Vec<LossNote>,
     ) {
-        use cadmpeg_ir::design::expr::ExpressionToken;
-
-        let mut vocabulary = target
-            .design
-            .parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
-            .collect::<std::collections::HashMap<_, _>>();
-        vocabulary.extend(target.design.parameters.iter().filter_map(|parameter| {
-            let own = columns.own.get(&parameter.id)?;
-            Some((own.name.as_str(), &parameter.id))
-        }));
+        let mut vocabulary = Vocabulary::default();
+        for parameter in &target.design.parameters {
+            if let Some(destination) = destinations.get(&parameter.id) {
+                vocabulary.insert(destination.name, parameter);
+            }
+        }
         let names = destinations
             .iter()
             .map(|(id, destination)| (id, destination.name))
             .collect();
-        let name = |id: &ParameterId| destinations.get(id).map(|destination| destination.name);
-        let kinds = target
+        let parameters = target
             .design
             .parameters
             .iter()
-            .map(|parameter| (&parameter.id, parameter.kind.as_ref()))
+            .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
         let mut unavailable = Vec::new();
         for row in &mut self.rows {
             for (id, cell) in &mut row.parameters {
                 let expression = &mut cell.expression;
-                let placed = match self.expressions.get(&(row.id.clone(), id.clone())) {
-                    Some(typed) => crate::design_v11::configurations::spelled(typed, &names),
-                    None => {
-                        if kinds.get(id).is_some_and(|&kind| {
-                            crate::design_v11::parameters::literal(expression, kind).is_some()
-                        }) {
-                            continue;
-                        }
-                        let tokens = crate::design_v11::parameters::tokens(expression, &vocabulary);
-                        if !tokens
-                            .iter()
-                            .any(|token| matches!(token, ExpressionToken::Reference(_)))
-                        {
-                            continue;
-                        }
-                        super::design::expression::print_tokens(&tokens, &name)
-                    }
+                let Some(parameter) = parameters.get(id) else {
+                    continue;
                 };
+                let typed = self
+                    .expressions
+                    .get(&(row.id.clone(), id.clone()))
+                    .or_else(|| match &parameter.definition {
+                        ParameterDefinition::Expression(own)
+                            if &columns.own.get(id)?.cell.expression == expression =>
+                        {
+                            Some(own)
+                        }
+                        _ => None,
+                    });
+                let Some(typed) = typed else { continue };
+                if vocabulary.expression(expression, parameter) == *typed {
+                    continue;
+                }
+                let placed = crate::design_v11::configurations::spelled(typed, &names);
                 if let Some(placed) = placed {
                     *expression = placed;
                 } else {

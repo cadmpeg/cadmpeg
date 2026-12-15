@@ -233,7 +233,13 @@ fn attempt(
         return Err(Failure::neutral_design(error));
     }
     let mut neutral = if write_neutral {
-        design::plan(target, missing_states, fallback).map_err(Failure::neutral_design)?
+        design::plan_with_expressions(
+            target,
+            missing_states,
+            fallback,
+            &configuration_source.expressions,
+        )
+        .map_err(Failure::neutral_design)?
     } else {
         None
     };

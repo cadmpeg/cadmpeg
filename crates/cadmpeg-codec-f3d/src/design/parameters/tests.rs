@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read, Inputs};
+use std::collections::HashMap;
+
+use cadmpeg_ir::design::ids::FeatureId;
+
+use super::{bind_names, read, Inputs, Owner};
 use crate::records::parameters::{DesignParameter, DesignParameterDraft, DesignParameterSource};
 
 fn parameter(
@@ -27,6 +31,34 @@ fn parameter(
         evaluated_value_offset: 90,
     })
     .unwrap()
+}
+
+#[test]
+fn fusion_arithmetic_binds_only_unambiguous_same_stream_names_before_ordering() {
+    let records = [
+        parameter(1, "d1", "2 mm", None),
+        parameter(2, "d1", "3 mm", None),
+        parameter(3, "d9", "2d1 - 1 mm + d1(1)", None),
+    ];
+    let mut parameters = read(
+        &Inputs {
+            parameters: &records,
+            ..Inputs::default()
+        },
+        &mut vec![],
+    )
+    .unwrap();
+    for (index, parameter) in parameters[..2].iter_mut().enumerate() {
+        parameter.owner =
+            Owner::Feature(FeatureId::mint(format!("f3d:model:feature#sketch:{index}")).unwrap());
+    }
+    bind_names(&mut parameters, &HashMap::new());
+    assert!(parameters[2].dependencies.is_empty());
+    parameters[1].record = "f3d:Other/BulkStream.dat:design-parameter#other".into();
+    parameters[0].expression = "\"d9\" + 1e-2 mm".into();
+    bind_names(&mut parameters, &HashMap::new());
+    assert_eq!(parameters[2].dependencies, [parameters[0].id.clone()]);
+    assert!(parameters[0].dependencies.is_empty());
 }
 
 #[test]

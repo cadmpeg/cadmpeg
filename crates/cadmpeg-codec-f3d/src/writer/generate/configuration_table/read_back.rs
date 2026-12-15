@@ -17,6 +17,7 @@ use super::columns::Columns;
 use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
 use crate::design_v11::configurations::agree;
+use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
@@ -285,12 +286,7 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let vocabulary = read
-            .design
-            .parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
-            .collect();
+        let vocabulary = Vocabulary::new(&read.design.parameters);
         let named = self
             .rows
             .values()
@@ -317,11 +313,7 @@ impl<'a> Destination<'a> {
                     && (matches!(actual.definition, ParameterDefinition::Driven)
                         || actual.definition
                             == ParameterDefinition::Expression(
-                                crate::design_v11::parameters::expression(
-                                    expression,
-                                    actual.kind.as_ref(),
-                                    &vocabulary,
-                                ),
+                                vocabulary.expression(expression, actual),
                             ))
                     && value_agrees;
                 (!agrees).then(|| {
@@ -571,22 +563,28 @@ impl<'a> Destination<'a> {
                 ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
             }
             if !expected.active {
-                let vocabulary = target
+                let mut vocabulary = Vocabulary::default();
+                for parameter in target
                     .design
                     .parameters
                     .iter()
-                    .filter(|parameter| parameter.scope == authored_row.scope)
-                    .filter_map(|parameter| {
-                        let (name, id) = match self.parameters.get(&parameter.id) {
-                            Some(bound) => (bound.name.as_str(), &bound.id),
-                            None if !self.generated => {
-                                (parameter.name.as_ref()?.as_str(), &parameter.id)
-                            }
-                            None => return None,
-                        };
-                        Some((name, id))
-                    })
-                    .collect();
+                    .filter(|p| p.scope == authored_row.scope)
+                {
+                    let (name, id) = match self.parameters.get(&parameter.id) {
+                        Some(bound) => (Some(bound.name.as_str()), &bound.id),
+                        None if !self.generated => (
+                            parameter
+                                .name
+                                .as_ref()
+                                .map(cadmpeg_core::text::NonBlankString::as_str),
+                            &parameter.id,
+                        ),
+                        None => continue,
+                    };
+                    if let (Some(name), Some(record)) = (name, parameters.get(id)) {
+                        vocabulary.insert(name, record);
+                    }
+                }
                 for (parameter, cell) in &expected.parameters {
                     let text = &cell.expression;
                     let id = self
@@ -594,13 +592,9 @@ impl<'a> Destination<'a> {
                         .get(parameter)
                         .map_or(parameter, |bound| &bound.id);
                     let value = cell.value.as_ref().and_then(CellValue::design);
-                    let expression = parameters.get(id).map(|parameter| {
-                        crate::design_v11::parameters::expression(
-                            text,
-                            parameter.kind.as_ref(),
-                            &vocabulary,
-                        )
-                    });
+                    let expression = parameters
+                        .get(id)
+                        .map(|parameter| vocabulary.expression(text, parameter));
                     let back = actual.overrides.parameters.get(id);
                     if back.is_none_or(|back| back.value != value || back.expression != expression)
                     {

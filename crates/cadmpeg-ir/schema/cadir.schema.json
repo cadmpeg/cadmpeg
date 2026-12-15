@@ -19417,7 +19417,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An operation whose meaning is not established.",
+          "description": "An operation whose complete meaning is not established.",
           "type": "object",
           "properties": {
             "kind": {
@@ -19430,6 +19430,10 @@
                 "kind": {
                   "description": "The operation's kind, written `codec:kind`.",
                   "$ref": "#/$defs/CodecName"
+                },
+                "marker": {
+                  "description": "The known effect of a non-modeling timeline item, if established.",
+                  "$ref": "#/$defs/TimelineMarker"
                 },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
@@ -64757,6 +64761,31 @@
         }
       },
       "additionalProperties": false
+    },
+    "TimelineMarker": {
+      "description": "The effect of a timeline item that does not construct or change bodies.\nThis does not identify an occurrence or resolve any native operands.",
+      "oneOf": [
+        {
+          "description": "Displays an image as a modeling reference.",
+          "type": "string",
+          "const": "reference_image"
+        },
+        {
+          "description": "Records creation of an assembly component without a resolved placement.",
+          "type": "string",
+          "const": "component_creation"
+        },
+        {
+          "description": "Records fixing an occurrence in place.",
+          "type": "string",
+          "const": "grounding"
+        },
+        {
+          "description": "Records a snapshot of occurrence positions.",
+          "type": "string",
+          "const": "position_capture"
+        }
+      ]
     },
     "TitleBlockField": {
       "description": "One editable title-block field.",

@@ -22,7 +22,8 @@ use cadmpeg_ir::codec::write::{
     record_residual_unavailable, value_unwritable,
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::edit::{cache_value, Value};
+use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
@@ -32,10 +33,13 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
 
 use super::expression;
 use crate::design::configurations::CellValue;
+use crate::design::parameters::lex::reserved;
+use crate::design_v11::parameters::formula::{self, Vocabulary};
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::identity::{Located, RecordedValue};
@@ -279,7 +283,7 @@ impl NativeParameters {
 #[derive(Default)]
 struct Held {
     names: BTreeMap<ParameterId, String>,
-    values: BTreeMap<ParameterId, f64>,
+    values: BTreeMap<ParameterId, Value>,
     taken: BTreeSet<String>,
 }
 
@@ -359,8 +363,37 @@ impl Form {
 pub(in crate::writer::generate) fn plan(
     target: &CadIr,
     definition: &ProductDefinitionId,
+    expressions: &BTreeMap<String, String>,
 ) -> ParameterPlan {
-    plan_beside(target, definition, &Held::default())
+    let mut plan = plan_beside(target, definition, &Held::default());
+    if expressions.is_empty() {
+        return plan;
+    }
+    let parameters = target
+        .design
+        .parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let mut vocabulary = Vocabulary::default();
+    for written in &mut plan.written {
+        let parameter = parameters[&written.source];
+        let original = parameter
+            .native_ref
+            .as_ref()
+            .and_then(|id| expressions.get(id.as_str()));
+        if let (Some(text), ParameterDefinition::Expression(expression)) =
+            (original, &parameter.definition)
+        {
+            if (written.references.is_empty() || written.names_parameter)
+                && vocabulary.expression(text, parameter) == *expression
+            {
+                written.expression.clone_from(text);
+            }
+        }
+        vocabulary.insert(&written.name, parameter);
+    }
+    plan
 }
 
 /// The plan for the parameters of the scope of `definition` that `held` does
@@ -423,8 +456,11 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         .iter()
         .map(|(id, name)| (id, name.as_str()))
         .collect();
-    let mut written_values: HashMap<&ParameterId, f64> =
-        held.values.iter().map(|(id, value)| (id, *value)).collect();
+    let mut written_values: HashMap<&ParameterId, Value> = held
+        .values
+        .iter()
+        .map(|(id, value)| (id, value.clone()))
+        .collect();
     let mut written = Vec::new();
     let mut flattened = Vec::new();
     let mut unwritten = Vec::new();
@@ -456,7 +492,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
                 .any(|id| !written_names.contains_key(id));
         let canonical = cached(parameter).or_else(|| match (&printed, &parameter.definition) {
             (Some(_), ParameterDefinition::Expression(Expression::Neutral(neutral))) => {
-                expression::evaluate(&neutral.0, &|id| written_values.get(id).copied())
+                expression::evaluate(&neutral.0, &|id| written_values.get(id).cloned())
             }
             _ => None,
         });
@@ -513,7 +549,15 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
             .cloned()
             .collect::<Vec<_>>();
         written_names.insert(&parameter.id, name);
-        written_values.insert(&parameter.id, canonical);
+        if let Some(value) = FiniteReal::new(canonical) {
+            written_values.insert(
+                &parameter.id,
+                Value::Number {
+                    value,
+                    quantity: form.quantity(),
+                },
+            );
+        }
         written.push(PlannedParameter {
             source: parameter.id.clone(),
             name: name.to_owned(),
@@ -710,8 +754,10 @@ pub(in crate::writer::generate) fn native_or_neutral(
         };
         renamed.extend(Unheld::of(parameter, &name).renamed);
         held.names.insert(parameter.id.clone(), name);
-        if let Some(value) = cached(parameter) {
-            held.values.insert(parameter.id.clone(), value);
+        if let (Some(kind), Some(cache)) = (&parameter.kind, &parameter.value) {
+            if let Some(value) = cache_value(kind, cache) {
+                held.values.insert(parameter.id.clone(), value);
+            }
         }
     }
     let appended = planned(&held);
@@ -721,49 +767,18 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .map(String::as_str)
             .or_else(|| appended.name(id))
     };
-    let mut vocabularies = BTreeMap::<Option<&str>, HashMap<&str, &ParameterId>>::new();
+    let mut vocabulary = Vocabulary::default();
     for record in &native.design_parameters {
         if let Some(parameter) = sources.get(record.id.as_str()) {
-            vocabularies
-                .entry(crate::ids::native_stream(&record.id))
-                .or_default()
-                .insert(record.name(), &parameter.id);
+            vocabulary.insert(record.name(), parameter);
         }
     }
-    let no_names = HashMap::new();
     let mut unwritable = Vec::new();
     let mut units = Vec::new();
     let mut displayed = Vec::new();
     let mut removed = Vec::new();
     for record in &native.design_parameters {
-        let vocabulary = vocabularies
-            .get(&crate::ids::native_stream(&record.id))
-            .unwrap_or(&no_names);
-        let respelled = |references: Vec<&ParameterRef>| {
-            references
-                .into_iter()
-                .filter_map(expression::referenced)
-                .any(|id| written_name(id).is_none_or(|name| vocabulary.get(name) != Some(&id)))
-        };
         let Some(parameter) = sources.get(record.id.as_str()).copied() else {
-            let tokens = crate::design_v11::parameters::tokens(record.expression(), vocabulary);
-            let references = tokens
-                .iter()
-                .filter_map(|token| match token {
-                    ExpressionToken::Reference(reference) => Some(reference),
-                    ExpressionToken::Text(_) => None,
-                })
-                .collect();
-            if respelled(references) {
-                match expression::print_tokens(&tokens, &written_name) {
-                    Some(text) => {
-                        edits
-                            .values
-                            .insert(record.id.clone(), (text, record.evaluated_value().get()));
-                    }
-                    None => unwritable.push(record.id.clone()),
-                }
-            }
             if root.is_some()
                 && matches!(record.source(), DesignParameterSource::User { .. })
                 && !record.name().trim().is_empty()
@@ -796,20 +811,19 @@ pub(in crate::writer::generate) fn native_or_neutral(
             }
             continue;
         }
-        let stored = ParameterDefinition::Expression(crate::design_v11::parameters::expression(
-            record.expression(),
-            parameter.kind.as_ref(),
-            vocabulary,
-        ));
-        let text =
-            if parameter.definition == stored && !respelled(references(&parameter.definition)) {
-                record.expression().to_owned()
-            } else if let Some(text) = printed_expression(&parameter.definition, &written_name) {
-                text
-            } else {
-                unwritable.push(parameter.id.to_string());
-                continue;
-            };
+        let stored =
+            ParameterDefinition::Expression(vocabulary.expression(record.expression(), parameter));
+        let respelled = reference_ids(&parameter.definition).into_iter().any(|id| {
+            written_name(id).is_none_or(|name| vocabulary.resolve(parameter, name) != Some(id))
+        });
+        let text = if parameter.definition == stored && !respelled {
+            record.expression().to_owned()
+        } else if let Some(text) = printed_expression(&parameter.definition, &written_name) {
+            text
+        } else {
+            unwritable.push(parameter.id.to_string());
+            continue;
+        };
         if cached(parameter).is_none() && parameter.definition != stored {
             unwritable.push(parameter.id.to_string());
             continue;
@@ -1414,20 +1428,10 @@ pub(in crate::writer) fn printed_expression<'a>(
     definition: &ParameterDefinition,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
 ) -> Option<String> {
-    match definition {
-        ParameterDefinition::Expression(Expression::Neutral(neutral)) => {
-            expression::print(&neutral.0, name)
-        }
-        ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens,
-            unplaced,
-        }) if unplaced.is_empty() => expression::print_tokens(tokens, name),
-        ParameterDefinition::Expression(Expression::Source { .. })
-        | ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => None,
-    }
+    let ParameterDefinition::Expression(expression) = definition else {
+        return None;
+    };
+    formula::print(expression, name, expression::literal)
 }
 
 pub(in crate::writer) fn reference_ids(definition: &ParameterDefinition) -> BTreeSet<&ParameterId> {
@@ -1576,7 +1580,7 @@ fn legal_name(name: &str) -> String {
             }
         })
         .collect::<String>();
-    if legal.starts_with(|character: char| character.is_ascii_digit()) {
+    if reserved(&legal) || legal.starts_with(|character: char| character.is_ascii_digit()) {
         legal.insert(0, '_');
     }
     legal

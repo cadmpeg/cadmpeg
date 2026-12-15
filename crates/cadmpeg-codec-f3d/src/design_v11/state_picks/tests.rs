@@ -1087,6 +1087,7 @@ fn reverse_normal_body_pick(
         Some(&scope.id),
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
             native_options: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("f3d:bodies"),
                 cadmpeg_ir::design::options::NativeOption::Selection(bodies),
