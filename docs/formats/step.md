@@ -2227,6 +2227,19 @@ unsupported policy rejects output when any topology-transfer loss exists.
 
 ### Product structure, assemblies, and validation properties
 
+`APPLICATION_PROTOCOL_DEFINITION` has four attributes: `status`,
+`application_interpreted_model_schema_name`, `application_protocol_year`, and
+`application`. The first two attributes are strings, the year is an integer,
+and `application` references an `APPLICATION_CONTEXT` with one application
+string. Each declaration retains its own identity and context reference.
+CADIR stores these fields as source attributes under
+`application_protocol_definition.<instance-name>.`, including the referenced
+context's application string as `application_context.application`. The header
+`FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
+or context remains a native record with `decode.opaque-record-preserved`;
+readable declaration fields still transfer to source attributes.
+
+
 ISO 10303-41 defines a `PRODUCT_DEFINITION` as one aspect or view of a
 product for an identified life-cycle stage. Different
 `PRODUCT_DEFINITION` instances for one `PRODUCT_DEFINITION_FORMATION` are

@@ -90,7 +90,14 @@ mod validation_properties;
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("step").is_some());
+    assert!(result
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .keys()
+        .any(|key| { key.as_str().starts_with("application_protocol_definition.") }));
 }
 
 #[test]
