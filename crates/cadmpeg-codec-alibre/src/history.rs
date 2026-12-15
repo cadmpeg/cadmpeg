@@ -1257,17 +1257,50 @@ impl<'a> Reader<'a> {
     }
 
     fn sweep_sketch(&mut self, record: u32, role: &str) -> Result<usize, CodecError> {
-        self.sketch_feature(record).inspect_err(|_| {
-            let class = self
-                .part
-                .get(record)
-                .map_or("missing record", |item| item.name.as_str());
-            self.history
-                .losses
-                .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
-                    "sweep {role} record #{record} ({class}) has no decoded sketch state"
-                )));
-        })
+        let spatial = (role == "path")
+            .then(|| {
+                self.history.features.iter().position(|feature| {
+                    let Operation::SpatialSketch(sketch) = &feature.operation else {
+                        return false;
+                    };
+                    if sketch.record != record {
+                        return false;
+                    }
+                    let primitives = self
+                        .part
+                        .get(record)
+                        .and_then(|design| design.arg(1))
+                        .and_then(Value::as_ref)
+                        .and_then(|id| self.part.get(id))
+                        .and_then(|source| source.arg(1))
+                        .and_then(Value::refs)
+                        .unwrap_or_default();
+                    !primitives.is_empty()
+                        && primitives.iter().all(|id| {
+                            self.part
+                                .get(*id)
+                                .filter(|primitive| primitive.name == "FIGUREPRIMITIVEXYZ")
+                                .and_then(|primitive| primitive.arg(2))
+                                .and_then(Value::as_ref)
+                                .and_then(|id| self.part.get(id))
+                                .is_some_and(|geometry| geometry.name == "LINEXYZ")
+                        })
+                })
+            })
+            .flatten();
+        spatial
+            .map_or_else(|| self.sketch_feature(record), Ok)
+            .inspect_err(|_| {
+                let class = self
+                    .part
+                    .get(record)
+                    .map_or("missing record", |item| item.name.as_str());
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
+                        "sweep {role} record #{record} ({class}) has no decoded sketch state"
+                    )));
+            })
     }
 
     fn feature(&mut self, state: &Instance, operation: &Instance) -> Result<Feature, CodecError> {
@@ -1677,6 +1710,40 @@ mod tests {
             loss.message,
             "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
         );
+    }
+
+    #[test]
+    fn spatial_sweep_paths_require_only_lines() {
+        for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ"] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let text = format!(
+                "DATA; #1=DESIGNSKETCHXYZ('path',#2); #2=SKETCHXYZ('',(#3,#4));                  #3=FIGUREPRIMITIVEXYZ((),(),#5); #4=FIGUREPRIMITIVEXYZ((),(),#6);                  #5=LINEXYZ(); #6={geometry}(); ENDSEC;"
+            );
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            reader.history.features.push(Feature {
+                record: 7,
+                name: "path".to_owned(),
+                operation: Operation::SpatialSketch(Box::new(SpatialSketch {
+                    record: 1,
+                    name: "path".to_owned(),
+                    entities: Vec::new(),
+                })),
+            });
+            assert_eq!(
+                reader.sweep_sketch(1, "path").is_ok(),
+                geometry == "LINEXYZ"
+            );
+            assert!(reader.sweep_sketch(1, "profile").is_err());
+        }
     }
 
     #[test]

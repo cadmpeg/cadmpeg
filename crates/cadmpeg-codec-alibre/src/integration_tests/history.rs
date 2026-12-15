@@ -872,6 +872,103 @@ fn a_sheet_metal_part_has_its_base_feature_history() {
     close(extrude_depth(ir, "E1"), 1.5);
 }
 
+#[test]
+#[ignore = "requires an input directory"]
+fn spatial_sweep_lines_follow_body_axes() {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+    use cadmpeg_ir::geometry::InlineCurve;
+    let root = std::env::var_os("CADMPEG_SWEEP_INPUT").expect("input directory");
+    let mut pending = vec![std::path::PathBuf::from(root)];
+    let mut files = 0;
+    let mut sweeps = 0;
+    let mut lines = 0;
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            continue;
+        }
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("AD_PRT"))
+        {
+            continue;
+        }
+        files += 1;
+        let result = decode(&std::fs::read(path).unwrap());
+        let ir = result.ir();
+        for feature in &ir.design.features {
+            let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+                continue;
+            };
+            let Picks::Named(picks) = &sweep.path.picks else {
+                continue;
+            };
+            let spatial = picks
+                .as_slice()
+                .iter()
+                .filter_map(|pick| {
+                    if let PickTarget::SpatialSketchEntity(id) = &pick.target {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            if spatial.is_empty() {
+                continue;
+            }
+            sweeps += 1;
+            for id in spatial {
+                let entity = ir
+                    .design
+                    .spatial_sketch_entities
+                    .iter()
+                    .find(|entity| &entity.id == id)
+                    .unwrap();
+                let EntityDefinition::Free(SpatialCurve::Bounded(curve)) = &entity.definition
+                else {
+                    panic!("bounded spatial line");
+                };
+                let InlineCurve::Line(line) = &curve.carrier else {
+                    panic!("line carrier");
+                };
+                let origin = line.origin().get();
+                let direction = line.direction();
+                let direction = direction.as_raw();
+                assert!(
+                    ir.geometry.surfaces.iter().any(|surface| {
+                        let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) =
+                            surface.geometry.solved()
+                        else {
+                            return false;
+                        };
+                        let axis = cylinder.frame().axis().as_raw();
+                        let base = cylinder.origin().get();
+                        let delta = [origin.x - base.x, origin.y - base.y, origin.z - base.z];
+                        let cross = [
+                            delta[1] * axis.z - delta[2] * axis.y,
+                            delta[2] * axis.x - delta[0] * axis.z,
+                            delta[0] * axis.y - delta[1] * axis.x,
+                        ];
+                        let dot =
+                            direction.x * axis.x + direction.y * axis.y + direction.z * axis.z;
+                        cross.iter().all(|value| value.abs() < TOLERANCE_MM)
+                            && (dot.abs() - 1.0).abs() < TOLERANCE_MM
+                    }),
+                    "spatial path line lies on a swept body cylinder axis"
+                );
+                lines += 1;
+            }
+        }
+    }
+    assert!(files > 0, "input directory contains part files");
+    println!("sweep-axis-counts files={files} sweeps={sweeps} lines={lines}");
+}
+
 mod synthetic {
     use std::collections::BTreeMap;
 
@@ -967,6 +1064,68 @@ mod synthetic {
             first_unread: None,
             losses: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_spatial_sweep_selects_lines_in_path_order() {
+        let mut history = history();
+        history.features.push(feature(
+            30,
+            "path",
+            Operation::SpatialSketch(Box::new(crate::history::SpatialSketch {
+                record: 31,
+                name: "path".to_owned(),
+                entities: vec![
+                    (
+                        32,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 0.0],
+                            end: [0.0, 0.0, 10.0],
+                        },
+                    ),
+                    (34, crate::history::SpatialCurve::Point([0.0, 0.0, 10.0])),
+                    (
+                        33,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 10.0],
+                            end: [10.0, 0.0, 10.0],
+                        },
+                    ),
+                ],
+            })),
+        ));
+        history.features.push(feature(
+            40,
+            "sweep",
+            Operation::Sweep {
+                profile: 1,
+                path: vec![4],
+            },
+        ));
+        let (ir, _) = project_of(&history);
+        let FeatureOperation::Sweep(sweep) = &ir.design.features[5].definition.operation else {
+            panic!("sweep");
+        };
+        let Picks::Named(members) = &sweep.path.picks else {
+            panic!("named path");
+        };
+        let ids = members
+            .as_slice()
+            .iter()
+            .map(|member| {
+                let PickTarget::SpatialSketchEntity(id) = &member.target else {
+                    panic!("spatial entity");
+                };
+                id.as_str()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "alibre:step:spatial-sketch-entity#32",
+                "alibre:step:spatial-sketch-entity#33"
+            ]
+        );
     }
 
     fn sheet_metal_history(thickness: f64) -> History {
