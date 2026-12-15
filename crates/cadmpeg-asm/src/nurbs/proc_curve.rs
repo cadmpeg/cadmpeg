@@ -574,7 +574,12 @@ pub fn procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
-    procedural_curve_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+    procedural_curve_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
 }
 
 /// Resolve the signed pcurve slot carried by an `intcurve` reference.
@@ -602,7 +607,7 @@ pub fn pcurve_for_selector_with_chart(
         toks,
         slot,
         table,
-        &mut std::collections::HashSet::new(),
+        &mut crate::nurbs::toks::SmallSeen::default(),
     )
 }
 
@@ -611,7 +616,7 @@ fn pcurve_for_selector_recursive(
     toks: &[Token],
     slot: usize,
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM pcurve reference"));
     // A record-level intcurve wrapper can carry only a compact `{ref N}`
@@ -619,8 +624,7 @@ fn pcurve_for_selector_recursive(
     // wrapper. Typed constructions may contain support references, but their
     // own ordered slots remain authoritative and must not be searched here.
     if let Some(index) = direct_subtype_reference(toks) {
-        if !seen.contains(&index) {
-            seen.insert(index);
+        if seen.insert(index) {
             // Not the search refusal the four `for` loops over
             // `subtype_refs` state. This is the single record-level
             // delegation, and the wrapper's own routes below run whenever the
@@ -832,21 +836,26 @@ pub fn cacheless_procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
-    cacheless_procedural_curve_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+    cacheless_procedural_curve_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
 }
 
 fn cacheless_procedural_curve_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM cacheless curve reference"));
     if let Some(definition) = helix_definition(toks) {
         return Some(Ok(definition));
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
         // The doc states what the index means. `docs/formats/asm.md`: "A named
@@ -859,7 +868,6 @@ fn cacheless_procedural_curve_recursive(
         // decoder does about it is the decoder's decision: the search refuses
         // the stream rather than skipping the reference and reading the one
         // behind it.
-        seen.insert(index);
         let target = table.span(index)?;
         if let Some(decoded) =
             cacheless_procedural_curve_recursive(ctx, target.tokens(), table, seen)
@@ -874,18 +882,61 @@ fn procedural_curve_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
+    const B_VEC_OFFSET: u32 = 1 << 0;
+    const B_SUBSET: u32 = 1 << 1;
+    const B_COMPOUND: u32 = 1 << 2;
+    const B_TWO_SIDED_OFF: u32 = 1 << 3;
+    const B_INTERSECTION: u32 = 1 << 4;
+    const B_THREE_SURF: u32 = 1 << 5;
+    const B_SURF_CURVE: u32 = 1 << 6;
+    const B_SILHOUETTE: u32 = 1 << 7;
+    const B_SURF_OFFSET: u32 = 1 << 8;
+    const B_SPRING: u32 = 1 << 9;
+    const B_DEFORMABLE: u32 = 1 << 10;
+    const B_PROJECTION: u32 = 1 << 11;
+    const B_LAW: u32 = 1 << 12;
+    const B_HELIX: u32 = 1 << 13;
+
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural curve reference"));
-    let vector_offset = vector_offset_definition(toks);
-    let subset = subset_definition(toks);
-    let compound = compound_definition(toks);
+    let owned = crate::nurbs::toks::OwnedDefs::collect(toks)?;
+    let mut present = 0_u32;
+    for &(_, name) in owned.as_slice() {
+        present |= match name {
+            "offset_int_cur" | "offsetintcur" => B_VEC_OFFSET,
+            "subset_int_cur" | "subsetintcur" => B_SUBSET,
+            "comp_int_cur" => B_COMPOUND,
+            "off_int_cur" | "offintcur" => B_TWO_SIDED_OFF,
+            "int_int_cur" | "surf_surf_int_cur" | "surfintcur" => B_INTERSECTION,
+            "sss_int_cur" => B_THREE_SURF,
+            "blend_int_cur" | "bldcur" | "surf_int_cur" | "surfcur" | "par_int_cur" | "parcur"
+            | "skin_int_cur" | "d5c2_cur" => B_SURF_CURVE,
+            "silh_int_cur" | "para_silh_int_cur" | "parasil" | "taper_silh_int_cur" => B_SILHOUETTE,
+            "off_surf_int_cur" | "offsurfintcur" => B_SURF_OFFSET,
+            "spring_int_cur" | "blndsprngcur" => B_SPRING,
+            "defm_int_cur" => B_DEFORMABLE,
+            "proj_int_cur" | "projcur" => B_PROJECTION,
+            "law_int_cur" | "lawintcur" => B_LAW,
+            "helix_int_cur" => B_HELIX,
+            _ => 0,
+        };
+    }
+    let vector_offset = (present & B_VEC_OFFSET != 0)
+        .then(|| vector_offset_definition(toks))
+        .flatten();
+    let subset = (present & B_SUBSET != 0)
+        .then(|| subset_definition(toks))
+        .flatten();
+    let compound = (present & B_COMPOUND != 0)
+        .then(|| compound_definition(toks))
+        .flatten();
     // Wrapper constructions serialize their source curves before the record's
     // own cache, so the cache is the last decodable curve block. Every other
     // intcurve opens with its cache — the first block, followed by the fit
     // tolerance; later blocks belong to nested construction machinery
     // (support surfaces, blend spines, progenitors) and are not the carrier.
-    let cache_scope = crate::nurbs::toks::cache_scope(toks)?;
+    let cache_scope = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
     let positions = crate::nurbs::toks::owned_marker_positions(cache_scope)?;
     let solved = if vector_offset.is_some() || subset.is_some() || compound.is_some() {
         positions
@@ -908,60 +959,103 @@ fn procedural_curve_recursive(
             .map(Ok)
             .or_else(|| subset.map(ProceduralCurveConstruction::Subset).map(Ok))
             .or_else(|| {
-                embedded_two_sided_offset(toks)
-                    .map(ProceduralCurveConstruction::TwoSidedOffset)
-                    .map(Ok)
-            })
-            .or_else(|| {
-                embedded_intersection(ctx, toks, &curve, table).map(|result| {
-                    result.map(|(context, flag)| {
-                        ProceduralCurveConstruction::Intersection(context, flag)
+                (present & B_TWO_SIDED_OFF != 0)
+                    .then(|| {
+                        embedded_two_sided_offset(toks)
+                            .map(ProceduralCurveConstruction::TwoSidedOffset)
+                            .map(Ok)
                     })
-                })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_three_surface_intersection(toks)
-                    .map(ProceduralCurveConstruction::ThreeSurface)
-                    .map(Ok)
+                (present & B_INTERSECTION != 0)
+                    .then(|| {
+                        embedded_intersection(ctx, toks, &curve, table).map(|result| {
+                            result.map(|(context, flag)| {
+                                ProceduralCurveConstruction::Intersection(context, flag)
+                            })
+                        })
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_surface_curve(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                (present & B_THREE_SURF != 0)
+                    .then(|| {
+                        embedded_three_surface_intersection(toks)
+                            .map(ProceduralCurveConstruction::ThreeSurface)
+                            .map(Ok)
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_silhouette(toks)
-                    .map(ProceduralCurveConstruction::Silhouette)
-                    .map(Ok)
+                (present & B_SURF_CURVE != 0)
+                    .then(|| {
+                        embedded_surface_curve(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_surface_offset(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
+                (present & B_SILHOUETTE != 0)
+                    .then(|| {
+                        embedded_silhouette(toks)
+                            .map(ProceduralCurveConstruction::Silhouette)
+                            .map(Ok)
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_spring(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::Spring))
+                (present & B_SURF_OFFSET != 0)
+                    .then(|| {
+                        embedded_surface_offset(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_deformable(ctx, toks, table)
-                    .map(|result| result.map(ProceduralCurveConstruction::Deformable))
+                (present & B_SPRING != 0)
+                    .then(|| {
+                        embedded_spring(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::Spring))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_projection(toks)
-                    .map(ProceduralCurveConstruction::Projection)
-                    .map(Ok)
+                (present & B_DEFORMABLE != 0)
+                    .then(|| {
+                        embedded_deformable(ctx, toks, table)
+                            .map(|result| result.map(ProceduralCurveConstruction::Deformable))
+                    })
+                    .flatten()
             })
             .or_else(|| {
-                embedded_law_curve(ctx, toks)
-                    .map(|result| result.map(ProceduralCurveConstruction::Law))
+                (present & B_PROJECTION != 0)
+                    .then(|| {
+                        embedded_projection(toks)
+                            .map(ProceduralCurveConstruction::Projection)
+                            .map(Ok)
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (present & B_LAW != 0)
+                    .then(|| {
+                        embedded_law_curve(ctx, toks)
+                            .map(|result| result.map(ProceduralCurveConstruction::Law))
+                    })
+                    .flatten()
             })
             .or_else(|| compound.map(ProceduralCurveConstruction::Compound).map(Ok))
             .unwrap_or_else(|| {
-                let native_kind = crate::nurbs::toks::owned_construction_subtype(toks)
+                let native_kind = owned
+                    .construction_subtype()
                     .unwrap_or_else(|| "intcurve".to_string());
                 if native_kind == "exact_int_cur" {
                     Ok(ProceduralCurveConstruction::Exact)
                 } else {
-                    Ok(helix_definition(toks)
+                    Ok((present & B_HELIX != 0)
+                        .then(|| helix_definition(toks))
+                        .flatten()
                         .map(ProceduralCurveConstruction::Helix)
                         .unwrap_or(ProceduralCurveConstruction::Unknown(native_kind)))
                 }
@@ -977,7 +1071,7 @@ fn procedural_curve_recursive(
         }));
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
         // The doc states what the index means. `docs/formats/asm.md`: "A named
@@ -990,7 +1084,6 @@ fn procedural_curve_recursive(
         // decoder does about it is the decoder's decision: the search refuses
         // the stream rather than skipping the reference and reading the one
         // behind it.
-        seen.insert(index);
         let target = table.span(index)?;
         if let Some(decoded) = procedural_curve_recursive(ctx, target.tokens(), table, seen) {
             return Some(decoded);
@@ -2066,24 +2159,28 @@ pub(crate) fn cacheless_curve_supports_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
-    cacheless_curve_supports_recursive(ctx, toks, table, &mut std::collections::HashSet::new())
+    cacheless_curve_supports_recursive(
+        ctx,
+        toks,
+        table,
+        &mut crate::nurbs::toks::SmallSeen::default(),
+    )
 }
 
 fn cacheless_curve_supports_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut std::collections::HashSet<usize>,
+    seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM cacheless curve supports"));
     if let Some(supports) = cacheless_curve_supports(ctx, toks, table) {
         return Some(supports);
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
-        if seen.contains(&index) {
+        if !seen.insert(index) {
             continue;
         }
-        seen.insert(index);
         let target = table.span(index)?;
         if let Some(decoded) = cacheless_curve_supports_recursive(ctx, target.tokens(), table, seen)
         {

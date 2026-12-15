@@ -224,14 +224,21 @@ pub(super) fn take_knot_table(
     if n > cur.rest().len() / 2 {
         return None;
     }
-    let mut values = Vec::new();
-    let mut mults = Vec::new();
+    let mut values = Vec::with_capacity(n);
+    let mut mults = Vec::with_capacity(n);
     for _ in 0..n {
         values.push(cur.take_f64()?);
         mults.push(cur.take_long()?);
     }
     let expansion = checked_knot_layout(&mults, degree)?;
-    let mut expanded = Vec::new();
+    let mut expanded_cap = 0usize;
+    for (index, multiplicity) in mults.iter().enumerate() {
+        expanded_cap = expanded_cap.checked_add(
+            usize::try_from(*multiplicity).ok()?
+                + usize::from(index == 0 || index + 1 == mults.len()),
+        )?;
+    }
+    let mut expanded = Vec::with_capacity(expanded_cap);
     for (index, (value, multiplicity)) in values.iter().zip(&mults).enumerate() {
         let run_length = usize::try_from(*multiplicity).ok()?
             + usize::from(index == 0 || index + 1 == mults.len());
@@ -294,6 +301,111 @@ fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
     (out, true)
 }
 
+/// Stack-allocated visited-index set for tiny subtype reference graphs,
+/// spilling to [`crate::brep::FastSet`] past 8 entries.
+#[derive(Default)]
+pub(super) struct SmallSeen {
+    inline: [usize; 8],
+    len: usize,
+    overflow: crate::brep::FastSet<usize>,
+}
+
+impl SmallSeen {
+    pub(super) fn insert(&mut self, val: usize) -> bool {
+        if self.len > self.inline.len() {
+            return self.overflow.insert(val);
+        }
+        if self.inline[..self.len].contains(&val) {
+            return false;
+        }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = val;
+            self.len += 1;
+            return true;
+        }
+        self.overflow.reserve(self.inline.len() + 1);
+        self.overflow.extend(self.inline);
+        self.overflow.insert(val);
+        self.len += 1;
+        true
+    }
+}
+
+/// Stack-allocated collection of subtype definitions directly owned by a token
+/// slice (spilling to a `Vec` only past 8 definitions).
+pub(super) struct OwnedDefs<'a> {
+    inline: [(usize, &'a str); 8],
+    inline_len: usize,
+    overflow: Vec<(usize, &'a str)>,
+}
+
+impl<'a> OwnedDefs<'a> {
+    /// Collect owned subtype definitions from `toks`. Returns `None` on an
+    /// unbalanced `SubtypeClose`.
+    pub(super) fn collect(toks: &'a [Token]) -> Option<Self> {
+        let mut defs = Self {
+            inline: [(0, ""); 8],
+            inline_len: 0,
+            overflow: Vec::new(),
+        };
+        let mut depth = 0usize;
+        for (pos, token) in toks.iter().enumerate() {
+            match token {
+                Token::SubtypeOpen => {
+                    if depth == 0 {
+                        if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1)
+                        {
+                            defs.push((pos, name.as_str()));
+                        }
+                    }
+                    depth += 1;
+                }
+                Token::SubtypeClose => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+        }
+        Some(defs)
+    }
+
+    fn push(&mut self, item: (usize, &'a str)) {
+        if !self.overflow.is_empty() {
+            self.overflow.push(item);
+        } else if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = item;
+            self.inline_len += 1;
+        } else {
+            self.overflow = Vec::with_capacity(self.inline.len() + 4);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(item);
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[(usize, &'a str)] {
+        if self.overflow.is_empty() {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.overflow
+        }
+    }
+
+    #[cfg(test)]
+    fn into_vec(self) -> Vec<(usize, &'a str)> {
+        if self.overflow.is_empty() {
+            self.inline[..self.inline_len].to_vec()
+        } else {
+            self.overflow
+        }
+    }
+
+    pub(super) fn construction_subtype(&self) -> Option<String> {
+        self.as_slice()
+            .iter()
+            .map(|(_, name)| *name)
+            .find(|name| *name != "ref")
+            .map(|name| canonical_intcurve_kind(name).to_owned())
+    }
+}
+
 /// Token indices and names of the subtype definitions `toks` itself owns: the
 /// `SubtypeOpen`s at the outermost nesting level whose next token is an
 /// identifier, in order, `ref` included. A definition inside a nested scope
@@ -301,24 +413,9 @@ fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
 ///
 /// A `SubtypeClose` with no open scope is a malformed token stream and is
 /// refused.
+#[cfg(test)]
 pub(super) fn owned_subtype_defs(toks: &[Token]) -> Option<Vec<(usize, &str)>> {
-    let mut owned = Vec::new();
-    let mut depth = 0usize;
-    for (pos, token) in toks.iter().enumerate() {
-        match token {
-            Token::SubtypeOpen => {
-                if depth == 0 {
-                    if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1) {
-                        owned.push((pos, name.as_str()));
-                    }
-                }
-                depth += 1;
-            }
-            Token::SubtypeClose => depth = depth.checked_sub(1)?,
-            _ => {}
-        }
-    }
-    Some(owned)
+    OwnedDefs::collect(toks).map(OwnedDefs::into_vec)
 }
 
 /// Token index of the first subtype definition `toks` owns whose name matches
@@ -332,9 +429,10 @@ pub(super) fn find_owned_subtype_marker<'n>(
     toks: &[Token],
     names: &[&'n str],
 ) -> Option<(usize, &'n str)> {
-    let owned = owned_subtype_defs(toks)?;
+    let owned = OwnedDefs::collect(toks)?;
+    let slice = owned.as_slice();
     names.iter().copied().find_map(|name| {
-        owned
+        slice
             .iter()
             .find(|(_, owned_name)| *owned_name == name)
             .map(|(start, _)| (*start, name))
@@ -344,11 +442,7 @@ pub(super) fn find_owned_subtype_marker<'n>(
 /// The construction `toks` is, under its modern name: the first subtype
 /// definition `toks` owns other than `ref`, canonicalized.
 pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
-    owned_subtype_defs(toks)?
-        .into_iter()
-        .map(|(_, name)| name)
-        .find(|name| *name != "ref")
-        .map(|name| canonical_intcurve_kind(name).to_owned())
+    OwnedDefs::collect(toks)?.construction_subtype()
 }
 
 /// The token span that carries `toks`'s cache, or `None` when the record
@@ -398,22 +492,35 @@ pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
 /// A malformed token stream is refused, not worked around: `owned_subtype_defs`
 /// answers `None` rather than passing over the scope that stated it.
 pub(super) fn cache_scope(toks: &[Token]) -> Option<&[Token]> {
+    let owned = OwnedDefs::collect(toks)?;
+    cache_scope_from_owned(toks, &owned)
+}
+
+pub(super) fn cache_scope_from_owned<'t>(
+    toks: &'t [Token],
+    owned: &OwnedDefs<'_>,
+) -> Option<&'t [Token]> {
     let mut constructions = 0usize;
-    let mut cache_bearing = Vec::new();
-    let owned = owned_subtype_defs(toks)?;
-    for (start, _) in owned.into_iter().filter(|(_, name)| *name != "ref") {
+    let mut cache_bearing: Option<&'t [Token]> = None;
+    for &(start, name) in owned.as_slice() {
+        if name == "ref" {
+            continue;
+        }
         constructions += 1;
         let Some(scope) = subtype_span(toks, start) else {
             continue;
         };
         if !scope.owned_marker_positions().is_empty() {
-            cache_bearing.push(scope.tokens());
+            if cache_bearing.is_some() {
+                return None;
+            }
+            cache_bearing = Some(scope.tokens());
         }
     }
-    match (cache_bearing.as_slice(), constructions) {
-        ([scope], _) => Some(scope),
-        ([], 0) => Some(toks),
-        _ => None,
+    match (cache_bearing, constructions) {
+        (Some(scope), _) => Some(scope),
+        (None, 0) => Some(toks),
+        (None, _) => None,
     }
 }
 
