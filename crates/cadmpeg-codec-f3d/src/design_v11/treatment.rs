@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{MemberOrder, Selection, SelectionRule};
+use cadmpeg_ir::design::selection::{MemberOrder, Picks, RuleTerm, Selection, SelectionRule};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{
     Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, PositiveReal,
@@ -127,7 +127,8 @@ fn edges<O: MemberOrder>(
     source: &mut Source<'_>,
 ) -> Selection<O> {
     let picks = source.members(group, "the edges of a set");
-    let picks = if group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10) {
+    let face_role = group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10);
+    let picks = if face_role {
         ruled(
             picks,
             &SelectionRule::Of {
@@ -137,10 +138,43 @@ fn edges<O: MemberOrder>(
     } else {
         picks
     };
-    match chain {
+    let selection = match chain {
         Some(chain) => chained(picks, chain),
         None => picks,
+    };
+    if chain == Some(true) && !face_role {
+        explicit_chained_group(selection)
+    } else {
+        selection
     }
+}
+
+fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<O> {
+    let group_rule = cadmpeg_ir::codec_name!("f3d:operand_group");
+    let picks = match selection.picks {
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|term| {
+                    let rule = match term.rule {
+                        SelectionRule::Native(name) if name == group_rule => {
+                            SelectionRule::Explicit
+                        }
+                        other => other,
+                    };
+                    RuleTerm { rule, ..term }
+                })
+                .collect(),
+            excluded,
+            resolved,
+        },
+        other => other,
+    };
+    Selection { picks, ..selection }
 }
 
 pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> FeatureOperation {

@@ -1496,10 +1496,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     losses.extend(pre_group_losses);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,
-        &edge_groups,
-        &design.design_edge_operands,
-        &design.design_edge_identity_operands,
-        &equal_radius_blend_groups,
+        &crate::design::edge_resolve::group_edges::BindInputs {
+            scopes: &design.design_parameter_scopes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            selected: &edge_groups,
+            operands: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            equal_radius_blend_groups: &equal_radius_blend_groups,
+        },
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));

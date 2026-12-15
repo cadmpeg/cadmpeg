@@ -101,6 +101,7 @@ pub(crate) fn definition<'a>(
             domain: None,
             witness: witness(edge.selector_source),
             resolved: None,
+            resolution: None,
         });
     }
     let native = |text: String| -> Result<_, CodecError> {

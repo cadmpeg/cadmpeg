@@ -464,6 +464,7 @@ fn freeze_ir() -> CadIr {
                     domain: None,
                     witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
+                    resolution: None,
                 }])
                 .unwrap(),
             ),

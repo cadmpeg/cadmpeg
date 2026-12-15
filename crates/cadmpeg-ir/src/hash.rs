@@ -1109,6 +1109,7 @@ mod tests {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }),
         });
         assert_ne!(local(&publications), base_local);
