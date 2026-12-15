@@ -409,6 +409,9 @@
                 "guides": [],
                 "native_options": {},
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -475,7 +478,8 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "end"
+                  "kind": "other",
+                  "value": "alibre:BF"
                 }
               }
             },
@@ -500,7 +504,8 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "start"
+                  "kind": "other",
+                  "value": "alibre:FF"
                 }
               }
             },
@@ -7979,7 +7984,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "6c599a010e1aeb070ba9b5d20575bf1cf47c962f5b4fb061f2ee3ca468d9b7fa",
+    "content_digest": "60ea32f46d4aed5d15741dcbadfa248a8d8f8fe6315d238ff02f60cabcb2b0fc",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

@@ -60,6 +60,14 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Save a revolution with unequal profile segments, change one segment, and compare its lateral face records with the swept segments. Save a loft with unequal section profiles, change a section segment, and compare the lateral face records with the section segments. Save a hole whose direction selects a face and an extrusion whose end selects a face, and compare their signatures. Save a feature that merges two faces and compare the records before and after the merge.
 
+### ALB-16. Variable fillet chain origin
+
+**Question.** Which stored relation binds attribute 3 of `FILLETOPERATION` to an endpoint of the selected edge?
+
+**Known.** A variable `FILLETOPERATION` has an empty list at attribute 0, one `OPERATIONTARGETPROXY` at attribute 1, null at attribute 2, one `DOUBLEPARAMETER` in each list at attributes 3 and 4, and false logicals at attributes 5 and 6. The proxy has null at attribute 0, a `TOPOLOGYSIGNATURE` at attribute 1, and the integers `0,0,3,0` at attributes 2 to 5. The signature selects an edge by its two adjacent faces. The radius at attribute 3 applies at the sketch-plane end in the form described in `alibre.md` §4.5. These attributes give no explicit vertex or station point. The decoder binds the start vertex for a single edge between two lateral faces of one extrusion when its unsplit `FF` cap resolves. Other forms retain `alibre/history.variable-fillet-direction-assumed`.
+
+**Need.** Save a variable fillet on a revolution with reversed start and end radii, then repeat on a multiple-edge chain. Compare historical edge vertex order and coedge sense with the STEP geometry; the proxy integer tuple alone does not distinguish an endpoint.
+
 ### ALB-08. Loft settings and sketch constraint kinds
 
 **Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
@@ -141,3 +149,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
+
+### ALB-17. Extrusion, revolution, and sweep output body form
+
+**Question.** Which records distinguish solid and thin extrusion, revolution, and sweep output?
+
+**Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
+
+**Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
