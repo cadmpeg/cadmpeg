@@ -578,6 +578,12 @@ pub(super) fn compact_surface_selections(
             .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
             .unwrap_or(lane.native_payload.len());
         let candidates = match kind {
+            // A conversion writes its fixed face after its bend objects.
+            _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
+                super::conversions::fixed_face(ctx, histories, lane, feature)?
+                    .into_iter()
+                    .collect()
+            }
             NativeClassKind::Thicken => {
                 let mut candidates = Vec::new();
                 if let (Some(token), Some(scan_end)) = (surface_token, end.checked_sub(105)) {

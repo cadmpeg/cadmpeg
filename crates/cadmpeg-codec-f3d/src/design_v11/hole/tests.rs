@@ -649,12 +649,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         ]
     };
     let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
-    let native = (
-        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:hole_extent"
-        ))),
-        false,
-    );
+    let unread = (Some(Limit::Unread), false);
     let through = (Some(Limit::ThroughAll), false);
     let follower = || face_at(33, 10, BoundedFace);
     let body = || vec![body_recipe(29, 9, &[])];
@@ -676,7 +671,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             Vec::new()
         ),
-        native
+        unread
     );
     assert_eq!(
         through_all(
@@ -686,7 +681,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             body()
         ),
-        native
+        unread
     );
     assert_eq!(
         through_all(
@@ -696,7 +691,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             body()
         ),
-        native
+        unread
     );
     let mut named = follower();
     named.recipe_references.push(DesignRecipeReference {
@@ -715,7 +710,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
     });
     assert_eq!(
         through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
-        native
+        unread
     );
     assert_eq!(
         through_all(
@@ -725,7 +720,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             body()
         ),
-        native
+        unread
     );
     assert_eq!(
         through_all(
@@ -735,7 +730,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
             body()
         ),
-        native
+        unread
     );
     let start_after_body = [20, 21, 28, 29, 33, 34];
     assert_eq!(
@@ -764,17 +759,12 @@ fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
 
 /// The operand after the role-0x5 body can name faces. Where its candidate
 /// lanes are the face set of the role-0x4 body, the hole is Through All with
-/// the assumption charged; any other face it names keeps the native extent.
+/// the assumption charged; any other face it names leaves the extent unread.
 #[test]
 fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
     use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
     let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
-    let native = (
-        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:hole_extent"
-        ))),
-        false,
-    );
+    let unread = (Some(Limit::Unread), false);
     let assumed = (Some(Limit::ThroughAll), true);
     let body = [8, 13, 19];
     let extent = |edit: &dyn Fn(&mut DesignFaceOperand),
@@ -816,7 +806,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
     );
     assert_eq!(
         extent(&|_| {}, &[21], vec![body_recipe(29, 9, &body)]),
-        native
+        unread
     );
     assert_eq!(
         extent(
@@ -828,7 +818,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
                 body_recipe(29, 9, &body)
             ]
         ),
-        native
+        unread
     );
     assert_eq!(
         extent(
@@ -836,7 +826,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
             &[21],
             vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &body)]
         ),
-        native
+        unread
     );
     assert_eq!(
         extent(
@@ -847,7 +837,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
                 body_recipe(29, 9, &body)
             ]
         ),
-        native
+        unread
     );
     let mut replaced = body_recipe(21, 1, &body);
     for reference in replaced.reference_bindings_mut() {
@@ -885,7 +875,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
             &[21],
             vec![body_recipe(21, 1, &[8]), body_recipe(29, 9, &[8])]
         ),
-        native
+        unread
     );
     assert_eq!(
         extent(
@@ -916,7 +906,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
             &[21],
             vec![unslotted_body, body_recipe(29, 9, &body)]
         ),
-        native
+        unread
     );
     let refused: [&dyn Fn(&mut DesignFaceOperand); 15] = [
         &|follower| {
@@ -950,7 +940,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         },
     ];
     for (case, edit) in refused.iter().enumerate() {
-        assert_eq!(extent(*edit, &[21], bodies()), native, "case {case}");
+        assert_eq!(extent(*edit, &[21], bodies()), unread, "case {case}");
     }
     let unnamed = |follower: &mut DesignFaceOperand| {
         follower.candidate_faces.clear();
@@ -973,7 +963,7 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
                 _ => follower.resolved_face_slots = vec![8],
             }
         };
-        assert_eq!(extent(&edit, &[21], bodies()), native, "lane {lane}");
+        assert_eq!(extent(&edit, &[21], bodies()), unread, "lane {lane}");
     }
     assert_eq!(
         extent(&unnamed, &[21], bodies()),
@@ -1011,12 +1001,12 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
 
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "designation_offset": 100,
+        "form": "standard_extended", "class": "6H", "designation_offset": 100,
         "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
         "profile": "ISO Metric profile", "major_diameter": major,
         "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
         "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-        "extended": {"class": "6H", "external": false, "right_handed": true}
+        "extended": {"external": false, "right_handed": true}
     }))
     .unwrap();
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
@@ -1083,12 +1073,12 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     use cadmpeg_ir::design::ops::dressup::ThreadLength;
     let mut thread: crate::records::feature::thread::DesignThreadConstruction =
         json::from_value(cadmpeg_core::json!({
-            "form": "standard_extended", "designation_offset": 100,
+            "form": "standard_extended", "class": "6H", "designation_offset": 100,
             "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
             "profile": "ISO Metric profile", "major_diameter": 0.41095,
             "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
             "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-            "extended": {"class": "6H", "external": false, "right_handed": true}
+            "extended": {"external": false, "right_handed": true}
         }))
         .unwrap();
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
@@ -1222,21 +1212,74 @@ fn a_hole_notes_what_its_sizes_are_read_from() {
     assert!(repeated.stated().noted(independent));
 }
 
+/// Whether a loss of the hole names its extent.
+fn extent_lost(stated: &Stated) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("the extent"))
+}
+
 #[test]
-fn a_hole_whose_extent_is_native_names_it() {
+fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
+    let mut document = Document::new([hole_scope(extent())]);
+    document.records.design_face_operands.push(face());
+    let stated = document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(118f64.to_radians()))
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(matches!(
+        hole(&stated).extent,
+        Some(Limit::Amount(Dimension::Parameter(_)))
+    ));
+    assert!(matches!(
+        bore(&stated).bottom,
+        Some(HoleBottom::DrillPoint {
+            angle: Some(Dimension::Parameter(_)),
+            depth_to: Some(DepthTo::Shoulder),
+        })
+    ));
+}
+
+/// A control-1 hole without the saved-depth property keeps its `HoleDepth`
+/// beside its role-0x5 body; the depth does not bound it.
+#[test]
+fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
+    let build = |saved: Option<f64>| {
+        Document::new([hole_scope(DesignHoleExtent {
+            extent_control: Some(1),
+            saved_non_distance_depth: saved.map(|depth| located(FiniteReal::new(depth).unwrap())),
+            ..extent()
+        })])
+        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(118f64.to_radians()))
+        .stated()
+    };
+    let through = build(None);
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    assert!(!extent_lost(&through), "{:?}", through.losses);
+    let both = build(Some(1.0));
+    assert_eq!(hole(&both).extent, Some(Limit::Unread));
+    assert!(extent_lost(&both));
+}
+
+/// A control-1 hole whose face operands can name an extent face states no
+/// extent of its own kind: it stays unread under a named loss.
+#[test]
+fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
     let stated = document(DesignHoleExtent {
         extent_control: Some(1),
         ..extent()
     })
     .stated();
-    assert_eq!(
-        hole(&stated).extent,
-        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-            "f3d:hole_extent"
-        )))
-    );
-    assert!(stated.native("extent"));
-    assert!(!document(extent()).stated().native("extent"));
+    assert_eq!(hole(&stated).extent, Some(Limit::Unread));
+    assert!(stated.lost("the extent"));
+    assert!(!stated.native("extent"));
+    assert!(!extent_lost(&document(extent()).stated()));
 }
 
 /// A hole whose face selection is a record of its own, with the face slot that

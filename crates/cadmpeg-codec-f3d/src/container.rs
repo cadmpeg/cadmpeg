@@ -38,8 +38,10 @@ use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
-// resource-cap: MAX_INFLATED_ENTRY_BYTES = N
-pub(crate) const MAX_INFLATED_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+use crate::zip_write::MAX_INFLATED_ENTRY_BYTES;
+
+/// Top-level container entry holding the external-reference table.
+pub(crate) const REDIRECTIONS_ENTRY: &str = "RedirectionsStream.dat";
 
 /// The f3d marker substrings used for confident detection from a byte prefix
 /// (ZIP local file headers store entry names in cleartext near the start).
@@ -145,7 +147,7 @@ fn scan_only(role: ContainerRole, name: &str) -> bool {
         "Manifest.json"
             | "DesignDescription.json"
             | "ComponentReferenceData.json"
-            | crate::xref::REDIRECTIONS_ENTRY
+            | REDIRECTIONS_ENTRY
     ) && !name.ends_with("/OGS.BlobFolder/OGS/DefaultScene/world")
         && !name.ends_with(".irondoc")
         && !name.ends_with("MetaStream.dat")
@@ -303,7 +305,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) manifest_reference_extension: Option<View<'a>>,
     pub(crate) manifest_lineage_urn: Option<String>,
     /// Archive members by document identity, set on an F3Z member scan.
-    pub(crate) lineage_members: Option<Arc<crate::xref::lineage::LineageMembers>>,
+    lineage_members: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Optional archive entries the scan could not open.
     pub(crate) given_up: Vec<GivenUpPart>,
     /// The stream of the outer document that holds this archive, for a
@@ -314,11 +316,7 @@ pub(crate) struct ContainerScan<'a> {
     /// Design `BulkStream` record runs after the last indexed record, by
     /// entry name, with the stream's stored length. Their entry views end
     /// where the run starts; complete stored bytes remain in `source_image`.
-    pub(crate) unindexed_record_runs: Vec<(
-        String,
-        crate::design::decode::meta::UnindexedRecordRun,
-        usize,
-    )>,
+    pub(crate) unindexed_record_runs: Vec<(String, crate::metastream::UnindexedRecordRun, usize)>,
     /// Entry payload views, keyed by archive path.
     inflated_entries: BTreeMap<String, View<'a>>,
     full_bulk_streams: BTreeMap<String, View<'a>>,
@@ -334,19 +332,14 @@ pub(crate) struct ContainerScan<'a> {
     >,
     /// Indexed `BulkStream` record offsets, memoized per entry for the scan's duration.
     record_offsets_cache: std::sync::Mutex<
-        std::collections::HashMap<
-            String,
-            std::sync::Arc<crate::design::decode::sketch::IndexedRecordOffsets>,
-        >,
+        std::collections::HashMap<String, std::sync::Arc<crate::metastream::IndexedRecordOffsets>>,
     >,
-    /// Resolved primary frames per `BulkStream`, memoized for the scan's duration.
-    primary_frames_cache: std::sync::Mutex<
-        std::collections::HashMap<
-            String,
-            Option<std::sync::Arc<[crate::design::decode::meta::CachedDesignPrimaryFrame]>>,
-        >,
-    >,
+    /// Generic memoized optional values keyed by `(TypeId, key)` for the scan's duration.
+    any_cache: std::sync::Mutex<AnyCacheMap>,
 }
+
+type AnyCacheEntry = Option<Arc<dyn std::any::Any + Send + Sync>>;
+type AnyCacheMap = std::collections::HashMap<(std::any::TypeId, String), AnyCacheEntry>;
 
 /// The framing outcome of one text B-rep member.
 #[derive(Clone)]
@@ -357,7 +350,7 @@ pub(crate) enum TextBrepFraming {
     UnsupportedLength(cadmpeg_asm::stream_error::StreamError),
 }
 
-type ProteinSources = BTreeMap<String, Arc<crate::materials::ProteinReads>>;
+type ProteinSources = BTreeMap<String, Arc<dyn std::any::Any + Send + Sync>>;
 
 impl<'a> ContainerScan<'a> {
     pub(crate) fn fork(&self) -> Self {
@@ -388,8 +381,18 @@ impl<'a> ContainerScan<'a> {
             scope_entry_indices: self.scope_entry_indices.clone(),
             metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-            primary_frames_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            any_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    pub(crate) fn set_lineage_members<T: Send + Sync + 'static>(&mut self, members: Arc<T>) {
+        self.lineage_members = Some(members);
+    }
+
+    pub(crate) fn lineage_members<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.lineage_members
+            .as_deref()
+            .and_then(|any| any.downcast_ref::<T>())
     }
 
     /// Returns an entry payload retained during the single archive scan.
@@ -404,23 +407,22 @@ impl<'a> ContainerScan<'a> {
         self.inflated_entries.get(name).copied()
     }
 
-    pub(crate) fn protein_source(
+    pub(crate) fn cached_protein_slot<T: Default + Send + Sync + 'static>(
         &self,
-        ctx: &DecodeContext<'a>,
         name: &str,
-    ) -> Result<crate::materials::ProteinArchive<'a>, CodecError> {
-        let view = self.entry_view(name).ok_or_else(|| {
-            CodecError::malformed(format_args!("Protein ZIP entry {name} is absent"))
-        })?;
-        let reads = self
-            .protein_sources
+    ) -> Result<Option<Arc<T>>, CodecError> {
+        self.protein_sources
             .as_ref()
             .map(|sources| {
                 let mut sources = sources.lock().map_err(CodecError::malformed)?;
-                Ok::<_, CodecError>(Arc::clone(sources.entry(name.to_owned()).or_default()))
+                let entry = sources
+                    .entry(name.to_owned())
+                    .or_insert_with(|| Arc::new(T::default()));
+                Arc::clone(entry)
+                    .downcast::<T>()
+                    .map_err(|_| CodecError::malformed("protein cache type mismatch"))
             })
-            .transpose()?;
-        crate::materials::ProteinArchive::read(ctx, view, reads)
+            .transpose()
     }
 
     pub(crate) fn rewrite_member<R: std::io::Read>(
@@ -671,8 +673,7 @@ impl<'a> ContainerScan<'a> {
     pub(crate) fn design_record_offsets(
         &self,
         name: &str,
-    ) -> Result<std::sync::Arc<crate::design::decode::sketch::IndexedRecordOffsets>, CodecError>
-    {
+    ) -> Result<std::sync::Arc<crate::metastream::IndexedRecordOffsets>, CodecError> {
         if let Some(cached) = self
             .record_offsets_cache
             .lock()
@@ -681,9 +682,9 @@ impl<'a> ContainerScan<'a> {
         {
             return Ok(std::sync::Arc::clone(cached));
         }
-        let built = std::sync::Arc::new(
-            crate::design::decode::sketch::IndexedRecordOffsets::build(self.entry_bytes(name)?),
-        );
+        let built = std::sync::Arc::new(crate::metastream::IndexedRecordOffsets::build(
+            self.entry_bytes(name)?,
+        ));
         let mut cache = self
             .record_offsets_cache
             .lock()
@@ -692,43 +693,34 @@ impl<'a> ContainerScan<'a> {
         Ok(built)
     }
 
-    /// Cached primary frames for one Design `BulkStream` entry, computed at most once per scan.
-    pub(crate) fn design_primary_frames(
+    /// Memoizes one optional computed value per key and value type for the scan's duration.
+    pub(crate) fn cached_optional<T: Send + Sync + 'static>(
         &self,
-        bulk_entry_name: &str,
-    ) -> Result<
-        Option<std::sync::Arc<[crate::design::decode::meta::CachedDesignPrimaryFrame]>>,
-        CodecError,
-    > {
+        key: &str,
+        compute: impl FnOnce() -> Result<Option<T>, CodecError>,
+    ) -> Result<Option<Arc<T>>, CodecError> {
+        let cache_key = (std::any::TypeId::of::<T>(), key.to_owned());
         if let Some(cached) = self
-            .primary_frames_cache
+            .any_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(bulk_entry_name)
+            .get(&cache_key)
         {
-            return Ok(cached.as_ref().map(std::sync::Arc::clone));
+            return Ok(cached
+                .as_ref()
+                .and_then(|any| Arc::clone(any).downcast::<T>().ok()));
         }
-        let Some(meta) =
-            crate::design::decode::meta::metadata_for_bulk_stream(self, bulk_entry_name)?
-        else {
-            self.primary_frames_cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(bulk_entry_name.to_owned(), None);
-            return Ok(None);
-        };
-        let bytes = self.entry_bytes(bulk_entry_name)?;
-        let frames: std::sync::Arc<[crate::design::decode::meta::CachedDesignPrimaryFrame]> =
-            crate::design::decode::meta::collect_cached_design_primary_frames(bytes, &meta)?.into();
-        let mut cache = self
-            .primary_frames_cache
+        let computed = compute()?.map(Arc::new);
+        let stored: AnyCacheEntry = computed.as_ref().map(|arc| {
+            let cloned: Arc<T> = Arc::clone(arc);
+            let boxed: Arc<dyn std::any::Any + Send + Sync> = cloned;
+            boxed
+        });
+        self.any_cache
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.insert(
-            bulk_entry_name.to_owned(),
-            Some(std::sync::Arc::clone(&frames)),
-        );
-        Ok(Some(frames))
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(cache_key, stored);
+        Ok(computed)
     }
 
     /// Exact archive folder of the manifest-selected Design asset. An outer
@@ -1407,7 +1399,7 @@ fn scan_in<'a, 'h: 'a>(
         scope_entry_indices,
         metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-        primary_frames_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+        any_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     bound_design_bulk_streams(&mut scan);
     for index in 0..scan.entries.len() {
@@ -1461,8 +1453,7 @@ fn bound_design_bulk_streams(scan: &mut ContainerScan<'_>) {
         else {
             continue;
         };
-        let Some(run) = crate::design::decode::meta::unindexed_record_run(view.window(), &meta)
-        else {
+        let Some(run) = crate::metastream::unindexed_record_run(view.window(), &meta) else {
             continue;
         };
         let Some(bounded) = view.child(view.start(), view.start() + run.start) else {
@@ -1537,7 +1528,7 @@ pub(crate) fn summary_notes(scan: &ContainerScan<'_>, scope: SummaryScope) -> Ve
         )),
     }
     if scope == SummaryScope::ContainerOnly {
-        notes.push("container-level inspection only; run `decode` to resolve Design body bindings and build \
+        notes.push("container-level inspection only; run `cadmpeg dump` to resolve Design body bindings and build \
              each referenced BREP graph".to_string());
     }
 

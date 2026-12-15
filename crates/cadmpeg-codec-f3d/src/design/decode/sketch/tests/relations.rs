@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::sketch::decode_pattern_definition;
-use crate::design::decode::sketch::next_indexed_record_offset;
-use crate::design::decode::sketch::next_indexed_record_offset_with_index;
 use crate::design::decode::sketch::parse_classed_sketch_relation;
 use crate::design::decode::sketch::parse_genesis_entity_header;
 use crate::design::decode::sketch::parse_settled_entity_header;
 use crate::design::decode::sketch::SketchRelationClass;
 use crate::design::test_support::push_genesis_block;
 use crate::design::test_support::push_reference;
+use crate::metastream::next_indexed_record_offset;
+use crate::metastream::next_indexed_record_offset_with_index;
 use crate::records::sketch_relations::SketchConstraintKind;
 
 fn tested_parse_classed_sketch_relation(
@@ -539,7 +539,7 @@ fn genesis_relation_record(
 
 #[test]
 fn indexed_record_header_requires_a_complete_class_header() {
-    use crate::design::decode::sketch::indexed_record_header_at;
+    use crate::metastream::indexed_record_header_at;
 
     let index_at = |bytes: &[u8], at: usize| {
         indexed_record_header_at(bytes, at).map(|header| header.record_index)

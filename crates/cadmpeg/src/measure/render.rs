@@ -18,6 +18,7 @@ use cadmpeg_measure::value::{BoxValue, Measured, Point, Quantity, Range, Scalar,
 use serde::Serialize;
 
 use super::args::Level;
+use crate::query::cell;
 
 /// The serialized name of a unit-like enum value.
 pub(super) fn name<T: Serialize>(value: &T) -> String {
@@ -26,11 +27,6 @@ pub(super) fn name<T: Serialize>(value: &T) -> String {
         Ok(other) => other.to_string(),
         Err(_) => String::new(),
     }
-}
-
-/// A text cell with tabs and newlines replaced by spaces.
-fn cell(text: &str) -> String {
-    text.replace(['\t', '\n', '\r'], " ")
 }
 
 fn scalar_cell(quantity: Option<&Quantity<Scalar>>) -> String {

@@ -785,6 +785,147 @@ source = "spec"
 anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
 
 [[record]]
+name = "dimension_older_434"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "Older layouts hold the same fields at an earlier offset: `p` is 128 in the"
+size = 190
+
+[[record.gap]]
+offset = 0
+size = 124
+note = "§7.1 states no field before the marker."
+
+[[record.field]]
+name = "marker"
+offset = 124
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of"
+
+[[record.field]]
+name = "target"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "the object it dimensions at offset `p`, then a `u32` type code. The `u32` at"
+
+[[record.gap]]
+offset = 132
+size = 46
+note = "§7.1 states a type code at this offset and no value between the target and its repeat; the type code is not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 178
+type = "u32"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record.field]]
+name = "value"
+offset = 182
+type = "f64"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record]]
+name = "dimension_older_423"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and"
+size = 186
+
+[[record.gap]]
+offset = 0
+size = 120
+note = "§7.1 states no field before the marker."
+
+[[record.field]]
+name = "marker"
+offset = 120
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of"
+
+[[record.field]]
+name = "target"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "the object it dimensions at offset `p`, then a `u32` type code. The `u32` at"
+
+[[record.gap]]
+offset = 128
+size = 46
+note = "§7.1 states a type code at this offset and no value between the target and its repeat; the type code is not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 174
+type = "u32"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record.field]]
+name = "value"
+offset = 178
+type = "f64"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record]]
+name = "dimension_older_402"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and"
+size = 178
+
+[[record.gap]]
+offset = 0
+size = 112
+note = "§7.1 states no field before the marker."
+
+[[record.field]]
+name = "marker"
+offset = 112
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of"
+
+[[record.field]]
+name = "target"
+offset = 116
+type = "u32"
+source = "spec"
+anchor = "the object it dimensions at offset `p`, then a `u32` type code. The `u32` at"
+
+[[record.gap]]
+offset = 120
+size = 46
+note = "§7.1 states a type code at this offset and no value between the target and its repeat; the type code is not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 166
+type = "u32"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record.field]]
+name = "value"
+offset = 170
+type = "f64"
+source = "spec"
+anchor = "`p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in"
+
+[[record]]
 name = "hole_prop_data"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"

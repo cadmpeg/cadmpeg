@@ -527,11 +527,11 @@ fn only_the_default_step_conversion_skips_foreign_native_checks() {
                 .clone();
             let summary = String::from_utf8(output).unwrap();
             assert!(
-                summary.contains("check_skipped_native\t[\"fcstd\"]"),
+                summary.contains("check_skipped_native\tfcstd\n"),
                 "{summary}"
             );
             assert!(
-                summary.contains("check_excluded_classes\t[\"design\",\"process\"]"),
+                summary.contains("check_excluded_classes\tdesign,process\n"),
                 "{summary}"
             );
         } else {

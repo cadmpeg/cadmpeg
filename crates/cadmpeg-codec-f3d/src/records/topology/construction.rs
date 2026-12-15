@@ -80,6 +80,49 @@ pub(crate) struct DesignGroupSelection {
     /// not show.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) inferred: bool,
+    /// Per-member alias or unresolved evidence, in member order; empty when
+    /// every member is an independent unique resolution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) member_evidence: Vec<Option<DesignMemberEvidence>>,
+}
+
+/// Evidence explaining why a member of [`DesignGroupSelection`] is an alias
+/// or remained unresolved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub(crate) enum DesignMemberEvidence {
+    /// Another earlier member of the same group selected the same entity.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Alias,
+    /// The member failed to resolve uniquely against its owning input state.
+    Unresolved(DesignUnresolvedMember),
+}
+
+/// Reason and candidate slots for an unresolved member of a group selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignUnresolvedMember {
+    /// Why the member failed to resolve uniquely.
+    pub(crate) reason: DesignUnresolvedMemberReason,
+    /// Candidate entity slots in the owning input state when multiple or
+    /// conflicting candidates were found.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) candidate_slots: Vec<i64>,
+}
+
+/// Classification of an unresolved member in [`DesignGroupSelection`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignUnresolvedMemberReason {
+    NotFound,
+    ConflictingIdentities,
+    MultipleCandidates,
+    DifferentEvaluation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

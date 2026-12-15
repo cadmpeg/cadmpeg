@@ -305,3 +305,15 @@ fn current_indexed_spatial_xyz_points_accept_terminal_geometry_tails() {
         .copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(marker_spatial_coordinates(&invalid_terminal_tail, 4), None);
 }
+
+#[test]
+fn spatial_point_construction_reads_selector_or_remains_absent() {
+    use crate::layout::sketch_record_head as head;
+    use crate::resolved_features::markers::spatial_marker_construction;
+    for (selector, expected) in [(4u16, false), (12u16, true)] {
+        let mut payload = compact_spatial_point();
+        payload[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
+        assert_eq!(spatial_marker_construction(&payload, 0), Some(expected));
+    }
+    assert_eq!(spatial_marker_construction(&[], 0), None);
+}
