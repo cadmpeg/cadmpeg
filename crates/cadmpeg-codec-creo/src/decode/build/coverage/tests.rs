@@ -277,6 +277,7 @@ fn an_edge_treatment_counts_the_operands_its_rows_do_not_give() {
         counted(Operation::Chamfer(Chamfer {
             edges: Operand::Unread,
             distance: None,
+            distance_from_dimension: false,
         })),
         set(&[
             "chamfer",

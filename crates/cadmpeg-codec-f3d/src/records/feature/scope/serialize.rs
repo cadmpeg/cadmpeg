@@ -111,6 +111,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("profile_regions", self.profile_regions);
+        emit_some!("group_profiles", self.group_profiles);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

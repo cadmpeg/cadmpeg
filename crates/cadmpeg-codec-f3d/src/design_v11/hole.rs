@@ -81,20 +81,15 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     }
     let shape = HoleShape::Bore(bore(stored, diameter, source));
     let extent = extent(stored, source);
-    let tap = stored
+    let stored_tap = stored
         .extent
         .as_ref()
         .and_then(|extent| extent.leading_word.as_ref())
-        .map_or(HOLE_TAP_SIMPLE, |word| word.value);
+        .map(|word| word.value);
+    let tap = stored_tap.unwrap_or(HOLE_TAP_SIMPLE);
     let sized = matches!(tap, HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE);
-    if !sized {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
-            NativeOption::Integer(Dimension::Literal(i64::from(tap))),
-        );
-        if !threaded {
-            source.unstated("the thread");
-        }
+    if !sized && !threaded {
+        source.unstated("the thread");
     }
     tap_type(tap, source);
     let names = stored
@@ -130,6 +125,17 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    let stated = match (stored_tap, &hole.thread) {
+        (None, _) => true,
+        (Some(tap), Some(_)) => tap == HOLE_TAP_TAPPED,
+        (Some(_), None) => sized,
+    };
+    if !stated {
+        hole.native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+            NativeOption::Integer(Dimension::Literal(i64::from(tap))),
+        );
+    }
     if tap == HOLE_TAP_TAPPED {
         tapped_bore(&hole, source);
     }
@@ -272,21 +278,45 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
 }
 
 /// The face that the hole starts on: the first direct face operand of the
-/// scope, else the face selection of its carrier. A hole that sketch points
+/// scope, else the origin plane or work plane that the selection of a
+/// plane-point carrier names, else the face selection of its carrier. A hole that sketch points
 /// place can start on no face.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
-    let record = source
+    let face = source
         .read
         .direct_faces(source.scope)
         .first()
-        .map(|operand| operand.record_index())
-        .or_else(|| Some(point?.face_selection.as_ref()?.record_index));
+        .map(|operand| operand.record_index());
+    let plane = face
+        .is_none()
+        .then(|| point?.plane_selection.as_ref())
+        .flatten()
+        .and_then(|selection| source.read.selected_plane(source.scope, selection));
+    if let Some(plane) = plane {
+        return Some(source.selection(vec![plane], "the start face"));
+    }
+    let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
-        Some(record) => Some(source.records([record], "the start face")),
+        Some(record) => {
+            if source
+                .read
+                .hole_start_face(source.scope, record)
+                .is_some_and(|(_, placed)| placed)
+            {
+                source.assume(
+                    F3dLossCode::HoleStartFaceAssumed,
+                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face",
+                );
+            }
+            Some(source.records([record], "the start face"))
+        }
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }
 }
+
+/// The roles of the parameters that the Thread of a hole lists for the hole.
+const THREAD_ROLES: [&str; 2] = ["ThreadOffset", "ThreadDepth"];
 
 /// The roles of the parameters that a hole states.
 const SIZE_ROLES: [&str; 9] = [
@@ -329,9 +359,11 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
             .is_none_or(|extent| extent.leading_word.is_none()),
     };
     let repeated = SIZE_ROLES.iter().any(|role| source.held(role).len() > 1);
-    let others = source
-        .own_parameters()
-        .any(|parameter| !SIZE_ROLES.iter().any(|role| has_role(parameter, role)));
+    let others = source.own_parameters().any(|parameter| {
+        let thread = !source.is_listed_here(parameter)
+            && THREAD_ROLES.iter().any(|role| has_role(parameter, role));
+        !thread && !SIZE_ROLES.iter().any(|role| has_role(parameter, role))
+    });
     if !associated || repeated || others {
         source.assume(
             F3dLossCode::HoleParametersIndependentAssumed,
@@ -395,7 +427,10 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
 }
 
 /// A hole with extent control 0 and a saved depth ends on the face of its
-/// sole group of role 0x5 where it has no depth of its own.
+/// sole group of role 0x5 where it has no depth of its own. A hole with
+/// extent control 1 and only start-face operands is Through All, whether it
+/// keeps its depth in the saved-depth property or as a `HoleDepth` that does
+/// not bound it. Any other extent stays unread.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -414,8 +449,7 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
-        (Some(1), None) if saved && through_all(source) => Limit::ThroughAll,
-        (Some(1), _) => Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent")),
+        (Some(1), depth) if saved != depth.is_some() && through_all(source) => Limit::ThroughAll,
         _ => {
             source.unread.push("the extent");
             Limit::Unread

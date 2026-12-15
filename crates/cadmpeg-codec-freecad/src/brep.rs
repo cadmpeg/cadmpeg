@@ -56,6 +56,27 @@ pub(crate) struct ShapePayloadRecord {
     pub(crate) payload: ShapePayload,
 }
 
+/// What remains of a payload once its tables have transferred. A null
+/// shape has no root count, distinct from a table with no roots.
+#[derive(Clone, Debug)]
+pub(crate) struct ShapePayloadMeta {
+    pub(crate) id: String,
+    pub(crate) property: String,
+    pub(crate) entry: String,
+    pub(crate) root_count: Option<usize>,
+}
+
+impl ShapePayloadRecord {
+    pub(crate) fn into_meta(self) -> ShapePayloadMeta {
+        ShapePayloadMeta {
+            id: self.id,
+            property: self.property,
+            entry: self.entry,
+            root_count: self.payload.shape_set().map(|set| set.roots.len()),
+        }
+    }
+}
+
 /// Supported text topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextTopologyVersion {
@@ -236,39 +257,6 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    fn shape_type_counts(&self) -> BTreeMap<String, usize> {
-        const KINDS: [&str; 8] = [
-            "vertex",
-            "edge",
-            "wire",
-            "face",
-            "shell",
-            "solid",
-            "compsolid",
-            "compound",
-        ];
-        let mut counts = [0_usize; KINDS.len()];
-        for shape in self.tshapes.iter() {
-            let index = match shape.kind() {
-                TextShapeKind::Vertex => 0,
-                TextShapeKind::Edge => 1,
-                TextShapeKind::Wire => 2,
-                TextShapeKind::Face => 3,
-                TextShapeKind::Shell => 4,
-                TextShapeKind::Solid => 5,
-                TextShapeKind::CompSolid => 6,
-                TextShapeKind::Compound => 7,
-            };
-            counts[index] += 1;
-        }
-        KINDS
-            .into_iter()
-            .zip(counts)
-            .filter(|(_, count)| *count != 0)
-            .map(|(name, count)| (name.to_owned(), count))
-            .collect()
-    }
-
     /// Validate all cross-table references before a shape set enters CADIR.
     ///
     /// The binary and text readers perform these checks while parsing source
@@ -2107,49 +2095,153 @@ pub(crate) fn parse_reference_payload(
     }
 }
 
-/// Bind every exact-shape property to and frame its payload.
+#[cfg(test)]
 pub(crate) fn parse_payloads(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
-    let mut entries_by_name = BTreeMap::new();
-    for entry in entries {
-        entries_by_name.insert(entry.name(), entry);
-    }
-    let mut payloads = Vec::new();
-    for property in properties
+    let jobs = PayloadJobs::of(ctx, properties, entries, |_| true);
+    let payloads = jobs
+        .jobs
         .iter()
-        .filter(|property| property.type_name == "Part::PropertyPartShape")
-    {
-        let Some(name) = direct_shape_entry(ctx, property)? else {
-            continue;
-        };
-        let Some(entry) = entries_by_name.get(name.as_str()) else {
-            return Err(CodecError::malformed(format_args!(
-                "missing exact-shape entry {name}"
-            )));
-        };
-        let payload = if entry.data().is_empty() {
-            ShapePayload::Empty
-        } else if name
+        .map(|job| Ok(job.record(job.parse()?)))
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    if let Some(error) = jobs.stop {
+        return Err(error);
+    }
+    Ok(payloads)
+}
+
+pub(crate) mod pipeline;
+
+/// The carrier census of every exact-shape payload, each payload parsed and
+/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
+/// the census of the parsed payloads, an `Err` in it the refusal of the
+/// census; the outer `Err` is a refusal while parsing a payload.
+pub(crate) fn parsed_carrier_census(
+    ctx: &DecodeContext<'_>,
+    properties: &[PropertyRecord],
+    entries: &[EntryRecord],
+) -> Result<Result<Vec<CarrierCensusRecord>, CodecError>, CodecError> {
+    let jobs = PayloadJobs::of(ctx, properties, entries, |_| true);
+    let counted = ctx.map_ordered(&jobs.jobs, |ctx, job| {
+        job.parse()
+            .map(|payload| census_of(ctx, &job.record(payload)))
+    });
+    let mut census = Vec::with_capacity(counted.len());
+    let mut refused = None;
+    for counted in counted {
+        match counted? {
+            Ok(Some(record)) => census.push(record),
+            Ok(None) => {}
+            Err(error) => {
+                refused.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = jobs.stop {
+        return Err(error);
+    }
+    if let Some(error) = refused {
+        return Ok(Err(error));
+    }
+    census.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(Ok(census))
+}
+
+/// One selected exact-shape property and the entry that holds its payload.
+struct PayloadJob<'p, 'e> {
+    property: &'p PropertyRecord,
+    name: String,
+    entry: &'e EntryRecord<'e>,
+}
+
+impl PayloadJob<'_, '_> {
+    fn parse(&self) -> Result<ShapePayload, CodecError> {
+        let data = self.entry.data();
+        if data.is_empty() {
+            Ok(ShapePayload::Empty)
+        } else if self
+            .name
             .rsplit_once('.')
             .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
         {
-            let (facts, version) = parse_binary_prefix(entry.data())?;
-            ShapePayload::Binary { facts, version }
+            let (facts, version) = parse_binary_prefix(data)?;
+            Ok(ShapePayload::Binary { facts, version })
         } else {
-            let (facts, version) = parse_text(entry.data())?;
-            ShapePayload::Text { facts, version }
-        };
-        payloads.push(ShapePayloadRecord {
-            id: crate::native::native_child_id("shape-payload", &property.id, &name),
-            property: property.id.clone(),
-            entry: entry.id().to_owned(),
-            payload,
-        });
+            let (facts, version) = parse_text(data)?;
+            Ok(ShapePayload::Text { facts, version })
+        }
     }
-    Ok(payloads)
+
+    fn record(&self, payload: ShapePayload) -> ShapePayloadRecord {
+        ShapePayloadRecord {
+            id: crate::native::native_child_id("shape-payload", &self.property.id, &self.name),
+            property: self.property.id.clone(),
+            entry: self.entry.id().to_owned(),
+            payload,
+        }
+    }
+}
+
+/// The exact-shape properties in property order up to the first that does
+/// not bind its entry.
+struct PayloadJobs<'p, 'e> {
+    /// The selected properties with their entries.
+    jobs: Vec<PayloadJob<'p, 'e>>,
+    /// The properties with a side entry the selection passes over.
+    passed: Vec<&'p PropertyRecord>,
+    /// The refusal of the first property that does not bind its entry.
+    stop: Option<CodecError>,
+}
+
+impl<'p, 'e> PayloadJobs<'p, 'e> {
+    fn of(
+        ctx: &DecodeContext<'_>,
+        properties: &'p [PropertyRecord],
+        entries: &'e [EntryRecord],
+        parse: impl Fn(&PropertyRecord) -> bool,
+    ) -> Self {
+        let mut entries_by_name = BTreeMap::new();
+        for entry in entries {
+            entries_by_name.insert(entry.name(), entry);
+        }
+        let mut jobs = Self {
+            jobs: Vec::new(),
+            passed: Vec::new(),
+            stop: None,
+        };
+        for property in properties
+            .iter()
+            .filter(|property| property.type_name == "Part::PropertyPartShape")
+        {
+            let name = match direct_shape_entry(ctx, property) {
+                Ok(Some(name)) => name,
+                Ok(None) => continue,
+                Err(error) => {
+                    jobs.stop = Some(error);
+                    break;
+                }
+            };
+            let Some(&entry) = entries_by_name.get(name.as_str()) else {
+                jobs.stop = Some(CodecError::malformed(format_args!(
+                    "missing exact-shape entry {name}"
+                )));
+                break;
+            };
+            if parse(property) {
+                jobs.jobs.push(PayloadJob {
+                    property,
+                    name,
+                    entry,
+                });
+            } else {
+                jobs.passed.push(property);
+            }
+        }
+        jobs
+    }
 }
 
 pub(crate) fn direct_shape_entry(
@@ -2190,71 +2282,104 @@ pub(crate) fn direct_shape_entry(
         .map(str::to_owned))
 }
 
-/// Derive an exhaustive family census from successfully parsed exact-shape payloads.
-pub(crate) fn carrier_census(
+/// Carrier grammar counted by a census record. Empty payloads have no census.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CarrierCensusForm {
+    /// Compact text shape-set grammar.
+    Text,
+    /// Binary shape-set grammar.
+    Binary,
+}
+
+/// Machine-derived carrier and topology-family census for one exact shape payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct CarrierCensusRecord {
+    /// Stable census identity derived from the shape payload.
+    pub(crate) id: String,
+    /// Shape payload being counted.
+    pub(crate) payload: String,
+    /// `text` or `binary` carrier grammar.
+    pub(crate) form: CarrierCensusForm,
+    /// Grammar version declared by the shape-set header.
+    pub(crate) topology_version: u8,
+    /// Recursive 2D-curve family counts.
+    pub(crate) curves_2d: BTreeMap<String, u64>,
+    /// Recursive 3D-curve family counts.
+    pub(crate) curves_3d: BTreeMap<String, u64>,
+    /// Recursive surface-family counts.
+    pub(crate) surfaces: BTreeMap<String, u64>,
+    /// Topological shape-family counts.
+    pub(crate) topology: BTreeMap<String, u64>,
+    /// Standalone polygon carrier count.
+    pub(crate) polygons_3d: u64,
+    /// Polygon-on-triangulation carrier count.
+    pub(crate) polygons_on_triangulations: u64,
+    /// Triangulation carrier count.
+    pub(crate) triangulations: u64,
+}
+
+/// The family census of one parsed exact-shape payload; an empty payload has
+/// none.
+fn census_of(
     ctx: &DecodeContext<'_>,
-    payloads: &[ShapePayloadRecord],
-) -> Result<Vec<crate::native::CarrierCensusRecord>, CodecError> {
-    let mut census = Vec::new();
-    for payload in payloads {
-        let Some(facts) = payload.payload.shape_set() else {
-            continue;
-        };
-        let Some(version) = payload.payload.topology_version() else {
-            continue;
-        };
-        let curve2ds = &facts.curve2ds;
-        let curves = &facts.curves;
-        let surfaces = &facts.surfaces;
-        let polygons3d = facts.polygons3d.len();
-        let indexed = facts.polygons_on_triangulations.len();
-        let triangulations = facts.triangulations.len();
-        let tshapes = &facts.tshapes;
-        let mut record = crate::native::CarrierCensusRecord {
-            id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
-            payload: payload.id.clone(),
-            form: match payload.payload.form() {
-                ShapePayloadForm::Text => crate::native::CarrierCensusForm::Text,
-                ShapePayloadForm::Binary => crate::native::CarrierCensusForm::Binary,
-                ShapePayloadForm::Empty => continue,
-            },
-            topology_version: version,
-            curves_2d: BTreeMap::new(),
-            curves_3d: BTreeMap::new(),
-            surfaces: BTreeMap::new(),
-            topology: BTreeMap::new(),
-            polygons_3d: cadmpeg_core::decode::u64_from_index(polygons3d),
-            polygons_on_triangulations: cadmpeg_core::decode::u64_from_index(indexed),
-            triangulations: cadmpeg_core::decode::u64_from_index(triangulations),
-        };
-        for curve in curve2ds {
-            census_curve(CensusCurve::Parameter(curve), &mut record.curves_2d)?;
-        }
-        for curve in curves {
-            census_curve(CensusCurve::Model(curve), &mut record.curves_3d)?;
-        }
-        for surface in surfaces {
-            census_surface(ctx, surface, &mut record.surfaces, &mut record.curves_3d)?;
-        }
-        for shape in tshapes.iter() {
-            increment(
-                &mut record.topology,
-                match shape.kind() {
-                    TextShapeKind::Vertex => "vertex",
-                    TextShapeKind::Edge => "edge",
-                    TextShapeKind::Wire => "wire",
-                    TextShapeKind::Face => "face",
-                    TextShapeKind::Shell => "shell",
-                    TextShapeKind::Solid => "solid",
-                    TextShapeKind::CompSolid => "compsolid",
-                    TextShapeKind::Compound => "compound",
-                },
-            );
-        }
-        census.push(record);
+    payload: &ShapePayloadRecord,
+) -> Result<Option<CarrierCensusRecord>, CodecError> {
+    let Some(facts) = payload.payload.shape_set() else {
+        return Ok(None);
+    };
+    let Some(version) = payload.payload.topology_version() else {
+        return Ok(None);
+    };
+    let curve2ds = &facts.curve2ds;
+    let curves = &facts.curves;
+    let surfaces = &facts.surfaces;
+    let polygons3d = facts.polygons3d.len();
+    let indexed = facts.polygons_on_triangulations.len();
+    let triangulations = facts.triangulations.len();
+    let tshapes = &facts.tshapes;
+    let mut record = CarrierCensusRecord {
+        id: crate::native::native_child_id("carrier-census", &payload.id, "families"),
+        payload: payload.id.clone(),
+        form: match payload.payload.form() {
+            ShapePayloadForm::Text => CarrierCensusForm::Text,
+            ShapePayloadForm::Binary => CarrierCensusForm::Binary,
+            ShapePayloadForm::Empty => return Ok(None),
+        },
+        topology_version: version,
+        curves_2d: BTreeMap::new(),
+        curves_3d: BTreeMap::new(),
+        surfaces: BTreeMap::new(),
+        topology: BTreeMap::new(),
+        polygons_3d: cadmpeg_core::decode::u64_from_index(polygons3d),
+        polygons_on_triangulations: cadmpeg_core::decode::u64_from_index(indexed),
+        triangulations: cadmpeg_core::decode::u64_from_index(triangulations),
+    };
+    for curve in curve2ds {
+        census_curve(CensusCurve::Parameter(curve), &mut record.curves_2d)?;
     }
-    census.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(census)
+    for curve in curves {
+        census_curve(CensusCurve::Model(curve), &mut record.curves_3d)?;
+    }
+    for surface in surfaces {
+        census_surface(ctx, surface, &mut record.surfaces, &mut record.curves_3d)?;
+    }
+    for shape in tshapes.iter() {
+        increment(
+            &mut record.topology,
+            match shape.kind() {
+                TextShapeKind::Vertex => "vertex",
+                TextShapeKind::Edge => "edge",
+                TextShapeKind::Wire => "wire",
+                TextShapeKind::Face => "face",
+                TextShapeKind::Shell => "shell",
+                TextShapeKind::Solid => "solid",
+                TextShapeKind::CompSolid => "compsolid",
+                TextShapeKind::Compound => "compound",
+            },
+        );
+    }
+    Ok(Some(record))
 }
 
 fn increment(counts: &mut BTreeMap<String, u64>, family: &str) {
@@ -2346,92 +2471,28 @@ fn census_surface(
 fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), CodecError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::Malformed("text B-rep is not UTF-8".into()))?;
-    let headers = [
-        ("CASCADE Topology V1, (c) Matra-Datavision", 1),
-        ("CASCADE Topology V2, (c) Matra-Datavision", 2),
-        ("CASCADE Topology V3, (c) Open Cascade", 3),
-    ];
-    let mut topology_version = None;
-    for (header, version) in headers {
-        let count = text.matches(header).count();
-        if count > 1 {
-            return Err(CodecError::Malformed(
-                "text B-rep has duplicate topology headers".into(),
-            ));
-        }
-        if count == 1 && topology_version.replace(version).is_some() {
-            return Err(CodecError::Malformed(
-                "text B-rep has multiple topology headers".into(),
-            ));
-        }
-    }
-    let topology_version = topology_version.ok_or_else(|| {
-        CodecError::Malformed("text B-rep has no supported topology header".into())
-    })?;
-    let tokens = text.split_ascii_whitespace().collect::<Vec<_>>();
-    let mut section_counts = BTreeMap::new();
-    let mut previous_section = None;
-    for section in [
-        "Locations",
-        "Curve2ds",
-        "Curves",
-        "Polygon3D",
-        "PolygonOnTriangulations",
-        "Surfaces",
-        "Triangulations",
-    ] {
-        let (index, count) = text_brep_section(&tokens, section, previous_section)?;
-        previous_section = Some(index);
-        section_counts.insert(section.to_owned(), count);
-    }
-    let (tshapes, declared_shapes) = text_brep_section(&tokens, "TShapes", previous_section)?;
-    section_counts.insert("TShapes".to_owned(), declared_shapes);
-    let mut shape_types = BTreeMap::new();
-    for token in &tokens[tshapes + 2..] {
-        let name = match *token {
-            "Ve" => "vertex",
-            "Ed" => "edge",
-            "Wi" => "wire",
-            "Fa" => "face",
-            "Sh" => "shell",
-            "So" => "solid",
-            "CS" => "compsolid",
-            "Co" => "compound",
-            _ => continue,
-        };
-        if let Some(count) = shape_types.get_mut(name) {
-            *count += 1;
-        } else {
-            shape_types.insert(name.to_owned(), 1);
-        }
-    }
-    if shape_types.values().sum::<usize>() != declared_shapes {
-        return Err(CodecError::malformed(format_args!(
-            "TShapes declares {declared_shapes} records but the shape-type census found {}",
-            shape_types.values().sum::<usize>()
-        )));
-    }
-    let locations = parse_locations(&tokens, &section_counts)?;
-    let curve2ds = parse_geometry_table(
-        &tokens,
-        &section_counts,
-        "Curve2ds",
-        "Curves",
-        parse_curve2d,
-    )?;
-    let curves =
-        parse_geometry_table(&tokens, &section_counts, "Curves", "Polygon3D", parse_curve)?;
-    let surfaces = parse_geometry_table(
-        &tokens,
-        &section_counts,
-        "Surfaces",
-        "Triangulations",
-        parse_surface,
-    )?;
-    let polygons3d = parse_polygons3d(&tokens, &section_counts)?;
-    let polygons_on_triangulations = parse_polygons_on_triangulations(&tokens, &section_counts)?;
-    let triangulations = parse_triangulations(&tokens, &section_counts, topology_version)?;
-    let (tshapes, roots) = parse_tshapes(&tokens, &section_counts, topology_version)?;
+    let mut cursor = TextLexer::new(text);
+    let topology_version = cursor.header()?;
+    let mut counts = SectionCounts {
+        locations: cursor.section("Locations")?,
+        ..SectionCounts::default()
+    };
+    let locations = parse_locations(&mut cursor, counts.locations)?;
+    counts.curve2ds = cursor.section("Curve2ds")?;
+    let curve2ds = parse_geometry_table(&mut cursor, counts.curve2ds, parse_curve2d)?;
+    counts.curves = cursor.section("Curves")?;
+    let curves = parse_geometry_table(&mut cursor, counts.curves, parse_curve)?;
+    counts.polygons3d = cursor.section("Polygon3D")?;
+    let polygons3d = parse_polygons3d(&mut cursor, counts.polygons3d)?;
+    counts.indexed = cursor.section("PolygonOnTriangulations")?;
+    let polygons_on_triangulations = parse_polygons_on_triangulations(&mut cursor, counts.indexed)?;
+    counts.surfaces = cursor.section("Surfaces")?;
+    let surfaces = parse_geometry_table(&mut cursor, counts.surfaces, parse_surface)?;
+    counts.triangulations = cursor.section("Triangulations")?;
+    let triangulations =
+        parse_triangulations(&mut cursor, counts.triangulations, topology_version)?;
+    counts.tshapes = cursor.section("TShapes")?;
+    let (tshapes, roots) = parse_tshapes(&mut cursor, &counts, topology_version)?;
     let facts = ShapeSet {
         locations,
         curve2ds,
@@ -2443,11 +2504,6 @@ fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), CodecErro
         tshapes: tshapes.into(),
         roots,
     };
-    if shape_types != facts.shape_type_counts() {
-        return Err(CodecError::Malformed(
-            "TShapes shape-type census disagrees with parsed records".into(),
-        ));
-    }
     facts.validate().map_err(CodecError::Malformed)?;
     Ok((
         facts,
@@ -2455,44 +2511,16 @@ fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), CodecErro
     ))
 }
 
-/// The token position of one text B-rep section marker and its declared count.
-fn text_brep_section(
-    tokens: &[&str],
-    section: &str,
-    previous_section: Option<usize>,
-) -> Result<(usize, usize), CodecError> {
-    let mut section_tokens = tokens
-        .iter()
-        .enumerate()
-        .filter(|(_, token)| **token == section);
-    let Some((index, _)) = section_tokens.next() else {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep has no {section} table"
-        )));
-    };
-    if section_tokens.next().is_some() {
-        return Err(CodecError::Malformed(
-            "text B-rep has duplicate section markers".into(),
-        ));
-    }
-    let count = tokens
-        .get(index + 1)
-        .and_then(|value| value.parse::<usize>().ok())
-        .ok_or_else(|| CodecError::malformed(format_args!("invalid {section} count")))?;
-    // Each record of a section consumes at least one token after the count.
-    let following = index
-        .checked_add(2)
-        .and_then(|records| tokens.len().checked_sub(records))
-        .ok_or_else(|| CodecError::malformed(format_args!("invalid {section} count")))?;
-    bounded_len(cadmpeg_core::decode::u64_from_index(count), 1, following).ok_or_else(|| {
-        CodecError::malformed(format_args!("{section} count exceeds remaining input"))
-    })?;
-    if previous_section.is_some_and(|previous| index <= previous) {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep {section} table is out of order"
-        )));
-    }
-    Ok((index, count))
+#[derive(Default)]
+struct SectionCounts {
+    locations: usize,
+    curve2ds: usize,
+    curves: usize,
+    polygons3d: usize,
+    indexed: usize,
+    surfaces: usize,
+    triangulations: usize,
+    tshapes: usize,
 }
 
 fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion), CodecError> {
@@ -3872,20 +3900,9 @@ impl<'a> BinaryCursor<'a> {
 }
 
 fn parse_locations(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    count: usize,
 ) -> Result<Vec<TextLocation>, CodecError> {
-    let start = tokens
-        .iter()
-        .position(|token| *token == "Locations")
-        .ok_or_else(|| CodecError::Malformed("text B-rep has no Locations table".into()))?
-        + 2;
-    let end = tokens
-        .iter()
-        .position(|token| *token == "Curve2ds")
-        .ok_or_else(|| CodecError::Malformed("text B-rep has no Curve2ds table".into()))?;
-    let count = section_counts.get("Locations").copied().unwrap_or(0);
-    let mut cursor = TokenCursor::new(&tokens[start..end]);
     // Each location consumes at least its one type token.
     let mut locations: Vec<TextLocation> = Vec::new();
     for index in 0..count {
@@ -3943,51 +3960,23 @@ fn parse_locations(
         };
         locations.push(location);
     }
-    if !cursor.is_empty() {
-        return Err(CodecError::Malformed(
-            "text B-rep Locations table contains trailing tokens".into(),
-        ));
-    }
     Ok(locations)
 }
 
 fn parse_geometry_table<T>(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
-    table: &str,
-    next_table: &str,
-    mut parse: impl FnMut(&mut TokenCursor<'_>, usize, usize) -> Result<T, CodecError>,
+    cursor: &mut TextLexer<'_>,
+    count: usize,
+    mut parse: impl FnMut(&mut TextLexer<'_>, usize, usize) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
-    let start = tokens
-        .iter()
-        .position(|token| *token == table)
-        .ok_or_else(|| CodecError::malformed(format_args!("text B-rep has no {table} table")))?
-        + 2;
-    let end = tokens
-        .iter()
-        .position(|token| *token == next_table)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("text B-rep has no {next_table} table"))
-        })?;
-    let count = section_counts.get(table).copied().unwrap_or(0);
-    let mut cursor = TokenCursor::new(tokens.get(start..end).ok_or_else(|| {
-        CodecError::malformed(format_args!("text B-rep {table} table has invalid bounds"))
-    })?);
-    // Every row consumes at least its type token.
-    let mut curves = Vec::new();
+    let mut records = Vec::new();
     for index in 0..count {
-        curves.push(parse(&mut cursor, 0, index + 1)?);
+        records.push(parse(cursor, 0, index + 1)?);
     }
-    if !cursor.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "text B-rep {table} table contains trailing tokens"
-        )));
-    }
-    Ok(curves)
+    Ok(records)
 }
 
 fn parse_curve2d(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     depth: usize,
     table_index: usize,
 ) -> Result<TextCurve2d, CodecError> {
@@ -4057,7 +4046,7 @@ fn parse_curve2d(
     })
 }
 
-fn parse_bezier_curve2d(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve2d, CodecError> {
+fn parse_bezier_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, CodecError> {
     let rational = cursor.boolean("2D Bezier rational flag")?;
     let degree = cursor.count("2D Bezier degree", 64)?;
     let pole_count = degree + 1;
@@ -4079,7 +4068,7 @@ fn parse_bezier_curve2d(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve2d, Co
     })
 }
 
-fn parse_nurbs_curve2d(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve2d, CodecError> {
+fn parse_nurbs_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, CodecError> {
     let rational = cursor.boolean("2D B-spline rational flag")?;
     let periodic = cursor.boolean("2D B-spline periodic flag")?;
     let degree = cursor.count("2D B-spline degree", 64)?;
@@ -4147,11 +4136,9 @@ fn invert_affine(transform: Transform) -> Result<Transform, CodecError> {
 }
 
 fn parse_polygons3d(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    count: usize,
 ) -> Result<Vec<TextPolygon3d>, CodecError> {
-    let mut cursor = section_cursor(tokens, "Polygon3D", "PolygonOnTriangulations")?;
-    let count = section_counts.get("Polygon3D").copied().unwrap_or(0);
     // Each polygon consumes at least a node-count, flag, and deflection token.
     let mut polygons = Vec::new();
     for _ in 0..count {
@@ -4179,19 +4166,13 @@ fn parse_polygons3d(
             parameters,
         });
     }
-    ensure_section_consumed(&cursor, "Polygon3D")?;
     Ok(polygons)
 }
 
 fn parse_polygons_on_triangulations(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    count: usize,
 ) -> Result<Vec<TextPolygonOnTriangulation>, CodecError> {
-    let mut cursor = section_cursor(tokens, "PolygonOnTriangulations", "Surfaces")?;
-    let count = section_counts
-        .get("PolygonOnTriangulations")
-        .copied()
-        .unwrap_or(0);
     // Each polygon consumes at least a node-count, marker, deflection, and flag token.
     let mut polygons = Vec::new();
     for _ in 0..count {
@@ -4238,17 +4219,14 @@ fn parse_polygons_on_triangulations(
             parameters,
         });
     }
-    ensure_section_consumed(&cursor, "PolygonOnTriangulations")?;
     Ok(polygons)
 }
 
 fn parse_triangulations(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    count: usize,
     topology_version: u8,
 ) -> Result<Vec<TextTriangulation>, CodecError> {
-    let mut cursor = section_cursor(tokens, "Triangulations", "TShapes")?;
-    let count = section_counts.get("Triangulations").copied().unwrap_or(0);
     // Each triangulation consumes at least two counts, a flag, and a deflection token.
     let mut triangulations = Vec::new();
     for _ in 0..count {
@@ -4303,57 +4281,21 @@ fn parse_triangulations(
                 .map_err(CodecError::Malformed)?,
         );
     }
-    ensure_section_consumed(&cursor, "Triangulations")?;
     Ok(triangulations)
 }
 
-fn section_cursor<'a>(
-    tokens: &'a [&'a str],
-    section: &str,
-    following: &str,
-) -> Result<TokenCursor<'a>, CodecError> {
-    let start = tokens
-        .iter()
-        .position(|token| *token == section)
-        .ok_or_else(|| CodecError::malformed(format_args!("text B-rep has no {section} table")))?
-        + 2;
-    let end = tokens
-        .iter()
-        .position(|token| *token == following)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("text B-rep has no {following} table"))
-        })?;
-    Ok(TokenCursor::new(&tokens[start..end]))
-}
-
-fn ensure_section_consumed(cursor: &TokenCursor<'_>, section: &str) -> Result<(), CodecError> {
-    if cursor.is_empty() {
-        Ok(())
-    } else {
-        Err(CodecError::malformed(format_args!(
-            "text B-rep {section} table contains trailing tokens"
-        )))
-    }
-}
-
 fn parse_tshapes(
-    tokens: &[&str],
-    section_counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    section_counts: &SectionCounts,
     topology_version: u8,
 ) -> Result<(Vec<TextTShape>, Vec<TextShapeUse>), CodecError> {
-    let start = tokens
-        .iter()
-        .position(|token| *token == "TShapes")
-        .ok_or_else(|| CodecError::Malformed("text B-rep has no TShapes table".into()))?
-        + 2;
-    let count = section_counts.get("TShapes").copied().unwrap_or(0);
-    let mut cursor = TokenCursor::new(&tokens[start..]);
+    let count = section_counts.tshapes;
     // Each TShape consumes at least its one kind token.
     let mut shapes = Vec::new();
     for index in 1..=count {
         let token = cursor.next("TShape kind")?;
         let kind = parse_shape_kind(token)?;
-        let geometry = parse_tshape_geometry(kind, &mut cursor, section_counts, topology_version)?;
+        let geometry = parse_tshape_geometry(kind, cursor, section_counts, topology_version)?;
         let flags_token = cursor.next("TShape flags")?;
         let flags = parse_shape_flags(flags_token, topology_version)?;
         let mut children = Vec::new();
@@ -4362,7 +4304,7 @@ fn parse_tshapes(
                 cursor.next("TShape child terminator")?;
                 break;
             }
-            let child = parse_shape_use(&mut cursor, count, section_counts)?;
+            let child = parse_shape_use(cursor, count, section_counts)?;
             if child.shape >= index {
                 return Err(CodecError::malformed(format_args!(
                     "TShape {index} references non-prior child {}",
@@ -4383,7 +4325,7 @@ fn parse_tshapes(
             cursor.next("root shape terminator")?;
             break;
         }
-        roots.push(parse_shape_use(&mut cursor, count, section_counts)?);
+        roots.push(parse_shape_use(cursor, count, section_counts)?);
     }
     if !cursor.is_empty() {
         return Err(CodecError::Malformed(
@@ -4411,8 +4353,8 @@ fn parse_shape_kind(token: &str) -> Result<TextShapeKind, CodecError> {
 
 fn parse_tshape_geometry(
     kind: TextShapeKind,
-    cursor: &mut TokenCursor<'_>,
-    counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    counts: &SectionCounts,
     topology_version: u8,
 ) -> Result<TextTShapeGeometry, CodecError> {
     match kind {
@@ -4428,8 +4370,8 @@ fn parse_tshape_geometry(
 }
 
 fn parse_vertex_geometry(
-    cursor: &mut TokenCursor<'_>,
-    counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    counts: &SectionCounts,
 ) -> Result<TextTShapeGeometry, CodecError> {
     let tolerance = cursor.finite_real("vertex tolerance")?;
     let point = cursor.finite_point("vertex point")?;
@@ -4440,30 +4382,25 @@ fn parse_vertex_geometry(
         if kind == 0 {
             break;
         }
-        let location_of = |cursor: &mut TokenCursor<'_>| {
-            parse_reference(cursor, "vertex location", counts["Locations"], true)
+        let location_of = |cursor: &mut TextLexer<'_>| {
+            parse_reference(cursor, "vertex location", counts.locations, true)
         };
         let representation = match kind {
             1 => TextPointRepresentation::Curve3d {
                 parameter,
-                curve: parse_reference(cursor, "vertex curve", counts["Curves"], false)?,
+                curve: parse_reference(cursor, "vertex curve", counts.curves, false)?,
                 location: location_of(cursor)?,
             },
             2 => TextPointRepresentation::Pcurve {
                 parameter,
-                curve: parse_reference(
-                    cursor,
-                    "vertex parameter curve",
-                    counts["Curve2ds"],
-                    false,
-                )?,
-                surface: parse_reference(cursor, "vertex surface", counts["Surfaces"], false)?,
+                curve: parse_reference(cursor, "vertex parameter curve", counts.curve2ds, false)?,
+                surface: parse_reference(cursor, "vertex surface", counts.surfaces, false)?,
                 location: location_of(cursor)?,
             },
             3 => TextPointRepresentation::Surface {
                 parameter,
                 second_parameter: cursor.finite_real("vertex second surface parameter")?,
-                surface: parse_reference(cursor, "vertex surface", counts["Surfaces"], false)?,
+                surface: parse_reference(cursor, "vertex surface", counts.surfaces, false)?,
                 location: location_of(cursor)?,
             },
             other => {
@@ -4482,8 +4419,8 @@ fn parse_vertex_geometry(
 }
 
 fn parse_edge_geometry(
-    cursor: &mut TokenCursor<'_>,
-    counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    counts: &SectionCounts,
     topology_version: u8,
 ) -> Result<TextTShapeGeometry, CodecError> {
     let tolerance = cursor.finite_real("edge tolerance")?;
@@ -4514,17 +4451,16 @@ fn parse_edge_geometry(
 
 fn parse_edge_representation(
     kind: i64,
-    cursor: &mut TokenCursor<'_>,
-    counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    counts: &SectionCounts,
     topology_version: u8,
 ) -> Result<TextEdgeRepresentation, CodecError> {
     u8::try_from(kind)
         .map_err(|_| CodecError::Malformed("invalid edge representation kind".into()))?;
     match kind {
         1 => {
-            let curve = parse_reference(cursor, "edge 3D curve", counts["Curves"], false)?;
-            let location =
-                parse_reference(cursor, "edge curve location", counts["Locations"], true)?;
+            let curve = parse_reference(cursor, "edge 3D curve", counts.curves, false)?;
+            let location = parse_reference(cursor, "edge curve location", counts.locations, true)?;
             let parameter_range = parse_range(cursor, "edge curve")?;
             Ok(TextEdgeRepresentation::Curve3d {
                 curve,
@@ -4533,12 +4469,12 @@ fn parse_edge_representation(
             })
         }
         2 | 3 => {
-            let curve = parse_reference(cursor, "edge parameter curve", counts["Curve2ds"], false)?;
+            let curve = parse_reference(cursor, "edge parameter curve", counts.curve2ds, false)?;
             let secondary = if kind == 3 {
                 let (secondary, joined_continuity) = parse_reference_suffix(
                     cursor,
                     "edge secondary parameter curve",
-                    counts["Curve2ds"],
+                    counts.curve2ds,
                 )?;
                 let continuity = match joined_continuity {
                     Some(continuity) => continuity,
@@ -4548,9 +4484,9 @@ fn parse_edge_representation(
             } else {
                 None
             };
-            let surface = parse_reference(cursor, "edge surface", counts["Surfaces"], false)?;
+            let surface = parse_reference(cursor, "edge surface", counts.surfaces, false)?;
             let location =
-                parse_reference(cursor, "edge surface location", counts["Locations"], true)?;
+                parse_reference(cursor, "edge surface location", counts.locations, true)?;
             let parameter_range = parse_range(cursor, "edge parameter curve")?;
             let uv_endpoints = if topology_version == 2 {
                 Some([
@@ -4583,23 +4519,19 @@ fn parse_edge_representation(
             let continuity_token = cursor.next("edge continuity")?;
             let continuity = continuity_token.to_owned();
             let first_surface =
-                parse_reference(cursor, "edge regularity surface", counts["Surfaces"], false)?;
-            let location = parse_reference(
-                cursor,
-                "edge regularity location",
-                counts["Locations"],
-                true,
-            )?;
+                parse_reference(cursor, "edge regularity surface", counts.surfaces, false)?;
+            let location =
+                parse_reference(cursor, "edge regularity location", counts.locations, true)?;
             let second_surface = parse_reference(
                 cursor,
                 "edge second regularity surface",
-                counts["Surfaces"],
+                counts.surfaces,
                 false,
             )?;
             let second_location = parse_reference(
                 cursor,
                 "edge second regularity location",
-                counts["Locations"],
+                counts.locations,
                 true,
             )?;
             Ok(TextEdgeRepresentation::Regularity {
@@ -4609,38 +4541,34 @@ fn parse_edge_representation(
             })
         }
         5 => {
-            let polygon = parse_reference(cursor, "edge 3D polygon", counts["Polygon3D"], false)?;
+            let polygon = parse_reference(cursor, "edge 3D polygon", counts.polygons3d, false)?;
             let location =
-                parse_reference(cursor, "edge polygon location", counts["Locations"], true)?;
+                parse_reference(cursor, "edge polygon location", counts.locations, true)?;
             Ok(TextEdgeRepresentation::Polygon3d { polygon, location })
         }
         6 | 7 => {
             let polygon = parse_reference(
                 cursor,
                 "edge polygon on triangulation",
-                counts["PolygonOnTriangulations"],
+                counts.indexed,
                 false,
             )?;
             let secondary = if kind == 7 {
                 Some(parse_reference(
                     cursor,
                     "edge second polygon on triangulation",
-                    counts["PolygonOnTriangulations"],
+                    counts.indexed,
                     false,
                 )?)
             } else {
                 None
             };
-            let triangulation = parse_reference(
-                cursor,
-                "edge triangulation",
-                counts["Triangulations"],
-                false,
-            )?;
+            let triangulation =
+                parse_reference(cursor, "edge triangulation", counts.triangulations, false)?;
             let location = parse_reference(
                 cursor,
                 "edge triangulation location",
-                counts["Locations"],
+                counts.locations,
                 true,
             )?;
             Ok(if let Some(secondary) = secondary {
@@ -4664,19 +4592,19 @@ fn parse_edge_representation(
 }
 
 fn parse_face_geometry(
-    cursor: &mut TokenCursor<'_>,
-    counts: &BTreeMap<String, usize>,
+    cursor: &mut TextLexer<'_>,
+    counts: &SectionCounts,
 ) -> Result<TextTShapeGeometry, CodecError> {
     let natural_restriction = cursor.boolean("face natural-restriction flag")?;
     let tolerance = cursor.finite_real("face tolerance")?;
-    let surface = parse_reference(cursor, "face surface", counts["Surfaces"], true)?;
-    let location = parse_reference(cursor, "face location", counts["Locations"], true)?;
+    let surface = parse_reference(cursor, "face surface", counts.surfaces, true)?;
+    let location = parse_reference(cursor, "face location", counts.locations, true)?;
     let triangulation = if cursor.peek() == Some("2") {
         cursor.next("face triangulation marker")?;
         Some(parse_reference(
             cursor,
             "face triangulation",
-            counts["Triangulations"],
+            counts.triangulations,
             false,
         )?)
     } else {
@@ -4711,9 +4639,9 @@ fn parse_shape_flags(token: &str, topology_version: u8) -> Result<[bool; 7], Cod
 }
 
 fn parse_shape_use(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     shape_count: usize,
-    counts: &BTreeMap<String, usize>,
+    counts: &SectionCounts,
 ) -> Result<TextShapeUse, CodecError> {
     let token = cursor.next("shape use")?;
     let (orientation, encoded) = match token.as_bytes().first() {
@@ -4736,7 +4664,7 @@ fn parse_shape_use(
         )));
     }
     let shape = shape_count - encoded + 1;
-    let location = parse_reference(cursor, "shape use location", counts["Locations"], true)?;
+    let location = parse_reference(cursor, "shape use location", counts.locations, true)?;
     Ok(TextShapeUse {
         shape,
         orientation,
@@ -4745,7 +4673,7 @@ fn parse_shape_use(
 }
 
 fn parse_reference(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     label: &str,
     maximum: usize,
     allow_zero: bool,
@@ -4758,7 +4686,7 @@ fn parse_reference(
 }
 
 fn parse_reference_suffix(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     label: &str,
     maximum: usize,
 ) -> Result<(usize, Option<String>), CodecError> {
@@ -4778,7 +4706,7 @@ fn parse_reference_suffix(
     Ok((value, (!suffix.is_empty()).then(|| suffix.to_owned())))
 }
 
-fn parse_range(cursor: &mut TokenCursor<'_>, label: &str) -> Result<[FiniteReal; 2], CodecError> {
+fn parse_range(cursor: &mut TextLexer<'_>, label: &str) -> Result<[FiniteReal; 2], CodecError> {
     let range = [
         cursor.finite_real(&format!("{label} first parameter"))?,
         cursor.finite_real(&format!("{label} last parameter"))?,
@@ -4792,7 +4720,7 @@ fn parse_range(cursor: &mut TokenCursor<'_>, label: &str) -> Result<[FiniteReal;
 }
 
 fn parse_surface(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     depth: usize,
     table_index: usize,
 ) -> Result<TextSurface, CodecError> {
@@ -4880,7 +4808,7 @@ enum AnalyticSurfaceKind {
 
 fn parse_analytic_surface(
     kind: AnalyticSurfaceKind,
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
 ) -> Result<TextSurface, CodecError> {
     let origin = cursor.finite_point("surface origin")?;
     let axis = cursor.finite_vector("surface axis")?;
@@ -4939,7 +4867,7 @@ fn frame_v_reversed(axis: Vector3, x_axis: Vector3, y_axis: Vector3) -> bool {
     ) < 0.0
 }
 
-fn parse_nurbs_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, CodecError> {
+fn parse_nurbs_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, CodecError> {
     let u_rational = cursor.boolean("B-spline u rational flag")?;
     let v_rational = cursor.boolean("B-spline v rational flag")?;
     let rational = u_rational || v_rational;
@@ -4991,7 +4919,7 @@ fn parse_nurbs_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, Cod
     )
 }
 
-fn parse_bezier_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, CodecError> {
+fn parse_bezier_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, CodecError> {
     let u_rational = cursor.boolean("Bezier u rational flag")?;
     let v_rational = cursor.boolean("Bezier v rational flag")?;
     let rational = u_rational || v_rational;
@@ -5037,7 +4965,7 @@ fn parse_bezier_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, Co
 /// The knot vector of `knot_count` distinct knots with their multiplicities,
 /// each at most the degree plus one and together at most `maximum`.
 fn parse_knots(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     knot_count: usize,
     degree: usize,
     maximum: usize,
@@ -5262,7 +5190,7 @@ fn normalize_periodic_surface(
 }
 
 fn parse_curve(
-    cursor: &mut TokenCursor<'_>,
+    cursor: &mut TextLexer<'_>,
     depth: usize,
     table_index: usize,
 ) -> Result<TextCurve, CodecError> {
@@ -5366,7 +5294,7 @@ fn parse_curve(
     })
 }
 
-fn parse_nurbs_curve(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve, CodecError> {
+fn parse_nurbs_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecError> {
     let rational = cursor.boolean("B-spline rational flag")?;
     let periodic = cursor.boolean("B-spline periodic flag")?;
     let degree = cursor.count("B-spline degree", 64)?;
@@ -5407,7 +5335,7 @@ fn parse_nurbs_curve(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve, CodecEr
     .map_err(|error| CodecError::Malformed(error.to_string()))
 }
 
-fn parse_bezier_curve(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve, CodecError> {
+fn parse_bezier_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecError> {
     let rational = cursor.boolean("Bezier rational flag")?;
     let degree = cursor.count("Bezier degree", 64)?;
     let pole_count = degree + 1;
@@ -5458,41 +5386,140 @@ fn grid_rows<T>(values: Vec<T>, width: usize) -> Result<Vec<Vec<T>>, CodecError>
     Ok(rows)
 }
 
-struct TokenCursor<'a> {
-    tokens: &'a [&'a str],
-    index: usize,
+/// A suffix of the UTF-8 input. ASCII whitespace always falls on character boundaries.
+#[derive(Clone, Copy)]
+struct TextLexer<'a> {
+    rest: &'a str,
 }
 
-impl<'a> TokenCursor<'a> {
-    fn new(tokens: &'a [&'a str]) -> Self {
-        Self { tokens, index: 0 }
+const SECTIONS: [&str; 8] = [
+    "Locations",
+    "Curve2ds",
+    "Curves",
+    "Polygon3D",
+    "PolygonOnTriangulations",
+    "Surfaces",
+    "Triangulations",
+    "TShapes",
+];
+
+impl<'a> TextLexer<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            rest: text.trim_ascii_start(),
+        }
     }
 
-    fn is_empty(&self) -> bool {
-        self.index >= self.tokens.len()
-    }
-
-    fn remaining(&self) -> usize {
-        self.tokens.get(self.index..).map_or(0, <[_]>::len)
-    }
-
-    /// Clamps a declared element count to the unread token count.
-    ///
-    /// `element_size` is the minimum tokens one element consumes; a count that
-    /// could not fit in the remaining tokens is rejected.
-    fn bounded(&self, count: usize, element_size: usize, label: &str) -> Result<usize, CodecError> {
-        bounded_len(
-            cadmpeg_core::decode::u64_from_index(count),
-            element_size,
-            self.remaining(),
-        )
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("{label} count exceeds available tokens"))
+    fn header(&mut self) -> Result<u8, CodecError> {
+        let mut version = None;
+        while let Some(token) = self.peek() {
+            if token == "Locations" {
+                break;
+            }
+            if SECTIONS.contains(&token) {
+                return Err(CodecError::malformed(format_args!(
+                    "text B-rep {token} table is out of order"
+                )));
+            }
+            if let Some(offset) = token.strip_suffix("CASCADE").map(str::len) {
+                let tail = &self.rest[offset..];
+                for (header, number) in [
+                    ("CASCADE Topology V1, (c) Matra-Datavision", 1),
+                    ("CASCADE Topology V2, (c) Matra-Datavision", 2),
+                    ("CASCADE Topology V3, (c) Open Cascade", 3),
+                ] {
+                    if tail.starts_with(header) {
+                        match version.replace(number) {
+                            Some(old) if old == number => {
+                                return Err(CodecError::Malformed(
+                                    "text B-rep has duplicate topology headers".into(),
+                                ))
+                            }
+                            Some(_) => {
+                                return Err(CodecError::Malformed(
+                                    "text B-rep has multiple topology headers".into(),
+                                ))
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+            self.take();
+        }
+        version.ok_or_else(|| {
+            CodecError::Malformed("text B-rep has no supported topology header".into())
         })
     }
 
+    fn section(&mut self, name: &str) -> Result<usize, CodecError> {
+        let token = self.take();
+        if token != Some(name) {
+            if let Some(found) = token.and_then(|t| SECTIONS.iter().position(|&s| s == t)) {
+                if SECTIONS[..found].contains(&name) {
+                    return Err(CodecError::malformed(format_args!(
+                        "text B-rep {name} table is out of order"
+                    )));
+                }
+                return Err(CodecError::Malformed(
+                    "text B-rep has duplicate section markers".into(),
+                ));
+            }
+            return Err(CodecError::malformed(format_args!(
+                "text B-rep has no {name} table"
+            )));
+        }
+        let count = self
+            .take()
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid {name} count")))?;
+        // Records are pushed only after parsing. For short input check the
+        // token bound here, before a truncated row can hide an excessive count.
+        if !self.fits(count, 1) {
+            return Err(CodecError::malformed(format_args!(
+                "{name} count exceeds remaining input"
+            )));
+        }
+        Ok(count)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn fits(&self, count: usize, width: usize) -> bool {
+        let Some(needed) = count.checked_mul(width) else {
+            return false;
+        };
+        needed <= self.rest.len().div_ceil(2)
+            && self.rest.split_ascii_whitespace().take(needed).count() == needed
+    }
+
+    fn bounded(&self, count: usize, element_size: usize, label: &str) -> Result<usize, CodecError> {
+        self.fits(count, element_size)
+            .then_some(count)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("{label} count exceeds available tokens"))
+            })
+    }
+
+    fn take(&mut self) -> Option<&'a str> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let len = self
+            .rest
+            .as_bytes()
+            .iter()
+            .position(u8::is_ascii_whitespace)
+            .unwrap_or(self.rest.len());
+        let (token, rest) = self.rest.split_at(len);
+        self.rest = rest.trim_ascii_start();
+        Some(token)
+    }
+
     fn peek(&self) -> Option<&'a str> {
-        self.tokens.get(self.index).copied()
+        self.rest.split_ascii_whitespace().next()
     }
 
     fn integer(&mut self, label: &str) -> Result<i64, CodecError> {
@@ -5504,12 +5531,9 @@ impl<'a> TokenCursor<'a> {
     /// A declared count of elements of at least `element_size` tokens each.
     fn declared(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
         let count = self.count(label, usize::MAX)?;
-        bounded_len(
-            cadmpeg_core::decode::u64_from_index(count),
-            element_size,
-            self.remaining(),
-        )
-        .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
+        self.fits(count, element_size)
+            .then_some(count)
+            .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
     }
 
     fn count(&mut self, label: &str, maximum: usize) -> Result<usize, CodecError> {
@@ -5567,11 +5591,9 @@ impl<'a> TokenCursor<'a> {
     }
 
     fn next(&mut self, label: &str) -> Result<&'a str, CodecError> {
-        let token = self.tokens.get(self.index).copied().ok_or_else(|| {
+        self.take().ok_or_else(|| {
             CodecError::malformed(format_args!("truncated {label} in text B-rep Curves table"))
-        })?;
-        self.index += 1;
-        Ok(token)
+        })
     }
 }
 
@@ -5589,33 +5611,25 @@ where
     I::try_from(native::model_id(kind, parent, child)).map_err(CodecError::malformed)
 }
 
-pub(crate) fn transfer_text_curves(
+fn transfer_text_curves(
     ctx: &DecodeContext<'_>,
-    payloads: &[ShapePayloadRecord],
-    properties: &[PropertyRecord],
+    payload: &ShapePayloadRecord,
+    object_id: &str,
 ) -> Result<CurveTransfer, CodecError> {
     let mut transfer = CurveTransfer::default();
-    for payload in payloads {
-        let Some(curves) = payload.payload.shape_set().map(|set| &set.curves) else {
-            continue;
-        };
-        let object_id = properties
-            .iter()
-            .find(|property| property.id == payload.property)
-            .map_or(payload.property.as_str(), |property| {
-                property.owner.as_str()
-            });
-        let association = SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-                .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-            instance_path: Vec::new(),
-        };
-        for (index, curve) in curves.iter().enumerate() {
-            let id: CurveId = model_identity("curve", &payload.id, &(index + 1).to_string())?;
-            append_text_curve(ctx, curve, id, &association, &mut transfer)?;
-        }
+    let Some(curves) = payload.payload.shape_set().map(|set| &set.curves) else {
+        return Ok(transfer);
+    };
+    let association = SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("fcstd"),
+        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
+            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
+        instance_path: Vec::new(),
+    };
+    for (index, curve) in curves.iter().enumerate() {
+        let id: CurveId = model_identity("curve", &payload.id, &(index + 1).to_string())?;
+        append_text_curve(ctx, curve, id, &association, &mut transfer)?;
     }
     Ok(transfer)
 }
@@ -5837,41 +5851,33 @@ pub(crate) struct SurfaceTransfer {
     pub(crate) procedural: Vec<(SurfaceId, ProceduralSurface)>,
 }
 
-pub(crate) fn transfer_text_surfaces(
+fn transfer_text_surfaces(
     ctx: &DecodeContext<'_>,
-    payloads: &[ShapePayloadRecord],
-    properties: &[PropertyRecord],
+    payload: &ShapePayloadRecord,
+    object_id: &str,
     curve_transfer: &mut CurveTransfer,
 ) -> Result<SurfaceTransfer, CodecError> {
     let mut transfer = SurfaceTransfer::default();
-    for payload in payloads {
-        let Some(surfaces) = payload.payload.shape_set().map(|set| &set.surfaces) else {
-            continue;
-        };
-        let object_id = properties
-            .iter()
-            .find(|property| property.id == payload.property)
-            .map_or(payload.property.as_str(), |property| {
-                property.owner.as_str()
-            });
-        let association = SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-                .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-            instance_path: Vec::new(),
-        };
-        for (index, surface) in surfaces.iter().enumerate() {
-            let id: SurfaceId = model_identity("surface", &payload.id, &(index + 1).to_string())?;
-            append_text_surface(
-                ctx,
-                surface,
-                id,
-                &association,
-                curve_transfer,
-                &mut transfer,
-            )?;
-        }
+    let Some(surfaces) = payload.payload.shape_set().map(|set| &set.surfaces) else {
+        return Ok(transfer);
+    };
+    let association = SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("fcstd"),
+        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
+            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
+        instance_path: Vec::new(),
+    };
+    for (index, surface) in surfaces.iter().enumerate() {
+        let id: SurfaceId = model_identity("surface", &payload.id, &(index + 1).to_string())?;
+        append_text_surface(
+            ctx,
+            surface,
+            id,
+            &association,
+            curve_transfer,
+            &mut transfer,
+        )?;
     }
     Ok(transfer)
 }

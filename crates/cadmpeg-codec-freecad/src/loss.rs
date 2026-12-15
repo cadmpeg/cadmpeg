@@ -32,6 +32,8 @@ pub(crate) enum FreecadLossCode {
     WriterRecordOmitted,
     /// A closed conic edge has no stated parameter interval.
     WriterIntervalAssumed,
+    /// A sketch with unread support uses the origin XY plane.
+    WriterPlaneAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -190,6 +192,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch's attachment support names an object no design record
     /// restates; the plane's input is unread.
     DesignSketchSupportUnread,
+    /// Body membership is absent for a sketch.
+    DesignComponentUnstated,
     /// An external geometry links an object that no design record
     /// restates, or stores no link; its source is the native pick of the
     /// link, or unread.
@@ -221,6 +225,7 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
+            Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -300,6 +305,7 @@ impl FreecadLossCode {
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
+            Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
             Self::DesignSketchSourceUnread => "design.sketch-source-unread",
             Self::DesignSketchOffsetUnstated => "design.sketch-offset-unstated",
@@ -330,6 +336,7 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
+            | Self::WriterPlaneAssumed
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -385,6 +392,7 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
             | Self::ElementMapVersionUnresolved
+            | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
@@ -401,6 +409,7 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -465,7 +474,8 @@ impl FreecadLossCode {
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DesignSketchSupportUnread
+            Self::DesignComponentUnstated
+            | Self::DesignSketchSupportUnread
             | Self::DesignSketchSourceUnread
             | Self::DesignSketchOffsetUnstated
             | Self::DesignSketchOffsetUnbound
@@ -528,6 +538,7 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.interval-assumed",
+                "writer.plane-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -596,6 +607,7 @@ mod tests {
                 "metadata.file-version-unverified",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
+                "design.component-unstated",
                 "design.sketch-source-unread",
                 "design.sketch-offset-unstated",
                 "design.sketch-offset-unbound",

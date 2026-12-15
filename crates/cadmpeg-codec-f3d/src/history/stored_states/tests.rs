@@ -9,43 +9,18 @@ use cadmpeg_core::decode::{DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
-};
+use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
-fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
-    AsmDeltaState {
-        id: format!("history:state#{state_id}"),
-        parent: "history".into(),
-        byte_offset: 0,
+fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
+    DeltaStateView {
         state_id,
-        version_flag: 1,
-        state_flag: 0,
+        node_index: 1,
         previous_ref: None,
         next_ref: None,
-        node_index: state_id,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: vec![AsmBulletinBoard {
-            id: format!("history:board#{state_id}").into(),
-            parent: "history".into(),
-            byte_offset: 0,
-            owner_ref: 0,
-            number: 0,
-            changes: changes
-                .into_iter()
-                .map(|kind| AsmEntityChange {
-                    id: String::new().into(),
-                    parent: String::new().into(),
-                    byte_offset: 0,
-                    kind,
-                })
-                .collect(),
-        }],
+        changes,
         records: Vec::new(),
-        transition: None,
     }
 }
 
@@ -55,18 +30,15 @@ fn a_slot_that_a_later_board_updates_twice_stays_ambiguous_until_an_earlier_boar
     ambiguous.undo(&state(
         9,
         vec![
-            AsmEntityChangeKind::Update { old: 1, new: 5 },
-            AsmEntityChangeKind::Update { old: 2, new: 5 },
-            AsmEntityChangeKind::Update { old: 3, new: 6 },
+            EntityChange::Update { old: 1, new: 5 },
+            EntityChange::Update { old: 2, new: 5 },
+            EntityChange::Update { old: 3, new: 6 },
         ],
     ));
     assert_eq!(ambiguous.first(), Some((5, 9)));
-    ambiguous.undo(&state(
-        8,
-        vec![AsmEntityChangeKind::Update { old: 4, new: 6 }],
-    ));
+    ambiguous.undo(&state(8, vec![EntityChange::Update { old: 4, new: 6 }]));
     assert_eq!(ambiguous.first(), Some((5, 9)));
-    ambiguous.undo(&state(7, vec![AsmEntityChangeKind::Insert { new: 5 }]));
+    ambiguous.undo(&state(7, vec![EntityChange::Insert { new: 5 }]));
     assert_eq!(ambiguous.first(), None);
 }
 
@@ -76,9 +48,9 @@ fn a_board_that_updates_each_slot_once_leaves_no_slot_ambiguous() {
     ambiguous.undo(&state(
         9,
         vec![
-            AsmEntityChangeKind::Update { old: 1, new: 5 },
-            AsmEntityChangeKind::Update { old: 3, new: 6 },
-            AsmEntityChangeKind::Delete { old: 7 },
+            EntityChange::Update { old: 1, new: 5 },
+            EntityChange::Update { old: 3, new: 6 },
+            EntityChange::Delete { old: 7 },
         ],
     ));
     assert_eq!(ambiguous.first(), None);
@@ -453,6 +425,57 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
     }
 }
 
+/// A sink that uses no state after the first `left` states it takes.
+struct Taking {
+    left: usize,
+    taken: Vec<Want>,
+}
+
+impl super::Sink for Taking {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, _: Result<StateRecords, String>) {
+        self.taken.push(want.clone());
+        self.left = self.left.saturating_sub(1);
+    }
+
+    fn done(&self) -> bool {
+        self.left == 0
+    }
+}
+
+#[test]
+fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let all =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert!(all.len() > 1);
+    let mut sink = Taking {
+        left: 1,
+        taken: Vec::new(),
+    };
+    let read = crate::test_support::with_decode_context(|ctx| {
+        StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+            .read(
+                ctx,
+                &blob(&bytes),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
+                &wanted,
+                &mut sink,
+            )
+            .expect("no ceiling")
+    });
+    assert!(read.is_ok(), "{:?}", read.err());
+    assert_eq!(sink.taken, [all[0].0.clone()]);
+}
+
 #[test]
 fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
     let bytes = CHANGES.history_smbh();
@@ -528,8 +551,8 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     let (current, wanted) = head_bodies_and_states(&bytes);
     let states =
         crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
-    // Each state changes the bodies of at most one state's board; the
-    // first state holds only the bodies it changes.
+    // Each state updates edges of earlier bodies or inserts or deletes a
+    // tool body; the face rows of a body whose edges change stay equal.
     let narrowed = states
         .iter()
         .filter_map(|(_, records)| records.as_ref().ok())
@@ -540,7 +563,7 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
                 .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
         })
         .count();
-    assert_eq!(narrowed + 1, CHANGES.states);
+    assert_eq!(narrowed, CHANGES.states);
 }
 
 /// The wanted states that a read gives, in order, where the sink releases
@@ -644,4 +667,137 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         };
         assert_eq!(stated(built.states), stated(decoded.0));
     }
+}
+
+#[test]
+fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 16,
+        bodies: 16,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
+        states
+            .into_iter()
+            .map(|(want, records)| (want, records.map(StateRecords::stated)))
+            .collect::<Vec<_>>()
+    };
+
+    let run = |policy: &DecodePolicy| {
+        crate::test_support::with_decode_policy(policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut releasing = Releasing::default();
+            reader
+                .read(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current,
+                        keys: &BTreeSet::new(),
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut releasing,
+                )
+                .expect("no ceiling")
+                .expect("history read ok");
+            stated(releasing.states)
+        })
+    };
+
+    let unconstrained = run(&DecodePolicy::default());
+    let mut fallback_policy = DecodePolicy::default();
+    fallback_policy.limits.max_recursion_depth = 18;
+    let constrained = run(&fallback_policy);
+    assert_eq!(unconstrained, constrained);
+}
+
+#[test]
+fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 36,
+        bodies: 36,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    assert!(wanted.len() >= 16);
+
+    let run = |workers: usize, max_recursion_depth: u64| {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_recursion_depth = max_recursion_depth;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let blob = blob(&bytes);
+            let header = cadmpeg_asm::asm_header::parse(blob.bytes).unwrap();
+            let (states, cached) =
+                super::super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)
+                    .unwrap()
+                    .unwrap();
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let decoder = super::StateDecoder {
+                prefix: "",
+                blob: &blob,
+                header: &header.metadata,
+                carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&cached.subtypes),
+                archive: &cached.archive,
+                tolerances: &reader.tolerances,
+                budget: &reader.work,
+                table: std::cell::RefCell::default(),
+                patch: std::cell::RefCell::default(),
+                prior: std::cell::RefCell::default(),
+                sequence: std::cell::Cell::new(0),
+                last: std::cell::RefCell::default(),
+                shadow: std::cell::Cell::new(None),
+            };
+            let held = HeadBodies {
+                prefix: "",
+                current: &current,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let _ = arena;
+            let mut sink = Releasing::default();
+            if workers > 1 {
+                reader
+                    .read_parallel(
+                        ctx,
+                        &super::ParallelInput {
+                            states: &states,
+                            active_count: cached.active_count,
+                            archived_ids: &cached.archived_ids,
+                            subtypes: &cached.subtypes,
+                        },
+                        (&decoder, &held, &wanted),
+                        &mut sink,
+                        workers,
+                    )
+                    .expect("no ceiling")
+                    .expect("parallel read ok");
+            } else {
+                reader
+                    .read(ctx, &blob, &held, &wanted, &mut sink)
+                    .expect("no ceiling")
+                    .expect("serial read ok");
+            }
+            let _ = decoder;
+            sink.states
+                .into_iter()
+                .map(|(want, records)| (want, records.map(StateRecords::stated)))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    let serial = run(1, DecodePolicy::default().limits.max_recursion_depth);
+    let parallel = run(4, DecodePolicy::default().limits.max_recursion_depth);
+    let constrained = run(4, 18);
+    assert_eq!(parallel, serial);
+    assert_eq!(constrained, serial);
 }

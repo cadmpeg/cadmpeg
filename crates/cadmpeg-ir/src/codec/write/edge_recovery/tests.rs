@@ -120,6 +120,34 @@ fn coedges_for_first_edge(ir: &CadIr) -> Vec<usize> {
 }
 
 #[test]
+fn recoveries_commit_in_edge_order_across_workers() {
+    let mut ir = unit_cube().unwrap();
+    for edge in &mut ir.geometry.edges {
+        edge.carrier = EdgeCarrier::Free;
+    }
+    for i in 0..ir.geometry.coedges.len() {
+        attach_pcurve(&mut ir, i, false, 0.0);
+    }
+    let run = |workers| {
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        super::recover_with_workers(&ir, &context, workers).unwrap()
+    };
+    let serial = run(1);
+    let parallel = run(3);
+    assert_eq!(serial.recovered_edges.len(), ir.geometry.edges.len());
+    assert_eq!(parallel.recovered_edges, serial.recovered_edges);
+    assert_eq!(
+        parallel.document.geometry.edges,
+        serial.document.geometry.edges
+    );
+    assert_eq!(
+        parallel.document.geometry.curves,
+        serial.document.geometry.curves
+    );
+}
+
+#[test]
 fn recovers_an_existing_coedge_curve_without_changing_the_source() {
     let mut ir = unit_cube().unwrap();
     let curve = ir.geometry.edges[0].curve().unwrap().clone();

@@ -1606,3 +1606,60 @@ fn counted_role_three_face_path_preserves_root_slot() {
         assert_eq!(path.last().unwrap().local_id, Some(4));
     }
 }
+
+#[test]
+fn a_selection_two_objects_claim_belongs_to_the_object_that_contains_it() {
+    let selection =
+        |feature: &str, offset: u64, ordinal: u32| crate::records::FeatureInputSurfaceSelection {
+            id: format!("synthetic:test:id#selection-{offset}"),
+            parent: "synthetic:test:id#lane".into(),
+            ordinal,
+            offset,
+            selector: 0,
+            kind: crate::records::FeatureInputSurfaceSelectionKind::Component,
+            object_name_ref: format!("synthetic:test:id#name-{feature}"),
+            feature_ref: format!("synthetic:test:id#{feature}"),
+            producer_feature_refs: Vec::new(),
+            terminal_feature_ref: None,
+            components: Vec::new(),
+        };
+    let kept = crate::resolved_features::selections::owned_by_containing_object(
+        vec![
+            selection("first", 150, 0),
+            selection("second", 150, 1),
+            selection("second", 250, 2),
+        ],
+        &[100..200, 200..300, 200..300],
+    );
+    assert_eq!(
+        kept.iter()
+            .map(|selection| (
+                selection.feature_ref.as_str(),
+                selection.offset,
+                selection.ordinal
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("synthetic:test:id#first", 150, 0),
+            ("synthetic:test:id#second", 250, 1)
+        ]
+    );
+}
+
+#[test]
+fn inline_surface_components_reject_vector_and_class_markers() {
+    let mut mid_marker = COMPACT_EDGE_VECTOR_MARKER.to_vec();
+    mid_marker.extend_from_slice(&[0x00, 0x00, 0x1d, 0x81, 0x00, 0x00, 0x1f, 0x81]);
+    assert!(
+        crate::resolved_features::selections::inline_surface_reference_at(&mid_marker, 8).is_none()
+    );
+
+    let mut shifted_class = vec![0x00];
+    shifted_class.extend_from_slice(CLASS_MARKER);
+    shifted_class.extend_from_slice(&[0x13, 0x00]);
+    shifted_class.extend_from_slice(b"moSimpleSurfIdRep_c");
+    assert!(
+        crate::resolved_features::selections::inline_surface_reference_at(&shifted_class, 0)
+            .is_none()
+    );
+}

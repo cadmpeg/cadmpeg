@@ -46,6 +46,8 @@ pub(super) struct Losses {
     termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
+    /// Extrusions whose stored travel along the normal the solid overrules.
+    overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
 }
@@ -97,7 +99,14 @@ impl Losses {
         notes.extend(self.contradicted.iter().map(|extrude| {
             SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
                 "Extrusion {extrude} travels along the profile normal, as its solid shows, \
-                 against the reversal flag its record states."
+                 against the reversal its record states, by its flag or its stored travel."
+            ))
+        }));
+        notes.extend(self.overruled.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels against the profile normal, as its solid shows, \
+                 though its record states no reversal and its stored travel lies along the \
+                 normal."
             ))
         }));
         if !self.reversal_assumed.is_empty() {
@@ -263,6 +272,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     {
         reader.unread("the side of a reversed cut");
     }
+    let cuts_outside =
+        spec.is_some_and(|spec| spec.outside) && matches!(op, Some(BooleanOp::Cut)) && !sheet;
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
@@ -280,15 +291,19 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 None
             }
         }
-    } else if let Some(stored) = stored {
+    } else if let Some(stored) = stored.filter(|_| !matches!(op, Some(BooleanOp::Join))) {
         Some(ExtrudeDirection::ProfileNormal {
             reversed: stored.then_some(Dimension::Literal(true)),
         })
     } else {
+        // The stored travel of a join is one witness beside the solid and the
+        // reversal flag: it stands in for the flag, and the solid still
+        // contradicts or confirms it.
+        let claim = stored.unwrap_or(reversed);
         let swept = sketch
             .as_ref()
-            .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
-        reader.direction(reversed, swept.as_ref())
+            .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
+        reader.direction(claim, stored.is_some(), swept.as_ref())
     };
     let origin = match spec.and_then(|spec| spec.start) {
         Some(StartCondition::Unresolved) => {
@@ -322,7 +337,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         span: Some(span),
         draft: None,
         fit: None,
-        outside: None,
+        outside: cuts_outside.then_some(Dimension::Literal(true)),
         sheet_cut: None,
         output,
         native_options,
@@ -350,20 +365,35 @@ impl Reader<'_> {
     }
 
     /// The direction of an extrude whose record states that it is
-    /// `reversed`, as the solid settles it for the extrude `swept`.
-    fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
+    /// `reversed`, as the solid settles it for the extrude `swept`. `stored`
+    /// says the reversal is the travel its depth dimension stores, which needs
+    /// no assumption where the solid is silent.
+    fn direction(
+        &mut self,
+        reversed: bool,
+        stored: bool,
+        swept: Option<&Swept>,
+    ) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         if contradicted && !reversed {
-            self.unread("the direction of an extrude that its solid contradicts");
-            return None;
+            if !stored {
+                self.unread("the direction of an extrude that its solid contradicts");
+                return None;
+            }
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.overruled.push(extrude);
+            self.inferred("definition.operation.value.direction");
+            return Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(true)),
+            });
         }
         let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
         if contradicted || confirmed {
             self.inferred("definition.operation.value.direction");
         }
-        if reversed && verdict.is_none() && !confirmed {
+        if reversed && !stored && verdict.is_none() && !confirmed {
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             self.out.extrudes.reversal_assumed.push(extrude);
         } else if reversed && contradicted {
@@ -496,6 +526,7 @@ impl Reader<'_> {
                 return Span::Symmetric {
                     amount,
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 };
             }
             Some(Termination::ThroughAllBoth) => {
@@ -591,6 +622,7 @@ impl Reader<'_> {
             return Span::Symmetric {
                 amount,
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             };
         }
         if condition == "ThroughAllBoth" {

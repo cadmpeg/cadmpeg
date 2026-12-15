@@ -326,6 +326,72 @@ fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usi
     (regions, work.arrangement.remaining(), losses)
 }
 
+/// Three selections, each one lookup of the square's region, with each
+/// lookup inside its own [`ProfileGeometryWork::reusing_arrangement`] call
+/// inside one [`ProfileGeometryWork::sharing_arrangements`] call when
+/// `shared` holds.
+fn square_selections(
+    limit: usize,
+    shared: bool,
+) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>) {
+    let (sketch, entities) = square_sketch();
+    let corners = square_corners();
+    let work = ProfileGeometryWork::with_arrangement_work(limit);
+    let regions = crate::test_support::with_decode_context(|decode_ctx| {
+        let lookup = || {
+            arrangement_region_containing_points(
+                &sketch,
+                &entities,
+                &corners,
+                EPS_SHARED_ARRANGEMENT,
+                &work,
+                decode_ctx,
+            )
+            .unwrap()
+            .map(|found| found.region)
+        };
+        let selections = || {
+            (0..3)
+                .map(|_| {
+                    let region = if shared {
+                        work.reusing_arrangement(&sketch, &entities, EPS_SHARED_ARRANGEMENT, lookup)
+                    } else {
+                        lookup()
+                    };
+                    work.finish_selection();
+                    region
+                })
+                .collect::<Vec<_>>()
+        };
+        if shared {
+            work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, selections)
+        } else {
+            selections()
+        }
+    });
+    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
+    (regions, work.arrangement.remaining(), losses)
+}
+
+#[test]
+fn selections_after_the_arrangement_cap_is_exhausted_state_what_their_own_builds_state() {
+    let (_, left, _) = square_selections(MAX_ARRANGEMENT_WALK_WORK, false);
+    let one_build = (MAX_ARRANGEMENT_WALK_WORK - left) / 3;
+    assert!(one_build > 0);
+    for limit in [
+        MAX_ARRANGEMENT_WALK_WORK,
+        2 * one_build - 1,
+        one_build - 1,
+        0,
+    ] {
+        assert_eq!(
+            square_selections(limit, true),
+            square_selections(limit, false),
+            "arrangement work limit {limit}"
+        );
+    }
+}
+
 #[test]
 fn arrangements_shared_across_reuse_scopes_charge_each_lookup_as_its_own_build() {
     let (_, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
@@ -336,6 +402,8 @@ fn arrangements_shared_across_reuse_scopes_charge_each_lookup_as_its_own_build()
         three_builds,
         2 * one_build - 1,
         one_build,
+        one_build - 1,
+        0,
     ] {
         assert_eq!(
             square_scoped_lookups(limit),
@@ -357,6 +425,8 @@ fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
         three_builds,
         2 * one_build - 1,
         one_build,
+        one_build - 1,
+        0,
     ] {
         assert_eq!(
             square_lookups(limit, true),
@@ -446,4 +516,38 @@ fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
     );
     assert_eq!(regions, vec![None, None]);
     assert_eq!(losses, vec![densification_loss_message(2)]);
+}
+
+#[test]
+fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
+    let work = ProfileGeometryWork::with_arrangement_work(5);
+    work.sharing_arrangements(&[], &[], || {
+        let forks = work.forks(2).unwrap();
+        let local = forks.local();
+        assert!(!local.arrangement.charge_by(6));
+        assert!(local.completed(&forks).is_none());
+        assert_eq!(work.arrangement.remaining(), 5);
+
+        assert!(!work.arrangement.charge_by(6));
+        let forks = work.forks(2).unwrap();
+        let local = forks.local();
+        assert!(local.arrangement.exhausted());
+        local.arrangement_skipped.set(true);
+        local.finish_selection();
+        work.merge(&local.completed(&forks).unwrap());
+        assert!(work.arrangement.exhausted());
+        assert_eq!(work.arrangement_skipped_selections.get(), 1);
+    });
+}
+
+#[test]
+fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
+    let work = ProfileGeometryWork::new();
+    work.sharing_arrangements(&[], &[], || {
+        work.note_piece_partition_assumed();
+        assert!(work.forks(2).is_none());
+        work.finish_selection();
+        assert_eq!(work.piece_partition_assumed_selections.get(), 1);
+        assert!(work.forks(2).is_some());
+    });
 }

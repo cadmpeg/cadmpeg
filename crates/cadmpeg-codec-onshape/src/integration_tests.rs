@@ -4,6 +4,7 @@ mod admission;
 mod assembly;
 mod assembly_bodies;
 mod assembly_design;
+mod assembly_history;
 mod assembly_identity;
 mod assembly_review;
 mod bundle;
@@ -42,3 +43,6 @@ mod face_edit;
 
 mod sketch_region_safety;
 mod solid_ops;
+
+mod captured_intent;
+mod sketch_text;

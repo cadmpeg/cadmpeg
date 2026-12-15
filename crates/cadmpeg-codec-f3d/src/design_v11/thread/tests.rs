@@ -5,18 +5,18 @@ use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, D
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
 pub(super) fn construction() -> DesignThreadConstruction {
     json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "designation_offset": 100,
+        "form": "standard_extended", "class": "6g", "designation_offset": 100,
         "designation": "M10x1.5", "nominal_size_text": "10", "nominal_size": 10.0,
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "face_group_record_indices": [100],
-        "extended": {"class": "6g", "external": true,
-            "full_length": true, "right_handed": false}
+        "extended": {"external": true, "full_length": true, "right_handed": false}
     }))
     .unwrap()
 }
@@ -102,18 +102,19 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
 }
 
 #[test]
-fn a_thread_class_without_an_extended_table_comes_from_its_fixed_prefix() {
+fn a_thread_class_without_an_extended_table_comes_from_its_prefix_class() {
     let mut stored = construction();
     stored.extended = None;
     for (form, class) in [
         (DesignThreadForm::Standard, "6g"),
-        (DesignThreadForm::StandardLegacy, "6g"),
+        (DesignThreadForm::StandardLegacy, "2A"),
         (DesignThreadForm::StandardCompact, "6g"),
-        (DesignThreadForm::Compact(None), "6H"),
+        (DesignThreadForm::Compact(None), "1B"),
         (DesignThreadForm::CompactOwnersLeading, "6H"),
-        (DesignThreadForm::CompactOwnersTrailing, "6H"),
+        (DesignThreadForm::CompactOwnersTrailing, "3B"),
     ] {
         stored.form = form;
+        stored.class = NonBlankString::new(class).unwrap();
         let stated = document(&stored).stated();
         let standard = stated_thread(&stated).spec.standard.as_ref().unwrap();
         assert_eq!(
@@ -172,7 +173,7 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard", "designation_offset": 0,
+        "form": "standard", "class": "2A", "designation_offset": 0,
         "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
@@ -234,4 +235,31 @@ fn a_thread_notes_its_native_detail_and_its_start() {
         scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
     ]);
     assert!(detail(&hole.stated()).contains("40"));
+}
+
+#[test]
+fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+    let mut stored = construction();
+    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let mut hole = scope(DesignFeatureKind::Hole);
+    let mut thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
+    for (scope, previous, state) in [(&mut hole, 1, 2), (&mut thread, 2, 3)] {
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
+    }
+    let scopes = [hole.clone(), thread.clone()];
+    assert_eq!(result_scope(&hole, &scopes).unwrap().record_index, 40);
+    let scopes = [hole.clone(), thread.clone(), thread.clone()];
+    assert!(result_scope(&hole, &scopes).is_none());
+    thread.output_bodies.clear();
+    assert!(result_scope(&hole, &[hole.clone(), thread]).is_none());
 }

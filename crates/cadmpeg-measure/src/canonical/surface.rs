@@ -37,6 +37,14 @@ pub(crate) struct Partials {
     pub(crate) dv: Vector3,
 }
 
+/// The point with its first and second partials.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SecondPartials {
+    pub(crate) first: Partials,
+    /// `[S_uu, S_uv, S_vv]`.
+    pub(crate) second: [Vector3; 3],
+}
+
 /// `P = o + h(u·e_u + v·e_v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlaneChart {
@@ -98,7 +106,7 @@ pub(crate) struct TorusChart {
 
 impl TorusChart {
     /// The standard parameters of source parameters `(u, v)`.
-    fn standard(&self, u: f64, v: f64) -> (f64, f64) {
+    pub(crate) fn standard(&self, u: f64, v: f64) -> (f64, f64) {
         if self.reversed {
             (u + std::f64::consts::PI, std::f64::consts::PI - v)
         } else {
@@ -366,15 +374,26 @@ impl<'ir> NurbsChart<'ir> {
     }
 
     fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+        self.partials_with_hint(eval, u, v, &mut None)
+    }
+
+    fn partials_with_hint(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<Partials> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_partials_fast(
+            if let Some(fast) = super::column::nurbs_surface_partials_fast_with_hint(
                 eval,
                 self.surface,
                 u,
                 v,
                 self.domain,
                 self.placement,
+                span_hint,
             )? {
                 return Ok(fast);
             }
@@ -393,6 +412,59 @@ impl<'ir> NurbsChart<'ir> {
             du: placement.vector(local.du.get()),
             dv: placement.vector(local.dv.get()),
         })
+    }
+
+    fn point(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Point3> {
+        let [u, v] = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(fast) = super::column::nurbs_surface_point_fast(
+                eval,
+                self.surface,
+                u,
+                v,
+                self.domain,
+                self.placement,
+            )? {
+                return Ok(fast);
+            }
+        }
+        let local = eval
+            .work
+            .evaluate(eval.ctx, |admission| match self.evaluation {
+                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
+                    admission, eval.index, surface, u, v,
+                )
+                .map(|partials| partials.point),
+                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v)
+                    .map(|partials| partials.point),
+            })?;
+        Ok(self.placement.point(local.get()))
+    }
+
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart the model-surface evaluator evaluates.
+    fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        if self.evaluation.is_some() {
+            return Ok(None);
+        }
+        let [u, v] = self.in_domain([u, v]);
+        let local = eval.work.evaluate(eval.ctx, |admission| {
+            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
+        })?;
+        let placement = self.placement;
+        Ok(Some(SecondPartials {
+            first: Partials {
+                point: placement.point(local.point.get()),
+                du: placement.vector(local.du.get()),
+                dv: placement.vector(local.dv.get()),
+            },
+            second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
+        }))
     }
 
     /// Fast damped Gauss-Newton inversion from a close `seed` using `self.partials`.
@@ -420,7 +492,8 @@ impl<'ir> NurbsChart<'ir> {
         let resolution = [0, 1].map(|axis| {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
-        let mut partials = self.partials(eval, uv[0], uv[1])?;
+        let mut span_hint: Option<(usize, usize)> = None;
+        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
         let mut current_dist = partials.point.distance(point);
         if !current_dist.is_finite() {
             return Ok(None);
@@ -453,7 +526,8 @@ impl<'ir> NurbsChart<'ir> {
                     moved[axis] = next - uv[axis];
                     next_uv[axis] = next;
                 }
-                let next_partials = self.partials(eval, next_uv[0], next_uv[1])?;
+                let next_partials =
+                    self.partials_with_hint(eval, next_uv[0], next_uv[1], &mut span_hint)?;
                 let next_dist = next_partials.point.distance(point);
                 if next_dist.is_finite()
                     && (next_dist <= current_dist
@@ -520,7 +594,8 @@ impl<'ir> NurbsChart<'ir> {
         let resolution = [0, 1].map(|axis| {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
-        let mut partials = self.partials(eval, uv[0], uv[1])?;
+        let mut span_hint: Option<(usize, usize)> = None;
+        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
         for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
             let (Some(du), Some(dv)) = (
                 FiniteVector3::new(partials.du),
@@ -545,7 +620,7 @@ impl<'ir> NurbsChart<'ir> {
                 moved[axis] = next - uv[axis];
                 uv[axis] = next;
             }
-            partials = self.partials(eval, uv[0], uv[1])?;
+            partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
             if moved[0].abs() <= resolution[0] && moved[1].abs() <= resolution[1] {
                 break;
             }
@@ -610,6 +685,30 @@ impl NurbsChart<'_> {
     pub(crate) fn u_breaks(&self) -> Vec<f64> {
         self.surface.u_knots().as_slice().to_vec()
     }
+
+    /// The interior knots of `axis` across which the surface is only C0:
+    /// those repeated at least the degree of the axis.
+    pub(crate) fn creases(&self, axis: usize) -> Vec<f64> {
+        let (knots, degree) = if axis == 0 {
+            (self.surface.u_knots().as_slice(), self.surface.u_degree())
+        } else {
+            (self.surface.v_knots().as_slice(), self.surface.v_degree())
+        };
+        usize::try_from(degree).map_or_else(
+            |_| Vec::new(),
+            |degree| crease_knots(knots, degree, self.domain[axis]),
+        )
+    }
+}
+
+/// The distinct knots strictly inside `[low, high]` that `knots` repeats at
+/// least `degree` times: a B-spline of that degree is only C0 across them.
+fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64> {
+    knots
+        .chunk_by(|a, b| a == b)
+        .filter(|run| run.len() >= degree.max(1) && low < run[0] && run[0] < high)
+        .map(|run| run[0])
+        .collect()
 }
 
 /// The number of distinct values in a sorted knot vector.
@@ -684,6 +783,109 @@ impl Chart<'_> {
         }
     }
 
+    /// The point and first partials at `(u, v)`, unless `rejected` rejects
+    /// the point there. A canal then skips the rates of its section.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        if let Self::Canal(canal) = self {
+            return canal.partials_unless(eval, u, v, rejected);
+        }
+        let partials = self.partials(eval, u, v)?;
+        Ok((!rejected(partials.point)).then_some(partials))
+    }
+
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart without exact second partials: a procedural or canal chart,
+    /// or a NURBS chart the model-surface evaluator evaluates.
+    pub(crate) fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.second_partials(eval, u, v),
+            Self::Procedural(_) | Self::Canal(_) => Ok(None),
+            analytic => Ok(analytic.closed_second_partials(u, v)),
+        }
+    }
+
+    /// The point with its first and second partials of an analytic chart at
+    /// `(u, v)`.
+    fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
+        let first = self.closed_partials(u, v)?;
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let second = match self {
+            Self::Plane(_) => [zero; 3],
+            Self::Cylinder(cylinder) => {
+                let (sine, cosine) = u.sin_cos();
+                let r = cylinder.radius;
+                let uu = combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]);
+                [uu, zero, zero]
+            }
+            Self::Cone(cone) => {
+                let (sine, cosine) = u.sin_cos();
+                let rho = cone.rho0 + cone.tau * v;
+                let k = cone.ratio;
+                [
+                    combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
+                    combine(&[
+                        (-cone.tau * sine, cone.e1),
+                        (cone.tau * k * cosine, cone.e2),
+                    ]),
+                    zero,
+                ]
+            }
+            Self::Sphere(sphere) => {
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let r = sphere.radius;
+                [
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (r * v_sine * u_sine, sphere.e1),
+                        (-r * v_sine * u_cosine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                        (-r * v_sine, sphere.axis),
+                    ]),
+                ]
+            }
+            Self::Torus(torus) => {
+                let (u, v) = torus.standard(u, v);
+                let direction = if torus.reversed { -1.0 } else { 1.0 };
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let ring = torus.major + torus.minor * v_cosine;
+                let r = torus.minor;
+                [
+                    combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
+                    combine(&[
+                        (direction * r * v_sine * u_sine, torus.e1),
+                        (-direction * r * v_sine * u_cosine, torus.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, torus.e1),
+                        (-r * v_cosine * u_sine, torus.e2),
+                        (-r * v_sine, torus.axis),
+                    ]),
+                ]
+            }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        Some(SecondPartials { first, second })
+    }
+
     /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         match self {
@@ -693,6 +895,14 @@ impl Chart<'_> {
             analytic => analytic
                 .closed_partials(u, v)
                 .ok_or_else(|| no_value("the chart has no closed form")),
+        }
+    }
+
+    /// The model point at `(u, v)`.
+    pub(crate) fn point(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Point3> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.point(eval, u, v),
+            _ => Ok(self.partials(eval, u, v)?.point),
         }
     }
 
@@ -1455,3 +1665,18 @@ mod tests {
 
 #[cfg(test)]
 mod closure_tests;
+
+#[cfg(test)]
+mod crease_tests {
+    use super::crease_knots;
+
+    #[test]
+    fn a_knot_repeated_to_the_degree_is_a_crease() {
+        let cubic = [0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&cubic, 3, [0.0, 1.0]), vec![0.5]);
+        let quadratic = [0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0];
+        assert_eq!(crease_knots(&quadratic, 2, [0.0, 1.0]), vec![0.5]);
+        let linear = [0.0, 0.0, 0.3, 0.5, 1.0, 1.0];
+        assert_eq!(crease_knots(&linear, 1, [0.0, 1.0]), vec![0.3, 0.5]);
+    }
+}

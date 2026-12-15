@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
@@ -59,6 +60,10 @@ pub(super) struct Steps {
     /// Its first change steps from the head into the head state with the
     /// unnamed bodies of the head.
     pub(super) unnamed: bool,
+    /// The change at which the evaluations stop, where the walk shows it:
+    /// a step that fails or that the stop check stops at, or the first
+    /// target that is not read.
+    pub(super) stops_at: Option<usize>,
 }
 
 /// The records of a target that a step reads.
@@ -71,9 +76,26 @@ enum Held {
     Released(u64),
 }
 
+/// Whether the evaluations stop at or before the step that changes by
+/// `change` into a target whose state leaves `source`, from what the
+/// steps before it carry.
+pub(super) trait StepStop {
+    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool;
+}
+
+/// What a stepper knows of where the evaluations stop.
+enum Stopping<'c> {
+    /// It checks no step.
+    Unchecked,
+    /// It checks each step.
+    Checked(Box<dyn StepStop + 'c>),
+    /// The evaluations stop at or before the last step.
+    Stopped,
+}
+
 /// Steps one history along `targets` as the walk hands it the head and
 /// the wanted states.
-pub(super) struct Stepper<'c> {
+pub(super) struct Stepper<'c, 'r> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
@@ -83,7 +105,7 @@ pub(super) struct Stepper<'c> {
     unnamed: bool,
     /// The wants of the head state are all taken.
     settled: bool,
-    current: &'c Current<'c>,
+    current: &'c Current<'r>,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
@@ -94,7 +116,7 @@ pub(super) struct Stepper<'c> {
     /// The sequence number of the head's records.
     head_sequence: u64,
     empty: Topology,
-    versions: Versions<'c>,
+    versions: Versions<'r>,
     /// The record ids of the head differ from those of `space` in the
     /// current geometry.
     differs: bool,
@@ -105,12 +127,15 @@ pub(super) struct Stepper<'c> {
     pending: BTreeMap<Want, Result<StateRecords, String>>,
     first: Target,
     changes: Vec<Change>,
+    stop: Stopping<'c>,
+    reach: Option<(&'c std::sync::atomic::AtomicUsize, &'c [usize])>,
+    pub(super) cancelled: std::cell::Cell<bool>,
     /// The records of the released target, for the step over all records.
     #[cfg(test)]
     released: Option<Topology>,
 }
 
-impl Sink for Stepper<'_> {
+impl Sink for Stepper<'_, '_> {
     fn revisions(&mut self, state: i64, revisions: Revisions) {
         if !matches!(self.changes.last(), Some(Change::Failed(_))) {
             self.revisions.insert(state, revisions);
@@ -119,12 +144,33 @@ impl Sink for Stepper<'_> {
 
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
-        self.differs =
-            super::ids(&records, None) != super::ids(self.current.records, Some(self.space));
+        self.differs = !super::ids(&records)
+            .into_iter()
+            .eq(self.current.ids_in(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
         self.head_records = records;
+    }
+
+    /// No later state is used: the evaluations stop at or before the last
+    /// step, or the last step reaches the last target.
+    fn done(&self) -> bool {
+        if let Some((reach, items)) = self.reach {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.stopped() {
+                if let Some(last) = self.changes.len().checked_sub(1) {
+                    reach.fetch_min(items[last], Relaxed);
+                }
+            } else if items
+                .get(self.changes.len())
+                .is_some_and(|item| *item > reach.load(Relaxed))
+            {
+                self.cancelled.set(true);
+                return true;
+            }
+        }
+        self.stopped() || self.changes.len() + 1 >= self.targets.len()
     }
 
     /// Takes the state `want`, or why it is not read, and steps into each
@@ -182,14 +228,14 @@ impl Sink for Stepper<'_> {
     }
 }
 
-impl<'c> Stepper<'c> {
+impl<'c, 'r> Stepper<'c, 'r> {
     /// A stepper along `targets` of a history whose states keep the
     /// `unnamed` bodies of the head, and whose record ids begin with
     /// `space`. The first target is the head of the history.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
         unnamed: bool,
-        current: &'c Current<'c>,
+        current: &'c Current<'r>,
         names: &'c HashSet<&'c str>,
         space: &'c str,
     ) -> Self {
@@ -217,9 +263,31 @@ impl<'c> Stepper<'c> {
             pending: BTreeMap::new(),
             first: Target::default(),
             changes: Vec::new(),
+            stop: Stopping::Unchecked,
+            reach: None,
+            cancelled: std::cell::Cell::new(false),
             #[cfg(test)]
             released: None,
         }
+    }
+
+    /// The evaluations stop at or before the last step.
+    fn stopped(&self) -> bool {
+        matches!(self.stop, Stopping::Stopped)
+            || matches!(self.changes.last(), Some(Change::Failed(_)))
+    }
+
+    pub(super) fn set_reach(
+        &mut self,
+        reach: &'c std::sync::atomic::AtomicUsize,
+        items: &'c [usize],
+    ) {
+        self.reach = Some((reach, items));
+    }
+
+    /// Takes no step after one that `stop` says the evaluations stop at.
+    pub(super) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
+        self.stop = Stopping::Checked(stop);
     }
 
     /// Whether the record ids of the head differ from those of the
@@ -241,7 +309,13 @@ impl<'c> Stepper<'c> {
             self.settled = true;
             self.advance();
         }
+        let stops_at = if self.stopped() {
+            self.changes.len().checked_sub(1)
+        } else {
+            Some(self.changes.len()).filter(|read| read + 1 < self.targets.len())
+        };
         Steps {
+            stops_at,
             unnamed: self
                 .targets
                 .get(1)
@@ -258,7 +332,7 @@ impl<'c> Stepper<'c> {
             .and_then(Option::as_ref)
             .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
-            if matches!(self.changes.last(), Some(Change::Failed(_))) {
+            if self.stopped() {
                 return;
             }
             let target = target.clone();
@@ -375,6 +449,21 @@ impl<'c> Stepper<'c> {
                 }
                 Err(reason) => Change::Failed(reason),
             };
+            if let (
+                Stopping::Checked(stop),
+                Change::Stepped(
+                    delta,
+                    Target {
+                        source: Some(source),
+                        ..
+                    },
+                ),
+            ) = (&mut self.stop, &change)
+            {
+                if stop.stops(delta, source) {
+                    self.stop = Stopping::Stopped;
+                }
+            }
             self.changes.push(change);
             let (left, records) = std::mem::replace(&mut self.previous, (target, next));
             if let (Some(want), Held::State(records)) = (left, records) {
@@ -484,14 +573,14 @@ macro_rules! versions {
         /// current geometry's.
         #[derive(Default)]
         pub(super) struct Versions<'c> {
-            $($field: HashMap<&'c str, (usize, usize)>,)*
+            $($field: FastMap<&'c str, (usize, usize)>,)*
         }
 
         /// Of each id of each arena of the current geometry, the position
         /// of its first record.
         #[derive(Default)]
         struct Firsts<'c> {
-            $($field: HashMap<&'c str, usize>,)*
+            $($field: FastMap<&'c str, usize>,)*
         }
 
         impl<'c> Versions<'c> {
@@ -519,7 +608,22 @@ macro_rules! versions {
                         firsts.$field.entry(record.record_identity()).or_insert(at);
                     }
                 )*
-                Self { records, firsts }
+                Self {
+                    records,
+                    firsts,
+                    sorted: std::sync::OnceLock::new(),
+                }
+            }
+
+            /// The ids of its records, sorted, each once.
+            fn sorted(&self) -> &[&'c str] {
+                self.sorted.get_or_init(|| {
+                    let mut ids = Vec::new();
+                    $(ids.extend(self.firsts.$field.keys().copied());)*
+                    ids.sort_unstable();
+                    ids.dedup();
+                    ids
+                })
             }
         }
     };
@@ -531,13 +635,25 @@ topology_arenas!(versions);
 pub(super) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
+    sorted: std::sync::OnceLock<Vec<&'c str>>,
+}
+
+impl<'c> Current<'c> {
+    /// The ids of its records that start with `space`, sorted, each once.
+    fn ids_in<'s>(&'s self, space: &'s str) -> impl Iterator<Item = &'c str> + 's {
+        let sorted = self.sorted();
+        sorted[sorted.partition_point(|id| *id < space)..]
+            .iter()
+            .take_while(move |id| id.starts_with(space))
+            .copied()
+    }
 }
 
 /// The version of `record` that a delta states: the current geometry's
 /// record where the head holds `record` as it is.
 fn version<'t, R: ArenaRecord + PartialEq>(
     record: &'t R,
-    positions: &HashMap<&str, (usize, usize)>,
+    positions: &FastMap<&str, (usize, usize)>,
     head: &[R],
     current: &'t [R],
     revisions: &RevisionDiff,

@@ -1199,3 +1199,11 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         vec![Some(0), Some(1)]
     );
 }
+
+#[test]
+fn ambiguous_assignments_do_not_trigger_the_fallback() {
+    assert!(super::has_assignment(1, 2, |_, _| true));
+    assert_eq!(super::only_assignments(1, 2, |_, _| true), [None]);
+    assert!(!super::has_assignment(2, 2, |_, d| d == 0));
+    assert!(super::has_assignment(0, 0, |_, _| false));
+}

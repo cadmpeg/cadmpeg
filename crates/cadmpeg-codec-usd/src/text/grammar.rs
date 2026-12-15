@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 
 use super::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryEntry, DictionaryValue,
-    Layer, ListOp, MetaItem, MetaValue, Number, Numbers, Packed, PathList, PrimBody, PrimSpec,
+    Layer, ListOp, MetaItem, MetaValue, Number, Packing, PathList, PrimBody, PrimSpec,
     PropertySpec, Reference, RelationshipField, RelationshipSpec, Specifier, SubLayer, TimeSample,
     Value, Variability, Variant, VariantSet,
 };
@@ -82,9 +82,24 @@ fn is_keyword(word: &str) -> bool {
     KEYWORDS.contains(&word)
 }
 
+/// The character that, with the decimal index after it, stands for an
+/// attribute value held beside the text of a written layer
+/// ([`parse_written_layer`]). No USDA token holds it.
+pub(crate) const STORED: char = '\u{3}';
+
 /// Parses one whole layer. The header line is consumed as text; the caller
 /// classifies it.
 pub(crate) fn parse_layer(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Layer, CodecError> {
+    parse_written_layer(ctx, bytes, Vec::new())
+}
+
+/// Parses a layer as [`parse_layer`] does, where an attribute value of
+/// [`STORED`] and the index `index` is `stored[index]`.
+pub(crate) fn parse_written_layer(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    stored: Vec<Value>,
+) -> Result<Layer, CodecError> {
     let text = std::str::from_utf8(bytes).map_err(|error| {
         CodecError::malformed(format_args!(
             "usda: byte {} is not valid UTF-8",
@@ -96,6 +111,7 @@ pub(crate) fn parse_layer(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Layer
         text,
         bytes: text.as_bytes(),
         pos: 0,
+        stored: stored.into_iter().map(Some).collect(),
     };
     parser.layer()
 }
@@ -105,6 +121,8 @@ struct Parser<'c, 'a, 't> {
     text: &'t str,
     bytes: &'t [u8],
     pos: usize,
+    /// The values [`STORED`] stands for, each taken when read.
+    stored: Vec<Option<Value>>,
 }
 
 type Parsed<T> = Result<T, CodecError>;
@@ -633,8 +651,25 @@ impl<'t> Parser<'_, '_, 't> {
             _ if self.at_type_identifier() => {
                 Ok(Value::Identifier(self.type_identifier("a value")?))
             }
+            Some(byte) if char::from(byte) == STORED && !self.stored.is_empty() => {
+                self.stored_value()
+            }
             _ => self.fail("a value"),
         }
+    }
+
+    /// The held value that [`STORED`] and its index stand for.
+    fn stored_value(&mut self) -> Parsed<Value> {
+        let start = self.pos;
+        self.advance(1);
+        self.digits();
+        let value = self
+            .slice(start + 1)
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| self.stored.get_mut(index))
+            .and_then(Option::take);
+        value.ok_or_else(|| self.error_at(start, "a held value"))
     }
 
     /// An item inside a tuple or list: an atomic value or a nested tuple or
@@ -1757,8 +1792,7 @@ fn packable(value: &Value) -> Option<(ItemShape, Vec<Number>)> {
 #[derive(Default)]
 struct Packer {
     shape: Option<ItemShape>,
-    floats: Vec<f64>,
-    integers: Option<Vec<i128>>,
+    numbers: Packing,
     items: Option<Vec<Value>>,
 }
 
@@ -1776,16 +1810,9 @@ impl Packer {
             self.items = Some(items);
             return;
         };
-        if self.shape.is_none() {
-            self.integers = Some(Vec::new());
-        }
         self.shape = Some(shape);
         for number in numbers {
-            self.floats.push(number.float);
-            match (number.integer, &mut self.integers) {
-                (Some(integer), Some(integers)) => integers.push(integer),
-                _ => self.integers = None,
-            }
+            self.numbers.push(number);
         }
     }
 
@@ -1794,18 +1821,7 @@ impl Packer {
         let Some(shape) = self.shape else {
             return Vec::new();
         };
-        let integers = self.integers.take();
-        let numbers: Vec<Number> = self
-            .floats
-            .drain(..)
-            .enumerate()
-            .map(|(index, float)| Number {
-                float,
-                integer: integers
-                    .as_ref()
-                    .and_then(|integers| integers.get(index).copied()),
-            })
-            .collect();
+        let numbers = std::mem::take(&mut self.numbers).into_numbers();
         let tuple = |numbers: &[Number]| {
             Value::Tuple(
                 numbers
@@ -1833,16 +1849,6 @@ impl Packer {
         let Some(shape) = self.shape else {
             return Value::List(Vec::new());
         };
-        let numbers = match self.integers {
-            Some(integers) => Numbers::Literals {
-                integers,
-                floats: self.floats,
-            },
-            None => Numbers::Reals(self.floats),
-        };
-        Value::Packed(Packed {
-            numbers,
-            width: shape.width(),
-        })
+        Value::Packed(self.numbers.finish(shape.width()))
     }
 }

@@ -7,8 +7,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferMeasure, ChamferSet, ChamferSize, Cone, DepthTo,
     Fillet, FilletProfile, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
-    HolePositions, HoleShape, ShellFeature, StandardSize, StationAt, Stations, ThreadLength,
-    ThreadSpec, ValueStation,
+    HolePositions, HoleShape, Overflow, ShellFeature, StandardSize, StationAt, Stations,
+    ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::{Interpolation, Limit};
 use cadmpeg_ir::design::options::{
@@ -29,11 +29,11 @@ use crate::reader::topology::InputState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The assumption a chamfer with two setbacks states: the first lies on
-/// the face whose loop runs along the edge's own direction (§6.4), swapped
-/// by the stored `oppositeDirection`.
+/// The assumption a sided chamfer states: with `oppositeDirection` false
+/// the first setback lies on the face whose loop runs along the edge's own
+/// direction.
 pub(super) const CHAMFER_SIDE: &str =
-    "the first chamfer setback is read on the face whose loop runs along the edge, swapped by oppositeDirection (ONSHAPE-013)";
+    "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
 /// The assumption a variable fillet states when an item names only one end
 /// of a selected edge: the other end takes the feature's `radius`.
@@ -65,6 +65,34 @@ fn stored_edges(ids: &[&str]) -> Reading<()> {
     Ok(())
 }
 
+fn fillet_controls(source: &Source<'_>) -> Reading<BlendControls> {
+    let mut result = controls();
+    let allow = if features::parameter(source.record, "allowEdgeOverflow").is_ok() {
+        let allow = source.flag("allowEdgeOverflow")?;
+        source.usage.account(&["allowEdgeOverflow"]);
+        allow
+    } else {
+        true
+    };
+    if allow {
+        result.overflow = Some(Overflow::Default);
+        source.usage.account(&["keepEdges"]);
+    } else {
+        result.overflow = Some(Overflow::KeepEdge);
+        let has_keep = features::parameter(source.record, "keepEdges")
+            .ok()
+            .and_then(|param| param.get("queries"))
+            .and_then(Value::as_array)
+            .is_some_and(|queries| !queries.is_empty());
+        if has_keep {
+            result.keep = Some(picks::selected(source, "keepEdges")?);
+        } else {
+            source.usage.account(&["keepEdges"]);
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn fillet(
     source: &Source<'_>,
     context: &Context<'_, '_>,
@@ -77,7 +105,6 @@ pub(super) fn fillet(
     source.usage.ignore_false(&[
         "isVariable",
         "isPartial",
-        "allowEdgeOverflow",
         "smoothCorners",
         "smoothTransition",
     ]);
@@ -107,12 +134,10 @@ pub(super) fn fillet(
             "partialSecondEdgeTotalParameter",
         ]);
     }
-    if source.peek_flag("allowEdgeOverflow") == Ok(false) {
-        source.usage.account(&["keepEdges"]);
-    }
     if source.peek_flag("smoothCorners") == Ok(false) {
         source.usage.account(&["smoothCornerExceptions"]);
     }
+    let controls = fillet_controls(source)?;
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
     stored_edges(&ids)?;
@@ -147,7 +172,7 @@ pub(super) fn fillet(
         return Ok((
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets,
-                controls: controls(),
+                controls,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             })),
@@ -204,7 +229,7 @@ pub(super) fn fillet(
                 spine: None,
                 hold: [None, None],
             }],
-            controls: controls(),
+            controls,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -610,7 +635,16 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
 }
 
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let source_standard = features::parameter(source.record, "standardTappedOrClearance")
+    let standard_key = if features::parameter(source.record, "standardTappedOrClearance")
+        .ok()
+        .and_then(|row| row.get("value"))
+        .is_some_and(|value| !value.is_null())
+    {
+        "standardTappedOrClearance"
+    } else {
+        "isoHoleTableEx"
+    };
+    let source_standard = features::parameter(source.record, standard_key)
         .ok()
         .and_then(|parameter| parameter.get("value"))
         .filter(|value| !value.is_null());
@@ -618,10 +652,55 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
-    if source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3") {
-        return Err(
-            "the versioned hole dimensions and standard table are not supported yet".into(),
-        );
+    let versioned = source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3");
+    if versioned {
+        source.usage.account(&["holeVersion"]);
+        for key in [
+            "isMultiple",
+            "hasClearance",
+            "offset",
+            "tapClearance",
+            "toleranceMatching",
+            "oppositeDirection",
+        ] {
+            if source.flag(key)? {
+                return Err(Refusal::form(format!(
+                    "versioned hole row {key} selects unsupported geometry"
+                )));
+            }
+        }
+        for row in source.record["parameters"]
+            .as_array()
+            .ok_or("hole parameters are absent")?
+        {
+            if let Some(key) = row["parameterId"].as_str() {
+                if key.ends_with("V3")
+                    || (key.ends_with("V2")
+                        && !matches!(
+                            key,
+                            "isV2"
+                                | "styleV2"
+                                | "endStyleV2"
+                                | "holeDiameterV2"
+                                | "tapDrillDiameterV2"
+                                | "majorDiameterV2"
+                                | "cBoreDiameterV2"
+                                | "cBoreDepthV2"
+                                | "cSinkDiameterV2"
+                                | "cSinkAngleV2"
+                                | "holeDepthV2"
+                                | "tipAngleV2"
+                                | "depthToTipV2"
+                                | "tappedDepthV2"
+                                | "isTappedThroughV2"
+                        ))
+                {
+                    return Err(Refusal::form(format!(
+                        "versioned hole row {key} changes the V2 definition"
+                    )));
+                }
+            }
+        }
     }
     source.usage.ignore_false(&[
         "isMultiple",
@@ -791,7 +870,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         None => (None, None),
         Some(table) => {
             let dimensions = standard(source, table, context, &mut native_options)?;
-            source.usage.account(&["standardTappedOrClearance"]);
+            source.usage.account(&[standard_key]);
             dimensions
         }
     };
@@ -805,7 +884,9 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             "tapClearance",
         ]);
     }
-    let diameter_key = if tapped && features::parameter(source.record, "tapDrillDiameter").is_ok() {
+    let diameter_key = if tapped
+        && features::parameter(source.record, source.hole_key("tapDrillDiameter")).is_ok()
+    {
         source.usage.account(&["holeDiameter"]);
         "tapDrillDiameter"
     } else {
@@ -909,11 +990,11 @@ fn standard(
                 .and_then(features::pitch_mm)
                 .and_then(PositiveLength::new)
                 .map(Dimension::Literal);
-            let major = features::parameter(source.record, "majorDiameter")
+            let major = features::parameter(source.record, source.hole_key("majorDiameter"))
                 .is_ok()
                 .then(|| length("majorDiameter", "MajorDiameter"))
                 .transpose()?;
-            let through = features::through_hole(source.record);
+            let through = matches!(source.peek_tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"));
             if !through {
                 source.usage.account(&["isTappedThrough"]);
             }

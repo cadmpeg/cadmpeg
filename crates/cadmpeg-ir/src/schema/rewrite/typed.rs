@@ -31,7 +31,10 @@ pub trait RewriteIdentities: Sized {
     }
 
     /// Visit borrowed typed references without projecting a value tree.
-    /// Scalar owners expose no references.
+    /// Scalar owners expose no references. Each record and enum level of
+    /// the walk charges one level of nesting depth; containers (options,
+    /// sequences, arrays, maps, boxes, tuples) charge none, since a type
+    /// can contain itself only through a record or an enum.
     fn visit_identity_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -70,6 +73,9 @@ pub struct IdentityMap<'ctx> {
     refused: Option<String>,
     resource_refusal: Option<ResourceLimit>,
 }
+
+/// The injective replacements of one [`IdentityMap`] that refused nothing.
+pub struct IdentityReplacements(HashMap<String, crate::ids::Identity, FastBuildHasher>);
 
 impl<'ctx> IdentityMap<'ctx> {
     /// Create the identity cache.
@@ -137,6 +143,36 @@ impl<'ctx> IdentityMap<'ctx> {
             }
         }
         result
+    }
+
+    /// The replacements this cache made, or `None` where it refused.
+    pub fn into_replacements(self) -> Option<IdentityReplacements> {
+        (self.refused.is_none() && self.resource_refusal.is_none())
+            .then_some(IdentityReplacements(self.targets))
+    }
+
+    /// Add `other`, made by the same mapping, to this cache. Returns false,
+    /// changing nothing, where a target of `other` is the target of another
+    /// source in this cache.
+    pub fn merge(&mut self, other: IdentityReplacements) -> bool {
+        let collides =
+            other
+                .0
+                .iter()
+                .any(|(source, target)| match self.targets.get(source.as_str()) {
+                    Some(known) => known != target,
+                    None => self.occupied.contains(target),
+                });
+        if collides {
+            return false;
+        }
+        for (source, target) in other.0 {
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.targets.entry(source) {
+                self.occupied.insert(target.clone());
+                entry.insert(target);
+            }
+        }
+        true
     }
 
     fn replace_identity(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {
@@ -276,8 +312,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed reference option")?;
-
         if let Some(value) = self {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -288,8 +322,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed local members option")?;
-
         if let Some(value) = self {
             value.visit_local_members(ctx, visitor)?;
         }
@@ -329,8 +361,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed reference sequence")?;
-
         for value in self {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -341,8 +371,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed local members sequence")?;
-
         for value in self {
             value.visit_local_members(ctx, visitor)?;
         }
@@ -388,8 +416,6 @@ impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed reference array")?;
-
         for value in self {
             value.visit_identity_references(ctx, visitor)?;
         }
@@ -400,8 +426,6 @@ impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed local members array")?;
-
         for value in self {
             value.visit_local_members(ctx, visitor)?;
         }
@@ -431,8 +455,6 @@ impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTr
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed reference map")?;
-
         for (key, value) in self {
             key.visit_identity_references(ctx, visitor)?;
             value.visit_identity_references(ctx, visitor)?;
@@ -444,8 +466,6 @@ impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTr
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed local members map")?;
-
         for (key, value) in self {
             key.visit_local_members(ctx, visitor)?;
             value.visit_local_members(ctx, visitor)?;
@@ -517,8 +537,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Box<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed reference box")?;
-
         self.as_ref().visit_identity_references(ctx, visitor)?;
         Ok(())
     }
@@ -527,8 +545,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Box<T> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk typed local members box")?;
-
         self.as_ref().visit_local_members(ctx, visitor)?;
         Ok(())
     }
@@ -548,13 +564,11 @@ macro_rules! rewrite_tuple {
         impl<$($type: RewriteIdentities),*> RewriteIdentities for ($($type,)*) {
             const HAS_IDENTITY_FIELDS: bool = false $(|| $type::HAS_IDENTITY_FIELDS)*;
             fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                let _depth = ctx.enter_nested("walk typed reference tuple")?;
                 let ($($field,)*) = self;
                 $($field.visit_identity_references(ctx, visitor)?;)*
                 Ok(())
             }
             fn visit_local_members(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                let _depth = ctx.enter_nested("walk typed local members tuple")?;
                 let ($($field,)*) = self;
                 $($field.visit_local_members(ctx, visitor)?;)*
                 Ok(())

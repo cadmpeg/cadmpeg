@@ -12,9 +12,13 @@ use anyhow::Result;
 use clap::{Args, ValueEnum};
 use serde_json::{Map, Value};
 
+use cadmpeg_registry::{ForcedInput, InputCatalog};
+
 use super::document::CadirDocument;
 use super::item::{emit_values, ArenaTarget};
+use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
+use crate::application::refusal::ApplicationError;
 
 /// How to emit matching rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -31,7 +35,7 @@ enum JoinMode {
 /// Input selection for `query join`.
 #[derive(Debug, Args)]
 pub(crate) struct JoinArgs {
-    /// JSON file, or `-` for standard input.
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
     /// Left arena (`<home>.<arena>`, `native.<codec>.<arena>`, or bare
     /// `<arena>`). Same dotted names as `query counts --json`.
@@ -49,10 +53,21 @@ pub(crate) struct JoinArgs {
     /// array.
     #[arg(long, value_enum, default_value_t = JoinMode::Matched)]
     mode: JoinMode,
-    /// Join against this second CADIR document. Matching is by key value
-    /// only; local ids are not unique across files.
+    /// Join against this second CADIR document or native CAD file. Matching
+    /// is by key value only; local ids are not unique across files.
     #[arg(long, value_name = "FILE")]
     right_file: Option<PathBuf>,
+    /// Treat `--right-file` as this format.
+    ///
+    /// Without this flag, native format detection runs first. An unrecognized
+    /// JSON object is a JSON artifact. The left file uses `--input-format`.
+    #[arg(
+        long,
+        visible_alias = "from-right",
+        value_parser = crate::input_format::input_format_parser(),
+        requires = "right_file"
+    )]
+    input_format_right: Option<ForcedInput>,
     /// Print the first N output rows (left arena order, then right arena
     /// order).
     #[arg(long, value_name = "N")]
@@ -60,6 +75,9 @@ pub(crate) struct JoinArgs {
     /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection for the left file, and the limits for both files.
+    #[command(flatten)]
+    decode: QueryDecodeArgs,
 }
 
 struct JoinSpec<'a> {
@@ -79,19 +97,31 @@ thread_local! {
     static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `query join` against one or two CADIR documents.
-pub(super) fn run(args: &JoinArgs) -> Result<()> {
-    let output = args.output.mode();
-    let left_doc = CadirDocument::load(&args.file, "join")?;
-    let left_target = ArenaTarget::parse(&args.left_arena)?;
-    let left_arena = left_doc.require_arena(&left_target)?;
+/// Runs `query join` against one or two CADIR documents or native CAD files.
+pub(super) fn run(inputs: &InputCatalog, args: &JoinArgs) -> Result<(), ApplicationError> {
+    let left_doc = CadirDocument::open(inputs, &args.file, &args.decode, "join")?;
+    let right_decode = QueryDecodeArgs {
+        input_format: args.input_format_right,
+        ..args.decode
+    };
     let right_doc = args
         .right_file
         .as_ref()
-        .map(|path| CadirDocument::load(path, "join"))
+        .map(|path| CadirDocument::open(inputs, path, &right_decode, "join"))
         .transpose()?;
+    project(args, &left_doc, right_doc.as_ref()).map_err(ApplicationError::from)
+}
+
+fn project(
+    args: &JoinArgs,
+    left_doc: &CadirDocument,
+    right_doc: Option<&CadirDocument>,
+) -> Result<()> {
+    let output = args.output.mode();
+    let left_target = ArenaTarget::parse(&args.left_arena)?;
     let right_target = ArenaTarget::parse(&args.right_arena)?;
-    let right_arena = match &right_doc {
+    let left_arena = left_doc.require_arena(&left_target)?;
+    let right_arena = match right_doc {
         Some(doc) => doc.require_arena(&right_target)?,
         None => left_doc.require_arena(&right_target)?,
     };
@@ -122,107 +152,66 @@ pub(super) fn run(args: &JoinArgs) -> Result<()> {
 }
 
 fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
-    if let Some(limit) = spec.head {
-        return join_records_limited(spec, limit);
+    if spec.head == Some(0) || spec.left.is_empty() {
+        return Vec::new();
     }
 
     let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (ri, rec) in spec.right.iter().enumerate() {
         for key in key_values(rec, spec.right_key) {
-            let slots = index.entry(key).or_default();
-            if !slots.contains(&ri) {
-                slots.push(ri);
-            }
+            index.entry(key).or_default().push(ri);
         }
     }
 
     let mut rows = Vec::new();
-    for left_rec in spec.left {
-        let lkeys = key_values(left_rec, spec.left_key);
-        let mut pairs: Vec<(usize, String)> = Vec::new();
-        let mut seen = BTreeSet::new();
-        for key in &lkeys {
-            if let Some(rights) = index.get(key) {
-                for &ri in rights {
-                    if seen.insert((ri, key.clone())) {
-                        pairs.push((ri, key.clone()));
-                    }
+    for left in spec.left {
+        let keys = key_values(left, spec.left_key);
+        match spec.mode {
+            JoinMode::Unmatched => {
+                if !keys.iter().any(|key| index.contains_key(key)) {
+                    rows.push(row_pair(spec, left, None));
                 }
             }
-        }
-        pairs.sort_by(|(a, ka), (b, kb)| a.cmp(b).then_with(|| ka.cmp(kb)));
-
-        match spec.mode {
             JoinMode::Matched => {
+                let remaining = spec.head.map(|limit| limit - rows.len());
+                let mut pairs = Vec::new();
+                for key in &keys {
+                    if let Some(rights) = index.get(key) {
+                        pairs.extend(
+                            rights
+                                .iter()
+                                .take(remaining.unwrap_or(rights.len()))
+                                .map(|&ri| (ri, key)),
+                        );
+                    }
+                }
+                pairs.sort_unstable();
+                if let Some(remaining) = remaining {
+                    pairs.truncate(remaining);
+                }
                 for (ri, key) in pairs {
-                    rows.push(row_pair(spec, left_rec, Some((&spec.right[ri], &key))));
-                }
-            }
-            JoinMode::Unmatched => {
-                if pairs.is_empty() {
-                    rows.push(row_pair(spec, left_rec, None));
+                    rows.push(row_pair(spec, left, Some((&spec.right[ri], key))));
                 }
             }
             JoinMode::All => {
-                let mut rights = Vec::new();
-                let mut seen_ri = BTreeSet::new();
-                for (ri, _) in &pairs {
-                    if seen_ri.insert(*ri) {
-                        rights.push(spec.right[*ri].clone());
-                    }
-                }
-                rows.push(row_all(spec, left_rec, rights));
-            }
-        }
-    }
-    rows
-}
-
-fn join_records_limited(spec: &JoinSpec<'_>, limit: usize) -> Vec<Value> {
-    let mut rows = Vec::new();
-    for left_rec in spec.left {
-        if rows.len() >= limit {
-            break;
-        }
-        let left_keys: BTreeSet<String> = key_values(left_rec, spec.left_key).into_iter().collect();
-        match spec.mode {
-            JoinMode::Matched => {
-                for right_rec in spec.right {
-                    let matching: BTreeSet<String> = key_values(right_rec, spec.right_key)
-                        .into_iter()
-                        .filter(|key| left_keys.contains(key))
-                        .collect();
-                    for key in matching {
-                        rows.push(row_pair(spec, left_rec, Some((right_rec, &key))));
-                        if rows.len() >= limit {
-                            return rows;
-                        }
-                    }
-                }
-            }
-            JoinMode::Unmatched => {
-                let found = spec.right.iter().any(|right_rec| {
-                    key_values(right_rec, spec.right_key)
-                        .iter()
-                        .any(|key| left_keys.contains(key))
-                });
-                if !found {
-                    rows.push(row_pair(spec, left_rec, None));
-                }
-            }
-            JoinMode::All => {
-                let rights = spec
-                    .right
+                let rights: BTreeSet<usize> = keys
                     .iter()
-                    .filter(|right_rec| {
-                        key_values(right_rec, spec.right_key)
-                            .iter()
-                            .any(|key| left_keys.contains(key))
-                    })
-                    .cloned()
+                    .filter_map(|key| index.get(key))
+                    .flatten()
+                    .copied()
                     .collect();
-                rows.push(row_all(spec, left_rec, rights));
+                rows.push(row_all(
+                    spec,
+                    left,
+                    rights
+                        .into_iter()
+                        .map(|ri| spec.right[ri].clone())
+                        .collect(),
+                ));
             }
+        }
+        if Some(rows.len()) == spec.head {
+            break;
         }
     }
     rows
@@ -284,25 +273,22 @@ fn attach_files(map: &mut Map<String, Value>, spec: &JoinSpec<'_>) {
 /// Canonical compare strings for a key path. Missing, null, and object
 /// values contribute nothing. An array fans out: string elements are keys,
 /// and objects continue the remaining path (`pcurves.pcurve`).
-fn key_values(record: &Value, path: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut seen = BTreeSet::new();
-    collect_keys(record, path, &mut keys, &mut seen);
+fn key_values(record: &Value, path: &str) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    collect_keys(record, path, &mut keys);
     keys
 }
 
-fn collect_keys(value: &Value, path: &str, keys: &mut Vec<String>, seen: &mut BTreeSet<String>) {
+fn collect_keys(value: &Value, path: &str, keys: &mut BTreeSet<String>) {
     if let Value::Array(items) = value {
         for item in items {
-            collect_keys(item, path, keys, seen);
+            collect_keys(item, path, keys);
         }
         return;
     }
     if path.is_empty() {
         if let Some(key) = canonical_key(value) {
-            if seen.insert(key.clone()) {
-                keys.push(key);
-            }
+            keys.insert(key);
         }
         return;
     }
@@ -312,7 +298,7 @@ fn collect_keys(value: &Value, path: &str, keys: &mut Vec<String>, seen: &mut BT
     };
     if let Value::Object(map) = value {
         if let Some(child) = map.get(head) {
-            collect_keys(child, rest, keys, seen);
+            collect_keys(child, rest, keys);
         }
     }
 }
@@ -537,6 +523,23 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["right"].as_array().unwrap().len(), 2);
         assert_eq!(rows[1]["right"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn repeated_keys_emit_each_right_and_key_once_in_right_order() {
+        let left = [json!({"k": ["b", "a", "a"]})];
+        let right = [json!({"k": ["a", "a", "b"]}), json!({"k": "a"})];
+        let mut request = spec(&left, &right, "k", "k", JoinMode::Matched, None);
+        let rows = join_records(&request);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row["key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["a", "b", "a"]
+        );
+        assert_eq!(rows[1]["right"], right[0]);
+        request.mode = JoinMode::All;
+        assert_eq!(join_records(&request)[0]["right"], json!(right));
     }
 
     #[test]

@@ -65,6 +65,7 @@ fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
         ExtrudeExtent::Symmetric(total) => Span::Symmetric {
             amount: Some(amount(total)?),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
     })
 }

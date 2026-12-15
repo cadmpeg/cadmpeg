@@ -7,13 +7,15 @@
 //! the images it restores, and overwrites shared nodes with their older
 //! images.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use super::pmark_state::PmarkState;
 use super::section::{MapEntry, SectionKind};
 use crate::records::deltas::node::DeltasNode;
 use crate::records::deltas::{DeltasEnd, DeltasRecords, EventContent, Metadata};
+#[cfg(any(test, feature = "test-support"))]
 use crate::records::node_type::{BODY, EDGE, FACE, GROUP, VERTEX};
 use crate::records::primary::Node;
 use crate::records::{PrimaryRecords, SchemaPlan};
@@ -225,33 +227,6 @@ impl std::fmt::Display for TransmitError {
 
 impl std::error::Error for TransmitError {}
 
-/// Why the state at a wanted mark was not written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateError {
-    /// A step toward the mark was refused. The replay stops: no earlier
-    /// state follows.
-    Replay(ReplayError),
-    /// The state at the mark does not write as a partition transmit. Earlier
-    /// states follow.
-    Transmit {
-        /// Identifier of the mark.
-        mark: u32,
-        /// Why the state does not write.
-        error: TransmitError,
-    },
-}
-
-impl std::fmt::Display for StateError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Replay(error) => write!(formatter, "{error}"),
-            Self::Transmit { mark, error } => write!(formatter, "state at mark {mark}: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StateError {}
-
 /// The content of one delta.
 #[derive(Debug, Clone, Default)]
 struct Content<'r> {
@@ -266,7 +241,7 @@ impl Content<'_> {
     }
 }
 
-/// One main-line delta: the change from the state at [`Delta::mark`] to the
+/// One main-line delta: the change from the state at `Delta::mark` to the
 /// state at [`Delta::target`].
 #[derive(Debug, Clone)]
 pub struct Delta<'r> {
@@ -275,17 +250,12 @@ pub struct Delta<'r> {
     content: Content<'r>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'r> Delta<'r> {
     /// The mark the delta belongs to; the step starts at its state.
     #[must_use]
     pub const fn mark(&self) -> PmarkState {
         self.mark
-    }
-
-    /// The preceding mark; the step ends at its state.
-    #[must_use]
-    pub const fn target(&self) -> PmarkState {
-        self.target
     }
 
     /// Images of the nodes absent at the mark and present at the target.
@@ -294,17 +264,17 @@ impl<'r> Delta<'r> {
         &self.content.restored
     }
 
+    /// Images, at the target, of nodes present at both marks.
+    #[must_use]
+    pub fn older(&self) -> &[DeltasNode<'r>] {
+        &self.content.older
+    }
+
     /// The nodes present at the mark and absent at the target: the nodes the
     /// change from the target to the mark creates.
     #[must_use]
     pub fn created(&self) -> &[MapEntry] {
         &self.content.removed
-    }
-
-    /// Images, at the target, of nodes present at both marks.
-    #[must_use]
-    pub fn older(&self) -> &[DeltasNode<'r>] {
-        &self.content.older
     }
 
     /// Node indices of the GROUP nodes the change from the target to the mark
@@ -315,6 +285,24 @@ impl<'r> Delta<'r> {
             .iter()
             .filter(|entry| entry.kind() == GROUP)
             .map(|entry| entry.index())
+    }
+}
+
+impl Delta<'_> {
+    /// Node indices whose presence or image changes on this step.
+    pub fn touched_xmt(&self) -> impl Iterator<Item = u32> + '_ {
+        self.content
+            .restored
+            .iter()
+            .map(DeltasNode::index)
+            .chain(self.content.removed.iter().map(|entry| entry.index()))
+            .chain(self.content.older.iter().map(DeltasNode::index))
+    }
+
+    /// The preceding mark; the step ends at its state.
+    #[must_use]
+    pub const fn target(&self) -> PmarkState {
+        self.target
     }
 
     /// Whether the states at the mark and at the target are equal.
@@ -375,12 +363,36 @@ fn sections<'r>(
 /// mark to the initial mark, and the delta between each adjacent pair.
 #[derive(Debug, Clone)]
 pub struct MainLine<'r> {
+    source: &'r [u8],
     marks: Vec<PmarkState>,
     deltas: Vec<Delta<'r>>,
+    #[cfg(any(test, feature = "test-support"))]
     off_line: usize,
 }
 
 impl<'r> MainLine<'r> {
+    #[cfg(any(test, feature = "test-support"))]
+    /// The main-line marks from the current mark to the initial mark.
+    #[must_use]
+    pub fn marks(&self) -> &[PmarkState] {
+        &self.marks
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    /// The number of marks in the stream that are not on the main line.
+    #[must_use]
+    pub const fn off_line(&self) -> usize {
+        self.off_line
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    /// The deltas whose change creates the node at `xmt`.
+    pub fn deltas_creating(&self, xmt: u32) -> impl Iterator<Item = &Delta<'r>> + '_ {
+        self.deltas
+            .iter()
+            .filter(move |delta| delta.created().iter().any(|entry| entry.index() == xmt))
+    }
+
     /// Assign the stream's sections to its marks and follow `preceding` from
     /// the current mark to the initial mark.
     ///
@@ -442,6 +454,7 @@ impl<'r> MainLine<'r> {
             };
             insert(*last, content)?;
         }
+        #[cfg(any(test, feature = "test-support"))]
         let total = by_xmt.len();
         let mut marks = Vec::new();
         let mut contents = Vec::new();
@@ -483,16 +496,18 @@ impl<'r> MainLine<'r> {
             })
             .collect();
         Ok(Self {
+            source: records.source(),
+            #[cfg(any(test, feature = "test-support"))]
             off_line: total - marks.len(),
             marks,
             deltas,
         })
     }
 
-    /// The main-line marks from the current mark to the initial mark.
+    /// The bytes of the Deltas stream this main line reads.
     #[must_use]
-    pub fn marks(&self) -> &[PmarkState] {
-        &self.marks
+    pub const fn source(&self) -> &'r [u8] {
+        self.source
     }
 
     /// The deltas in application order; delta `k` runs from mark `k` to
@@ -500,19 +515,6 @@ impl<'r> MainLine<'r> {
     #[must_use]
     pub fn deltas(&self) -> &[Delta<'r>] {
         &self.deltas
-    }
-
-    /// The number of marks in the stream that are not on the main line.
-    #[must_use]
-    pub const fn off_line(&self) -> usize {
-        self.off_line
-    }
-
-    /// The deltas whose change creates the node at `xmt`.
-    pub fn deltas_creating(&self, xmt: u32) -> impl Iterator<Item = &Delta<'r>> + '_ {
-        self.deltas
-            .iter()
-            .filter(move |delta| delta.created().iter().any(|entry| entry.index() == xmt))
     }
 
     /// Start a replay at the current mark from the partition's node sequence.
@@ -540,81 +542,17 @@ impl<'r> MainLine<'r> {
         }
         Ok(Replay {
             line: self,
-            state: State { nodes },
+            state: State {
+                nodes,
+                order: OnceCell::new(),
+            },
             applied: 0,
             frame: Frame {
                 header,
                 end,
                 declarations,
             },
-            encodings: RefCell::default(),
         })
-    }
-}
-
-impl<'r> MainLine<'r> {
-    /// The partition transmit of the state at each main-line mark whose
-    /// identifier `wanted` holds, from the current mark back. The replay ends
-    /// at the earliest wanted mark.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReplayError`] where [`MainLine::replay`] does.
-    pub fn states<'a>(
-        &'a self,
-        partition: &'r PrimaryRecords<'_>,
-        wanted: BTreeSet<u32>,
-    ) -> Result<States<'a, 'r>, ReplayError> {
-        Ok(States {
-            replay: self.replay(partition)?,
-            wanted,
-            stepped: false,
-            done: false,
-        })
-    }
-}
-
-/// The states at the wanted marks of one main line, from the current mark
-/// back: each mark with its partition transmit. After a refused step the
-/// iterator ends.
-#[derive(Debug, Clone)]
-pub struct States<'a, 'r> {
-    replay: Replay<'a, 'r>,
-    wanted: BTreeSet<u32>,
-    stepped: bool,
-    done: bool,
-}
-
-impl Iterator for States<'_, '_> {
-    type Item = Result<(PmarkState, Vec<u8>), StateError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.done && !self.wanted.is_empty() {
-            if self.stepped {
-                match self.replay.step() {
-                    Ok(Some(_)) => {}
-                    Ok(None) => self.done = true,
-                    Err(error) => {
-                        self.done = true;
-                        return Some(Err(StateError::Replay(error)));
-                    }
-                }
-            }
-            self.stepped = true;
-            let mark = self.replay.mark();
-            if !self.done && self.wanted.remove(&mark.identifier()) {
-                return Some(
-                    self.replay
-                        .transmit()
-                        .map(|bytes| (mark, bytes))
-                        .map_err(|error| StateError::Transmit {
-                            mark: mark.identifier(),
-                            error,
-                        }),
-                );
-            }
-        }
-        None
     }
 }
 
@@ -627,6 +565,7 @@ pub enum StateNode<'r> {
     Delta(DeltasNode<'r>),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'r> StateNode<'r> {
     /// The partition node, when the node is one.
     #[must_use]
@@ -645,16 +584,9 @@ impl<'r> StateNode<'r> {
             Self::Delta(node) => Some(node),
         }
     }
+}
 
-    /// The node type.
-    #[must_use]
-    pub fn kind(&self) -> u16 {
-        match self {
-            Self::Partition(node) => node.kind(),
-            Self::Delta(node) => node.kind(),
-        }
-    }
-
+impl StateNode<'_> {
     /// The encoded index of every transmitted pointer element, in field
     /// order; the null index is `1`.
     #[must_use]
@@ -664,38 +596,90 @@ impl<'r> StateNode<'r> {
             Self::Delta(node) => node.pointer_targets(),
         }
     }
+
+    /// The node type.
+    #[must_use]
+    pub(crate) fn kind(&self) -> u16 {
+        match self {
+            Self::Partition(node) => node.kind(),
+            Self::Delta(node) => node.kind(),
+        }
+    }
 }
 
 /// The node set at one mark, keyed by node index.
 #[derive(Debug, Clone)]
 pub struct State<'r> {
     nodes: BTreeMap<u32, StateNode<'r>>,
+    order: OnceCell<TransmitOrder<'r>>,
+}
+
+/// Partition records keep stream order. Replacements and restored images
+/// follow them in XMT order. Only a replay that writes needs this index.
+#[derive(Debug, Clone, Default)]
+struct TransmitOrder<'r> {
+    partition: BTreeMap<usize, (Node<'r>, Arc<OnceLock<FieldLayout>>)>,
+    images: BTreeMap<u32, EncodedImage<'r>>,
+}
+
+#[derive(Debug, Clone)]
+struct EncodedImage<'r> {
+    node: DeltasNode<'r>,
+    bytes: OnceCell<Option<Vec<u8>>>,
+    layout: Arc<OnceLock<FieldLayout>>,
+}
+
+impl<'r> TransmitOrder<'r> {
+    fn insert(&mut self, node: &StateNode<'r>) {
+        match node {
+            StateNode::Partition(node) => {
+                self.partition.insert(
+                    node.range().start,
+                    (*node, Arc::new(OnceLock::from(node.field_layout()))),
+                );
+            }
+            StateNode::Delta(node) => {
+                self.images.insert(
+                    node.index(),
+                    EncodedImage {
+                        node: node.clone(),
+                        bytes: OnceCell::new(),
+                        layout: Arc::default(),
+                    },
+                );
+            }
+        }
+    }
+
+    fn remove(&mut self, node: &StateNode<'r>) {
+        match node {
+            StateNode::Partition(node) => {
+                self.partition.remove(&node.range().start);
+            }
+            StateNode::Delta(node) => {
+                let removed = self.images.remove(&node.index());
+                debug_assert_eq!(removed.map(|image| image.node.range()), Some(node.range()));
+            }
+        }
+    }
 }
 
 impl<'r> State<'r> {
+    #[cfg(any(test, feature = "test-support"))]
     /// The node at `xmt`.
     #[must_use]
     pub fn get(&self, xmt: u32) -> Option<&StateNode<'r>> {
         self.nodes.get(&xmt)
     }
 
-    /// Every node, in node-index order.
-    pub fn nodes(&self) -> impl Iterator<Item = &StateNode<'r>> + '_ {
-        self.nodes.values()
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     /// The number of nodes.
     #[must_use]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Whether the state holds no node.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     /// The number of nodes of type `kind`.
     #[must_use]
     pub fn count(&self, kind: u16) -> usize {
@@ -705,6 +689,7 @@ impl<'r> State<'r> {
             .count()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Whether the state holds no BODY, FACE, EDGE, or VERTEX node.
     #[must_use]
     pub fn is_empty_part(&self) -> bool {
@@ -714,20 +699,33 @@ impl<'r> State<'r> {
             .any(|node| matches!(node.kind(), BODY | FACE | EDGE | VERTEX))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Each non-null pointer whose target is absent, as the holding node's
     /// index and the target index. A node whose pointer fields do not decode
     /// yields target `0`.
     pub fn dangling(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        self.nodes.iter().flat_map(move |(&xmt, node)| {
+        let nodes = &self.nodes;
+        nodes.iter().flat_map(move |(&xmt, node)| {
             let targets = node.pointer_targets();
             let undecoded = targets.is_none().then_some((xmt, 0));
             targets
                 .unwrap_or_default()
                 .into_iter()
-                .filter(move |target| *target != 1 && !self.nodes.contains_key(target))
+                .filter(move |target| *target != 1 && !nodes.contains_key(target))
                 .map(move |target| (xmt, target))
                 .chain(undecoded)
         })
+    }
+
+    /// Every node, in node-index order.
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = &StateNode<'r>> + '_ {
+        self.nodes.values()
+    }
+
+    /// Whether the state holds no node.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
     }
 
     /// Apply `delta` when every entry is consistent with the state.
@@ -781,11 +779,20 @@ impl<'r> State<'r> {
             }
         }
         for xmt in removed.keys() {
-            self.nodes.remove(xmt);
+            let removed = self.nodes.remove(xmt);
+            if let (Some(order), Some(node)) = (self.order.get_mut(), removed) {
+                order.remove(&node);
+            }
         }
         for node in delta.content.restored.iter().chain(&delta.content.older) {
-            self.nodes
-                .insert(node.index(), StateNode::Delta(node.clone()));
+            let image = StateNode::Delta(node.clone());
+            if let Some(order) = self.order.get_mut() {
+                if let Some(previous) = self.nodes.get(&node.index()) {
+                    order.remove(previous);
+                }
+                order.insert(&image);
+            }
+            self.nodes.insert(node.index(), image);
         }
         Ok(())
     }
@@ -799,10 +806,6 @@ pub struct Replay<'a, 'r> {
     state: State<'r>,
     applied: usize,
     frame: Frame<'r>,
-    /// The partition encoding of each delta image the last transmit wrote,
-    /// by the image's offset in the Deltas stream. Successive states hold
-    /// mostly the same images.
-    encodings: RefCell<HashMap<usize, Option<Vec<u8>>>>,
 }
 
 /// The partition bytes a written state reuses.
@@ -818,6 +821,26 @@ struct Frame<'r> {
 }
 
 impl<'r> Replay<'_, 'r> {
+    #[cfg(any(test, feature = "test-support"))]
+    /// The state at [`Replay::mark`] as a partition transmit: the
+    /// partition's header, the state's partition nodes in partition order,
+    /// its delta images in node-index order, and the partition's terminator.
+    /// Each node type carries its declaration at its first node. A delta
+    /// image loses the status byte after each pointer element, and each of
+    /// its Hvec values keeps the `(x, y, z)` row that a partition stores.
+    /// At the current mark the result is the partition's bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransmitError`] when two nodes of one type have different
+    /// field lists, or when the written stream does not frame back to the
+    /// state's node types and indices.
+    pub fn transmit(&self) -> Result<Vec<u8>, TransmitError> {
+        let written = self.write()?;
+        written.records()?;
+        Ok(written.bytes)
+    }
+
     /// The mark whose state [`Replay::state`] holds.
     #[must_use]
     pub fn mark(&self) -> PmarkState {
@@ -846,26 +869,24 @@ impl<'r> Replay<'_, 'r> {
         Ok(Some(self.mark()))
     }
 
-    /// The state at [`Replay::mark`] as a partition transmit: the
-    /// partition's header, the state's partition nodes in partition order,
-    /// its delta images in node-index order, and the partition's terminator.
-    /// Each node type carries its declaration at its first node. A delta
-    /// image loses the status byte after each pointer element, and each of
-    /// its Hvec values keeps the `(x, y, z)` row that a partition stores.
-    /// At the current mark the result is the partition's bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TransmitError`] when two nodes of one type have different
-    /// field lists, or when the written stream does not frame back to the
-    /// state's node types and indices.
-    pub fn transmit(&self) -> Result<Vec<u8>, TransmitError> {
-        let written = self.write()?;
-        written.records()?;
-        Ok(written.bytes)
+    fn transmit_order(&self) -> &TransmitOrder<'r> {
+        self.state.order.get_or_init(|| {
+            let mut order = TransmitOrder::default();
+            for node in self.state.nodes() {
+                order.insert(node);
+            }
+            order
+        })
     }
 
-    /// The state at [`Replay::mark`] written as [`Replay::transmit`] writes
+    /// Pre-build the transmit order index for this state so clones share its
+    /// pre-populated partition field layouts without rebuilding the index.
+    pub fn prepare_order(&self) {
+        // discarded-value: pre-populates the OnceLock transmit order before cloning.
+        let _ = self.transmit_order();
+    }
+
+    /// The state at [`Replay::mark`] written as `Replay::transmit` writes
     /// it, before the check that it frames back to the state.
     ///
     /// # Errors
@@ -873,27 +894,20 @@ impl<'r> Replay<'_, 'r> {
     /// Returns [`TransmitError`] when two nodes of one type have different
     /// field lists, or when a node has no bytes to write.
     pub fn write(&self) -> Result<Written, TransmitError> {
-        let mut partition = Vec::new();
-        let mut images = Vec::new();
-        for node in self.state.nodes() {
-            match node {
-                StateNode::Partition(node) => partition.push(node),
-                StateNode::Delta(node) => images.push(node),
-            }
-        }
-        partition.sort_by_key(|node| node.range().start);
+        let order = self.transmit_order();
         let mut out = self.frame.header.to_vec();
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
-        let mut expected = Vec::new();
+        let mut expected = Vec::with_capacity(self.state.nodes.len());
         let mut write = |kind: u16,
                          xmt: u32,
                          plan: &'r SchemaPlan,
                          declaration: Option<&[u8]>,
-                         encoding: Option<&[u8]>|
+                         encoding: Option<&[u8]>,
+                         layout: &Arc<OnceLock<FieldLayout>>|
          -> Result<(), TransmitError> {
             out.extend(kind.to_be_bytes());
             match written.get(&kind) {
-                Some(first) if *first != plan => {
+                Some(first) if !std::ptr::eq(*first, plan) && *first != plan => {
                     return Err(TransmitError::SchemaMismatch { kind });
                 }
                 Some(_) => {}
@@ -903,10 +917,15 @@ impl<'r> Replay<'_, 'r> {
                 }
             }
             out.extend_from_slice(encoding.ok_or(TransmitError::Reframe)?);
-            expected.push((xmt, kind));
+            expected.push(WrittenNode {
+                xmt,
+                kind,
+                end: out.len(),
+                layout: Arc::clone(layout),
+            });
             Ok(())
         };
-        for node in partition {
+        for (node, layout) in order.partition.values() {
             let declaration = self.frame.declarations.get(&node.kind()).copied().flatten();
             write(
                 node.kind(),
@@ -914,28 +933,30 @@ impl<'r> Replay<'_, 'r> {
                 node.plan(),
                 declaration,
                 node.encoding(),
+                layout,
             )?;
         }
-        let mut previous = self.encodings.take();
-        let mut encodings = HashMap::with_capacity(images.len());
-        for node in images {
-            let offset = node.range().start;
-            let encoding = previous
-                .remove(&offset)
-                .unwrap_or_else(|| node.primary_encoding());
+        for image in order.images.values() {
+            let node = &image.node;
             write(
                 node.kind(),
                 node.index(),
                 node.plan(),
                 node.declaration(),
-                encoding.as_deref(),
+                image
+                    .bytes
+                    .get_or_init(|| node.primary_encoding())
+                    .as_deref(),
+                &image.layout,
             )?;
-            encodings.insert(offset, encoding);
         }
-        self.encodings.replace(encodings);
         out.extend_from_slice(self.frame.end);
         Ok(Written {
             bytes: out,
+            plans: written
+                .into_iter()
+                .map(|(kind, plan)| (kind, plan.clone()))
+                .collect(),
             expected,
         })
     }
@@ -946,7 +967,26 @@ impl<'r> Replay<'_, 'r> {
 #[derive(Debug, Clone)]
 pub struct Written {
     bytes: Vec<u8>,
-    expected: Vec<(u32, u16)>,
+    expected: Vec<WrittenNode>,
+    plans: BTreeMap<u16, SchemaPlan>,
+}
+
+/// Widths from the first successful framing of this immutable encoding.
+/// A declaration can move between records, so absolute offsets are local
+/// to the current transmit.
+#[derive(Debug)]
+pub(crate) struct FieldLayout {
+    pub(crate) count: Option<u32>,
+    pub(crate) identity_width: usize,
+    pub(crate) widths: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WrittenNode {
+    pub(crate) xmt: u32,
+    pub(crate) kind: u16,
+    pub(crate) end: usize,
+    pub(crate) layout: Arc<OnceLock<FieldLayout>>,
 }
 
 impl Written {
@@ -959,6 +999,9 @@ impl Written {
     /// Returns [`TransmitError::Reframe`] when the transmit does not frame
     /// back to the state's node types and indices.
     pub fn records(&self) -> Result<PrimaryRecords<'_>, TransmitError> {
+        if let Some(records) = PrimaryRecords::replay(&self.bytes, &self.expected, &self.plans) {
+            return Ok(records);
+        }
         PrimaryRecords::read(&self.bytes)
             .ok()
             .flatten()
@@ -967,11 +1010,13 @@ impl Written {
                 records
                     .nodes()
                     .map(|node| (node.index(), node.kind()))
-                    .eq(self.expected.iter().copied())
+                    .eq(self.expected.iter().map(|node| (node.xmt, node.kind)))
             })
             .ok_or(TransmitError::Reframe)
     }
 }
+
+pub(crate) mod dependencies;
 
 #[cfg(test)]
 mod tests;

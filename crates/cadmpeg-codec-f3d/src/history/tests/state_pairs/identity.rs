@@ -87,7 +87,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
             .iter()
             .enumerate()
             .map(|(index, state)| {
-                let topology = history.topology(state).unwrap().clone();
+                let topology = history.topology(state).unwrap().as_ref().clone();
                 let versions = topology
                     .slots()
                     .into_iter()

@@ -45,6 +45,7 @@ mod crossing_loops;
 mod duplicate_identities;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
+mod native_profile_picks;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -194,6 +195,7 @@ fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveId
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 
@@ -221,6 +223,7 @@ fn planar_resolution<'a>(
 
 fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMember {
     DesignSketchProfileRegionMember {
+        kind: 3,
         kind_offset: 0,
         curve_primary_id: std::num::NonZeroU32::new(curve_primary_id).expect("curve identity"),
         curve_primary_id_offset: 0,

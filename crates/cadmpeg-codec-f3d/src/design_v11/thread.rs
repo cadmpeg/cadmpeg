@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{
@@ -23,6 +22,33 @@ use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
+
+pub(super) fn result_scope<'a>(
+    hole: &'a DesignParameterScope,
+    scopes: &'a [DesignParameterScope],
+) -> Option<&'a DesignParameterScope> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    if hole.kind() != DesignFeatureKind::Hole {
+        return None;
+    }
+    let stream = native_stream(&hole.id)?;
+    let mut threads = scopes.iter().filter(|scope| {
+        native_stream(&scope.id) == Some(stream)
+            && scope
+                .thread_construction()
+                .and_then(|stored| stored.form.hole_reference())
+                .is_some_and(|reference| reference.value.get() == hole.record_index)
+    });
+    let thread = threads.next()?;
+    (threads.next().is_none()
+        && hole.history_state_id().is_some()
+        && thread.previous_history_state_id() == hole.history_state_id()
+        && thread.history_state_id().is_some()
+        && !hole.output_bodies.is_empty()
+        && thread.output_bodies == hole.output_bodies)
+        .then_some(thread)
+}
 
 /// A thread of the faces of its groups. A thread that names a hole is the
 /// hole's (`of_hole`).
@@ -68,10 +94,16 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         return;
     };
     detail(stored, scope, source);
-    let length = length_owner(scope, source.read)
-        .and_then(|record| source.read.scalar_owner(scope, record))
-        .and_then(|owner| PositiveLength::new(owner.evaluated_value().get() * MM_PER_CM))
-        .map(Dimension::Literal);
+    let length = length_owner(scope, source.read).and_then(|record| {
+        let value = source
+            .read
+            .scalar_owner(scope, record)?
+            .evaluated_value()
+            .get()
+            * MM_PER_CM;
+        let literal = PositiveLength::new(value)?;
+        Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
+    });
     let thread = spec_with_geometric_hand(
         stored,
         extent(stored, scope, source.read, length),
@@ -88,7 +120,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    hole.native_options.extend(options(stored));
+    if stored.external() != Some(false) {
+        hole.native_options.extend(options(stored));
+    }
 }
 
 /// Note what the operation does not state of the thread of `scope`.
@@ -229,7 +263,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
             standard: stored.profile.clone(),
             kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
-            class: stored.class().and_then(NonBlankString::new),
+            class: Some(stored.class.clone()),
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),

@@ -9,31 +9,23 @@
     clippy::semicolon_if_nothing_returned,
     clippy::trivially_copy_pass_by_ref
 )]
-
-use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::serde_erase::json;
-
-use cadmpeg_test_support::EditableDecodeResult;
-
-use std::io::{Cursor, Write};
-
-use crate::test_support::legacy_occurrence_record;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use zip::CompressionMethod;
-
+use super::OccurrencePlacement;
 use crate::loss::F3dLossCode;
 use crate::test_support::assembly_fixture::{
     f3d_with_redirections_json, f3d_without_brep, redirections_json,
 };
+use crate::test_support::legacy_occurrence_record;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{cross_document_reference, local_reference, lp_utf16};
 use crate::F3dCodec;
-
-use super::OccurrencePlacement;
-
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_test_support::EditableDecodeResult;
+use std::io::{Cursor, Write};
+use zip::CompressionMethod;
 const EPS_PLACEMENT_TRANSLATION: f64 = 1.0e-12;
 
 fn with_docstruct_scan(
@@ -1067,7 +1059,8 @@ fn with_leading_path_elements(frame: &[u8], leading: &[Vec<u8>]) -> Vec<u8> {
     let mut inserted = Vec::new();
     for element in leading {
         inserted.extend_from_slice(element);
-        inserted.extend_from_slice(&2_u32.to_le_bytes());
+        let discriminator = if element == &[0] { u32::MAX } else { 2 };
+        inserted.extend_from_slice(&discriminator.to_le_bytes());
     }
     body.splice(prefix::TARGET_REFERENCE..prefix::TARGET_REFERENCE, inserted);
     body
@@ -1120,6 +1113,10 @@ fn attributed_legacy_placements_read_leading_path_elements_and_control_word_one(
         let losses = &decoded.report().losses;
         assert!(!losses
             .iter()
+            .any(|loss| loss.code
+                == F3dLossCode::XrefPlacementLeadingNullDiscriminatorAssumed.kind()));
+        assert!(!losses
+            .iter()
             .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
         assert_eq!(
             losses
@@ -1132,7 +1129,7 @@ fn attributed_legacy_placements_read_leading_path_elements_and_control_word_one(
 }
 
 #[test]
-fn attributed_legacy_placement_refuses_a_leading_path_element_that_names_another_target() {
+fn attributed_legacy_placement_reads_a_leading_path_element_that_names_another_target() {
     use crate::layout::legacy_attributed_external_placement_prefix as prefix;
     use crate::layout::legacy_occurrence_target_reference as target;
     use crate::test_support::legacy_attributed_external_placement;
@@ -1157,13 +1154,24 @@ fn attributed_legacy_placement_refuses_a_leading_path_element_that_names_another
             )
             .unwrap();
         let native = f3d_native(decoded.ir());
-        assert!(native.xref_references[0].placement_source.is_none());
+        let reference = &native.xref_references[0];
+        let source = reference.placement_source.as_ref().unwrap();
+        assert_eq!(source.carrier_record_index, 10);
+        assert_eq!(source.owner.as_ref().unwrap().target, 7);
+        assert_eq!(reference.transform, None);
+        assert!(super::placement_source_matches(reference).unwrap());
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
         assert_eq!(
             decoded
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind())
+                .filter(|loss| loss.code
+                    == F3dLossCode::XrefPlacementLeadingTargetDiffersAssumed.kind())
                 .count(),
             1
         );
@@ -1955,3 +1963,37 @@ mod partial_tables;
 
 mod component_insert_selection;
 mod legacy_moved_carrier;
+
+#[test]
+fn attributed_legacy_placement_reads_a_null_leading_element_with_an_assumed_discriminator() {
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let base = crate::test_support::legacy_attributed_external_placement(role, true, None);
+    let mut frame = with_leading_path_elements(&base, &[vec![0]]);
+    let at = prefix::TARGET_REFERENCE + 1;
+    frame[at..at + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(document_with_placement(role, frame)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let native = f3d_native(decoded.ir());
+    assert!(native.xref_references[0].placement_source.is_some());
+    assert!(super::placement_source_matches(&native.xref_references[0]).unwrap());
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code
+                == F3dLossCode::XrefPlacementLeadingNullDiscriminatorAssumed.kind())
+            .count(),
+        1
+    );
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
+}

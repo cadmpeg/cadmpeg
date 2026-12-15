@@ -555,10 +555,12 @@ fn stripped(name: &TopoName) -> TopoName {
             feature,
             from,
             piece,
+            side,
         } => TopoName::Split {
             feature: feature.clone(),
             from: Box::new(stripped(from)),
             piece: *piece,
+            side: *side,
         },
         TopoName::Merged { feature, from } => TopoName::Merged {
             feature: feature.clone(),

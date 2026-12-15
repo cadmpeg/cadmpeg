@@ -8,10 +8,11 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use super::super::records::DesignRecords;
-use super::state::{Applied, Closure, State};
+use super::state::{Applied, RefGraph, State};
 use super::walk::{Forest, Stored};
-use super::{locate, Resolver};
+use super::{delta_records, Resolver};
 use crate::document::Topology;
+use crate::index::FastBuildHasher;
 use crate::process::state::ProcessState;
 
 /// The resolved state of an evaluation or a process state, with what its
@@ -22,8 +23,8 @@ pub(crate) struct StateView<'s, 'a> {
     forest: &'s Forest<'a>,
     at: usize,
     state: &'s State<'a>,
-    applied: &'s Applied<'a>,
-    holders: &'s HashMap<*const Topology, &'a str>,
+    applied: &'s Applied,
+    holders: &'s HashMap<*const Topology, &'a str, FastBuildHasher>,
 }
 
 impl<'a> StateView<'_, 'a> {
@@ -36,10 +37,18 @@ impl<'a> StateView<'_, 'a> {
     /// The evaluation or process state whose delta holds the state's record
     /// `id`; `None` for a record of the current geometry.
     pub(crate) fn source(&self, id: &str) -> Option<&'a str> {
-        let located = self.state.records.get(id)?;
+        let located = self.state.get(id)?;
         self.holders
             .get(&std::ptr::from_ref(located.topology))
             .copied()
+    }
+
+    /// The pending ancestors whose widenings can reach a vertex before
+    /// its source replaces it. The walk visits a base before its children.
+    pub(crate) fn pending_bases(&self, pending: &[String]) -> Vec<usize> {
+        self.bases()
+            .map_while(|base| pending.iter().position(|holder| holder == base))
+            .collect()
     }
 
     /// Every record of the state, as a `Topology` of its own.
@@ -55,7 +64,8 @@ impl<'a> StateView<'_, 'a> {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Option<BTreeSet<&'a str>>, ResourceLimit> {
-        readable(self.state.changed_vertices(ctx, self.applied))
+        let _depth = ctx.enter_nested_limit("compare a resolved state")?;
+        Ok(Some(self.state.changed_vertices(self.applied)))
     }
 
     /// The vertices of the state's edges at `vertex`.
@@ -64,7 +74,8 @@ impl<'a> StateView<'_, 'a> {
         ctx: &DecodeContext<'_>,
         vertex: &str,
     ) -> Result<Option<Vec<&'a str>>, ResourceLimit> {
-        readable(self.state.adjacent_vertices(ctx, vertex))
+        let _depth = ctx.enter_nested_limit("compare a resolved state")?;
+        Ok(Some(self.state.adjacent_vertices(vertex)))
     }
 
     /// The records of the state that the comparisons ending at `vertices`
@@ -74,22 +85,13 @@ impl<'a> StateView<'_, 'a> {
         ctx: &DecodeContext<'_>,
         vertices: &BTreeSet<&str>,
     ) -> Result<Option<Topology>, ResourceLimit> {
-        readable(self.state.compared_topology(ctx, vertices))
+        let _depth = ctx.enter_nested_limit("compare a resolved state")?;
+        Ok(Some(self.state.compared_topology(vertices)))
     }
 
     /// The number of vertices of the state.
     pub(crate) fn vertex_count(&self) -> usize {
         self.state.vertex_count()
-    }
-}
-
-/// `read`, or `None` where the references of a record cannot be read for
-/// another reason than a resource limit.
-fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, ResourceLimit> {
-    match read {
-        Ok(read) => Ok(Some(read)),
-        Err(CodecError::ResourceLimit(limit)) => Err(limit),
-        Err(_) => Ok(None),
     }
 }
 
@@ -107,7 +109,7 @@ pub(in crate::validate) fn visit_states<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'a>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
-    visit: &mut dyn FnMut(StateView<'_, 'a>) -> Result<(), ResourceLimit>,
+    visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
     let ir = index.ir;
     let evaluations = &ir.design.evaluations;
@@ -118,59 +120,39 @@ pub(in crate::validate) fn visit_states<'a>(
             .map(Stored::Evaluation)
             .chain(states.iter().map(Stored::Process))
     };
-    let holders: HashMap<*const Topology, &'a str> = records()
+    let holders: HashMap<*const Topology, &'a str, FastBuildHasher> = records()
         .filter_map(|record| Some((std::ptr::from_ref(&record.delta()?.records), record.id())))
         .collect();
     if holders.is_empty() {
         return Ok(());
     }
-    let resolver = Resolver {
+    let graph = match RefGraph::new(
         ctx,
-        index,
-        geometry: locate(&ir.geometry),
-        children: ir.geometry.child_lists(),
+        std::iter::once(&ir.geometry).chain(delta_records(records().filter_map(Stored::delta))),
+        None,
+    ) {
+        Ok(graph) => graph,
+        Err(CodecError::ResourceLimit(limit)) => return Err(limit),
+        Err(_) => return Ok(()),
     };
-    let closure = Closure { ctx, checks: None };
-    let mut firsts: HashSet<usize> = HashSet::new();
-    for (offset, ids) in [
-        (
-            0,
-            evaluations
-                .iter()
-                .map(|evaluation| evaluation.id.as_str())
-                .collect::<Vec<_>>(),
-        ),
-        (
-            evaluations.len(),
-            states.iter().map(|state| state.id.as_str()).collect(),
-        ),
-    ] {
-        let mut seen = HashSet::new();
-        firsts.extend(
-            ids.into_iter()
-                .enumerate()
-                .filter(|&(_, id)| seen.insert(id))
-                .map(|(at, _)| offset + at),
-        );
-    }
+    let resolver = Resolver::new(index, &graph);
+    let mut seen = HashSet::with_hasher(FastBuildHasher::default());
+    let firsts: Vec<bool> = records()
+        .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
+        .collect();
     for (forest, process) in [
         (Forest::of_evaluations(evaluations), false),
         (Forest::of_process_states(evaluations, states, &scope), true),
     ] {
         let walked = forest.walk(
-            ctx,
-            |bottom| match resolver.bottom(&closure, bottom) {
-                Err(CodecError::ResourceLimit(limit)) => Err(limit.into()),
-                Err(_) => Ok(None),
-                state => state,
-            },
+            |bottom| Ok(resolver.bottom(false, bottom)),
             |at, record, state| {
                 let Some(delta) = record.delta() else {
                     return Ok(());
                 };
-                let applied = state.apply(&closure, delta, None)?;
+                let applied = state.apply(false, delta, None)?;
                 let holder = record.id();
-                if process != matches!(record, Stored::Process(_)) || !firsts.contains(&at) {
+                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
                     return Ok(());
                 }
                 visit(StateView {

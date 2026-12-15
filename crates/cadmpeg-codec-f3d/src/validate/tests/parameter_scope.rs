@@ -278,6 +278,30 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
             .design_record_headers
             .retain(|header| header.record_index != construction);
         assert_invalid(&invalid);
+
+        let mut counted = native.clone();
+        counted.design_types[1] = type_row(
+            100,
+            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+            16,
+            u64::from(carrier_index),
+        );
+        set_frame(&mut counted, carrier_start + 69, carrier_start + 50);
+        let mut prefix = vec![0; 37];
+        prefix.push(1);
+        crate::test_support::push_marked_reference(&mut prefix, construction);
+        prefix.extend_from_slice(&[0; 9]);
+        carrier_evidence(&mut counted.design_parameter_scopes[1]).prefix = prefix.into();
+        for frame_length in [388, 399, 410, 421] {
+            carrier_evidence(&mut counted.design_parameter_scopes[1]).frame_length = frame_length;
+            let valid = findings(&counted);
+            assert!(valid.is_empty(), "{frame_length}: {valid:?}");
+        }
+        for frame_length in [387, 389, 432] {
+            let mut invalid = counted.clone();
+            carrier_evidence(&mut invalid.design_parameter_scopes[1]).frame_length = frame_length;
+            assert_invalid(&invalid);
+        }
         native.design_record_headers.last_mut().unwrap().byte_offset += 1;
         assert_invalid(&native);
     });
@@ -844,4 +868,76 @@ fn scope_admits_only_its_deleted_absent_members() {
             1
         );
     }
+}
+
+#[test]
+fn joint_origin_inline_frame_is_hosted_by_a_reference_member() {
+    use crate::records::feature::scope::DesignJointOriginReference;
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+    let stream = "f3d:Design/BulkStream.dat";
+    let (host, construction) = (92, 93);
+    let host_offset = 4096;
+    let mut origin = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#91"),
+        DesignFeatureKind::JointOrigin,
+        91,
+    );
+    origin
+        .try_edit(|draft| {
+            draft.byte_offset = 1024;
+            draft.frame_length = 332;
+            draft.paired_byte_offset = 1024 + draft.frame_length;
+            draft.reference_count_offset = 1024 + 132;
+            draft.reference_members = ReferenceRun::unlocated(vec![host, 95]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
+    let native = |transform_at: u64, reference_at: u64, reference: u32, headers: &[u32]| {
+        let mut origin = origin.clone();
+        let frame = origin.joint_origin_frame_mut().unwrap();
+        frame.joint_origin_transform_offset = host_offset + transform_at;
+        frame.reference = Some(DesignJointOriginReference {
+            joint_origin_reference: reference,
+            joint_origin_reference_offset: host_offset + reference_at,
+        });
+        let design_record_headers = [
+            (origin.record_index, origin.byte_offset()),
+            (host, host_offset),
+            (95, 1800),
+        ]
+        .into_iter()
+        .filter(|(record_index, _)| headers.contains(record_index))
+        .map(|(record_index, byte_offset)| DesignRecordHeader {
+            id: format!("{stream}:design-record-header#{record_index}"),
+            record_index,
+            byte_offset,
+            class_tag: "301".to_owned().try_into().unwrap(),
+        })
+        .collect();
+        crate::native::F3dNative {
+            design_parameter_scopes: vec![origin],
+            design_record_headers,
+            ..Default::default()
+        }
+    };
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let findings = |native: crate::native::F3dNative| {
+            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let mut findings = Vec::new();
+            super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+            findings
+        };
+        // The construction record follows the frame record and has no
+        // header entry of its own.
+        let all = [91, host, 95];
+        let valid = findings(native(60, 46, construction, &all));
+        assert!(valid.is_empty(), "{valid:?}");
+        assert!(!findings(native(61, 46, construction, &all)).is_empty());
+        assert!(!findings(native(60, 45, construction, &all)).is_empty());
+        assert!(!findings(native(60, 46, 95, &all)).is_empty());
+        assert!(!findings(native(60, 46, construction, &[91, 95])).is_empty());
+    });
 }

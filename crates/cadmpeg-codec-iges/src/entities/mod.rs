@@ -872,7 +872,7 @@ pub(crate) mod ownership;
 pub(crate) mod presentation;
 mod splines;
 pub(crate) mod structure;
-mod surfaces;
+pub(crate) mod surfaces;
 mod trimming;
 
 #[cfg(test)]

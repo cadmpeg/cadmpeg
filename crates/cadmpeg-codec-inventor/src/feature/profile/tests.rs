@@ -693,6 +693,53 @@ fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
         .is_none());
 }
 
+#[test]
+fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
+    let (sketch, mut entities) = square_with_hole();
+    let mut body = profile_body((0.0, 0.0));
+    // Swap associative ids between opposite sides of the square and repeat id 1
+    // on the other pair of sides.
+    body.wires[0].edges[0]
+        .name
+        .as_mut()
+        .expect("name")
+        .associative_id = 3;
+    body.wires[0].edges[2]
+        .name
+        .as_mut()
+        .expect("name")
+        .associative_id = 1;
+    body.wires[0].edges[1]
+        .name
+        .as_mut()
+        .expect("name")
+        .associative_id = 1;
+    body.wires[0].edges[3]
+        .name
+        .as_mut()
+        .expect("name")
+        .associative_id = 1;
+    let bodies = [body];
+    let links = [kernel_link(20, 7)];
+    let index_unique = index(&bodies, &links, &entities);
+    assert_eq!(
+        region_list(index_unique.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
+    );
+    // An identical non-construction duplicate curve makes the fallback ambiguous.
+    entities.push(entity(
+        16,
+        PlanarCurve::Line {
+            start: point(0.0, 0.0),
+            end: point(20.0, 0.0),
+        },
+    ));
+    let index_ambiguous = index(&bodies, &links, &entities);
+    assert!(index_ambiguous
+        .material("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .is_none());
+}
+
 /// A dense polyline through each curve of a closed loop.
 fn loop_polylines(curves: &[LoopCurve]) -> Vec<Vec<Point2>> {
     // The 256 chords of each arc in these tests stay within 4e-5 of it, far

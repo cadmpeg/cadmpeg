@@ -35,7 +35,7 @@ pub(crate) enum PlateRefusal {
     Direction,
     /// Slot 1 is not antiparallel to the first attachment direction.
     PlateDirection,
-    /// The first attachment direction is not along the sketch u axis.
+    /// The first attachment direction is not along the sketch u or v axis.
     FirstDirection,
     /// The second attachment direction is not perpendicular to the first with a
     /// positive sketch v component, nor antiparallel to v after a reversed first
@@ -61,6 +61,8 @@ pub(crate) enum PlateRefusal {
     Side,
     /// Slot 12 does not hold a list of selection wrappers over edge collections of edge items.
     SelectionList,
+    /// The plate stores no attachment selection: a plate with null slots 5 and 12.
+    AttachmentNotStored,
     /// A selected edge has no unique generated edge name.
     EdgeName,
     /// A selected attachment edge has no stored geometry.
@@ -107,6 +109,7 @@ impl PlateRefusal {
             Self::Length => "length",
             Self::Side => "side",
             Self::SelectionList => "selection-list",
+            Self::AttachmentNotStored => "attachment-not-stored",
             Self::EdgeName => "edge-name",
             Self::InputGeometry => "input-geometry",
             Self::ProfileSketch => "profile-sketch",

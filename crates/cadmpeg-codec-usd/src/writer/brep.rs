@@ -8,7 +8,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
 
-use cadmpeg_tessellate::{FaceMesh, Refusal, Tessellator};
+use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 
 /// The tessellation of each face that a write has already meshed.
 pub(super) type FaceMeshes = std::collections::BTreeMap<FaceId, Result<FaceMesh, Refusal>>;
@@ -113,13 +113,16 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     }
 }
 
-/// The tessellation limits of a body whose B-rep is exported: the display
-/// limits of [`mesh_options`], and pcurves derived to half the model
-/// tolerance.
-pub(super) fn pcurve_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
+/// The tessellation limits of a body whose B-rep is exported: its display
+/// limits `display` of [`mesh_options`], and pcurves derived to half the
+/// model tolerance.
+pub(super) fn pcurve_options(
+    index: &ModelIndex<'_>,
+    display: cadmpeg_tessellate::Options,
+) -> cadmpeg_tessellate::Options {
     cadmpeg_tessellate::Options {
         pcurve_tolerance: Some(index.ir().tolerances.linear.get() / 2.0),
-        ..mesh_options(index, body)
+        ..display
     }
 }
 
@@ -133,7 +136,7 @@ pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 pub(super) fn mesh(
     body: &Body,
     faces: &[&FaceId],
-    tessellator: &mut Tessellator<'_>,
+    tessellator: &mut FaceBatch<'_, '_>,
     mut meshed: FaceMeshes,
 ) -> (Option<(Tessellation, Vec<FaceTriangles>)>, Vec<String>) {
     let mut ranges = Vec::new();
@@ -141,6 +144,7 @@ pub(super) fn mesh(
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
+    let mut renumbered = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
     let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
     let mut fresh = Vec::new().into_iter();
@@ -166,20 +170,22 @@ pub(super) fn mesh(
         };
         let first = triangles.len();
         // Points in the order the triangles first reach them.
-        let mut renumbered = std::collections::BTreeMap::new();
+        renumbered.clear();
+        renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {
             let mut triangle = [0_u32; 3];
             for (slot, corner) in triangle.iter_mut().zip(corners) {
-                let next = positions.len();
-                let index = *renumbered.entry(*corner).or_insert(next);
-                if index == next {
-                    positions.push(mesh.positions[*corner]);
-                    normals.push(mesh.normals[*corner]);
+                if let Some(index) = renumbered[*corner] {
+                    *slot = index;
+                    continue;
                 }
-                let Ok(index) = u32::try_from(index) else {
+                let Ok(index) = u32::try_from(positions.len()) else {
                     unmeshed.push(format!("{face}: the mesh exceeds the u32 index range"));
                     return (None, unmeshed);
                 };
+                renumbered[*corner] = Some(index);
+                positions.push(mesh.positions[*corner]);
+                normals.push(mesh.normals[*corner]);
                 *slot = index;
             }
             triangles.push(triangle);

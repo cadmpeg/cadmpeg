@@ -10,10 +10,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cadmpeg_ir::report::Severity;
 
-use crate::application::artifact_store::FileDestination;
+use crate::application::artifact_store::ReportDestination;
 
 /// The kinds of note one section lists before it counts the rest.
 const KINDS_LISTED: usize = 12;
@@ -27,14 +28,57 @@ const ITEMS_KEPT: usize = 3;
 /// The longest message a listing prints whole, in bytes.
 const MESSAGE_BYTES: usize = 960;
 
+/// Whether the terminal lists each kind of note and each entity count, as
+/// `--verbose` asks.
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
+/// Lists each kind of note and each entity count on the terminal when
+/// `verbose` is set. Otherwise one summary line stands for each listing.
+pub(crate) fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, Ordering::Relaxed);
+}
+
+/// Whether the terminal lists each kind of note and each entity count.
+pub(super) fn verbose() -> bool {
+    VERBOSE.load(Ordering::Relaxed)
+}
+
+/// Write one line that counts `severities` by severity, most severe first.
+pub(super) fn write_summary(
+    writer: &mut impl Write,
+    heading: &str,
+    severities: impl IntoIterator<Item = Severity>,
+) -> io::Result<()> {
+    let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
+    for severity in severities {
+        *counts.entry(std::cmp::Reverse(severity)).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return Ok(());
+    }
+    let total: usize = counts.values().sum();
+    let counts = counts
+        .iter()
+        .map(|(severity, count)| format!("{count} {}", severity.0))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(
+        writer,
+        "{heading}: {total} ({counts}); --verbose lists them"
+    )
+}
+
 /// Where a command writes every note whole: the `--report` file, when it
 /// writes one.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FullReport<'a>(Option<&'a Path>);
 
 impl<'a> FullReport<'a> {
-    pub(crate) fn of(report: Option<&'a FileDestination>) -> Self {
-        Self(report.map(|report| report.path.as_path()))
+    pub(crate) fn of(report: Option<&'a ReportDestination>) -> Self {
+        Self(report.map(|report| match report {
+            ReportDestination::File(file) => file.path.as_path(),
+            ReportDestination::Stdout => Path::new("-"),
+        }))
     }
 }
 
@@ -53,8 +97,8 @@ pub(super) struct Entry<'a> {
     /// The text before the message, which every note of one kind shares.
     pub(super) label: String,
     pub(super) message: &'a str,
-    /// The text after the message, if any.
-    pub(super) tail: Option<&'a str>,
+    /// The entity to name after a finding.
+    pub(super) entity: Option<&'a str>,
 }
 
 /// Write `entries` grouped by label, most severe kind first and otherwise in
@@ -64,18 +108,28 @@ pub(super) fn write_entries<'a>(
     entries: impl IntoIterator<Item = Entry<'a>>,
     noun: &str,
 ) -> io::Result<bool> {
-    let mut kinds: Vec<Vec<Entry<'a>>> = Vec::new();
+    struct Kind<'a> {
+        examples: Vec<Entry<'a>>,
+        count: usize,
+    }
+    let mut kinds: Vec<Kind<'a>> = Vec::new();
     let mut position: BTreeMap<String, usize> = BTreeMap::new();
     for entry in entries {
-        match position.get(&entry.label) {
-            Some(&kind) => kinds[kind].push(entry),
-            None => {
-                position.insert(entry.label.clone(), kinds.len());
-                kinds.push(vec![entry]);
+        if let Some(&index) = position.get(&entry.label) {
+            let kind = &mut kinds[index];
+            kind.count += 1;
+            if kind.examples.len() <= NOTES_LISTED {
+                kind.examples.push(entry);
             }
+        } else {
+            position.insert(entry.label.clone(), kinds.len());
+            kinds.push(Kind {
+                examples: vec![entry],
+                count: 1,
+            });
         }
     }
-    kinds.sort_by_key(|kind| std::cmp::Reverse(kind[0].severity));
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.examples[0].severity));
     let listed = if kinds.len() > KINDS_LISTED + 1 {
         KINDS_LISTED
     } else {
@@ -83,29 +137,31 @@ pub(super) fn write_entries<'a>(
     };
     let mut shortened = listed < kinds.len();
     for kind in &kinds[..listed] {
-        let shown = if kind.len() > NOTES_LISTED + 1 {
+        let shown = if kind.count > NOTES_LISTED + 1 {
             NOTES_LISTED
         } else {
-            kind.len()
+            kind.count
         };
-        for entry in &kind[..shown] {
+        for entry in &kind.examples[..shown] {
             shortened |= write_entry(writer, entry)?;
         }
-        if shown < kind.len() {
+        if shown < kind.count {
             shortened = true;
             writeln!(
                 writer,
                 "  {}: {} more {noun}(s) of this kind",
-                kind[0].label,
-                kind.len() - shown
+                kind.examples[0].label,
+                kind.count - shown
             )?;
         }
     }
     let rest = &kinds[listed..];
     if !rest.is_empty() {
         let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
-        for entry in rest.iter().flatten() {
-            *counts.entry(std::cmp::Reverse(entry.severity)).or_default() += 1;
+        for kind in rest {
+            *counts
+                .entry(std::cmp::Reverse(kind.examples[0].severity))
+                .or_default() += kind.count;
         }
         let counts = counts
             .iter()
@@ -124,8 +180,8 @@ fn write_entry(writer: &mut impl Write, entry: &Entry<'_>) -> io::Result<bool> {
     if cut {
         write!(writer, " …")?;
     }
-    match entry.tail {
-        Some(tail) => writeln!(writer, " {tail}")?,
+    match entry.entity {
+        Some(entity) => writeln!(writer, " ({entity})")?,
         None => writeln!(writer)?,
     }
     Ok(cut)

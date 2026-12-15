@@ -3,9 +3,11 @@
 //! resolved through its chain of bases, and a delta composed with its base's
 //! (§5.4, §5.5).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::serde_erase::ErasedSerialize;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 
 use super::{malformed, EditError};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent, StateDelta};
@@ -16,10 +18,11 @@ use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
-use crate::schema::ArenaRecord;
+use crate::schema::{ArenaRecord, EntitySchema};
 use crate::transform::Transform;
 use crate::CadIr;
 
+#[cfg(test)]
 mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
@@ -33,6 +36,8 @@ macro_rules! topology_arenas {
         }
     };
 }
+
+pub(super) use topology_arenas;
 
 /// The id a record reference names.
 pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
@@ -98,21 +103,9 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
     let mut removed = Vec::new();
     macro_rules! differ {
         ($($field:ident $arm:ident),*) => {
-            $(
-                let held: BTreeMap<&str, _> = base.$field.iter()
-                    .map(|record| (record.record_identity(), record))
-                    .collect();
-                let kept: BTreeSet<&str> = state.$field.iter()
-                    .map(|record| record.record_identity())
-                    .collect();
-                records.$field = state.$field.iter()
-                    .filter(|record| held.get(record.record_identity()) != Some(record))
-                    .cloned()
-                    .collect();
-                removed.extend(base.$field.iter()
-                    .filter(|record| !kept.contains(record.record_identity()))
-                    .map(|record| RecordRef::$arm(record.id.clone())));
-            )*
+            $(records.$field = differ_arena(&state.$field, &base.$field, &mut removed, |record| {
+                RecordRef::$arm(record.id.clone())
+            });)*
         };
     }
     topology_arenas!(differ);
@@ -165,8 +158,60 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
     (records, removed)
 }
 
+/// The records of `state` that `base` does not hold with equal content, in
+/// `state`'s order; appends to `removed` a reference to each record of `base`
+/// whose id `state` does not hold, in `base`'s order. Arenas whose ids
+/// strictly ascend, as a held state's do, are walked together; others are
+/// looked up by id, where the last record of an id in `base` is the one held.
+fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
+    state: &[T],
+    base: &[T],
+    removed: &mut Vec<RecordRef>,
+    refer: impl Fn(&T) -> RecordRef,
+) -> Vec<T> {
+    let ascending = |records: &[T]| {
+        records
+            .windows(2)
+            .all(|pair| pair[0].record_identity() < pair[1].record_identity())
+    };
+    if ascending(state) && ascending(base) {
+        let mut records = Vec::new();
+        let mut held = base.iter().peekable();
+        for record in state {
+            let id = record.record_identity();
+            while let Some(old) = held.next_if(|old| old.record_identity() < id) {
+                removed.push(refer(old));
+            }
+            match held.next_if(|old| old.record_identity() == id) {
+                Some(old) if old == record => {}
+                _ => records.push(record.clone()),
+            }
+        }
+        removed.extend(held.map(refer));
+        return records;
+    }
+    let held: BTreeMap<&str, &T> = base
+        .iter()
+        .map(|record| (record.record_identity(), record))
+        .collect();
+    let kept: BTreeSet<&str> = state.iter().map(ArenaRecord::record_identity).collect();
+    removed.extend(
+        base.iter()
+            .filter(|record| !kept.contains(record.record_identity()))
+            .map(refer),
+    );
+    state
+        .iter()
+        .filter(|record| held.get(record.record_identity()) != Some(record))
+        .cloned()
+        .collect()
+}
+
 /// Removes the records whose ids `drop` holds.
 pub(super) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
+    if drop.is_empty() {
+        return;
+    }
     macro_rules! retain {
         ($($field:ident $arm:ident),*) => {
             $(topology.$field.retain(|record| !drop.contains(record.record_identity()));)*
@@ -180,15 +225,17 @@ pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
             $(
-                let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
-                    .map(|(index, record)| (record.record_identity().to_owned(), index))
-                    .collect();
-                for record in records.$field {
-                    match at.get(record.record_identity()) {
-                        Some(&index) => topology.$field[index] = record,
-                        None => {
-                            at.insert(record.record_identity().to_owned(), topology.$field.len());
-                            topology.$field.push(record);
+                if !records.$field.is_empty() {
+                    let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
+                        .map(|(index, record)| (record.record_identity().to_owned(), index))
+                        .collect();
+                    for record in records.$field {
+                        match at.get(record.record_identity()) {
+                            Some(&index) => topology.$field[index] = record,
+                            None => {
+                                at.insert(record.record_identity().to_owned(), topology.$field.len());
+                                topology.$field.push(record);
+                            }
                         }
                     }
                 }
@@ -207,37 +254,149 @@ pub(crate) fn reached(
     bodies: &[BodyId],
 ) -> Result<BTreeSet<String>, EditError> {
     Ok(reach(topology, bodies)?
+        .held
         .into_iter()
         .map(str::to_owned)
         .collect())
 }
 
-/// [`reached`], borrowing the ids from `topology`. A record names each
-/// record id that is a string value of it other than its own id; of several
-/// records of one id, the last in arena order names for it.
-fn reach<'t>(
+/// A topology record as the reach walk reads it: the ids its typed
+/// reference fields name, other than its own, and its parent pointer.
+trait Reaching {
+    fn names(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError>;
+
+    fn parent(&self) -> Option<&str> {
+        None
+    }
+}
+
+macro_rules! reaching {
+    ($($type:ty $(=> $parent:ident)?),* $(,)?) => {$(
+        impl Reaching for $type {
+            fn names(
+                &self,
+                ctx: &DecodeContext<'_>,
+                visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+            ) -> Result<(), CodecError> {
+                EntitySchema::visit_references(self, ctx, visit)
+            }
+            $(fn parent(&self) -> Option<&str> {
+                Some(self.$parent.as_str())
+            })?
+        }
+    )*};
+}
+
+reaching!(
+    crate::topology::Body,
+    crate::topology::Region => body,
+    crate::topology::Shell => region,
+    crate::topology::Face => shell,
+    crate::topology::Loop => face,
+    crate::topology::Coedge => owner_loop,
+    crate::topology::Edge,
+    crate::topology::Vertex,
+    crate::topology::Point,
+    crate::geometry::Surface,
+    crate::geometry::Curve,
+    crate::subd::SubdSurface,
+    crate::geometry::pcurve::Pcurve,
+    crate::geometry::ProceduralSurface,
+    crate::geometry::ProceduralCurve,
+);
+
+/// [`reached`], borrowing the ids from `topology`. A record names each id
+/// its typed reference fields hold other than its own; of several records
+/// of one id, the last in arena order names for it.
+fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, EditError> {
+    reach_in_blocks(topology, bodies, REACH_BLOCK)
+}
+
+/// [`reach`], also returning the number of identity hashes performed.
+pub(super) fn reach_counted<'t>(
     topology: &'t Topology,
     bodies: &[BodyId],
-) -> Result<HashSet<&'t str, FastBuildHasher>, EditError> {
-    let mut records: HashMap<&str, &dyn ErasedSerialize, FastBuildHasher> = HashMap::default();
+) -> Result<(HashSet<&'t str, FastBuildHasher>, usize), EditError> {
+    if bodies.is_empty() {
+        return Ok((HashSet::default(), 0));
+    }
+    let reached = reach(topology, bodies)?;
+    Ok((reached.held, reached.hashed))
+}
+
+/// [`reach`], reading the names of `block` records in each task.
+fn reach_in_blocks<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+    block: usize,
+) -> Result<Reach<'t>, EditError> {
+    struct Indexed<'t> {
+        id: &'t str,
+        record: &'t (dyn Reaching + Sync),
+        parent: Option<&'t str>,
+    }
+    let mut count = 0;
+    macro_rules! count {
+        ($($field:ident $arm:ident),*) => {
+            $(count += topology.$field.len();)*
+        };
+    }
+    topology_arenas!(count);
+    if bodies.is_empty() {
+        return Ok(Reach {
+            whole: count == 0,
+            held: HashSet::default(),
+            hashed: 0,
+        });
+    }
+    let mut hashed = 0_usize;
+    let mut slots: HashMap<&str, usize, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
+    let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
+    // The parent pointers of records that a later record of the same id
+    // replaced in `slots`.
+    let mut replaced: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
+    let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| {
+        hashed += 1;
+        let entry = Indexed {
+            id,
+            record,
+            parent: record.parent(),
+        };
+        match slots.entry(id) {
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                let old = std::mem::replace(&mut indexed[*slot.get()], entry);
+                if let Some(old) = old.parent {
+                    replaced.insert((id, old));
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(indexed.len());
+                indexed.push(entry);
+            }
+        }
+    };
     macro_rules! index {
         ($($field:ident $arm:ident),*) => {
             $(for record in &topology.$field {
-                records.insert(record.record_identity(), record);
+                index(record.record_identity(), record);
             })*
         };
     }
     topology_arenas!(index);
     let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
-    let mut parents: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
+                hashed += 2;
                 children
                     .entry(record.$parent.as_str())
                     .or_default()
                     .push(record.id.as_str());
-                parents.insert((record.id.as_str(), record.$parent.as_str()));
             }
         };
     }
@@ -246,30 +405,103 @@ fn reach<'t>(
     adopt!(faces, shell);
     adopt!(loops, face);
     adopt!(coedges, owner_loop);
-    let mut held = HashSet::default();
+    let blocks = indexed.chunks(block).collect::<Vec<_>>();
+    let named = |block: &[Indexed<'t>]| -> Named<'t> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let session = || DecodeContext::from_root_bytes(&[], &arena, &policy).map(|(ctx, _)| ctx);
+        let mut ctx = session()?;
+        let mut ends = Vec::with_capacity(block.len());
+        let mut names = Vec::new();
+        let mut failed = Vec::new();
+        for (at, Indexed { id, record, parent }) in block.iter().enumerate() {
+            let visited = record.names(&ctx, &mut |text| {
+                if let Some((&named, _)) = slots.get_key_value(text) {
+                    if *parent != Some(named) && !replaced.contains(&(*id, named)) {
+                        names.push(named);
+                    }
+                }
+                Ok(())
+            });
+            if let Err(error) = visited {
+                failed.push((at, error));
+                // A refusal fuses the session; the next record reads in a new one.
+                ctx = session()?;
+            }
+            ends.push(names.len());
+        }
+        Ok(NamedBlock {
+            ends,
+            names,
+            failed,
+        })
+    };
+    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+        blocks.len(),
+        |at| named(blocks[at]),
+        || Some(()),
+        |(), at| named(blocks[at]),
+    );
+    let named = ordered
+        .serial
+        .into_iter()
+        .chain(ordered.parallel)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(malformed)?;
+    let mut held = HashSet::with_capacity_and_hasher(count, FastBuildHasher::default());
     let mut stack: Vec<&str> = bodies
         .iter()
-        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .filter_map(|body| {
+            hashed += 1;
+            slots.get_key_value(body.as_str()).map(|(id, _)| *id)
+        })
         .collect();
     while let Some(id) = stack.pop() {
+        hashed += 1;
         if !held.insert(id) {
             continue;
         }
+        hashed += 1;
         if let Some(items) = children.get(id) {
             stack.extend(items);
         }
-        strings::string_values(records[id], &mut |text| {
-            if text != id {
-                if let Some((&named, _)) = records.get_key_value(text) {
-                    if !parents.contains(&(id, named)) {
-                        stack.push(named);
-                    }
-                }
-            }
-        })
-        .map_err(malformed)?;
+        hashed += 1;
+        let slot = slots[id];
+        let (names, at) = (&named[slot / block], slot % block);
+        if let Some((_, error)) = names.failed.iter().find(|(failed, _)| *failed == at) {
+            return Err(malformed(error));
+        }
+        let start = at.checked_sub(1).map_or(0, |before| names.ends[before]);
+        stack.extend(&names.names[start..names.ends[at]]);
     }
-    Ok(held)
+    Ok(Reach {
+        whole: held.len() == slots.len(),
+        held,
+        hashed,
+    })
+}
+
+/// Records of the reach index whose names one task reads.
+const REACH_BLOCK: usize = 4096;
+
+/// The ids each record of one block of the reach index names, in record
+/// order: the names of record `at` end at `ends[at]`. `failed` holds the
+/// records whose names could not be read.
+struct NamedBlock<'t> {
+    ends: Vec<usize>,
+    names: Vec<&'t str>,
+    failed: Vec<(usize, CodecError)>,
+}
+
+type Named<'t> = Result<NamedBlock<'t>, CodecError>;
+
+/// The ids some bodies reach.
+struct Reach<'t> {
+    held: HashSet<&'t str, FastBuildHasher>,
+    /// Whether every id of the topology is reached.
+    whole: bool,
+    /// Number of identity hashes performed during the walk.
+    hashed: usize,
 }
 
 /// A state as records and maps.
@@ -283,7 +515,7 @@ pub(super) struct State {
     pub(super) poses: BTreeMap<OccurrencePath, Transform>,
 }
 
-fn apply_map<K: Ord + Clone, V: Clone>(
+pub(super) fn apply_map<K: Ord + Clone, V: Clone>(
     target: &mut BTreeMap<K, V>,
     delta: &BTreeMap<K, Option<V>>,
 ) {
@@ -451,8 +683,30 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<State, EditError> {
-        let reached = reach(&self.geometry, &current.bodies)?;
-        let records = select_where(&self.geometry, |id| reached.contains(id));
+        let (records, state) = self.extent_parts(scope, current)?;
+        Ok(State {
+            records: records.into_owned(),
+            ..state
+        })
+    }
+
+    /// [`Self::extent`] with its records apart, borrowing the current
+    /// geometry where the bodies reach all of it.
+    pub(super) fn extent_parts(
+        &self,
+        scope: &ProductDefinitionId,
+        current: &CurrentState,
+    ) -> Result<(Cow<'_, Topology>, State), EditError> {
+        let Reach {
+            held: reached,
+            whole,
+            ..
+        } = reach(&self.geometry, &current.bodies)?;
+        let records = if whole {
+            Cow::Borrowed(&self.geometry)
+        } else {
+            Cow::Owned(select_where(&self.geometry, |id| reached.contains(id)))
+        };
         let names = self
             .design
             .names
@@ -485,14 +739,16 @@ impl CadIr {
                 (!kept.is_empty()).then(|| (entry.occurrence.clone(), kept))
             })
             .collect();
-        Ok(State {
+        Ok((
             records,
-            names,
-            owners,
-            instance_bodies,
-            poses: current.poses.clone(),
-            ..State::default()
-        })
+            State {
+                names,
+                owners,
+                instance_bodies,
+                poses: current.poses.clone(),
+                ..State::default()
+            },
+        ))
     }
 
     /// The current state of a scope at a position.

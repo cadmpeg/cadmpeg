@@ -4,10 +4,11 @@
 
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
-use super::pole_hull_bounds;
+use super::pole_hull_bounds::{self, CoarseHullState, COARSE_AXIS, COARSE_NODES};
+use super::surface_local::{nurbs_surface_local_with_hint, NurbsSurfaceLocal};
 use super::{
-    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_local,
-    nurbs_surface_partials_evaluation_cost, EvaluationFailure, NurbsSurfaceLocal, SurfacePartials,
+    finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_partials_evaluation_cost,
+    EvaluationFailure, SurfacePartials,
 };
 use crate::geometry::nurbs::NurbsSurface;
 use crate::math::solve::least_squares_step;
@@ -30,7 +31,6 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
     seed: Option<Point2>,
     start: Option<KeptLocal<'a>>,
 ) -> Result<Option<(FinitePoint2, Option<KeptLocal<'a>>)>, ResourceLimit> {
-    const COARSE_GRID: usize = 8;
     const COARSE_GRID_F64: f64 = 8.0;
     // resource-cap: MAX_ITERATIONS = 4
     const MAX_ITERATIONS: usize = 24;
@@ -70,8 +70,8 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                 )
             }
             None => {
-                let mut nodes = Vec::new();
-                for u_index in 0..=COARSE_GRID {
+                let mut u_vals = [FiniteReal::ZERO; COARSE_AXIS];
+                for (u_index, slot) in u_vals.iter_mut().enumerate() {
                     let Some(u_index) = f64_from_index(u_index) else {
                         return Ok(None);
                     };
@@ -80,45 +80,63 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                     else {
                         return Ok(None);
                     };
-                    for v_index in 0..=COARSE_GRID {
-                        let Some(v_index) = f64_from_index(v_index) else {
-                            return Ok(None);
-                        };
-                        let Some(v) =
-                            crate::math::interpolate(v_start, v_end, v_index / COARSE_GRID_F64)
-                        else {
-                            return Ok(None);
-                        };
-                        nodes.push((u, v));
-                    }
+                    *slot = u;
                 }
-                let mut grid = CoarseGrid::take(surface, &nodes);
+                let mut v_vals = [FiniteReal::ZERO; COARSE_AXIS];
+                for (v_index, slot) in v_vals.iter_mut().enumerate() {
+                    let Some(v_index) = f64_from_index(v_index) else {
+                        return Ok(None);
+                    };
+                    let Some(v) =
+                        crate::math::interpolate(v_start, v_end, v_index / COARSE_GRID_F64)
+                    else {
+                        return Ok(None);
+                    };
+                    *slot = v;
+                }
+                let mut grid = CoarseGrid::take(surface);
                 // A node whose lower bound exceeds the best distance found
                 // cannot be the first minimum, so it is not evaluated.
-                let bounds =
-                    pole_hull_bounds::coarse_node_lower_bounds(admission, surface, &nodes, point)?
-                        .unwrap_or_else(|| nodes.iter().map(|_| 0.0).collect());
-                let mut order = (0..nodes.len()).collect::<Vec<_>>();
-                order.sort_by(|left, right| {
-                    bounds[*left]
-                        .total_cmp(&bounds[*right])
-                        .then(left.cmp(right))
-                });
+                let mut bounds = [0.0_f64; COARSE_NODES];
+                let box_count = pole_hull_bounds::coarse_node_lower_bounds_cached(
+                    admission,
+                    surface,
+                    &mut grid.hull,
+                    &u_vals,
+                    &v_vals,
+                    point,
+                    &mut bounds,
+                )?;
+                let mut order: [usize; COARSE_NODES] = std::array::from_fn(|i| i);
+                if matches!(box_count, Some(count) if count > 1) {
+                    order.sort_by(|left, right| {
+                        bounds[*left]
+                            .total_cmp(&bounds[*right])
+                            .then(left.cmp(right))
+                    });
+                }
                 let mut best: Option<(usize, FinitePoint2, f64)> = None;
                 for index in order {
                     if best.is_some_and(|(_, _, best_distance)| bounds[index] > best_distance) {
                         break;
                     }
-                    let (u, v) = nodes[index];
+                    let u = u_vals[index / COARSE_AXIS];
+                    let v = v_vals[index % COARSE_AXIS];
                     let at = FinitePoint2::from_coordinates(u, v);
                     let known = grid.points[index];
-                    let Some((candidate, local)) =
-                        finite_or_refusal(nurbs_surface_point_paid(admission, surface, at, known))?
+                    let Some((candidate, local)) = finite_or_refusal(nurbs_surface_point_paid(
+                        admission, surface, at, known, None,
+                    ))?
                     else {
                         return Ok(None);
                     };
                     if let Some(local) = &local {
                         grid.points[index] = Some(local.paid);
+                    }
+                    if let Some((_, _, best_distance)) = best {
+                        if definitely_farther(candidate.get(), point, best_distance) {
+                            continue;
+                        }
                     }
                     let distance = candidate.distance(point);
                     if best.is_none_or(|(best_index, _, best_distance)| {
@@ -143,13 +161,19 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
         // Without a work charge to keep, a candidate at the current
         // parameters, which no step accepts, is not evaluated again.
         let sliced = matches!(admission, admission::EvaluationAdmission::WorkSlice(_));
-        let mut last_local = None;
+        let mut last_local: Option<KeptLocal<'a>> = None;
         for _ in 0..MAX_ITERATIONS {
+            let hint_spans = accepted_local
+                .as_ref()
+                .or(last_local.as_ref())
+                .filter(|k| std::ptr::eq(k.local.surface, surface))
+                .map(|k| k.local.spans);
             let (partials, current_local) = nurbs_surface_partials_keeping(
                 admission,
                 surface,
                 parameters,
                 accepted_local.take(),
+                hint_spans,
             );
             let Some(partials) = finite_or_refusal(partials)? else {
                 return Ok(None);
@@ -193,7 +217,9 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                 else {
                     return Ok(None);
                 };
-                if distance(candidate_point.get()) < current_distance {
+                if !definitely_farther(candidate_point.get(), point, current_distance)
+                    && distance(candidate_point.get()) < current_distance
+                {
                     parameters = candidate;
                     accepted_local = local;
                     accepted = true;
@@ -209,6 +235,27 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
         Ok(Some((parameters, accepted_local.or(last_local))))
     })()
     .or_else(EvaluationRefusal::absent)
+}
+
+/// Returns `true` only when `a.distance(b) > threshold` strictly in IEEE-754
+/// arithmetic, avoiding `portable_hypot` on clearly rejected candidates.
+#[inline]
+fn definitely_farther(a: Point3, b: Point3, threshold: f64) -> bool {
+    let dx = (a.x - b.x).abs();
+    let dy = (a.y - b.y).abs();
+    let dz = (a.z - b.z).abs();
+    let max_d = dx.max(dy).max(dz);
+    if max_d > threshold {
+        return true;
+    }
+    if (1.0e-120..=1.0e120).contains(&threshold) {
+        let sq = dx * dx + dy * dy + dz * dz;
+        let bound = threshold * threshold * (1.0 + 32.0 * f64::EPSILON);
+        if sq > bound {
+            return true;
+        }
+    }
+    false
 }
 
 /// The most poles of one surface whose coarse grid a thread keeps. A larger
@@ -234,19 +281,21 @@ struct CoarseGrids {
     poles: usize,
 }
 
-/// A surface's points at the coarse start nodes, so that searches from no
-/// seed on one surface evaluate each node once.
+/// A surface's points and hull cache at the coarse start nodes, so that
+/// searches from no seed on one surface evaluate each node once.
 struct CoarseGrid {
     /// A copy of the surface with its pole count, or `None` for a surface
     /// too large to keep.
     surface: Option<(NurbsSurface, usize)>,
     /// By node index; `None` for a node not evaluated yet.
-    points: Vec<Option<PaidPoint>>,
+    points: [Option<PaidPoint>; COARSE_NODES],
+    /// Cached deduplicated support pole AABBs and span work.
+    hull: CoarseHullState,
 }
 
 impl CoarseGrid {
-    /// This thread's grid of `surface` at `nodes`, or an empty one.
-    fn take(surface: &NurbsSurface, nodes: &[(FiniteReal, FiniteReal)]) -> Self {
+    /// This thread's grid of `surface`, or an empty one.
+    fn take(surface: &NurbsSurface) -> Self {
         let kept = COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
             let grid = grids.grids.remove(&std::ptr::from_ref(surface).addr())?;
@@ -264,7 +313,8 @@ impl CoarseGrid {
                 .checked_mul(surface.v_count())
                 .filter(|poles| *poles <= KEPT_SURFACE_POLES)
                 .map(|poles| (surface.clone(), poles)),
-            points: vec![None; nodes.len()],
+            points: [None; COARSE_NODES],
+            hull: CoarseHullState::Unbuilt,
         })
     }
 
@@ -330,7 +380,7 @@ impl PaidPoint {
 /// with the steps it charged a counting work slice.
 pub(super) struct KeptLocal<'a> {
     paid: PaidPoint,
-    local: Box<NurbsSurfaceLocal<'a>>,
+    local: NurbsSurfaceLocal<'a>,
 }
 
 impl<'a> KeptLocal<'a> {
@@ -338,9 +388,10 @@ impl<'a> KeptLocal<'a> {
         scratch: &decode::Scratch<'_, '_>,
         surface: &'a NurbsSurface,
         at: FinitePoint2,
+        span_hints: Option<[usize; 2]>,
     ) -> Result<Self, EvaluationFailure<Point3>> {
         let before = scratch.admission.counted_work();
-        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
+        let local = nurbs_surface_local_with_hint(scratch, surface, at.u, at.v, span_hints)?;
         let work = before
             .zip(scratch.admission.counted_work())
             .map(|(before, after)| after - before);
@@ -376,10 +427,15 @@ pub(super) fn nurbs_surface_point_keeping<'a>(
     at: FinitePoint2,
     known: Option<&KeptLocal<'a>>,
 ) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
-    let known = known
-        .filter(|known| std::ptr::eq(known.local.surface, surface))
-        .map(|known| known.paid);
-    nurbs_surface_point_paid(admission, surface, at, known)
+    let known = known.filter(|known| std::ptr::eq(known.local.surface, surface));
+    let span_hints = known.map(|known| known.local.spans);
+    nurbs_surface_point_paid(
+        admission,
+        surface,
+        at,
+        known.map(|known| known.paid),
+        span_hints,
+    )
 }
 
 /// [`nurbs_surface_point_keeping`], with `known` a point of `surface`.
@@ -388,7 +444,23 @@ fn nurbs_surface_point_paid<'a>(
     surface: &'a NurbsSurface,
     at: FinitePoint2,
     known: Option<PaidPoint>,
+    span_hints: Option<[usize; 2]>,
 ) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
+    if let Some(paid) = known {
+        if !super::charges_each_step()
+            && admission.independent_work_slice().is_none()
+            && paid.at == [at.u.to_bits(), at.v.to_bits()]
+            && paid.work.is_some() == admission.counted_work().is_some()
+            && admission.refusal().is_none()
+        {
+            let work = paid.work.unwrap_or(0);
+            if work <= admission.work_allowance()
+                && (paid.work.is_none() || admission.work(work).is_ok())
+            {
+                return Ok((paid.point, None));
+            }
+        }
+    }
     let scratch = decode::Scratch::new(admission);
     let result = scratch
         .admission
@@ -396,7 +468,7 @@ fn nurbs_surface_point_paid<'a>(
         .and_then(
             |()| match known.filter(|known| known.pay_again(&scratch, at)) {
                 Some(known) => Ok((known.point, None)),
-                None => KeptLocal::evaluate(&scratch, surface, at)
+                None => KeptLocal::evaluate(&scratch, surface, at, span_hints)
                     .map(|kept| (kept.paid.point, Some(kept))),
             },
         );
@@ -413,6 +485,7 @@ pub(super) fn nurbs_surface_partials_keeping<'a>(
     surface: &'a NurbsSurface,
     at: FinitePoint2,
     known: Option<KeptLocal<'a>>,
+    span_hints: Option<[usize; 2]>,
 ) -> (FinitePartials, Option<KeptLocal<'a>>) {
     let scratch = decode::Scratch::new(admission);
     let mut kept = None;
@@ -422,7 +495,7 @@ pub(super) fn nurbs_surface_partials_keeping<'a>(
             .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
         let local = match known.filter(|known| known.pay_again(&scratch, surface, at)) {
             Some(known) => Ok(known),
-            None => KeptLocal::evaluate(&scratch, surface, at),
+            None => KeptLocal::evaluate(&scratch, surface, at, span_hints),
         };
         let first_order = local.map(|local| {
             let first_order = local.local.first_order(&scratch);
@@ -432,4 +505,62 @@ pub(super) fn nurbs_surface_partials_keeping<'a>(
         scratch.settle(first_order)?.partials()
     })();
     (scratch.settle(result), kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn definitely_farther_never_false_positives() {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let scales = [
+            0.0,
+            f64::MIN_POSITIVE * 0.25,
+            1.0e-120,
+            1.0e-10,
+            1.0,
+            1.0e120,
+            1.0e200,
+        ];
+        for scale in scales {
+            for (dx, dy, dz) in [
+                (scale, 0.0, 0.0),
+                (scale, scale, 0.0),
+                (scale, scale, scale),
+                (0.5 * scale, 0.8 * scale, 0.9 * scale),
+                (
+                    scale * 0.577_350_269_189_625_8,
+                    scale * 0.577_350_269_189_625_8,
+                    scale * 0.577_350_269_189_625_8,
+                ),
+            ] {
+                let candidate = Point3::new(dx, dy, dz);
+                let dist = candidate.distance(origin);
+                if dist.is_finite() {
+                    for threshold in [
+                        dist.next_down().next_down(),
+                        dist.next_down(),
+                        dist,
+                        dist.next_up(),
+                        dist.next_up().next_up(),
+                    ] {
+                        if threshold >= 0.0 && definitely_farther(candidate, origin, threshold) {
+                            assert!(
+                                dist > threshold,
+                                "false positive at scale={scale} dist={dist:e} threshold={threshold:e}"
+                            );
+                        }
+                    }
+                }
+                for special in [f64::INFINITY, f64::NAN] {
+                    assert!(!definitely_farther(candidate, origin, special));
+                }
+            }
+        }
+        let overflow = Point3::new(1.0e308, 1.0e308, 1.0e308);
+        assert!(definitely_farther(overflow, origin, 1.0e300));
+        assert!(!definitely_farther(overflow, origin, f64::INFINITY));
+        assert!(!definitely_farther(overflow, origin, f64::NAN));
+    }
 }

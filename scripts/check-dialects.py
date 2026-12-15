@@ -107,6 +107,9 @@ GENERATED_ID_OWNERS = {
     "usd": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-usd/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "xt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-xt/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
 }
 
 # The schema keys a `[[dialect]]` row may carry. Anything else is a typo or an

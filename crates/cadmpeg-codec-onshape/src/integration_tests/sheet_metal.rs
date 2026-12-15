@@ -328,3 +328,172 @@ fn sheet_metal_extrusion_second_direction_follows_its_own_flag() {
         }
     }
 }
+
+fn corner_break(blend: &str) -> Vec<Value> {
+    let mut rows = vec![
+        selection("entities"),
+        json!({"parameterId":"blendType","value":blend}),
+        json!({"parameterId":"allowEdgeOverflow","value":false}),
+    ];
+    if blend == "FILLET" {
+        rows.extend([
+            json!({"parameterId":"crossSection","value":"CIRCULAR"}),
+            json!({"parameterId":"blendControlType","value":"RADIUS"}),
+            json!({"parameterId":"isAsymmetric","value":false}),
+            json!({"parameterId":"radius","expression":"1 mm * 2"}),
+        ]);
+    } else {
+        rows.extend([
+            json!({"parameterId":"chamferType","value":"EQUAL_OFFSETS"}),
+            json!({"parameterId":"chamferMethod","value":"FACE_OFFSET"}),
+            json!({"parameterId":"width","expression":"1 mm * 2"}),
+        ]);
+    }
+    rows
+}
+
+fn set(rows: &mut [Value], key: &str, value: &Value) {
+    for row in rows.iter_mut().filter(|row| row["parameterId"] == key) {
+        row["value"] = value.clone();
+    }
+}
+
+fn refused(kind: &str, rows: Vec<Value>, label: &str) {
+    let result = review::decode(&bundle(kind, rows));
+    assert_ne!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "sheet_metal",
+        "{label}"
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| matches!(
+            loss.code.to_string().as_str(),
+            "onshape/sheet-metal.form-native" | "onshape/history.design-operation-unresolved"
+        )),
+        "{label}"
+    );
+}
+
+#[test]
+fn filleted_corner_break_states_a_round_with_its_radius() {
+    assert_bindings("sheetMetalCornerBreak", corner_break("FILLET"), 1);
+    let result = review::decode(&bundle("sheetMetalCornerBreak", corner_break("FILLET")));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    let value = &operation["value"]["kind"];
+    assert_eq!(value["kind"], "break_corner");
+    assert_eq!(value["value"]["shape"]["kind"], "round");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.parameter-not-projected"));
+}
+
+#[test]
+fn equal_offset_corner_break_states_a_chamfer_with_its_leg() {
+    assert_bindings("sheetMetalCornerBreak", corner_break("CHAMFER"), 1);
+    let result = review::decode(&bundle("sheetMetalCornerBreak", corner_break("CHAMFER")));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(
+        operation["value"]["kind"]["value"]["shape"]["kind"],
+        "chamfer"
+    );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.parameter-not-projected"));
+}
+
+#[test]
+fn corner_break_forms_without_an_ir_shape_refuse() {
+    let mut cases: Vec<(&str, Vec<Value>)> = Vec::new();
+    for (key, value) in [
+        ("crossSection", json!("CONIC")),
+        ("blendControlType", json!("WIDTH")),
+        ("isAsymmetric", json!(true)),
+        ("allowEdgeOverflow", json!(true)),
+    ] {
+        let mut rows = corner_break("FILLET");
+        set(&mut rows, key, &value);
+        cases.push((key, rows));
+    }
+    for (key, value) in [
+        ("chamferType", json!("TWO_OFFSETS")),
+        ("chamferType", json!("OFFSET_ANGLE")),
+        ("chamferMethod", json!("APEX_RANGE")),
+    ] {
+        let mut rows = corner_break("CHAMFER");
+        set(&mut rows, key, &value);
+        cases.push((key, rows));
+    }
+    let mut unknown = corner_break("FILLET");
+    set(&mut unknown, "blendType", &json!("OTHER"));
+    cases.push(("blendType", unknown));
+    for (label, rows) in cases {
+        refused("sheetMetalCornerBreak", rows, label);
+    }
+}
+
+fn unfold() -> Vec<Value> {
+    vec![
+        selection("holdEntity"),
+        selection("partToUnfold"),
+        json!({"parameterId":"unfoldAll","value":true}),
+    ]
+}
+
+#[test]
+fn unfold_all_states_every_bend_about_the_held_face() {
+    let result = review::decode(&bundle("sheetMetalUnfold", unfold()));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    let value = &operation["value"]["kind"];
+    assert_eq!(value["kind"], "unfold");
+    assert_eq!(value["value"]["bends"]["kind"], "all");
+    assert!(value["value"]["fixed"].is_object());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(
+            |loss| loss.code.to_string() == "onshape/history.parameter-not-projected"
+                && loss.message.contains("partToUnfold")
+        ));
+}
+
+#[test]
+fn unfold_without_all_bends_or_held_face_refuses() {
+    let mut selected = unfold();
+    set(&mut selected, "unfoldAll", &json!(false));
+    refused("sheetMetalUnfold", selected, "unfoldAll false");
+    let mut absent = unfold();
+    absent.retain(|row| row["parameterId"] != "unfoldAll");
+    refused("sheetMetalUnfold", absent, "unfoldAll absent");
+    let mut free = unfold();
+    free.retain(|row| row["parameterId"] != "holdEntity");
+    refused("sheetMetalUnfold", free, "holdEntity absent");
+}
+
+#[test]
+fn refold_states_the_selected_bends() {
+    let result = review::decode(&bundle("sheetMetalRefold", vec![selection("toRefold")]));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    let value = &operation["value"]["kind"];
+    assert_eq!(value["kind"], "refold");
+    assert_eq!(value["value"]["bends"]["kind"], "selected");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.parameter-not-projected"));
+}
+
+#[test]
+fn refold_without_a_selection_refuses() {
+    refused("sheetMetalRefold", Vec::new(), "toRefold absent");
+    refused(
+        "sheetMetalRefold",
+        vec![json!({"parameterId":"toRefold","queries":[]})],
+        "toRefold empty",
+    );
+}

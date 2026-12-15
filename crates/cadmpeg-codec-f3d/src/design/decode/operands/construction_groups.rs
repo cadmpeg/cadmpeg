@@ -7,6 +7,7 @@ use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::container::ContainerScan;
+use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
     extrude_marked_reference_slots, is_class_296_two_sided_to_faces_scope,
 };
@@ -40,6 +41,8 @@ use crate::records::topology::extrude_selection::{DesignExtrudeFaceEncoding, Des
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -106,6 +109,7 @@ pub(crate) fn decode_construction_operand_groups(
             || matches!(
                 scope.kind(),
                 crate::records::feature::scope::DesignFeatureKind::BaseFlange
+                    | crate::records::feature::scope::DesignFeatureKind::ContourFlange
                     | crate::records::feature::scope::DesignFeatureKind::Bend
                     | crate::records::feature::scope::DesignFeatureKind::EdgeFlange
                     | crate::records::feature::scope::DesignFeatureKind::Hem
@@ -760,6 +764,7 @@ pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
@@ -807,18 +812,35 @@ pub(crate) fn bind_construction_operand_trailing_records(
                 trailing_flags.push(flag);
             }
         }
-        group
-            .frame
-            .try_set_trailing_transforms(trailing_transforms)
-            .map_err(CodecError::Malformed)?;
-        group
-            .frame
-            .try_set_trailing_dual_transforms(trailing_dual_transforms)
-            .map_err(CodecError::Malformed)?;
-        group
-            .frame
-            .try_set_trailing_flags(trailing_flags)
-            .map_err(CodecError::Malformed)?;
+        let group_record = DesignRecord::entity(&entry.name, group.record_index);
+        let group_record = usize::try_from(group.byte_offset)
+            .ok()
+            .map_or(group_record, |offset| group_record.at(offset));
+        let bind_trailing = (|| -> Result<(), CodecError> {
+            group
+                .frame
+                .try_set_trailing_transforms(trailing_transforms)
+                .map_err(CodecError::Malformed)?;
+            group
+                .frame
+                .try_set_trailing_dual_transforms(trailing_dual_transforms)
+                .map_err(CodecError::Malformed)?;
+            group
+                .frame
+                .try_set_trailing_flags(trailing_flags)
+                .map_err(CodecError::Malformed)?;
+            Ok(())
+        })();
+        recover(
+            bind_trailing,
+            losses,
+            Cause::Unreadable,
+            group_record,
+            format_args!(
+                "Construction operand group {} in {}",
+                group.record_index, entry.name
+            ),
+        )?;
     }
     Ok(())
 }
@@ -855,6 +877,7 @@ pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let headers = indexed_operand_headers(headers);
     for group in groups {
@@ -881,10 +904,23 @@ pub(crate) fn bind_construction_operand_paths(
                 auxiliary_paths.push(path);
             }
         }
-        group
-            .frame
-            .try_set_auxiliary_paths(auxiliary_paths)
-            .map_err(CodecError::Malformed)?;
+        let group_record = DesignRecord::entity(&entry.name, group.record_index);
+        let group_record = usize::try_from(group.byte_offset)
+            .ok()
+            .map_or(group_record, |offset| group_record.at(offset));
+        recover(
+            group
+                .frame
+                .try_set_auxiliary_paths(auxiliary_paths)
+                .map_err(CodecError::Malformed),
+            losses,
+            Cause::Unreadable,
+            group_record,
+            format_args!(
+                "Construction operand group {} in {}",
+                group.record_index, entry.name
+            ),
+        )?;
     }
     Ok(())
 }

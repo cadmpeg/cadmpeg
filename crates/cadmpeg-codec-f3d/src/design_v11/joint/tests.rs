@@ -1526,6 +1526,7 @@ fn a_joint_without_a_joint_feature_is_named() {
     );
 }
 
+mod geometric_relationship;
 mod motion_suppression;
 mod projection;
 

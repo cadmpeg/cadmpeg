@@ -4,8 +4,8 @@
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
     target::{Catalog, DialectFree, ResolvedWrite},
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeError, EncodeInput, Encoder,
-    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EditSupport, EncodeError, EncodeInput,
+    Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
@@ -90,6 +90,7 @@ impl EncoderBackend for PerFileEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -368,6 +369,7 @@ impl EncoderBackend for HeldRecordsEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -520,6 +522,7 @@ impl EncoderBackend for PlannedDocuments {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -811,6 +814,7 @@ impl EncoderBackend for PerFileCatalogEncoder {
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -1243,6 +1247,7 @@ impl EncoderBackend for EditedEncoder {
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

@@ -67,6 +67,20 @@ pub(crate) struct Plane {
     pub(crate) face: Option<PlaneFace>,
     /// The id of the history record that owns the face it names.
     pub(crate) face_owner: Option<String>,
+    /// How the frame of a plane-data object written as a class token reads.
+    pub(crate) frame_form: PlaneDataForm,
+}
+
+/// How the frame of a plane-data object written as a class token reads
+/// (`sldprt.md` §2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PlaneDataForm {
+    /// Every form that reads at the token gives the frame.
+    #[default]
+    Agreed,
+    /// The 121-byte matrix form and the 97-byte fixed form read different
+    /// frames, and the matrix frame owns the fixed form's bytes.
+    MatrixAssumed,
 }
 
 /// A face that the object of a reference plane names, in the lane `lane` at
@@ -176,6 +190,34 @@ impl OffsetSideReport {
 }
 
 impl Datums {
+    /// The loss of the reference planes whose frame is the matrix reading of
+    /// a token-written plane-data object that the fixed form reads otherwise.
+    pub(crate) fn plane_form_losses(&self) -> Vec<LossNote> {
+        let mut planes = self
+            .planes
+            .iter()
+            .filter(|(_, plane)| plane.frame_form == PlaneDataForm::MatrixAssumed)
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>();
+        if planes.is_empty() {
+            return Vec::new();
+        }
+        planes.sort_unstable();
+        let mut named = crate::loss::NamedCount::default();
+        for plane in planes {
+            named.push(plane);
+        }
+        vec![
+            crate::loss::SldprtLossCode::FeaturePlaneDataMatrixFormAssumed.note(format!(
+                "{} reference plane(s) ({named}) store a plane-data object written as a class \
+                 token whose bytes read as a 121-byte matrix frame and as a 97-byte fixed frame \
+                 with different axes; each plane takes the matrix frame, which owns the bytes \
+                 that the fixed form reads.",
+                named.count(),
+            )),
+        ]
+    }
+
     /// The datums that `lanes` store. `length_unit` is the unit the part
     /// states, in which a bare `D1` display reads.
     pub(crate) fn read(

@@ -780,6 +780,16 @@ retained independently of the knot, derivative, and active-interval lanes.
 
 Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store `<support_ref> 00 00 <degree:u32le> <nknots:u32le> <knot_marker> <knots:f64le[nknots]> <mult_mode> <poles:f64le[2*pole_count]>`, where `degree` is `1`, `3`, or `5` and `2 <= nknots <= 4096`. `knot_marker` is `0x04` or `0x00 <flag:u32le>`, and `knots` are strictly increasing. `mult_mode` is `0x01` (clamped interior multiplicity `3` for degree `5` when `nknots > 2` and `1` for degrees `1` and `3` or `nknots == 2`, with endpoint multiplicity `degree + 1`) or `0x00 <multiplicities:u32le[nknots]>` (explicit positive multiplicities up to `degree + 1` where `pole_count = sum(multiplicities) - degree - 1 > degree`). Compact class-`0x21` (`0x1a`, `0x3a`, `0x1e`, and `0x3e`) pcurves store `<support_ref> <form:0x1a|0x3a|0x1e|0x3e> [span_count:compact] <chord_len:f64le> <degree:compact(1..=5)> <nknots:compact(2..=4096)> <marker> <knots:f64le[nknots]> [mults:compact[nknots]] <poles:f64le[2*pole_count]> [trailing:4n+1]`. Forms `0x1e` and `0x3e` are single-span encodings that omit `span_count` (implying `span_count == 1`); forms `0x1a` and `0x3a` store `<span_count:compact>`. Non-extended forms (`0x1a` and `0x1e`) require `span_count == nknots - 1` (so `nknots == 2` for `0x1e`), accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities), and store no trailing byte. Extended forms (`0x3a` and `0x3e`) admit `1 <= span_count < nknots`, markers `0x0c` or `0x08 <extra:compact>` (implicit multiplicities) or `0x04` or `0x00 <extra:compact>` (explicit `compact` multiplicities), and one trailing `4n+1` byte. With implicit multiplicities, endpoint multiplicity is `degree + 1` and interior multiplicity (when `nknots > 2`) is `1` for degrees `1..=3` and `3` for degree `5` (multi-span degree `4` requires explicit multiplicities). With explicit multiplicities (`0x04` or `0x00`), each stored `compact` multiplicity lies in `1..=degree + 1` with `pole_count = sum(multiplicities) - degree - 1 > degree`.
 
+The extended single-span form `0x7e` stores degree 5, one active knot span,
+implicit endpoint multiplicity 6 and interior multiplicity 3, a trailing-span
+count, and one compact terminal control. Marker `0c` supplies zero leading
+spans; `08 <leading:compact>` supplies the leading-span count. Leading,
+active and trailing spans exhaust the stored distinct knot intervals. The
+terminal control is 1 in the ordinary form. A padded form with at least one
+leading or trailing interval carries terminal control 2. Its control role
+remains unassigned; see PT-01.
+
+
 Class-`0x20` (`A_20` and `B_20`) `u32le`-headed quintic UV jet pcurves store `<support_ref> <degree:u32le> <nknots:u32le> <knot_marker> <knots:f64le[nknots]> 01 <nknots2:u16le> <lane_flag:u16le> <u,v,du,dv:f64le[4*nknots]> 01 00 <d2u,d2v:f64le[2*nknots]>`, where `degree == 5`, `2 <= nknots <= 4096`, `knot_marker` is `0x04` or `0x00 <flag:u32le>`, `knots` are strictly increasing, `nknots2 == nknots`, and marker `01 00` precedes the second-derivative lanes. An optional 18-byte `fe ff` range tail appends `<t0:f64le> <t1:f64le> fe ff` with `t0 < t1` after the second derivatives; an empty tail selects `[knots[0], knots[nknots-1]]`.
 
 A `b2 03 18` UV line pcurve with a one-byte `support_ref` and marker `00 00` has a fixed 51-byte payload `<support_ref:u8> <marker:00 00> <u0:f64le> <v0:f64le> <du:f64le> <dv:f64le> <t0:f64le> <t1:f64le>` with `t0 < t1`, defining `(u(t), v(t)) = (u0 + t*du, v0 + t*dv)` on `[t0, t1]`.
@@ -1070,7 +1080,10 @@ index independently of the compact arc-number base.
 For compact arc tags, the first active span follows the leading
 extrapolation sites when their stored count equals the number of negative
 knots preceding a zero knot. The compact span index includes that leading
-count. The scalar remains local to the selected span.
+count. The scalar remains local to the selected span. A zero arc number
+selects a leading extrapolation span when the adjusted index is nonnegative.
+For encoded arc number `a`, first active arc `b`, and leading span count `e`,
+the distinct-knot index is `a + e - b`.
 
 The following incidence tails preserve separate parameter gauges for each
 referenced curve. Lane indices are zero-based.
@@ -1134,7 +1147,7 @@ stores origin XYZ and uses the implicit positive X and Y directions for
 U and V. Both selectors store no bounds. The latter ends after the origin
 and stores no direction fields. Selector `08 68 1d` stores origin XYZ
 followed by V's signed Y component; U is positive X. The stored component
-has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
+has magnitude one. This selector stores no bounds and ends after the signed V component. Selector `d4 a0` stores origin XYZ, U's X and Z
 components, and the four increasing bounds. U's Y component is zero.
 In the 74-byte `d4 a0` form, mask bit `80` supplies V's positive unit Y
 component. The 82-byte `d4 a0` form stores V's signed Y component between
@@ -1180,6 +1193,12 @@ Its basis uses `P(U)` as the origin and adds the stored signed distance
 along the unit normal of the ruled chart. The outer class-`30` reference
 confirms the U and V intervals of the cached result. The guide knot interval remains the offset chart's U domain.
 
+The outer-loop numeric tail supplies the trimmed face's parameter rectangle
+and model-space bounds. Its parameter rectangle can exceed the cached
+result's V interval. The face rectangle selects the ruled face window when
+its U interval lies within the guide knot interval and the shared shell
+boundary fits both the selected chart and the outer-loop model bounds.
+
 An A-family class-`34` carrier followed by four contiguous B-family class-`18` records owns those four parameter-space sides. Each side header is a positive compact integer. Its operand is the sum of the header integers from the first side through that side. Their controls include the tuple and line forms above. The explicit direction is axis-aligned and unit within `1e-12`. Two sides have constant U and two have constant V. Their fixed coordinates define the carrier rectangle, and each side interval intersects the other axis's rectangle interval. A side interval can cover part of a rectangle side.
 
 - **`b2 03 37`** stores a compact-int persistent-tag reference list followed by f64 `1.0`; its payload length is `0x22`, `0x24`, or `0x26`.
@@ -1205,6 +1224,15 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 | `+12` | `bytes[2]` | construction terminal `01 05` |
 
 Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
+
+A reference-closed eight-reference form uses the same framing and tail offsets.
+Reference zero names an A-family class-`32` extended rolling carrier whose
+explicit V end equals its chart V end. The next seven targets, in order, are
+`B:30|B:37`, `A:34`, `A:20|B:20`, `A:20|B:20`, `A:15`, `B:48`, and `A:48`.
+Each reference resolves in the construction's allocation scope. The controls
+at tail offsets `+2` and `+3` each store `03` or `05`. The carrier reference
+can cross other records. The control meanings and the geometric roles of
+the remaining references stay unassigned; see RC-01.
 
 The eight-reference spherical construction selects a `B:2a` carrier as its
 first reference. Its tail is
@@ -1291,8 +1319,8 @@ Increasing allocation references are followed by `00`, exactly
 bit `4+i` is the member orientation, with one denoting forward in the native
 rolling-ball chart. In this group, owned-child and tagged references count
 forward from the end of their frame's allocation. Width-coded and compact
-backward references count backward from its start. A reference must select
-an allocation start.
+backward references count backward from its start. In the forward-only
+partition form, each roster member reference selects an allocation start.
 
 A governing sheet root belongs to its complete logical record source. Its
 allocation header and payload can span physical extents. Allocation counts
@@ -1318,6 +1346,9 @@ An adjacent class-`61` sheet roster can mix these forward references with
 backward references. Its count has the same compact and A-family forms.
 Its packed control is `3`, and its references select distinct class-`5f`
 frames in occurrence order through the allocation-end address rules above.
+A governing sheet group with a forward roster owns the listed class-`5f`
+frames. Member supports can occur before and within the group in the
+complete logical run.
 The contiguous allocation run admits `a8` A-family and `b5` B-family frames
 with a four-byte header token `0c <width:u24le>` and positive increment (`width > 0`).
 In an object-stream `a8` or `b5` frame, the four header-token bytes store
@@ -1445,7 +1476,9 @@ Its first control can differ from `0d`, and its remaining controls can differ fr
 - `b5 03 18` (analytic line pcurve): mode `01` payload `81 surface_ref 01 <u0:f64le> <v0:f64le> <du:f64le> <dv:f64le> <t0:f64le> <t1:f64le>` defines `P(t) = (u0,v0) + t(du,dv)`. Mode `05` payload `81 surface_ref 05 <u:f64le> <v0:f64le> <v1:f64le>` defines the isoparametric line from `(u,v0)` to `(u,v1)`. Mode `09` payload `81 surface_ref 09 <v:f64le> <u0:f64le> <u1:f64le>` defines the transverse isoparametric line from `(u0,v)` to `(u1,v)`. Intervals are increasing. The equivalent clamped B-spline has degree 1, endpoint knots with multiplicities `[2,2]`, and endpoint poles equal to the interval endpoints.
 - `b5 03 19` (analytic circle pcurve): payload `81 surface_ref <center_u:f64le> <center_v:f64le> 05 05 <radius:f64le> <t0:f64le> <t1:f64le> <orientation:f64le> <phase:f64le>`, with positive radius, increasing arc-length interval, and `orientation` equal to `-1` or `+1`. Every scalar is finite. Its angle is `orientation*t/radius`. The stored `phase` does not rotate the UV circle. Split the interval into angular spans of at most π/2; each span is an exact rational quadratic with middle weight `cos(Δangle/2)`, while its knots remain in the stored arc-length parameter.
 - `b5 03 1a/1d` (conic pcurves): both begin `81 surface_ref`. Class `1a` then stores `center_u:f64le center_v:f64le 05 05 diameter_u:f64le diameter_v:f64le conjugate_angle:f64le parameter_start:f64le parameter_end:f64le orientation:f64le period:f64le`. Every scalar is finite. The support reference binds the record to its loop surface. Class `1a` requires a nonzero diameter vector, `conjugate_angle = π/2`, `orientation ∈ {-1,1}`, `parameter_start < parameter_end`, and `period = π hypot(diameter_u, diameter_v)`. Its radius is half the diameter-vector length, its zero-station direction is the normalized diameter vector, and station `s` has angle `orientation 2πs/period`. This curve is an exact rational quadratic arc over the stored parameter interval.
+- When an omitted cylinder-line coordinate admits both the carrier-bound and zero-origin interpretations, ring closure alone does not select the bound-derived interpretation. Candidate joins must stay within the retained finite line intervals, allowing only the existing 0.001 mm fitting tolerance. Measure interval excess using unwrapped circumferential arc length and axial displacement, so an extra revolution cannot appear coincident. Explicit native station readings can extend those intervals before fitting. An already resolved lower-coordinate value remains valid when restoring the four-sided cylinder trim; contradictory upper or axial sides still refuse restoration.
 - A sphere class-`1d` pcurve stores `u_min:f64le u_max:f64le v_min:f64le v_max:f64le 05 81 chart_shift:f64le direction:f64le zero:f64le 1d chart_scale:f64le slope:f64le reciprocal_scale:f64le phase:f64le zero:f64le`. `direction ∈ {-1,1}`, `reciprocal_scale = -direction/chart_scale`, and both zero fields are zero. `chart_scale` equals the sphere carrier's construction radius and may differ from its geometric radius. Its length-valued chart bounds satisfy `chart_scale·azimuth_min ≤ u_min < u_max ≤ chart_scale·azimuth_max` within `1e-12·max(1,|chart_scale·azimuth_min|,|chart_scale·azimuth_max|,|u_min|,|u_max|)`, while `[v_min,v_max] = [chart_origin,chart_origin + 2π chart_scale]` exactly. Native station `s ∈ [u_min,u_max]` maps to `azimuth = s/chart_scale` and principal-branch `latitude = atan(slope·cos(azimuth − geometric_phase))`, where `geometric_phase = chart_shift/chart_scale + phase`. This analytic pcurve lifts to a great circle at the sphere carrier's geometric radius. Its chart-bound stations provide the loop endpoint loci, and its native stations provide the corresponding class-`06` incidence loci.
+- An equator-reflected sphere class-`1d` pcurve stores the same four chart bounds, followed by two coordinate expressions. Each expression begins with the 27-byte coordinate selector `41 11 82 a:f64le b:f64le c:f64le`. The U selector is `(a,b,c)=(1,0,0)`, and the V selector is `(0,-1,0)`. Each selector is followed by the complete `41 05 81` affine expression and `41 1d` circle expression of the principal-branch form. The two copies of these inner expressions are byte-identical. The affine expression maps intrinsic station `t` to chart coordinate `U = chart_shift + direction·t`. Incidence stations and parameter-map intervals use `t`; the first stored bound pair uses `U`. Inverting the affine expression gives the intrinsic interval, with endpoint order reversed when `direction = -1`. The latitude is `−atan(slope·cos(reciprocal_scale·t + phase))`, and the length-valued V coordinate is that latitude times `chart_scale`. The complete second expression exhausts the payload.
 - `b5 03 2e` (freeform surface alias): the complete payload is either one reference token or cardinality `81` followed by one reference token, naming an `a8 03 34` freeform surface. The alias and target identify the same surface carrier and parameter chart.
 - `b5 03 38` (surface-chart alias): the complete payload is `81 surface_ref 05 05 09`. The alias and target identify the same surface carrier and parameter chart.
 - `b5 03 2c` (extrusion surface): payload `81 directrix_ref <direction:3f64le> <u0:f64le> <u1:f64le> <u_scale:f64le> <u_origin:f64le> <tail0:f64le> <tail1:f64le> <control0:u8> <control1:u8>`. `direction` is unit length, `u0<u1`, `u_scale=1`, and `u_origin=0`. The controls are `05 05`, `05 11`, `05 15`, `05 19`, `01 09`, `01 15`, or `control0` is `01` or `05` and `control1` is `29`. For every direct chart, `[tail0,tail1]` is an increasing V interval and the native chart is `directrix(V) + U·direction`; the V interval lies inside the directrix's solved parameter range. Endpoint containment admits binary64 roundoff up to `64·ε·max(1, |directrix bounds|, |V bounds|)`. A class-`24` directrix backed by an `a8 03 21` jet may instead use a translated parameter origin when its interval span and the class-`2c` V span agree with the class-`21` positive tail span within `64·ε·max(1, |span values|)`. Controls `05 11` select a four-to-one affine chart: the class-`24` interval contains exactly four consecutive knot spans, every span and the class-`2c` V interval equal the positive tail span within that tolerance, and directrix station is `t0 + 4·(V-v0)`. Controls `05 15` and `05 19` select the terminal span of a direct class-`20` pcurve having exactly five and six knot spans respectively. The pcurve's native range equals its first and last knots, the terminal knot span and class-`2c` V span agree within that tolerance, and directrix station is `k[n−1] + V−v0`. Controls `01 09` and `01 15` store two finite limits with separate source-knot origins instead of V bounds. They select a class-`14` planar-offset directrix backed by a class-`24` wrapper and an `a8 03 21` pcurve. Let the increasing distinct source knots be `K`, the wrapper and class-`14` source interval be `[K_i,K_j]`, and the class-`14` result interval be `[R0,R1]`. The inclusive source-knot count `j−i+1` is two for `01 09` and five for `01 15`. Both flanking knots exist and `K_(i−1)<R0<K_i<K_j<R1<K_(j+1)`. The stored limits are bit-identical to `tail0=R0−K_(i−1)` and `tail1=R1−K_j`; their numerical order has no invariant. The result interval is the extrusion V interval. The extrusion exists only when at least one class-`30` kind-`21` construction names it and every such construction agrees: its source extrusion and the class-`14` source directrix identity agree, the signed distances and plane-normal directions agree, and the class-`30` bound pairs equal the class-`14` result interval and stored class-`2c` U interval. The class-`14` source interval maps affinely onto its result interval. Affine reparameterization changes knots or line origin and direction without changing the geometric locus.

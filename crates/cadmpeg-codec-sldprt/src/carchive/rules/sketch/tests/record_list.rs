@@ -13,6 +13,22 @@ fn probe<T>(
     (result, reader.p)
 }
 
+/// Asserts that `result` is the refusal `message`, which a rule may follow
+/// with the stream position where it refused.
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(result: &Result<T, Stop>, message: &str) {
+    let Err(Stop::Bad(refusal)) = result else {
+        panic!("{result:?} is not the refusal {message:?}");
+    };
+    let position = refusal
+        .strip_prefix(message)
+        .map(|rest| rest.strip_prefix(" at +").unwrap_or(rest));
+    assert!(
+        position.is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit())),
+        "{refusal:?} is not the refusal {message:?}"
+    );
+}
+
 fn curve(kind: u16) -> Vec<u8> {
     let mut bytes = line_bytes(8, [2, 3]);
     bytes.truncate(bytes.len() - 12);
@@ -49,21 +65,18 @@ fn stream(records: &[u8], zeros: usize) -> Vec<u8> {
 
 fn reaches_dimensions(bytes: &[u8]) {
     let (result, position) = probe(bytes, sketch);
-    assert_eq!(
-        result,
-        Err(Stop::Bad("dimension group: not a dimension".into()))
-    );
+    assert_refused(&result, "dimension group: not a dimension");
     assert_eq!(position, bytes.len() - 2);
 }
 
 #[test]
 fn record_list_reads_lines_arcs_and_ellipses_with_each_trailer() {
     for (kind, lengths) in [
-        (0, &[36, 34, 22, 24][..]),
-        (1, &[22, 24][..]),
-        (0xffff, &[22, 24][..]),
-        (3, &[20, 24, 22][..]),
-        (4, &[20, 24, 22][..]),
+        (0, &[36, 34, 22, 24, 18][..]),
+        (1, &[22, 24, 18][..]),
+        (0xffff, &[22, 24, 18][..]),
+        (3, &[20, 24, 22, 18][..]),
+        (4, &[20, 24, 22, 18][..]),
     ] {
         for &zeros in lengths {
             reaches_dimensions(&stream(&curve(kind), zeros));
@@ -81,6 +94,8 @@ fn record_list_skips_each_lead_before_the_next_curve() {
         vec![0; 12],
         vec![0, 0, 1, 0, 7, 0, 0, 0, 1, 0, 0, 0],
         vec![0, 0, 2, 0, 7, 0, 0, 0, 1, 0, 0, 0],
+        vec![0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+        vec![0, 0, 4, 0, 7, 0, 0, 0, 1, 0, 0, 0],
         vec![0, 0, 7, 0, 0, 0, 1, 0, 7, 0, 0, 0, 1, 0, 0, 0],
         vec![
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0,
@@ -98,22 +113,23 @@ fn record_list_skips_each_lead_before_the_next_curve() {
 fn record_list_refuses_invalid_leads_and_trailers() {
     for lead in [
         vec![0, 0, 1, 0],
-        vec![0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+        vec![0, 0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 0],
         vec![1, 0],
         vec![0; 3],
     ] {
-        let mut records = lead;
+        let mut records = lead.clone();
         records.extend(curve(0));
-        assert_eq!(
-            probe(&stream(&records, 36), sketch).0,
-            Err(Stop::Bad("sketch list trailer".into()))
+        let (result, _) = probe(&stream(&records, 36), sketch);
+        assert!(
+            matches!(&result, Err(Stop::Bad(m)) if m.starts_with("sketch list trailer")),
+            "{lead:?}: {result:?}"
         );
     }
     for kind in [0, 1, 3] {
-        for zeros in [0, 18, 19] {
-            assert_eq!(
-                probe(&stream(&curve(kind), zeros), sketch).0,
-                Err(Stop::Bad("sketch list trailer".into()))
+        for zeros in [0, 19] {
+            assert_refused(
+                &probe(&stream(&curve(kind), zeros), sketch).0,
+                "sketch list trailer",
             );
         }
     }
@@ -121,14 +137,14 @@ fn record_list_refuses_invalid_leads_and_trailers() {
 
 #[test]
 fn trailer_probe_requires_a_tag_or_three_zero_counts() {
-    for tag in [0x8000_u16, 0xffff, 0x8001] {
+    for tag in [0x8000_u16, 0xffff, 0x8001, 0x7fff] {
         let mut bytes = vec![1, 0];
         bytes.extend_from_slice(&tag.to_le_bytes());
         assert_eq!(probe(&bytes, |r| okat(r, 0)).0, Ok(true));
     }
     for bytes in [
         vec![1, 0, 0, 0],
-        vec![1, 0, 0xff, 0x7f],
+        vec![1, 0, 0xfe, 0x7f],
         vec![0, 0, 1, 0, 0, 0],
         vec![0, 0, 0, 0, 1, 0],
         vec![0, 0],
@@ -153,7 +169,7 @@ fn record_head_refuses_each_fixed_field_and_truncation() {
     ] {
         let mut invalid = bytes.clone();
         invalid[offset] ^= 1;
-        assert_eq!(probe(&invalid, rhead).0, Err(Stop::Bad(message.into())));
+        assert_refused(&probe(&invalid, rhead).0, message);
     }
     let mut invalid = bytes.clone();
     invalid[21] = 1;
@@ -177,10 +193,7 @@ fn record_list_propagates_curve_refusals() {
         } else {
             bytes[offset] = value;
         }
-        assert_eq!(
-            probe(&stream(&bytes, 36), sketch).0,
-            Err(Stop::Bad(message.into()))
-        );
+        assert_refused(&probe(&stream(&bytes, 36), sketch).0, message);
     }
 }
 
@@ -238,8 +251,27 @@ fn record_list_refuses_each_lead_guard_mismatch() {
         (vec![0; 4], vec![(0, 0), (2, 1)]),
         (
             vec![0, 0, 1, 0, 7, 0, 0, 0, 1, 0, 0, 0],
-            vec![(0, 1), (2, 3), (3, 1)],
+            vec![(0, 1), (2, 5), (3, 1)],
         ),
+    ] {
+        for (offset, value) in fields {
+            let mut records = lead.clone();
+            records[offset] = value;
+            records.extend(curve(0));
+            let (result, _) = probe(&stream(&records, 36), sketch);
+            assert!(
+                matches!(&result, Err(Stop::Bad(m)) if m.starts_with("sketch list trailer")),
+                "{lead:?} {offset}: {result:?}"
+            );
+        }
+    }
+}
+
+/// Sixteen or more bytes of u16 words below `0x8000` before the first record
+/// are a lead whatever their values.
+#[test]
+fn record_list_skips_a_long_lead_of_small_words_before_the_first_curve() {
+    for (lead, fields) in [
         (
             vec![0, 0, 7, 0, 0, 0, 1, 0, 7, 0, 0, 0, 1, 0, 0, 0],
             vec![(0, 1), (4, 1), (7, 1)],
@@ -255,11 +287,7 @@ fn record_list_refuses_each_lead_guard_mismatch() {
             let mut records = lead.clone();
             records[offset] = value;
             records.extend(curve(0));
-            assert_eq!(
-                probe(&stream(&records, 36), sketch).0,
-                Err(Stop::Bad("sketch list trailer".into())),
-                "lead {lead:?}, offset {offset}"
-            );
+            reaches_dimensions(&stream(&records, 36));
         }
     }
 }
@@ -281,15 +309,9 @@ fn ellipse_trailer_refuses_nonzero_bytes_and_invalid_group_tags() {
     for offset in [0, 9, 19] {
         let mut bytes = stream(&records, 20);
         bytes[18 + records.len() + offset] = 3;
-        assert_eq!(
-            probe(&bytes, sketch).0,
-            Err(Stop::Bad("sketch list trailer".into()))
-        );
+        assert_refused(&probe(&bytes, sketch).0, "sketch list trailer");
     }
     let mut bytes = stream(&records, 20);
     *bytes.last_mut().expect("group tag") = 0;
-    assert_eq!(
-        probe(&bytes, sketch).0,
-        Err(Stop::Bad("sketch list trailer".into()))
-    );
+    assert_refused(&probe(&bytes, sketch).0, "sketch list trailer");
 }

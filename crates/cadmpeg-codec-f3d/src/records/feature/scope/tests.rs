@@ -254,16 +254,21 @@ fn work_plane_input_selections_round_trip_through_the_borrowed_writer() {
             reference: None,
             work_plane_construction: None,
             input_selections: Some(vec![
-                super::DesignWorkPlaneInputSelection {
+                super::DesignWorkPlaneInput::Entity(super::DesignWorkPlaneInputSelection {
                     record_index: 7,
                     primary_identity: 12,
                     primary_identity_offset: 90,
-                },
-                super::DesignWorkPlaneInputSelection {
+                }),
+                super::DesignWorkPlaneInput::Entity(super::DesignWorkPlaneInputSelection {
                     record_index: 11,
                     primary_identity: 16,
                     primary_identity_offset: 140,
-                },
+                }),
+                super::DesignWorkPlaneInput::Recipe(super::DesignWorkPlaneRecipeInput {
+                    record_index: 15,
+                    recipe_id: "f3d:Design/BulkStream.dat:construction-recipe#300".to_owned(),
+                    recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
+                }),
             ]),
         })),
         1,
@@ -275,8 +280,19 @@ fn work_plane_input_selections_round_trip_through_the_borrowed_writer() {
         wire["work_plane_input_selections"][1]["primary_identity"],
         cadmpeg_core::json!(16)
     );
+    assert_eq!(
+        wire["work_plane_input_selections"][2],
+        cadmpeg_core::json!({
+            "record_index": 15,
+            "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#300",
+            "recipe_kind": "face"
+        })
+    );
     let restored: super::DesignParameterScope = json::from_value(wire.clone()).unwrap();
     assert_eq!(restored, scope);
+    let mut mixed = wire.clone();
+    mixed["work_plane_input_selections"][2]["primary_identity"] = cadmpeg_core::json!(16);
+    assert!(json::from_value::<super::DesignParameterScope>(mixed).is_err());
     let mut orphan = cadmpeg_core::json!({});
     orphan["work_plane_input_selections"] = wire["work_plane_input_selections"].clone();
     assert!(json::from_value::<Probe>(orphan).is_err());

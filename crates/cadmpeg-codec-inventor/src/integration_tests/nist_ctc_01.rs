@@ -82,7 +82,7 @@ fn nist_ctc_01_transfers_its_annotations() {
 fn native_sketch_relation_operands(result: &DecodeResult) {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::design::ops::sketch::{AngleOperands, Operand, SketchRelation};
     use cadmpeg_ir::design::options::NativeOption;
     let ir = result.ir();
     let namespace = ir.native.namespace("inventor").expect("native namespace");
@@ -94,12 +94,19 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
         .expect("native entities");
     let mut checked = false;
     for target in &ir.design.sketch_constraints {
-        let SketchRelation::Native { operands, .. } = &target.relation else {
-            continue;
+        // An angle between two lines is a typed relation whose operands are
+        // the records `first` and `second`; any other two-operand relation
+        // stays native and names its operands in its options.
+        let (operands, typed) = match &target.relation {
+            SketchRelation::Native { operands, .. } if operands.len() == 2 => {
+                (operands.clone(), false)
+            }
+            SketchRelation::Angle {
+                between: AngleOperands::Between(operands),
+                ..
+            } => (operands.to_vec(), true),
+            _ => continue,
         };
-        if operands.len() != 2 {
-            continue;
-        }
         let Some(source) = constraints.iter().find(|source| {
             target
                 .native_ref
@@ -119,20 +126,28 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
                     )
                     .expect("option key")
                 };
-                let NativeOption::Text(Dimension::Literal(field)) =
-                    target.native_options.get(&key("field"))?
-                else {
-                    return None;
+                let field = if typed {
+                    ["first", "second"][position]
+                } else {
+                    let NativeOption::Text(Dimension::Literal(field)) =
+                        target.native_options.get(&key("field"))?
+                    else {
+                        return None;
+                    };
+                    field.as_str()
                 };
-                let NativeOption::Integer(Dimension::Literal(index)) =
-                    target.native_options.get(&key("index"))?
-                else {
-                    return None;
-                };
-                let index = u32::try_from(*index).ok()?;
-                if source_json["kind"][field.as_str()]["index"].as_u64()? != u64::from(index) {
-                    return None;
+                let index = source_json["kind"][field]["index"].as_u64()?;
+                if !typed {
+                    let NativeOption::Integer(Dimension::Literal(stated)) =
+                        target.native_options.get(&key("index"))?
+                    else {
+                        return None;
+                    };
+                    if u64::try_from(*stated).ok()? != index {
+                        return None;
+                    }
                 }
+                let index = u32::try_from(index).ok()?;
                 let raw = entities.iter().find(|entity| {
                     entity.identity.segment_token == source.identity.segment_token
                         && entity.identity.record_ordinal.checked_add(1) == Some(index)
@@ -152,11 +167,11 @@ fn native_sketch_relation_operands(result: &DecodeResult) {
             })
             .collect::<Option<Vec<_>>>();
         if let Some(expected) = expected {
-            assert_eq!(operands, &expected);
+            assert_eq!(operands, expected);
             checked = true;
         }
     }
-    assert!(checked, "a native relation with two matching operands");
+    assert!(checked, "a two-operand relation with matching operands");
 }
 
 fn transfers_dimension_tolerances_and_targets(result: &DecodeResult) {

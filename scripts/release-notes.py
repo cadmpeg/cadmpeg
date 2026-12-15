@@ -79,6 +79,7 @@ AREAS = {
     "sat": "ACIS",
     "asm": "Shape Manager",
     "parasolid": "Parasolid",
+    "xt": "Parasolid",
     "ir": CORE,
     "core": CORE,
     "cli": CORE,

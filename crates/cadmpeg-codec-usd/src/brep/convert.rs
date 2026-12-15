@@ -14,6 +14,9 @@ use super::{
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::portable::Portable;
 
+mod sphere_cap;
+mod torus_band;
+
 /// The largest angle one rational quadratic arc segment spans.
 // resource-cap: MAX_ARC_SEGMENT = N
 const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
@@ -21,6 +24,9 @@ const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
 const BOX_MARGIN: f64 = 1e-6;
 /// Relative difference within which an arc sweep is a full turn.
 const FULL_TURN: f64 = 1e-5;
+/// Turns by which a loop may leave the one-turn domain of its face, for the
+/// rounding of a whole-turn shift.
+const ONE_TURN_FIT: f64 = 1e-12;
 /// The fewest points at which a pcurve is checked against its edge curve.
 const ON_EDGE_SAMPLES: usize = 16;
 /// The position of each check point within its span of a pcurve, away from
@@ -28,7 +34,8 @@ const ON_EDGE_SAMPLES: usize = 16;
 const ON_EDGE_OFFSET: f64 = 0.43;
 /// Gauss-Newton steps of a point projection onto a NURBS surface.
 const PROJECTION_STEPS: usize = 24;
-/// Step of a surface difference quotient, as a share of the domain.
+/// Step of a surface difference quotient, as a share of the domain, used when
+/// exact analytical partials are singular at a pole or knot kink.
 const SURFACE_STEP: f64 = 1e-7;
 /// Relative parameter change at which a projection has converged.
 const PROJECTION_CONVERGED: f64 = 1e-14;
@@ -178,6 +185,13 @@ fn elliptic_arc<const N: usize>(
         weights.push(half.portable_cos());
         points.push(at(pair[1], 1.0));
         weights.push(1.0);
+    }
+    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU {
+        if let Some(first) = points.first().copied() {
+            if let Some(last) = points.last_mut() {
+                *last = first;
+            }
+        }
     }
     let form = if (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU {
         Form::Closed
@@ -380,6 +394,11 @@ fn widen(range: &mut [f64; 2], value: f64) {
 
 const EMPTY: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
+/// Whether `travel` is `turns` whole turns, within [`FULL_TURN`] turns.
+fn whole_turns(travel: f64, turns: f64) -> bool {
+    (travel - turns * std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU
+}
+
 /// The control points of the pcurves of `face`, or `None` when an oriented
 /// edge of the face has none.
 fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
@@ -413,28 +432,51 @@ fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
 /// oriented edge and the turns of each angle.
 type Turns = Vec<(usize, [f64; 2])>;
 
-/// The control points of the exact pcurves of `face` on a surface of
-/// revolution, in record parameters, and the [`Turns`] that join them, or
-/// `None` when an oriented edge has no record pcurve to choose its angle
-/// branches. Each pcurve after the first of a loop is moved by the whole
-/// turns that start it where the one before ends, unless the two meet on
-/// the axis, where the angle has no value.
+/// The exact pcurves of one loop of a face on a surface of revolution, after
+/// the turns that join them.
+struct LoopTrace {
+    /// The oriented edges of the loop.
+    uses: Vec<usize>,
+    /// The record parameters where the first pcurve starts and the last ends.
+    ends: [[f64; 2]; 2],
+    /// The smallest and largest `u` of the control points of the pcurves.
+    u_span: [f64; 2],
+    /// The smallest and largest `v` of the control points of the pcurves.
+    v_span: [f64; 2],
+    /// Whether the loop has a pole: a vertex loop, a pole of the loop, a
+    /// pcurve that starts on the axis, or a loop with no pcurve.
+    pole: bool,
+}
+
+/// The exact pcurves of a face on a surface of revolution: their control
+/// points, the [`Turns`] that join them, and each loop.
+struct Exact {
+    points: Vec<[f64; 2]>,
+    turns: Turns,
+    loops: Vec<LoopTrace>,
+}
+
+/// The exact pcurves of `face` on a surface of revolution, in record
+/// parameters, or `None` when an oriented edge has no record pcurve to
+/// choose its angle branches. Each pcurve after the first of a loop is moved
+/// by the whole turns that start it where the one before ends, unless the
+/// two meet on the axis, where the angle has no value.
 fn exact_points(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Option<(Vec<[f64; 2]>, Turns)> {
+) -> Option<Exact> {
     if !matches!(
         surface.kind,
         SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Sphere | SurfaceKind::Torus
     ) {
         return None;
     }
-    let identity = [ParamMap::Identity, ParamMap::Identity];
     let mut out = Vec::new();
     let mut turns = Vec::new();
+    let mut loops = Vec::new();
     for loop_ in brep
         .faces
         .get(face)?
@@ -443,6 +485,10 @@ fn exact_points(
         .filter_map(|index| brep.loops.get(*index))
     {
         let mut end: Option<[f64; 2]> = None;
+        let mut begin: Option<[f64; 2]> = None;
+        let mut u_span = EMPTY;
+        let mut v_span = EMPTY;
+        let mut pole = loop_.vertex.is_some() || !loop_.poles.is_empty();
         for index in &loop_.oriented_edges {
             let oriented = brep.oriented_edges.get(*index)?;
             let guide = match oriented.pcurve? {
@@ -453,21 +499,26 @@ fn exact_points(
             };
             let curve = converted.nurbs_curves.get(oriented.edge)?;
             let range = converted.edges.get(oriented.edge)?.range;
-            let mut traced = projected_pcurve(
+            let analytic = match brep.edges.get(oriented.edge)?.curve {
+                Some((Catalog::Analytic, index)) => brep.analytic_curves.get(index),
+                _ => None,
+            };
+            let mut samples = projection_bounds(
                 surface,
                 &guide,
                 curve,
                 range,
                 oriented.orientation,
-                &identity,
                 tolerance,
+                analytic,
             )?;
-            let start = *traced.points.first()?;
+            let start = *samples.first()?;
             let first = if oriented.orientation {
                 range[0]
             } else {
                 range[1]
             };
+            pole |= on_axis(surface, evaluate(curve, first)?);
             let shift = match end {
                 Some(end) if !on_axis(surface, evaluate(curve, first)?) => {
                     std::array::from_fn(|axis| {
@@ -482,17 +533,222 @@ fn exact_points(
                 _ => [0.0; 2],
             };
             if shift != [0.0; 2] {
-                traced.points = shifted(&traced.points, shift);
+                samples = shifted(&samples, shift);
                 turns.push((*index, shift));
             }
-            end = traced.points.last().copied();
-            out.extend(traced.points);
+            end = samples.last().copied();
+            begin = begin.or(samples.first().copied());
+            for point in &samples {
+                widen(&mut u_span, point[0]);
+                widen(&mut v_span, point[1]);
+            }
+            out.extend(samples);
         }
         if let Some(vertex) = loop_.vertex.and_then(|vertex| brep.vertices.get(vertex)) {
             out.push(inverse(surface, *vertex, [0.0, 0.0])?);
         }
+        if let (Some(begin), Some(end)) = (begin, end) {
+            loops.push(LoopTrace {
+                uses: loop_.oriented_edges.clone(),
+                ends: [begin, end],
+                u_span,
+                v_span,
+                pole,
+            });
+        } else {
+            loops.push(LoopTrace {
+                uses: Vec::new(),
+                ends: [[0.0; 2]; 2],
+                u_span,
+                v_span,
+                pole: true,
+            });
+        }
     }
-    Some((out, turns))
+    Some(Exact {
+        points: out,
+        turns,
+        loops,
+    })
+}
+
+/// The `u` domain of exactly one turn of a face, and the whole turns, in
+/// `u`, that move the pcurves of each oriented edge into it.
+#[derive(Debug, PartialEq)]
+struct OneTurn {
+    domain: [f64; 2],
+    shifts: Vec<(usize, f64)>,
+}
+
+/// The `axis` span `[low, high]` of the control points of `loop_`.
+fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
+    if axis == 0 {
+        loop_.u_span
+    } else {
+        loop_.v_span
+    }
+}
+
+/// Whether `span` covers one full turn within [`FULL_TURN`] turns.
+fn is_full_turn(span: [f64; 2]) -> bool {
+    let tau = std::f64::consts::TAU;
+    (span[1] - span[0] - tau).abs() <= FULL_TURN * tau
+}
+
+/// The `[low, low + 2π]` domain holding `range`, whose width is within
+/// [`FULL_TURN`] turns of one turn.
+fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {
+    let tau = std::f64::consts::TAU;
+    let low = if range[1] - range[0] <= tau {
+        range[0]
+    } else {
+        f64::midpoint(range[0], range[1]) - std::f64::consts::PI
+    };
+    [low, low + tau]
+}
+
+/// Fits every loop of `loops` into `domain` along `axis` by whole turns,
+/// skipping `seed` (which already defined `domain`) and vertex loops, and
+/// leaving pole loops unshifted within [`FULL_TURN`] turns.
+fn fit_loops_to_domain(
+    loops: &[LoopTrace],
+    axis: usize,
+    domain: [f64; 2],
+    seed: Option<usize>,
+) -> Option<OneTurn> {
+    let tau = std::f64::consts::TAU;
+    let fit = ONE_TURN_FIT * tau;
+    let pole_fit = FULL_TURN * tau;
+    let fits = |span: [f64; 2], shift: f64, margin: f64| {
+        span[0] + shift >= domain[0] - margin && span[1] + shift <= domain[1] + margin
+    };
+    let mut shifts: Vec<(usize, f64)> = Vec::new();
+    for (index, loop_) in loops.iter().enumerate() {
+        if loop_.uses.is_empty() || seed == Some(index) {
+            continue;
+        }
+        let span = loop_span(loop_, axis);
+        let shift = if loop_.pole {
+            if !fits(span, 0.0, pole_fit) {
+                return None;
+            }
+            0.0
+        } else {
+            let turns = ((span[0] - domain[0]) / tau).floor();
+            [-turns * tau, -(turns + 1.0) * tau]
+                .into_iter()
+                .find(|shift| fits(span, *shift, fit))?
+        };
+        if shift != 0.0 {
+            for use_ in &loop_.uses {
+                if !shifts.iter().any(|(at, _)| at == use_) {
+                    shifts.push((*use_, shift));
+                }
+            }
+        }
+    }
+    Some(OneTurn { domain, shifts })
+}
+
+/// The `u` domain of exactly one turn of a face on a cylinder, cone or torus
+/// that has a seamless full-turn loop, and the whole turns that move each
+/// loop into it, or `None` for any other face. A seamless full-turn loop has
+/// pcurves that end at the `v` where they start and one turn from the `u`
+/// where they start. The domain starts at the smaller `u` end of the first
+/// such loop. A face with a pole, with a value that is not finite, or with a
+/// loop that whole turns do not move into the domain within [`ONE_TURN_FIT`]
+/// turns, has none.
+fn one_turn(surface: &AnalyticSurface, loops: &[LoopTrace]) -> Option<OneTurn> {
+    one_turn_axis(surface, loops, 0)
+}
+
+/// The `axis` domain of one turn for a face with a seamless full-turn loop
+/// along `axis`: `u` on a cylinder, cone or torus, and `v` on a torus.
+fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) -> Option<OneTurn> {
+    let tau = std::f64::consts::TAU;
+    let supported = if axis == 0 {
+        matches!(
+            surface.kind,
+            SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Torus
+        )
+    } else {
+        surface.kind == SurfaceKind::Torus
+    };
+    if !supported || loops.iter().any(|loop_| loop_.pole) {
+        return None;
+    }
+    let finite = |loop_: &LoopTrace| {
+        loop_span(loop_, axis)
+            .iter()
+            .chain(loop_.ends.iter().flatten())
+            .all(|value| value.is_finite())
+    };
+    if !loops.iter().all(finite) {
+        return None;
+    }
+    let reach = BOX_MARGIN * tau;
+    let other = 1 - axis;
+    let seamless = |loop_: &LoopTrace| {
+        let [start, end] = loop_.ends;
+        ((end[axis] - start[axis]).abs() - tau).abs() <= reach
+            && (end[other] - start[other]).abs() <= BOX_MARGIN * start[other].abs().max(1.0)
+    };
+    let first = loops.iter().find(|loop_| seamless(loop_))?;
+    let low = first.ends[0][axis].min(first.ends[1][axis]);
+    fit_loops_to_domain(loops, axis, [low, low + tau], None)
+}
+
+/// The `axis` domain of one turn for a face on a periodic surface whose first
+/// loop with edgeuses spanning a full turn has a seam edge, a pole, or lies
+/// on a sphere, with whole-turn shifts of other non-pole loops into it.
+fn closed_turn_axis(
+    surface: &AnalyticSurface,
+    loops: &[LoopTrace],
+    axis: usize,
+) -> Option<OneTurn> {
+    let supported = if axis == 0 {
+        matches!(
+            surface.kind,
+            SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Sphere | SurfaceKind::Torus
+        )
+    } else {
+        surface.kind == SurfaceKind::Torus
+    };
+    if !supported {
+        return None;
+    }
+    let finite = |loop_: &LoopTrace| {
+        loop_.uses.is_empty() || loop_span(loop_, axis).iter().all(|value| value.is_finite())
+    };
+    if !loops.iter().all(finite) {
+        return None;
+    }
+    let first_index = loops
+        .iter()
+        .position(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))?;
+    let domain = full_turn_domain(loop_span(&loops[first_index], axis));
+    fit_loops_to_domain(loops, axis, domain, Some(first_index))
+}
+
+/// `turns` with each `u` shift of `shifts` added to the turns of its oriented
+/// edge.
+fn add_turns(turns: &mut Turns, shifts: &[(usize, f64)]) {
+    add_axis_turns(turns, 0, shifts);
+}
+
+/// `turns` with each `axis` shift of `shifts` added to the turns of its
+/// oriented edge.
+fn add_axis_turns(turns: &mut Turns, axis: usize, shifts: &[(usize, f64)]) {
+    for (oriented, shift) in shifts {
+        match turns.iter_mut().find(|(at, _)| at == oriented) {
+            Some((_, turn)) => turn[axis] += shift,
+            None => {
+                let mut entry = [0.0; 2];
+                entry[axis] = *shift;
+                turns.push((*oriented, entry));
+            }
+        }
+    }
 }
 
 /// The angle directions of `surface`: the U angle about the axis, and on a
@@ -536,17 +792,35 @@ fn edge_points(brep: &Brep, face: usize, edges: &[NurbsCurveRecord<3>]) -> Vec<V
     out
 }
 
-/// The parameter range of `values`, widened by [`BOX_MARGIN`].
-fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+fn bounds_of(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     let mut range = EMPTY;
     for value in values {
         widen(&mut range, value);
     }
-    if !(range[0].is_finite() && range[1].is_finite()) {
-        return None;
-    }
+    (range[0].is_finite() && range[1].is_finite()).then_some(range)
+}
+
+/// `range`, widened by [`BOX_MARGIN`].
+fn widened(range: [f64; 2]) -> [f64; 2] {
     let slack = BOX_MARGIN * (range[1] - range[0]).abs().max(range[0].abs()).max(1.0);
-    Some([range[0] - slack, range[1] + slack])
+    [range[0] - slack, range[1] + slack]
+}
+
+/// The parameter range of `values`, widened by [`BOX_MARGIN`].
+fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    bounds_of(values).map(widened)
+}
+
+/// The parameter range of `values`: snapped to one turn when its span is
+/// within [`FULL_TURN`] turns of one turn, and otherwise widened by
+/// [`BOX_MARGIN`].
+fn periodic_span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
+    let range = bounds_of(values)?;
+    if is_full_turn(range) {
+        Some(full_turn_domain(range))
+    } else {
+        Some(widened(range))
+    }
 }
 
 /// The analytic pcurve as a rational quadratic arc in the direction of its
@@ -626,13 +900,21 @@ fn revolved(
             weights.push(arc_weight * weight);
         }
     }
+    let v_count = profile.points.len();
+    let u_count = angles.len();
+    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU
+        && u_count > 1
+    {
+        let tail = (u_count - 1) * v_count;
+        points.copy_within(0..v_count, tail);
+    }
     let closed = (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU;
     (
         NurbsSurfaceRecord {
             u_order: 3,
             v_order: profile.order,
-            u_count: angles.len(),
-            v_count: profile.points.len(),
+            u_count,
+            v_count,
             u_form: if closed { Form::Closed } else { Form::Open },
             v_form: profile.form,
             points,
@@ -676,7 +958,11 @@ fn extruded(
 
 /// The parameter box of `face` on `surface`, from its pcurves when every
 /// oriented edge has one, and otherwise from the surface's natural range and
-/// the edge curves, with the [`Turns`] of its exact pcurves.
+/// the edge curves, with the [`Turns`] of its exact pcurves. A face on a
+/// cylinder, cone or torus with a seamless full-turn loop takes the `u`
+/// domain of [`one_turn`], and its turns include the shifts into it. A face
+/// on a sphere that one loop around the axis bounds takes the `v` range of
+/// [`sphere_cap::pole_cap`].
 fn face_box(
     brep: &Brep,
     face: usize,
@@ -693,37 +979,102 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let (pcurves, turns) = match exact_points(brep, face, surface, converted, tolerance) {
-        Some((points, turns)) => (Some(points), turns),
-        None => (pcurve_points(brep, face), Vec::new()),
+    let (pcurves, mut turns, exact_loops, whole, cap) =
+        match exact_points(brep, face, surface, converted, tolerance) {
+            Some(exact) => {
+                let record = brep.faces.get(face);
+                let listed = record.is_some_and(|record| record.loops.len() == exact.loops.len());
+                let whole = listed
+                    .then(|| {
+                        one_turn(surface, &exact.loops)
+                            .or_else(|| closed_turn_axis(surface, &exact.loops, 0))
+                    })
+                    .flatten();
+                let cap = match record.filter(|_| listed) {
+                    Some(record) => {
+                        sphere_cap::pole_cap(face, surface, record.same_sense, &exact.loops)?
+                    }
+                    None => None,
+                };
+                (
+                    Some(exact.points),
+                    exact.turns,
+                    listed.then_some(exact.loops),
+                    whole,
+                    cap,
+                )
+            }
+            None => (pcurve_points(brep, face), Vec::new(), None, None, None),
+        };
+    let u_domain = whole.as_ref().map(|whole| whole.domain);
+    add_turns(
+        &mut turns,
+        &whole.map(|whole| whole.shifts).unwrap_or_default(),
+    );
+    let has_full_turn = |axis: usize| {
+        exact_loops.as_ref().is_some_and(|loops| {
+            loops
+                .iter()
+                .any(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))
+        })
     };
     let from_pcurves = |axis: usize| {
         pcurves
             .as_ref()
             .and_then(|points| span(points.iter().map(|point| point[axis])))
     };
+    let from_periodic = |axis: usize| {
+        pcurves.as_ref().and_then(|points| {
+            let values = points.iter().map(|point| point[axis]);
+            if has_full_turn(axis) {
+                span(values)
+            } else {
+                periodic_span(values)
+            }
+        })
+    };
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
+    let (band, mut turns) =
+        torus_band::tube_band(brep, face, surface, converted, tolerance, turns)?;
+    let v_torus = if band.is_none() {
+        exact_loops
+            .as_deref()
+            .and_then(|loops| {
+                one_turn_axis(surface, loops, 1).or_else(|| closed_turn_axis(surface, loops, 1))
+            })
+            .map(|whole| {
+                add_axis_turns(&mut turns, 1, &whole.shifts);
+                whole.domain
+            })
+    } else {
+        None
+    };
     let parameter_box = match surface.kind {
         SurfaceKind::Plane => [
             projected(x_axis).ok_or_else(missing)?,
             projected(y_axis).ok_or_else(missing)?,
         ],
         SurfaceKind::Cylinder | SurfaceKind::Cone => [
-            from_pcurves(0).unwrap_or(full),
+            u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
             from_pcurves(1)
                 .or_else(|| projected(z_axis))
                 .ok_or_else(missing)?,
         ],
         SurfaceKind::Sphere => {
-            let mut v_range = from_pcurves(1).unwrap_or(latitude);
+            let mut v_range = cap.or_else(|| from_pcurves(1)).unwrap_or(latitude);
             v_range = [v_range[0].max(latitude[0]), v_range[1].min(latitude[1])];
-            [from_pcurves(0).unwrap_or(full), v_range]
+            [
+                u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
+                v_range,
+            ]
         }
         SurfaceKind::Torus => [
-            from_pcurves(0).unwrap_or(full),
-            from_pcurves(1).unwrap_or(full),
+            u_domain.or_else(|| from_periodic(0)).unwrap_or(full),
+            band.or(v_torus)
+                .or_else(|| from_periodic(1))
+                .unwrap_or(full),
         ],
         SurfaceKind::Extrusion => {
             let profile = surface.profile.ok_or("an extrusion has no profile curve")?;
@@ -757,7 +1108,7 @@ fn face_box(
                 .profile
                 .ok_or("a surface of revolution has no profile curve")?;
             [
-                from_pcurves(0).unwrap_or(full),
+                from_periodic(0).unwrap_or(full),
                 from_pcurves(1)
                     .or_else(|| profile_domain(brep, profile))
                     .ok_or_else(missing)?,
@@ -912,7 +1263,13 @@ fn helper<const N: usize>(record: &NurbsCurveRecord<N>) -> Option<super::nurbs::
 
 /// The point at `t` of a NURBS curve record.
 pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> Option<[f64; N]> {
-    helper(curve)?.point_at(t)
+    super::nurbs::point_at(
+        curve.order.checked_sub(1)?,
+        &curve.knots,
+        &curve.points,
+        &curve.weights,
+        t,
+    )
 }
 
 /// The part of a NURBS curve record on `[start, end]`.
@@ -966,17 +1323,26 @@ fn bezier_tangent(points: &[[f64; 2]; 4], s: f64) -> [f64; 2] {
 }
 
 /// Appends the Hermite spans of `image` on `[a, b]` to `out`, bisected until
-/// each is within `tolerance` of the image.
+/// each is within `tolerance` of the image. `known` holds images already
+/// evaluated, by parameter.
 fn trace_span(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     derivative: &dyn Fn(f64, f64) -> Option<[f64; 2]>,
     (a, b): (f64, f64),
+    known: &[(f64, [f64; 2])],
     tolerance: f64,
     depth: usize,
     out: &mut Vec<Span>,
 ) -> Option<()> {
+    let image_at = |t: f64| {
+        known
+            .iter()
+            .find(|(at, _)| at.to_bits() == t.to_bits())
+            .map(|(_, value)| *value)
+            .or_else(|| image(t))
+    };
     let width = b - a;
-    let (pa, pb) = (image(a)?, image(b)?);
+    let (pa, pb) = (image_at(a)?, image_at(b)?);
     let (da, db) = (derivative(a, width)?, derivative(b, width)?);
     let points = [
         pa,
@@ -984,9 +1350,18 @@ fn trace_span(
         [pb[0] - db[0] * width / 3.0, pb[1] - db[1] * width / 3.0],
         pb,
     ];
+    let mut checked = [
+        (a, pa),
+        (b, pb),
+        (0.0, [0.0; 2]),
+        (0.0, [0.0; 2]),
+        (0.0, [0.0; 2]),
+    ];
     let mut deviation: f64 = 0.0;
-    for fraction in CHECK_FRACTIONS {
-        let exact = image(a + width * fraction)?;
+    for (slot, fraction) in CHECK_FRACTIONS.into_iter().enumerate() {
+        let at = a + width * fraction;
+        let exact = image_at(at)?;
+        checked[slot + 2] = (at, exact);
         let fitted = bezier(&points, fraction);
         let tangent = bezier_tangent(&points, fraction);
         let offset = [exact[0] - fitted[0], exact[1] - fitted[1]];
@@ -1001,8 +1376,24 @@ fn trace_span(
     }
     if depth < MAX_TRACE_DEPTH && deviation > tolerance {
         let middle = a + width / 2.0;
-        trace_span(image, derivative, (a, middle), tolerance, depth + 1, out)?;
-        trace_span(image, derivative, (middle, b), tolerance, depth + 1, out)
+        trace_span(
+            image,
+            derivative,
+            (a, middle),
+            &checked,
+            tolerance,
+            depth + 1,
+            out,
+        )?;
+        trace_span(
+            image,
+            derivative,
+            (middle, b),
+            &checked,
+            tolerance,
+            depth + 1,
+            out,
+        )
     } else {
         out.push(([a, b], points));
         Some(())
@@ -1035,6 +1426,7 @@ fn traced(
             image,
             &derivative,
             (at(index), at(index + 1)),
+            &[],
             tolerance,
             0,
             &mut spans,
@@ -1210,6 +1602,64 @@ fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
     }))
 }
 
+/// A meridian or latitude on the angular branch selected by the guide
+/// has its extrema at the ends. Keep the full trace for non-monotone
+/// curves and pole crossings, where the branch samples can miss extrema.
+fn projection_bounds(
+    surface: &AnalyticSurface,
+    guide: &NurbsCurveRecord<2>,
+    curve: &NurbsCurveRecord<3>,
+    range: [f64; 2],
+    forward: bool,
+    tolerance: f64,
+    analytic: Option<&AnalyticCurve>,
+) -> Option<Vec<[f64; 2]>> {
+    let identity = [ParamMap::Identity, ParamMap::Identity];
+    let full = || {
+        projected_pcurve(surface, guide, curve, range, forward, &identity, tolerance)
+            .map(|c| c.points)
+    };
+    if !matches!(surface.kind, SurfaceKind::Cylinder | SurfaceKind::Cone) {
+        return full();
+    }
+    let Some(edge) = analytic else {
+        return full();
+    };
+    let axis = surface.frame.axis;
+    let offset = sub(edge.frame.position, surface.frame.position);
+    match edge.kind {
+        CurveKind::Line if dot(cross(axis, offset), edge.frame.axis) == 0.0 => {}
+        CurveKind::Circle
+            if cross(axis, edge.frame.axis) == [0.0; 3] && cross(axis, offset) == [0.0; 3] => {}
+        _ => return full(),
+    }
+    let low = *guide.knots.get(guide.order.checked_sub(1)?)?;
+    let high = *guide.knots.get(guide.points.len())?;
+    let point = |fraction: f64| {
+        let t = if forward {
+            range[0] + (range[1] - range[0]) * fraction
+        } else {
+            range[1] - (range[1] - range[0]) * fraction
+        };
+        let p = evaluate(curve, t)?;
+        (!on_axis(surface, p)).then_some(p)
+    };
+    let Some(samples) = angle_branches(surface, &point, &|fraction| {
+        evaluate(guide, low + (high - low) * fraction)
+    }) else {
+        return full();
+    };
+    if (0..2).any(|axis| {
+        samples.iter().all(|p| p[axis] == samples[0][axis])
+            && (samples.windows(2).all(|w| w[0][1 - axis] <= w[1][1 - axis])
+                || samples.windows(2).all(|w| w[0][1 - axis] >= w[1][1 - axis]))
+    }) {
+        Some(samples)
+    } else {
+        full()
+    }
+}
+
 /// The pcurve of an oriented edge on an analytic surface of revolution: the
 /// inverse image of its edge curve, traced within `tolerance`. Each angle
 /// is on the branch of [`angle_branches`] from the record pcurve `guide`,
@@ -1254,25 +1704,65 @@ fn projected_pcurve(
     traced(&image, 0.0, 1.0, tolerance)
 }
 
+/// Basis orders whose working values [`basis`] holds on the stack.
+const STACK_ORDER: usize = 16;
+
+/// Working values of one [`basis`] call: on the stack up to
+/// [`STACK_ORDER`], on the heap above it.
+struct BasisBuffer {
+    stack: [f64; 4 * STACK_ORDER],
+    heap: Vec<f64>,
+}
+
+impl BasisBuffer {
+    const fn new() -> Self {
+        Self {
+            stack: [0.0; 4 * STACK_ORDER],
+            heap: Vec::new(),
+        }
+    }
+
+    /// `len` zeroed values.
+    fn zeroed(&mut self, len: usize) -> &mut [f64] {
+        if len <= self.stack.len() {
+            let values = &mut self.stack[..len];
+            values.fill(0.0);
+            values
+        } else {
+            self.heap.clear();
+            self.heap.resize(len, 0.0);
+            &mut self.heap
+        }
+    }
+}
+
 /// The span index and the nonzero basis functions of degree `degree` at
 /// `t` on `knots`, for `count` control points.
-fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, Vec<f64>)> {
+fn basis<'b, const PARTIALS: bool>(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    buffer: &'b mut BasisBuffer,
+) -> Option<(usize, &'b [f64], &'b [f64])> {
     let low = *knots.get(degree)?;
     let high = *knots.get(count)?;
     let t = t.clamp(low, high);
-    let span = (degree..count)
-        .rev()
-        .find(|index| knots[*index] <= t && knots[*index] < knots[*index + 1])
-        .unwrap_or(degree);
+    let end = knots
+        .get(degree..count)?
+        .partition_point(|k| *k <= t && *k < high);
+    let span = if end > 0 { degree + end - 1 } else { degree };
     let order = knots.get(..=degree)?.len();
-    let mut buffer: Vec<f64> = std::iter::repeat_n(0.0, 3 * order).collect();
-    let (values, sides) = buffer.split_at_mut(order);
+    let buffer = buffer.zeroed(4 * order);
+    let (values, rest) = buffer.split_at_mut(order);
+    let (partials, sides) = rest.split_at_mut(order);
     let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
     for level in 1..=degree {
         left[level] = t - knots[span + 1 - level];
         right[level] = knots[span + level] - t;
         let mut saved = 0.0;
+        let mut slope = 0.0;
         for index in 0..level {
             let denominator = right[index + 1] + left[level - index];
             let term = if denominator == 0.0 {
@@ -1280,40 +1770,66 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
             } else {
                 values[index] / denominator
             };
+            // The knot interval in the denominator is constant in t.
+            if PARTIALS {
+                let change = if denominator == 0.0 {
+                    0.0
+                } else {
+                    partials[index] / denominator
+                };
+                partials[index] = slope - term + right[index + 1] * change;
+                slope = term + left[level - index] * change;
+            }
             values[index] = saved + right[index + 1] * term;
             saved = left[level - index] * term;
         }
         values[level] = saved;
+        partials[level] = slope;
     }
-    buffer.truncate(order);
-    Some((span, buffer))
+    Some((span, values, partials))
 }
 
 /// The homogeneous point `(w·x, w·y, w·z, w)` at `(u, v)` of a NURBS
 /// surface record.
-pub(crate) fn surface_homogeneous(
+pub(crate) fn surface_homogeneous(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<[f64; 4]> {
+    Some(surface_sample::<false>(surface, uv)?[0])
+}
+
+/// The homogeneous point and, when projecting, both first derivatives.
+fn surface_sample<const PARTIALS: bool>(
     surface: &NurbsSurfaceRecord,
     [u, v]: [f64; 2],
-) -> Option<[f64; 4]> {
+) -> Option<[[f64; 4]; 3]> {
     let (p, q) = (
         surface.u_order.checked_sub(1)?,
         surface.v_order.checked_sub(1)?,
     );
-    let (u_span, u_basis) = basis(&surface.u_knots, p, surface.u_count, u)?;
-    let (v_span, v_basis) = basis(&surface.v_knots, q, surface.v_count, v)?;
-    let mut sum = [0.0; 4];
+    let (mut u_buffer, mut v_buffer) = (BasisBuffer::new(), BasisBuffer::new());
+    let (u_span, u_basis, du) =
+        basis::<PARTIALS>(&surface.u_knots, p, surface.u_count, u, &mut u_buffer)?;
+    let (v_span, v_basis, dv) =
+        basis::<PARTIALS>(&surface.v_knots, q, surface.v_count, v, &mut v_buffer)?;
+    let mut sums = [[0.0; 4]; 3];
     for (a, nu) in u_basis.iter().enumerate() {
         for (b, nv) in v_basis.iter().enumerate() {
             let index = (u_span - p + a) * surface.v_count + (v_span - q + b);
-            let weight = surface.weights.get(index)? * nu * nv;
+            let weight = surface.weights.get(index)?;
             let point = surface.points.get(index)?;
-            for axis in 0..3 {
-                sum[axis] += point[axis] * weight;
+            let mut accumulate = |lane: usize, scale: f64| {
+                let sum = &mut sums[lane];
+                for axis in 0..3 {
+                    sum[axis] += point[axis] * scale;
+                }
+                sum[3] += scale;
+            };
+            accumulate(0, weight * nu * nv);
+            if PARTIALS {
+                accumulate(1, weight * du[a] * nv);
+                accumulate(2, weight * nu * dv[b]);
             }
-            sum[3] += weight;
         }
     }
-    Some(sum)
+    Some(sums)
 }
 
 /// The point at `(u, v)` of a NURBS surface record.
@@ -1341,6 +1857,66 @@ pub(crate) fn surface_domain(surface: &NurbsSurfaceRecord) -> Option<ParamBox> {
 fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[f64; 2]> {
     let domain = surface_domain(surface)?;
     let width = [domain[0][1] - domain[0][0], domain[1][1] - domain[1][0]];
+    let clamp = |uv: [f64; 2]| {
+        [
+            uv[0].clamp(domain[0][0], domain[0][1]),
+            uv[1].clamp(domain[1][0], domain[1][1]),
+        ]
+    };
+    let mut uv = clamp(start);
+    let mut converged = false;
+    let mut analytical_ok = true;
+    let mut last_residual_sq = f64::INFINITY;
+    for _ in 0..PROJECTION_STEPS {
+        let Some([point_w, du_w, dv_w]) = surface_sample::<true>(surface, uv) else {
+            analytical_ok = false;
+            break;
+        };
+        let w = point_w[3];
+        if w == 0.0 {
+            analytical_ok = false;
+            break;
+        }
+        let at = [0, 1, 2].map(|k| point_w[k] / w);
+        let partial = |d: [f64; 4]| [0, 1, 2].map(|k| (d[k] - at[k] * d[3]) / w);
+        let (su, sv) = (partial(du_w), partial(dv_w));
+        let residual = sub(at, point);
+        last_residual_sq = dot(residual, residual);
+        let (a, b, c) = (dot(su, su), dot(su, sv), dot(sv, sv));
+        let determinant = a * c - b * b;
+        if determinant == 0.0 || !determinant.is_finite() {
+            analytical_ok = false;
+            break;
+        }
+        let (g0, g1) = (dot(su, residual), dot(sv, residual));
+        let du = -(c * g0 - b * g1) / determinant;
+        let dv = -(a * g1 - b * g0) / determinant;
+        let next = clamp([uv[0] + du, uv[1] + dv]);
+        let moved = ((next[0] - uv[0]) / width[0].max(f64::MIN_POSITIVE)).abs()
+            + ((next[1] - uv[1]) / width[1].max(f64::MIN_POSITIVE)).abs();
+        uv = next;
+        if moved <= PROJECTION_CONVERGED {
+            converged = true;
+            break;
+        }
+    }
+    let analytical = (analytical_ok && finite(uv)).then_some(uv);
+    if converged && last_residual_sq <= 1e-16 && analytical.is_some() {
+        return analytical;
+    }
+    // Singular poles or C0 knot kinks can make one-sided analytical partials
+    // vanish or oscillate; fall back to the centered secant Gauss-Newton loop.
+    project_secant(surface, point, start, domain, width)
+}
+
+/// Secant Gauss-Newton fallback for [`project`] at singular poles or knot kinks.
+fn project_secant(
+    surface: &NurbsSurfaceRecord,
+    point: V3,
+    start: [f64; 2],
+    domain: ParamBox,
+    width: [f64; 2],
+) -> Option<[f64; 2]> {
     let clamp = |uv: [f64; 2]| {
         [
             uv[0].clamp(domain[0][0], domain[0][1]),
@@ -1414,19 +1990,16 @@ fn on_edge(
         else {
             return false;
         };
-        seeds
-            .nearest(point)
-            .and_then(|t| edge.point_at(t))
-            .is_some_and(|nearest| {
-                let gap = sub(nearest, point);
-                dot(gap, gap).sqrt() <= tolerance
-            })
+        seeds.within(point, tolerance)
     })
 }
 
 /// The pcurve of an oriented edge on a NURBS surface: the projection of
 /// its edge curve, from the points of the pcurve `guide`, traced within
-/// `tolerance`.
+/// `tolerance`. In a direction where the surface is closed or periodic, a
+/// guide that lies outside the domain, farther than a seam guide, is moved
+/// by the whole periods that put its middle in the domain, where that shift
+/// leaves more of it in the domain.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
@@ -1439,6 +2012,35 @@ fn projected_nurbs_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
+    let domain = surface_domain(surface)?;
+    let forms = [surface.u_form, surface.v_form];
+    let shift: [f64; 2] = std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        let (least, most) = guide.points.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(least, most), point| (least.min(point[axis]), most.max(point[axis])),
+        );
+        if forms[axis] == Form::Open || high <= low {
+            return 0.0;
+        }
+        let period = high - low;
+        let shift = -((f64::midpoint(least, most) - low) / period).floor() * period;
+        let overlap = |shift: f64| (most + shift).min(high) - (least + shift).max(low);
+        if overlap(0.0) < -BOX_MARGIN * period && overlap(shift) > overlap(0.0) {
+            shift
+        } else {
+            0.0
+        }
+    });
+    let in_domain = |uv: [f64; 2]| -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            if shift[axis] == 0.0 {
+                uv[axis]
+            } else {
+                uv[axis] + shift[axis]
+            }
+        })
+    };
     let image = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
@@ -1446,7 +2048,11 @@ fn projected_nurbs_pcurve(
             range[1] - (range[1] - range[0]) * fraction
         };
         let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        project(surface, evaluate(curve, t)?, evaluate(guide, along)?)
+        project(
+            surface,
+            evaluate(curve, t)?,
+            in_domain(evaluate(guide, along)?),
+        )
     };
     traced(&image, 0.0, 1.0, tolerance)
 }
@@ -1790,23 +2396,44 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    let pcurve =
-        |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
-        owners.len(),
-        &pcurve,
-        || Some(()),
-        |(), index| pcurve(index),
-    );
-    for mapped in serial.into_iter().chain(parallel) {
+    // Pcurves after the first that has no exact image are not read, so
+    // they are not traced.
+    let first_missing = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let pcurve = |oriented: usize| {
+        if oriented > first_missing.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let mapped = owners[oriented]
+            .and_then(|face| oriented_pcurve(brep, &out, &maps, &turns, tolerance, oriented, face));
+        if mapped.is_none() {
+            first_missing.fetch_min(oriented, std::sync::atomic::Ordering::Relaxed);
+        }
+        mapped
+    };
+    // A large body's pcurves run on idle workers once the calling thread
+    // has spent the serial span on them.
+    let Ordered { serial, parallel } =
+        Schedule::default().ordered(owners.len(), pcurve, || Some(()), |(), at| pcurve(at));
+    let mut untrimmed = None;
+    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
-            None => trimmed = false,
+            None => {
+                trimmed = false;
+                untrimmed = Some(oriented);
+                break;
+            }
         }
     }
     // A degenerate edge reads back as a pole only with its trim curve.
-    if let (false, Some(index)) = (trimmed, degenerate.first()) {
-        return Err(format!("edge {index} has no curve"));
+    if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
+        let edge = brep
+            .oriented_edges
+            .get(oriented)
+            .map_or(oriented, |use_| use_.edge);
+        return Err(format!(
+            "oriented edge {oriented} of edge {edge} has no trim curve, so the degenerate edge {index} has no pole"
+        ));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();

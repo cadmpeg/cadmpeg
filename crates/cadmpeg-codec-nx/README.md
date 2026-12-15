@@ -1,6 +1,6 @@
 # cadmpeg-codec-nx
 
-Read-only decoder for Siemens NX `.prt` files stored in `SPLMSSTR` containers into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-nx` decodes Siemens NX `.prt` files stored in `SPLMSSTR` containers into [`cadmpeg-ir`][ir] (read-only).
 
 Detects the `SPLMSSTR` signature to distinguish NX `.prt` files from PTC Creo `.prt` files, extracts compressed Parasolid neutral-binary streams, and decodes supported B-rep geometry, display tessellation, object-model records, and part metadata.
 
@@ -52,7 +52,8 @@ NX stores part geometry in zlib-compressed Parasolid streams inside an `SPLMSSTR
 
 Transferred content:
 
-- **Geometry and topology:** analytic curves and surfaces, NURBS, selected trimmed curves, and connected B-rep topology where record references resolve (with unattached geometry preserved as derived free topology). `RMFastLoad` selects every body whose complete nonempty topology node-ID set lies in the active object-ID set; when none qualifies, complete primary-writer lineage selects terminal partition images. Paired and unpaired Deltas streams retain physical events without contributing aggregate semantic bytes.
+- **Geometry and topology:** analytic curves and surfaces, NURBS, selected trimmed curves, and connected B-rep topology where record references resolve (preserving unattached geometry as derived free topology). `RMFastLoad` selects bodies whose complete nonempty topology node-ID set lies in the active object-ID set, falling back to terminal partition images from complete primary-writer lineage when none qualifies. Deltas streams retain physical events without altering aggregate semantic bytes.
+- **Shared XT decode:** the `cadmpeg-parasolid` XT layer decodes each Parasolid stream, including swept and spun surfaces, rolling-ball blends, `MESH` records with `MESH FILE` facets, and `POLYLINE` records. Assumed carrier or intersection readings record named losses (`carrier.*-assumed`, `intersection.*-assumed`).
 - **Tessellation and assets:** embedded JT shape-LOD segments transfer as display meshes; validated JPEG previews and TIFF textures transfer as document assets.
 - **Object model and metadata:** ordered feature-operation records, body dependencies, Boolean operations, sketch record lanes, named arrangements and configurations, part attributes, external dependency inspection, and numeric expressions.
 - **Assembly placements:** complete placement frames transfer to `native.nx.assembly_placements` with exact bytes, row-major matrices, labels, UUIDs, and offsets (translation units and external child-occurrence binding remain unresolved). Assembly files that reference external child parts only produce no inline geometry.
@@ -73,7 +74,7 @@ Siemens NX, Parasolid, and other product names are trademarks of their respectiv
 
 [coverage]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/siemens_nx-coverage.md
 [docs]: https://docs.rs/cadmpeg-codec-nx
-[ir]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/document/struct.CadIr.html
+[ir]: https://docs.rs/cadmpeg-ir/latest/cadmpeg_ir/
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/siemens_nx-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg

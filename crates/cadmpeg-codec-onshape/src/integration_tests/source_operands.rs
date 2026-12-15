@@ -666,17 +666,31 @@ fn suppressed_variables_keep_their_owned_definition_and_derived_features_keep_th
         let definition = &operation["value"]["origin"]["document"]["definition"];
         let (written, _) = cadir_round_trip(&result);
         let wire = cadmpeg_core::serde_erase::json::to_value(&written).unwrap();
-        let external = wire["model"]["product_definitions"]
+        let definition_record = wire["model"]["product_definitions"]
             .as_array()
             .unwrap()
             .iter()
             .find(|record| record["id"] == *definition)
             .unwrap();
-        assert_eq!(
-            external["storage"],
-            json!({"kind":"external","document_id":"111111111111111111111111",
-            "version":"222222222222222222222222","object":"444444444444444444444444"})
-        );
+        if suppressed {
+            assert_eq!(
+                definition_record["storage"],
+                json!({"kind":"external","document_id":"111111111111111111111111",
+                "version":"222222222222222222222222","object":"444444444444444444444444"})
+            );
+        } else {
+            assert_eq!(definition_record["storage"]["kind"], "file");
+            assert_eq!(
+                definition_record["storage"]["document"],
+                json!({
+                    "document_id":"111111111111111111111111",
+                    "version":"222222222222222222222222",
+                    "object":"444444444444444444444444",
+                    "path":"references/111111111111111111111111/222222222222222222222222/444444444444444444444444/partstudios/444444444444444444444444/export.step"
+                })
+            );
+            assert!(definition_record["storage"]["source"].is_object());
+        }
         validate(result);
     }
 }
@@ -1225,4 +1239,104 @@ fn a_typed_feature_names_the_body_it_makes() {
         assert_eq!(by_plate, named, "{bound}");
         validate(result);
     }
+}
+
+#[test]
+fn versioned_hole_dimensions_match_legacy_dimensions() {
+    let legacy = decode(&fixture("hole-forms"));
+    for version in ["V2", "V3"] {
+        let bytes = part_studio("hole-forms", |document| {
+            for hole in document["features"].as_array_mut().unwrap() {
+                if hole["featureType"] != "hole" {
+                    continue;
+                }
+                for row in rows(hole).iter_mut() {
+                    let key = row["parameterId"].as_str().unwrap();
+                    if matches!(
+                        key,
+                        "style"
+                            | "endStyle"
+                            | "holeDiameter"
+                            | "tapDrillDiameter"
+                            | "majorDiameter"
+                            | "cBoreDiameter"
+                            | "cBoreDepth"
+                            | "cSinkDiameter"
+                            | "cSinkAngle"
+                            | "holeDepth"
+                            | "tipAngle"
+                            | "depthToTip"
+                            | "tappedDepth"
+                            | "isTappedThrough"
+                    ) {
+                        row["parameterId"] = json!(format!("{key}V2"));
+                    }
+                }
+                rows(hole).extend([
+                    json!({"parameterId":"isV2","value":true}),
+                    json!({"parameterId":"holeVersion","value":version}),
+                ]);
+            }
+        });
+        let result = decode(&bytes);
+        for name in ["Counterbore", "Countersink", "Tapped"] {
+            let actual = design_operation(result.ir(), name);
+            let expected = design_operation(legacy.ir(), name);
+            assert_eq!(actual["kind"], "hole");
+            assert_eq!(actual["value"]["section"], expected["value"]["section"]);
+            assert_eq!(actual["value"]["thread"], expected["value"]["thread"]);
+            assert_eq!(actual["value"]["extent"], expected["value"]["extent"]);
+        }
+        validate(result);
+    }
+}
+
+#[test]
+fn v3_hole_dimension_has_a_named_refusal() {
+    let bytes = part_studio("hole-forms", |document| {
+        rows(&mut document["features"][3]).extend([
+            json!({"parameterId":"isV2","value":true}),
+            json!({"parameterId":"holeVersion","value":"V3"}),
+            json!({"parameterId":"holeDiameterV3","expression":"4 mm"}),
+        ]);
+    });
+    let result = decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "hole.version-unsupported"));
+    validate(result);
+}
+
+#[test]
+fn versioned_hole_reads_a_resolved_iso_tapped_entry() {
+    let bytes = part_studio("hole-forms", |document| {
+        let hole = &mut document["features"][5];
+        parameter(hole, "standardTappedOrClearance")["parameterId"] = json!("isoHoleTableEx");
+        rows(hole).push(json!({"parameterId":"isV2","value":true}));
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Tapped");
+    assert_eq!(operation["kind"], "hole");
+    assert!(!operation["value"]["thread"].is_null());
+    validate(result);
+}
+
+#[test]
+fn versioned_hole_refuses_an_additional_dimension() {
+    let bytes = part_studio("hole-forms", |document| {
+        rows(&mut document["features"][3]).extend([
+            json!({"parameterId":"isV2","value":true}),
+            json!({"parameterId":"neckDiameterV2","expression":"4 mm"}),
+        ]);
+    });
+    let result = decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "hole.version-unsupported"
+            && loss.message.contains("neckDiameterV2")));
+    validate(result);
 }

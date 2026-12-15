@@ -91,7 +91,7 @@ fn documents(
         &mut Vec::new(),
     );
     let documents = crate::test_support::with_decode_context(|ctx| {
-        super::timeline::project(ctx, &stored, scopes, timelines, types, &mut losses)
+        super::timeline::project(ctx, &stored, scopes, timelines, types, &[], &mut losses)
     })
     .unwrap();
     (documents, losses)
@@ -880,6 +880,7 @@ pub(super) fn parameter(
         display: None,
         dependencies: Vec::new(),
         role: None,
+        hole: None,
         comment: None,
         driven: None,
     }

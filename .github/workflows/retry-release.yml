@@ -1,6 +1,6 @@
 # Automatically retries a Release workflow run when GitHub fails to assign a
 # hosted runner to one or more `build-local-artifacts` legs (most often
-# `macos-15` during MacCloud capacity spikes).
+# `macos-15` during MacCloud capacity spikes), or loses the runner mid-build.
 #
 # Re-running only the failed/cancelled jobs keeps every artifact and `plan`
 # output produced by the green legs in the previous attempt, so only the
@@ -11,11 +11,15 @@
 #     again when a `GITHUB_TOKEN`-triggered rerun completes, so the cap stops
 #     runaway loops.
 #   - Every non-green, non-skipped job in the completed attempt must be a
-#     `build-local-artifacts (*)` leg that was cancelled before starting any
-#     step (`steps == []`) and carries GitHub's runner-acquisition failure
-#     annotation (`was not acquired by Runner`). Real build failures, manual
-#     cancellations, retired runner images, and any failure in `host` or
-#     downstream publish jobs are never retried automatically.
+#     cancelled or failed `build-local-artifacts (*)` leg that carries one of
+#     GitHub's hosted-runner failure annotations: the runner was never
+#     acquired, or the runner lost communication with the server. Real build
+#     failures, manual cancellations, and any failure in `host` or downstream
+#     publish jobs are never retried automatically.
+#   - A rerun copies legs it does not re-execute into the new attempt as new
+#     check runs without the original's annotations. Such a copy keeps the
+#     original's name and `completed_at`, so annotations are read from every
+#     attempt's job matching both.
 #   - Waits two minutes before requesting the rerun so the retry does not land
 #     back in the same saturated queue window, then skips if a human already
 #     started a newer attempt during the wait.
@@ -45,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Rerun starved build-local-artifacts legs
+      - name: Rerun build-local-artifacts legs lost to hosted runners
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,11 +60,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          jobs="$(
+          attempt_jobs() {
             gh api --paginate \
-              "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100" \
+              "repos/${REPO}/actions/runs/${RUN_ID}/attempts/$1/jobs?per_page=100" \
               --jq '.jobs[]' | jq -s '.'
-          )"
+          }
+
+          jobs="$(attempt_jobs "${ATTEMPT}")"
 
           non_green="$(
             jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<<"${jobs}"
@@ -76,10 +82,9 @@ jobs:
               .[]
               | select(
                   ((.name // "") | startswith("build-local-artifacts (") | not)
-                  or .conclusion != "cancelled"
-                  or ((.steps // []) | length) != 0
+                  or (.conclusion != "cancelled" and .conclusion != "failure")
                 )
-              | "\(.name) (conclusion=\(.conclusion), steps=\((.steps // []) | length))"
+              | "\(.name) (conclusion=\(.conclusion))"
             ' <<<"${non_green}"
           )"
           if [[ -n "${disqualified}" ]]; then
@@ -88,17 +93,36 @@ jobs:
             exit 0
           fi
 
+          history="$(
+            for ((n = 1; n <= ATTEMPT; n++)); do
+              attempt_jobs "${n}"
+            done | jq -s 'add'
+          )"
+
           mapfile -t starved_ids < <(jq --raw-output '.[].id' <<<"${non_green}")
-          for job_id in "${starved_ids[@]}"; do
-            annotations="$(gh api "repos/${REPO}/check-runs/${job_id}/annotations")"
-            if ! jq -e 'any(.[]; (.message // "") | contains("was not acquired by Runner"))' <<<"${annotations}" >/dev/null; then
-              echo "Job ${job_id} was cancelled without a runner-acquisition failure annotation; skipping retry."
+          while IFS=$'\t' read -r name completed_at; do
+            mapfile -t check_ids < <(
+              jq --raw-output --arg name "${name}" --arg completed_at "${completed_at}" \
+                '.[] | select(.name == $name and .completed_at == $completed_at) | .id' \
+                <<<"${history}"
+            )
+            annotations="$(
+              for check_id in "${check_ids[@]}"; do
+                gh api "repos/${REPO}/check-runs/${check_id}/annotations"
+              done | jq -s 'add // []'
+            )"
+            if ! jq -e '
+              any(.[]; (.message // "")
+                | contains("was not acquired by Runner")
+                  or contains("lost communication with the server"))
+            ' <<<"${annotations}" >/dev/null; then
+              echo "${name} has no hosted-runner failure annotation; skipping retry."
               jq --raw-output '.[] | "  [\(.annotation_level)] \(.message)"' <<<"${annotations}"
               exit 0
             fi
-          done
+          done < <(jq --raw-output '.[] | [.name, .completed_at] | @tsv' <<<"${non_green}")
 
-          echo "All ${non_green_count} failed job(s) in Release run ${RUN_ID} attempt ${ATTEMPT} starved waiting for a hosted runner."
+          echo "All ${non_green_count} failed job(s) in Release run ${RUN_ID} attempt ${ATTEMPT} lost their hosted runner."
           if [[ "${BACKOFF_SECONDS}" -gt 0 ]]; then
             echo "Waiting ${BACKOFF_SECONDS}s before retrying..."
             sleep "${BACKOFF_SECONDS}"

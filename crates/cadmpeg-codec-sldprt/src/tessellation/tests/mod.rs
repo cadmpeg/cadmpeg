@@ -49,6 +49,7 @@ use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::face_key_attribute;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_nodes;
 use crate::test_support::tessellation::descriptor;
 use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::display_list_payload_with_positions;
@@ -1091,9 +1092,9 @@ fn face_key_attribute_binds_a_display_table_off_its_face_support() {
     let unkeyed = decode(&triangle_body(), &keyed_display);
     assert!(unkeyed.ir().model.tessellations[0].of.faces().is_empty());
 
-    let mut body = triangle_body();
-    body.extend(face_key_attribute(10, key));
-    let keyed = decode(&body, &keyed_display);
+    let mut nodes = triangle_nodes();
+    face_key_attribute(&mut nodes, 10, key);
+    let keyed = decode(&nodes.stream_body(), &keyed_display);
     let face = keyed.ir().geometry.faces[0].id.clone();
     assert!(face.as_str().ends_with("face#10"));
     assert_eq!(keyed.ir().model.tessellations[0].of.faces(), vec![face]);
