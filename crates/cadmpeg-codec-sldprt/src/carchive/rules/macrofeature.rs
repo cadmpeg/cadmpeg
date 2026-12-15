@@ -76,7 +76,11 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
 /// u32 vertex indices).
 fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
     let mut counts = Vec::new();
-    for (stride, what) in [(MESH_VERTEX, "mesh vertex"), (MESH_FACE, "mesh face")] {
+    let mut raw_counts = [0_u32; 2];
+    for (slot, (stride, what)) in [(MESH_VERTEX, "mesh vertex"), (MESH_FACE, "mesh face")]
+        .into_iter()
+        .enumerate()
+    {
         let n = r.u32()?;
         if r.u32()? != n {
             return Err(bad(format!("{what} counts differ at +{}", r.p)));
@@ -90,8 +94,10 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("{what} record at +{}", r.p)));
         }
         r.skip(len);
+        raw_counts[slot] = n;
         counts.push(V::from(n));
     }
+    r.macro_meshes.push((raw_counts[0], raw_counts[1]));
     Ok(V::map([("mesh", V::List(counts))]))
 }
 
@@ -297,4 +303,37 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         ("component", component),
         ("icons", V::List(icons)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::macro_mesh;
+    use crate::test_support::carchive::reader_over;
+
+    #[test]
+    fn macro_mesh_records_counts_and_honors_snapshot_restore() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        for _ in 0..2 {
+            bytes.extend_from_slice(&3_u32.to_le_bytes());
+            for v in [0.0_f64, 0.0, 0.0] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        for i in [0_u32, 1, 2] {
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut reader = reader_over(&ctx, &bytes);
+        let snap = reader.snapshot();
+        macro_mesh(&mut reader).expect("macro mesh reads");
+        assert_eq!(reader.macro_meshes, vec![(2, 1)]);
+        reader.restore(snap);
+        assert!(reader.macro_meshes.is_empty());
+    }
 }

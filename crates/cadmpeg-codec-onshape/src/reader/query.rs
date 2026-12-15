@@ -30,16 +30,69 @@ pub(super) fn has_unresolved_ids(parameter: &Value) -> bool {
 }
 
 pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
-    let mut pending = vec![resolved(source)?];
+    let mut pending = vec![source.clone()];
     let mut leaves = Vec::new();
-    while let Some(query) = pending.pop() {
+    while let Some(node) = pending.pop() {
+        let mut query = if node
+            .get("queryString")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.contains("qCompressed("))
+        {
+            let inner = resolved(&node)?;
+            let inner_obj = inner
+                .as_object()
+                .ok_or("dependency query is not an object")?;
+            let mut merged = node.clone();
+            for (key, value) in inner_obj {
+                if merged.get(key).is_some_and(|outer| outer != value) {
+                    return Err("feature dependency query fields contradict each other".into());
+                }
+                merged[key] = value.clone();
+            }
+            merged
+        } else {
+            node
+        };
         if query.get("queryType").and_then(Value::as_str) == Some("UNION") {
-            let children = super::rows(&query, "subqueries")?;
+            let children = super::rows(&query, "subqueries")?.to_vec();
             if children.is_empty() {
                 return Err("the query union is empty".into());
             }
-            pending.extend(children.iter().rev().cloned());
+            let inherited: Vec<(String, Value)> = query
+                .as_object()
+                .ok_or("dependency query is not an object")?
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(
+                        key.as_str(),
+                        "btType"
+                            | "nodeId"
+                            | "queryString"
+                            | "deterministicIds"
+                            | "queryType"
+                            | "subqueries"
+                    )
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            for mut child in children.into_iter().rev() {
+                let child_obj = child
+                    .as_object_mut()
+                    .ok_or("dependency query is not an object")?;
+                for (key, value) in &inherited {
+                    if child_obj.get(key).is_some_and(|existing| existing != value) {
+                        return Err("feature dependency query fields contradict each other".into());
+                    }
+                    child_obj
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
+                pending.push(child);
+            }
         } else {
+            if let Some(obj) = query.as_object_mut() {
+                obj.remove("subqueries");
+            }
             leaves.push(query);
         }
         if pending

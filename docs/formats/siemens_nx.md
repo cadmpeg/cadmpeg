@@ -4,7 +4,7 @@
 
 ---
 
-Record offsets, field widths, and endianness are also maintained as machine-checked tables in [`docs/layouts/nx.md`](../layouts/nx.md), generated from `docs/layouts/nx.toml`, and for the embedded Parasolid XT records in [`docs/layouts/parasolid.md`](../layouts/parasolid.md), generated from `docs/layouts/parasolid.toml`. Those tables are the canonical source for the numbers; the prose below carries the semantics. `cargo test -p cadmpeg --test layout_tables` proves they agree.
+Record offsets, field widths, and endianness are also maintained as machine-checked tables in [`docs/layouts/nx.md`](../layouts/nx.md), generated from `docs/layouts/nx.toml`, and for the embedded Parasolid XT records in [`docs/layouts/parasolid.md`](../layouts/parasolid.md), generated from `docs/layouts/parasolid.toml`. Those tables are the canonical source for the numbers; the prose below defines the semantics. `cargo test -p cadmpeg-layout-tables` proves they agree.
 
 ## 1. Format overview
 
@@ -2448,26 +2448,52 @@ handle:u8  04  length:u8  "(Number [units]) name: expression; "  00
 
 ## 10. Given-up records
 
-A Parasolid record is a part (CADIR §3.3): the bytes of the complete record, from its offset in the inflated stream. The decoder gives up a record that it reads and then refuses as a `parasolid-record` part in the stream `nx:parasolid#<index>:<kind>`, where `<index>` is the stream index and `<kind>` is the stream kind. The part is contained in the retained record `nx:container:parasolid#<index>`, which holds the inflated stream, so the part keeps the length and the digest of its bytes. These records are a refused NURBS carrier, a carrier whose control values do not resolve, a CONE whose fields state a form that has no surface, a primary node or EDGE frame that has no typed projection, each copy of a surface-intersection record whose identity another surface-intersection record of the stream also has, a surface-intersection record whose references state no construction (a null reference, two surface references that name no record, or chart and term references that are neither a chart with its terms nor all null), a SHELL that has no admitted FACE or whose REGION another BODY owns, and a topology record other than a FACE, LOOP, or EDGE that names a record that does not resolve. A FACE, LOOP, or EDGE record that names a record that does not resolve is given up under its own record id, with no part. When the primary framing of a stream stops before the end of the stream, each span past the stop that no record the decoder reads holds is one `parasolid-unframed` part of that stream. The records that the decoder reads past the stop are the topology nodes of the fixed scan, the surface-intersection records, the NURBS arrays, control values and descriptors, and the charts. A refused carrier record is a part also when the file has no carrier that decodes and the document holds the metadata of the file only. When the stream graph holds no node for a BODY that has no emitted SHELL and no given-up SHELL, the decoder withholds the body and charges `topology.shell-withheld`, which names the BODY.
+### Parasolid stream parts
 
-A topology record that needs a given-up record is dropped with it, and the charge of the given-up record names it by its id `nx:s<index>:<kind>#<xmt>`: a FACE with its SHELL, a LOOP with its FACE or with the EDGE or VERTEX of a FIN of its ring, a FIN with its LOOP, an EDGE with the VERTEX at one of its ends, with the FIN that names it, or with the FIN that its fin field or end FIN names, and a VERTEX with the POINT it names or with the EDGE or FIN that names it. A LOOP whose ring or loop chain fails on a given-up FIN, EDGE, or VERTEX is dropped with that record. When emission states a FACE partial because it omits a LOOP, the charge of the given-up record that the LOOP needs, or of the LOOP itself, marks the FACE. A LOOP whose FACE has a loop chain or FIN ring that does not resolve is a `parasolid-record` part when the FACE is kept, and is dropped with the FACE when the FACE is given up or dropped. Each FIN of that LOOP is dropped with the LOOP, the VERTEX of a vertex LOOP is dropped with the LOOP, and an EDGE or VERTEX that no kept FIN names is dropped with the FIN that names it. A BODY that has no emitted SHELL and has a given-up SHELL is dropped with that SHELL when an admitted SHELL or a BODY record carries the body id `nx:s<index>:body#<xmt>`. A BODY record that has no emitted SHELL and no given-up SHELL is a `parasolid-record` part of its own.
+A given-up Parasolid record is stored as a `parasolid-record` part (CADIR §3.3) containing the complete record bytes from its offset in the inflated stream, within stream `nx:parasolid#<index>:<kind>` (where `<index>` is the stream index and `<kind>` is the stream kind). The part belongs to the retained `nx:container:parasolid#<index>` record, which contains the inflated stream and preserves the byte length and digest of the given-up part.
 
-An indexed object-model entry is a part. When the section search of an entry stops at its work bound, the decoder gives up the entry as an `om-entry` part in the stream `nx:container`, at the file offset of the entry, with the entry path as its name. The part keeps the entry's bytes when they fit in the session's retained-byte ceiling, which the caller's `max_retained_bytes` bounds. Otherwise the part keeps their length and digest, and its charge names that ceiling.
+The decoder gives up the following Parasolid records as `parasolid-record` parts:
 
-When the native object model does not attach, the decoder gives up the container as one `object-model` part in the stream `nx:container`, from offset 0 to the end of the container bytes, and keeps the decoded geometry and topology. The charge holds the error text. Each native record, retained record, and document record that the attachment wrote before it failed is dropped with that part.
+- a refused NURBS carrier or a carrier whose control values do not resolve;
+- a `CONE` whose fields specify a form without a surface;
+- a primary node or `EDGE` frame with no typed projection;
+- each copy of a surface-intersection record whose identity duplicates another surface-intersection record in the same stream;
+- a surface-intersection record whose references specify no valid construction (a null reference, two surface references pointing to no record, or chart/term references that are neither a complete chart-and-terms group nor all null);
+- a `SHELL` with no admitted `FACE` or whose `REGION` belongs to another `BODY`;
+- any topology record other than `FACE`, `LOOP`, or `EDGE` that references an unresolved record.
 
-Each given-up part is one entry. Its cause is:
+A `FACE`, `LOOP`, or `EDGE` record that references an unresolved record is given up under its own record ID without creating a separate part.
+
+When a stream's primary framing stops before the end of the stream, each trailing span not covered by any decoded record becomes a `parasolid-unframed` part of that stream. Records decoded past the framing stop are the fixed-scan topology nodes, surface-intersection records, NURBS arrays, control values and descriptors, and charts. A refused carrier record still produces a part even when no carrier in the file decodes and the document contains metadata only. When the stream graph contains no node for a `BODY` that has neither an emitted `SHELL` nor a given-up `SHELL`, the decoder withholds the body and reports `topology.shell-withheld` naming that `BODY`.
+
+### Cascading topology drops
+
+A topology record that depends on a given-up record is dropped alongside it and attributed using its ID `nx:s<index>:<kind>#<xmt>`:
+
+- **Dropped with dependencies:** a `FACE` drops with its `SHELL`; a `LOOP` drops with its `FACE` or with the `EDGE` or `VERTEX` of any `FIN` in its ring; a `FIN` drops with its `LOOP`; an `EDGE` drops with an endpoint `VERTEX` or a referencing `FIN`; and a `VERTEX` drops with its `POINT` or any referencing `EDGE` or `FIN`.
+- **Loop and face cascades:** a `LOOP` whose ring or loop chain fails on a given-up `FIN`, `EDGE`, or `VERTEX` drops with that record. When emission marks a `FACE` partial because it omits a `LOOP`, the `FACE` records the diagnostic of the omitted `LOOP` or its blocking dependency. A `LOOP` whose `FACE` has an unresolved loop chain or `FIN` ring becomes a `parasolid-record` part if the `FACE` is kept, or drops with the `FACE` if the `FACE` is dropped or given up. Each `FIN` of a dropped `LOOP`, the `VERTEX` of a vertex `LOOP`, and any `EDGE` or `VERTEX` referenced by no kept `FIN` drops with it.
+- **Body cascades:** a `BODY` with no emitted `SHELL` and at least one given-up `SHELL` drops with that `SHELL` when an admitted `SHELL` or `BODY` record supplies the body ID `nx:s<index>:body#<xmt>`. A `BODY` record with neither an emitted `SHELL` nor a given-up `SHELL` becomes its own `parasolid-record` part.
+
+### Container and object-model parts
+
+When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
+
+When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
+
+### Given-up part causes and strict floors
+
+Each given-up part produces one entry with the cause listed below:
 
 | Part kind | Bytes | Cause |
 |---|---|---|
-| `parasolid-record` | A NURBS carrier that a terminated node sequence frames and that stores a control-point weight that is zero or negative, or a dimension, count, or multiplicity that contradicts its fields or arrays ([`parasolid.md`](parasolid.md) §6.2). | `record.unreadable` |
-| `parasolid-record` | A CONE whose half-angle sine and cosine have a squared sum that differs from one by more than 1e-9. | `record.unreadable` |
-| `parasolid-record` | Each copy of a surface-intersection record whose identity another surface-intersection record of the stream also has. | `record.unreadable` |
-| `parasolid-record` | A NURBS carrier that a byte scan reads and that the IR refuses, a NURBS carrier that a terminated node sequence frames and whose lanes state no IR carrier for another reason, a carrier whose control values do not resolve, or a CONE with a negative half-angle sine or cosine. | `record.undecoded` |
-| `parasolid-record` | A primary node or EDGE frame that has no typed projection, and a surface-intersection record whose references state no construction. | `record.undecoded` |
-| `parasolid-record` | A SHELL that has no admitted FACE or whose REGION another BODY owns, a BODY that the stream graph holds as a node and that has no emitted or given-up SHELL, and a topology record that names a record that does not resolve. | `record.undecoded` |
-| `parasolid-unframed` | A span past a primary framing stop that no record the decoder reads holds. | `record.undecoded` |
+| `parasolid-record` | A NURBS carrier framed by a terminated node sequence whose control-point weight is zero or negative, or whose dimension, count, or multiplicity contradicts its fields or arrays ([`parasolid.md`](parasolid.md) §6.2). | `record.unreadable` |
+| `parasolid-record` | A `CONE` whose half-angle sine and cosine have a squared sum differing from `1` by more than `1e-9`. | `record.unreadable` |
+| `parasolid-record` | Each copy of a surface-intersection record whose identity duplicates another surface-intersection record in the stream. | `record.unreadable` |
+| `parasolid-record` | A NURBS carrier read by a byte scan that the IR refuses, a NURBS carrier framed by a terminated node sequence whose lanes yield no IR carrier for another reason, a carrier with unresolved control values, or a `CONE` with a negative half-angle sine or cosine. | `record.undecoded` |
+| `parasolid-record` | A primary node or `EDGE` frame with no typed projection, or a surface-intersection record whose references specify no construction. | `record.undecoded` |
+| `parasolid-record` | A `SHELL` with no admitted `FACE`, a `SHELL` whose `REGION` is owned by another `BODY`, a `BODY` present as a stream-graph node with no emitted or given-up `SHELL`, or a topology record referencing an unresolved record. | `record.undecoded` |
+| `parasolid-unframed` | A span past a primary framing stop not covered by any decoded record. | `record.undecoded` |
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
-| `object-model` | The container, when the native object model does not attach. | `record.undecoded` |
+| `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 
-The one NX code that carries a strict floor is `body.resolution-invalid`, with the floor Warning (CADIR §3.2).
+The sole NX code with a strict floor is `body.resolution-invalid`, which carries the floor Warning (CADIR §3.2).

@@ -4130,7 +4130,7 @@
       ]
     },
     "BlockInstance": {
-      "description": "A block definition placed at its `Insertion` point.",
+      "description": "A block definition placed in host-sketch coordinates.",
       "type": "object",
       "properties": {
         "block": {
@@ -4144,6 +4144,10 @@
         "scale": {
           "description": "The scale.",
           "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+        },
+        "placement": {
+          "description": "The resolved planar placement in host-sketch coordinates.",
+          "$ref": "#/$defs/Transform2"
         }
       },
       "additionalProperties": false,
@@ -38393,6 +38397,51 @@
         }
       ]
     },
+    "PickResolution": {
+      "description": "How a pick resolved in its anchored state, where it is not a standalone\nunique resolution.",
+      "oneOf": [
+        {
+          "description": "Another pick in the same selection resolved to the same entity, making\nthis pick a proven alias of that selection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "alias"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The pick failed to resolve uniquely in its anchored state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unresolved"
+            },
+            "reason": {
+              "description": "The cause of the unresolved outcome.",
+              "$ref": "#/$defs/UnresolvedPickReason"
+            },
+            "candidates": {
+              "description": "Candidate entities in the anchored state matched by the pick's evidence,\nwhere candidates exist but do not identify a unique target.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EntityRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
     "PickTarget": {
       "description": "What a pick picks.",
       "oneOf": [
@@ -38826,6 +38875,11 @@
             "$ref": "#/$defs/EntityRef"
           },
           "default": null
+        },
+        "resolution": {
+          "description": "How the pick resolved in its anchored state, where it is an alias or\nremained unresolved.",
+          "default": null,
+          "$ref": "#/$defs/PickResolution"
         }
       },
       "additionalProperties": false,
@@ -67891,6 +67945,31 @@
       "required": [
         "at",
         "picks"
+      ]
+    },
+    "UnresolvedPickReason": {
+      "description": "The reason a pick failed to resolve uniquely against its anchored state.",
+      "oneOf": [
+        {
+          "description": "No entity in the anchored state matched the pick's operand or identity.",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "Two naming sources for the pick resolved to different entities.",
+          "type": "string",
+          "const": "conflicting_identities"
+        },
+        {
+          "description": "Multiple candidate entities in the anchored state matched the pick.",
+          "type": "string",
+          "const": "multiple_candidates"
+        },
+        {
+          "description": "The pick's operand identity resolved in a different evaluation than its\nanchored state.",
+          "type": "string",
+          "const": "different_evaluation"
+        }
       ]
     },
     "Unsew": {

@@ -66,141 +66,37 @@ retained, but the generic header does not define their payload fields. The
 current OpenNURBS writer emits generic header version 2.2; its class-owned
 payload writers remain the audited carriers and do not define a later
 user-data major or an untyped class-specific payload grammar beyond them.
-Section 20.6 settles the CADIR half: an unknown class or later major remains a
-complete opaque userdata-bearing record, and the generic header never supplies
-typed fields for the class-owned payload. The light-table attributes owner is
-also proven to retain the complete record when the registered
-`ON_UserStringList` payload has an unsupported anonymous major; independent
-light fields remain typed and the user-string fields are omitted.
-The material-table owner is proven to retain the complete record when the
-registered `ON_PhysicallyBasedMaterialUserData` payload has an unsupported
-anonymous major; independent material fields remain typed and the
-physically-based value is omitted.
-The V5 dimension-style owner is proven to retain the complete record when the
-registered `ON_DimStyleExtra` payload has an unsupported anonymous major;
-independent packed dimension-style fields remain typed and the extra value is
-omitted.
-The material-table owner is also proven to retain the complete record when the
-registered `ON_RdkUserData` payload uses the callback-owned version-2 UTF-8
-form; the userdata supplies no typed fields, independent material fields remain
-typed, and the owner emits a presentation loss.
-The object owner is proven to retain the complete object record when the
-registered `ON_UserStringList` payload has an unsupported anonymous major;
-independently admitted object geometry and attributes remain typed, the
-user-string fields are omitted, and the owner emits an object decode loss.
-The top-level mesh owner is proven to retain the complete object record when
-the registered `ON_SubDMeshProxyUserData` payload has an unsupported anonymous
-major; the parent tessellation remains typed, no SubD entity is admitted, and
-the owner emits a decode warning for the failed proxy.
-The Brep owner is proven to retain the complete object record when the
-registered `ON_V5_BrepRegionTopologyUserData` payload has an unsupported
-anonymous major; independent Brep geometry remains typed, the optional region
-carrier is discarded, and the owner emits the repair warning.
-The Brep nested-mesh owner is proven to retain the complete object record when
-the registered `ON_V4V5_MeshNgonUserData` payload has an unsupported anonymous
-major; the nested mesh tessellation remains typed, no n-gon grouping is
-admitted, and the owner emits the mesh userdata warning.
-The V5 extrusion display-mesh cache owner is proven to retain the complete
-extrusion object record when a cached mesh carries the same registered
-`ON_V4V5_MeshNgonUserData` payload with an unsupported anonymous major; the
-analytic extrusion and cached tessellation remain typed, and the owner emits
-the nested mesh userdata warning.
-The texture-mapping owner is proven to retain the complete table record when a
-custom mapping primitive carries a registered `MappingCRCCache` payload with
-an unsupported anonymous major; the mapping fields and primitive class remain
-typed, no `mapping_crc` field is admitted, and the owner emits a presentation
-loss.
-The top-level mesh owner is also proven for the registered
-`CTtMappingMeshInfoUserData` and `CTtRenderMeshInfoUserData` carriers: when
-either bounded payload has an unsupported anonymous major, the parent
-tessellation remains typed, correspondence state is omitted, the complete
-mesh object record is retained, and the owner emits a decode warning naming
-the carrier.
-The render-settings owner is proven to retain a complete framed
-`TCODE_SETTINGS_RENDER_USERDATA` record when its registered class-owned
-anonymous payload has an unsupported major; the typed render-settings record
-remains, and no class-owned payload fields enter native data.
-The viewport owner is proven to retain the complete containing named-view list
-record when a framed `TCODE_VIEW_VIEWPORT_USERDATA` stream has a registered
-class-owned anonymous payload with an unsupported major; the typed view and
-viewport remain, and no viewport-userdata fields enter native data.
-The layer owner is proven to retain the complete `TCODE_LAYER_RECORD` when a
-framed `ON__LayerExtensions` payload has an unsupported outer anonymous major
-or cannot be parsed; the typed layer remains, its per-viewport array is empty,
-and no class-owned userdata fields enter native data.
-The hatch owner is proven for the registered `ON_GradientColorData` carrier:
-its current major-1 grammar supplies the native gradient parameter, while an
-unsupported or malformed gradient payload leaves the hatch class data and loop
-curves typed, omits that parameter, emits the hatch-userdata diagnostic, and
-retains the complete `TCODE_OBJECT_RECORD`.
-The object-attributes owner is proven for the registered
-`ON_PerObjectMeshParameters` carrier: its current outer major-1 grammar
-supplies the owning presentation's `custom_render_mesh` value, while an
-unsupported outer major or malformed nested child leaves the point class data
-and object attributes typed, omits that value, emits the bounded userdata
-diagnostic, and retains the complete `TCODE_OBJECT_RECORD`.
-The same object owner is proven across the five registered mesh-modifier XML
-carriers: current XML userdata version 2 reaches the matching native modifier,
-while version 3 leaves the point and attributes typed, omits the modifier,
-emits the carrier-specific bounded diagnostic, and retains the complete object
-record.
+Section 20.6 settles the CADIR half: an unknown class or later major remains a complete opaque userdata-bearing record, and the generic header never supplies typed fields for the class-owned payload. Every audited class-owned owner retains its complete containing record when its userdata payload has an unsupported major or cannot be decoded, while preserving independent typed fields on the owner:
 
-The mesh owner is proven for `ON_V5_MeshDoubleVertices`: a current major-1
-payload supplies the synchronized f64 vertex array, while an unsupported major,
-malformed child, or count mismatch leaves the float mesh typed, omits only the
-redundant array, emits the bounded repair diagnostic, and retains the complete
-object record.
+| Owner | Registered carrier | Admitted form | Unsupported / malformed fallback & retained record |
+| --- | --- | --- | --- |
+| Light-table attributes | `ON_UserStringList` | — | Independent light fields remain typed; user-string fields omitted; complete light record retained. |
+| Material-table | `ON_PhysicallyBasedMaterialUserData` | — | Independent material fields remain typed; physically-based value omitted; complete material record retained. |
+| Material-table | `ON_RdkUserData` | — | Callback-owned version-2 UTF-8 payload supplies no typed fields; independent material fields remain typed; presentation loss emitted; complete material record retained. |
+| V5 dimension-style | `ON_DimStyleExtra` | — | Independent packed dimension-style fields remain typed; extra value omitted; complete dim-style record retained. |
+| Object attributes | `ON_UserStringList` | — | Admitted object geometry and attributes remain typed; user-string fields omitted; object decode loss emitted; complete object record retained. |
+| Object attributes | `ON_PerObjectMeshParameters` | Outer major 1 supplies presentation `custom_render_mesh` | Point class data and attributes remain typed; `custom_render_mesh` omitted; bounded userdata diagnostic emitted; complete `TCODE_OBJECT_RECORD` retained. |
+| Object attributes | Five registered mesh-modifier XML carriers | XML userdata version 2 reaches matching native modifier | Version 3 leaves point and attributes typed; modifier omitted; carrier-specific bounded diagnostic emitted; complete object record retained. |
+| Top-level mesh | `ON_SubDMeshProxyUserData` | — | Parent tessellation remains typed; no SubD entity admitted; proxy decode warning emitted; complete object record retained. |
+| Top-level mesh | `CTtMappingMeshInfoUserData`, `CTtRenderMeshInfoUserData` | — | Parent tessellation remains typed; correspondence state omitted; decode warning naming the carrier emitted; complete mesh object record retained. |
+| Mesh | `ON_V5_MeshDoubleVertices` | Major 1 supplies synchronized f64 vertex array | Unsupported major, malformed child, or count mismatch leaves float mesh typed; redundant array omitted; bounded repair diagnostic emitted; complete object record retained. |
+| Brep | `ON_V5_BrepRegionTopologyUserData` | — | Independent Brep geometry remains typed; optional region carrier discarded; repair warning emitted; complete object record retained. |
+| Brep nested mesh | `ON_V4V5_MeshNgonUserData` | — | Nested mesh tessellation remains typed; n-gon grouping omitted; mesh userdata warning emitted; complete object record retained. |
+| V5 extrusion display-mesh cache | `ON_V4V5_MeshNgonUserData` | — | Analytic extrusion and cached tessellation remain typed; nested mesh userdata warning emitted; complete extrusion object record retained. |
+| Texture mapping | `MappingCRCCache` | — | Mapping fields and primitive class remain typed; `mapping_crc` omitted; presentation loss emitted; complete table record retained. |
+| Render settings | Framed `TCODE_SETTINGS_RENDER_USERDATA` | — | Typed render-settings record remains; no class-owned fields enter native data; complete framed record retained. |
+| Viewport / named view | Framed `TCODE_VIEW_VIEWPORT_USERDATA` | — | Typed view and viewport remain; no viewport-userdata fields enter native data; complete named-view list record retained. |
+| Layer | Framed `ON__LayerExtensions` | — | Typed layer remains with empty per-viewport array; no class-owned userdata fields enter native data; complete `TCODE_LAYER_RECORD` retained. |
+| Hatch | `ON_GradientColorData` | Major 1 supplies native gradient parameter | Hatch class data and loop curves remain typed; gradient parameter omitted; hatch-userdata diagnostic emitted; complete `TCODE_OBJECT_RECORD` retained. |
+| Instance definition | `ON_OBSOLETE_IDefAlternativePathUserData` | Major 1 trims UTF-16 path into selected empty linked-definition slot | Linked definition remains typed; alternate path omitted; bounded diagnostic emitted; complete definition record retained in source fidelity. |
+| V5 text | `ON_OBSOLETE_V5_TextExtra` | Anonymous major 1 child supplies nil-parent, mask, color, and border | Legacy text annotation remains typed; `v5_text_extra` omitted; annotation userdata loss emitted; complete object record retained. |
+| Obsolete custom mesh | `ON_OBSOLETE_CCustomMeshUserData` | Direct legacy fields map to presentation `custom_render_mesh` | Point geometry and attributes remain typed; presentation field omitted; bounded userdata diagnostic emitted; complete object record retained. |
+| V5 linear dimension | `ON_OBSOLETE_V5_DimExtra` (class + item UUID must match) | Anonymous 1.2 child supplies forced arrow position, detail distance scale, and measured-detail UUID | Unsupported child major or truncated child emits bounded dimension diagnostic; no dimension admitted; complete object record retained. |
+| V5 angular dimension | `ON_AngularDimension2Extra` (class + item UUID must match) | Anonymous 1.0 child supplies two extension-line origin offsets in order | Unsupported child major or truncated child emits bounded dimension diagnostic; no angular dimension admitted; complete object record retained. |
+| V5 hatch | `ON_OBSOLETE_V5_HatchExtra` (class + item UUID must match) | Anonymous 1.0 child supplies base point for packed V5 hatch | Hatch and loop curve remain typed with base point `[0,0]`; bounded hatch userdata diagnostic emitted; complete object record retained. |
+| Obsolete layer settings | `ON_OBSOLETE_IDefLayerSettingsUserData`, `ON_OBSOLETE_LayerSettingsUserData` | Shared reader consumes one anonymous child without reading fields and deletes userdata | Well-framed child (including later child major) leaves typed layer unchanged with no `per_viewport_settings` and no loss; malformed/absent child discards userdata item and leaves typed layer unchanged. |
 
-The instance-definition owner is proven for the registered
-`ON_OBSOLETE_IDefAlternativePathUserData` carrier: its current major-1 payload
-trims the UTF-16 path and fills only the selected empty linked-definition slot;
-an unsupported major or malformed payload leaves the linked definition typed,
-omits the alternate path, emits the bounded diagnostic, and retains the
-complete definition record in source fidelity.
-The V5 text owner is proven for the registered `ON_OBSOLETE_V5_TextExtra`
-carrier: its current anonymous major-1 child supplies the nil-parent, mask,
-color, and border fields; an unsupported major or malformed child leaves the
-legacy text annotation typed, omits `v5_text_extra`, emits the annotation
-userdata loss, and retains the complete object record.
-The obsolete custom-mesh owner is proven for the registered
-`ON_OBSOLETE_CCustomMeshUserData` carrier: its direct legacy fields transfer
-to the object presentation's `custom_render_mesh`; a bounded mesh-parameter
-failure leaves point geometry and attributes typed, omits that presentation
-field, emits the bounded userdata diagnostic, and retains the complete object
-record.
-The V5 dimension owner is proven for the registered
-`ON_OBSOLETE_V5_DimExtra` carrier: its anonymous 1.2 child supplies forced
-arrow position, detail distance scale, and measured-detail UUID to a legacy
-linear dimension; an unsupported child major or truncated child retains the
-complete object record, admits no dimension, and emits the bounded dimension
-diagnostic. The class and item UUID must both match before the carrier is
-admitted.
-The separate V5 angular owner is proven for the registered
-`ON_AngularDimension2Extra` carrier: its anonymous 1.0 child supplies the two
-extension-line origin offsets in order; an unsupported child major or
-truncated child retains the complete object record, admits no angular
-dimension, and emits the bounded dimension diagnostic. The class and item UUID
-must both match before the offsets are applied.
-The V5 hatch owner is proven for the registered
-`ON_OBSOLETE_V5_HatchExtra` carrier: its anonymous 1.0 child supplies the
-serialized base point for a packed V5 hatch; an unsupported child major or
-truncated coordinate retains the complete object record, keeps the hatch and
-loop curve typed, leaves the base point at `[0,0]`, and emits the bounded hatch
-userdata diagnostic. The class and item UUID must both match before the base
-point is applied.
-The obsolete layer-settings owner is proven for both
-`ON_OBSOLETE_IDefLayerSettingsUserData` and
-`ON_OBSOLETE_LayerSettingsUserData`: their shared reader consumes one
-anonymous child without reading fields and deletes the userdata after reading.
-A well-framed child leaves the typed layer unchanged, creates no
-per-viewport-settings field, and emits no layer-userdata loss, including when
-the child major is later than the current writer major. If the generic wrapper
-is framed but the obsolete child is absent or malformed, the userdata item is
-discarded and the typed layer remains unchanged.
-The generic unregistered class boundary is also proven: a point object with an
-unregistered class, item, and application UUID in generic userdata 2.2 retains
-typed point geometry and its complete object record without typed userdata
-fields; a later generic userdata header has the same result.
+Generic unregistered classes behave identically: a point object with an unregistered class, item, and application UUID in generic userdata 2.2 (or a later generic userdata header) retains typed point geometry and its complete object record without typed userdata fields.
 
 The current built-in class-userdata inventory is complete. The registered
 object, table, geometry, presentation, view, layer, and render-settings

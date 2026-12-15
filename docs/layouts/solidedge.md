@@ -1285,7 +1285,7 @@ Parsed by:
 | 33 | 8 | `parameter_start` | `f64` | little | spec | The view curve table |
 | 41 | 8 | `parameter_end` | `f64` | little | spec | The view curve table |
 | 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
-| 50 | 4 | `edge` | `u32` | little | spec | The view curve table |
+| 50 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
 ## `drawing_curve_circle`
 
@@ -1304,7 +1304,7 @@ Parsed by:
 | 33 | 8 | `ratio` | `f64` | little | spec | The view curve table |
 | 41 | 1 | `flag` | `u8` | little | spec | The view curve table |
 | 42 | 1 | `flag2` | `u8` | little | spec | The view curve table |
-| 43 | 4 | `edge` | `u32` | little | spec | The view curve table |
+| 43 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
 ## `drawing_curve_link`
 

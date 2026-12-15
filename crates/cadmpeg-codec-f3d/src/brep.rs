@@ -165,6 +165,8 @@ impl Brep {
             unknowns,
             annotation_records,
             unbounded_faces,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.asm.stats.mesh_surface_faces += asm.stats.mesh_surface_faces;
         self.asm.stats.nurbs_surfaces += asm.stats.nurbs_surfaces;

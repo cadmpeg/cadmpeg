@@ -3072,7 +3072,7 @@ name = "edge"
 offset = 50
 type = "u32"
 source = "spec"
-anchor = "The view curve table"
+anchor = "Each primary record ends with its u32 model identifier"
 
 [[record]]
 name = "drawing_curve_circle"
@@ -3143,7 +3143,7 @@ name = "edge"
 offset = 43
 type = "u32"
 source = "spec"
-anchor = "The view curve table"
+anchor = "Each primary record ends with its u32 model identifier"
 
 [[record]]
 name = "drawing_curve_link"

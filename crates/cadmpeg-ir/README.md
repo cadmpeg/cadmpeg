@@ -1,6 +1,6 @@
 # cadmpeg-ir
 
-Format-neutral CAD document model (`CadIr`), codec traits, validation, structural diffing, canonical JSON serialization, and source-fidelity/loss reporting for cadmpeg.
+`cadmpeg-ir` defines the format-neutral CAD document model (`CadIr`), codec traits, validation, structural diffing, canonical JSON serialization, and source-fidelity and loss reporting for cadmpeg.
 
 Wire schema details live in [CADIR version 11][ir-spec].
 
@@ -46,11 +46,17 @@ fn accepts(codec: &dyn Codec, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Resu
 }
 ```
 
-`DecodeResult` returns the finalized `CadIr`, a `DecodeReport` (`LossNote` entries for approximations, omissions, and diagnostics), and a `SourceFidelity` sidecar carrying provenance, exactness annotations, and retained native records. In `Annotations`, omitted exactness entries indicate `ByteExact`; explicit entries mark `Derived`, `Inferred`, or `Unknown`.
+`DecodeResult` returns three components:
+
+- the finalized `CadIr` document;
+- a `DecodeReport` containing `LossNote` entries for approximations, omissions, and diagnostics; and
+- a `SourceFidelity` sidecar storing provenance, exactness annotations, and retained native records (omitted exactness entries in `Annotations` imply `ByteExact`, while explicit entries mark `Derived`, `Inferred`, or `Unknown`).
 
 ## Versioning
 
-`IR_VERSION` (wire version) and the crate version evolve independently. Releases that add wire fields or variants within one `IR_VERSION` bump the crate minor version. Wire types, report types, and arena-listing types (`EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, `ProcessArenaDispositions`) are exhaustive: match with a wildcard arm and construct via builders or helpers. Items marked `#[doc(hidden)]` carry no stability guarantee. Pin all `cadmpeg-*` crates to the same release version.
+- **Independent wire and crate versions:** `IR_VERSION` and the crate version evolve independently; wire additions (new fields or variants) within one `IR_VERSION` bump the crate minor version.
+- **Exhaustive wire and arena types:** wire types, report types, and arena-listing types (`EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, `ProcessArenaDispositions`) are exhaustive—match with a wildcard arm and construct via builders or helpers.
+- **Internal items and lockstep pinning:** items marked `#[doc(hidden)]` carry no stability guarantee, and all `cadmpeg-*` crates should be pinned to the same release version.
 
 ## Documentation
 

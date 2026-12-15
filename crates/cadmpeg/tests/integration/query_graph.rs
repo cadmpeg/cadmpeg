@@ -115,7 +115,7 @@ fn graph_rejects_report_and_sidecar() {
         .stderr(
             predicate::str::contains("command report")
                 .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("dump SOURCE")),
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
@@ -130,7 +130,8 @@ fn graph_rejects_report_and_sidecar() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("fidelity.json").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("fidelity.json")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 

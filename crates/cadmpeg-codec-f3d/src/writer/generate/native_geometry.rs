@@ -249,11 +249,6 @@ fn native_procedural_surface_definition(
                 .as_ref()
                 .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
             {
-                if form.revision.get() != 22_506 {
-                    return Err(CodecError::Malformed(
-                        "unsupported revision-gated deformable surface revision".into(),
-                    ));
-                }
                 let DeformableSurfaceData::RevisionMode3 {
                     leading_vectors,
                     leading_parameter,

@@ -985,6 +985,9 @@ pub(crate) mod drawing_curve_line {
     pub(crate) const PARAMETER_END: usize = 41;
     /// Offset of `flag` (`u8`). Spec §14.6.
     pub(crate) const FLAG: usize = 49;
+    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const EDGE: usize = 50;
 }
 
 /// Byte offsets for the `drawing_curve_circle` record.
@@ -995,6 +998,9 @@ pub(crate) mod drawing_curve_circle {
     pub(crate) const LEN: usize = 47;
     /// Offset of `radius` (`f64`, little-endian). Spec §14.6.
     pub(crate) const RADIUS: usize = 17;
+    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const EDGE: usize = 43;
 }
 
 /// Byte offsets for the `drawing_curve_link` record.

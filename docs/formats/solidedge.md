@@ -516,7 +516,8 @@ name. The `m` radii follow: `m` `CLSID_JDim` identifiers, 20 bytes apart, start
 12 bytes after the last vertex proxy. Vertex `j` and radius `j` form one
 station. A vertex proxy (§7.5) holds an end point of the edge of the set. The
 station is at the start of the edge when the vertex is the start point of the
-edge, and at its end when the vertex is the end point.
+edge, and at its end when the vertex is the end point. The stored vertex
+order does not follow the direction of the edge.
 
 ### 7.4 Chamfers
 
@@ -1150,13 +1151,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items but states no feature charges
-`feature.storage-unread`. Unknown body role numbers retain design geometry
-and charge `body.role-assumed` with the number. A present empty or unreadable
-`PartsLiteData` stream charges `body.display-unread`. The decoder states the body name
-of §12.2 as the name of the body with the same identifier and charges
-`body.name-assumed`: the body name and the display name agree in every
-document read, so the entry does not separate them.
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
 
 ## 14. Drawings
 
@@ -1402,10 +1397,16 @@ The model identifier equals the model identifier of the view-table record
 that draws the attached curve. It names the attached model edge.
 
 The decoder sets the dimension measuring view to the owning view. It adds
-one view-element target per model identifier, in member order. The view
-element names the model identifier as a native integer name and charges
-`drawing.dimension-target-assumed`, because the view curve sequence is not
-attached to the view. A member association that no unique view member
+one view-element target per model identifier, in member order. A
+class-qualified direct view-table reference selects the curve table for
+attachment. Match the primary record model identifier to the edge broker
+identifier within the owning view.
+Count decoded curves, including each segment of a segmented conic, from
+zero in primary record order. A single matching curve supplies the PMI
+view-element curve index. Multiple matching curves, an unread primary
+sequence or an absent direct table reference retain the model identifier
+as a native integer name and charge `drawing.dimension-target-assumed`.
+A member association that no unique view member
 association names, a target that is not an edge broker, or a broker without
 identifiers charges `drawing.dimension-target-unread`. A view member
 association that no unique drawing view lists, or members in different
@@ -1422,6 +1423,7 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, origin coordinates, unit direction, start and
 end parameters, one flag byte and a model identifier. Its endpoints are the
 origin plus the unit direction times each parameter. The unsegmented line record has a fixed length. A secondary counted
