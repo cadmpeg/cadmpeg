@@ -94,6 +94,14 @@
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
 
+### DR-1281. Side value 6
+
+**Question.** How does the side value `6` differ from the side value `3`?
+
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
+
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
+
 ### DR-1023. Swept, lofted and thin-wall operands
 
 **Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
@@ -137,7 +145,6 @@
 **Need.** For each rigid set, coordinate-system and centre-plane relation, two saves with different operands. For each gear mode, two saves with a changed ratio or sense. A point connect pair with one changed key point and a pair with one changed range limit. Valid cam, path and axial parallel-offset relations with a changed operand or offset.
 
 **Note.** The automation interface rejects the cam, path, axial parallel-offset and non-rotary gear operand combinations used for these controls. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
-
 
 ### DR-1280. Old collection entry controls
 
