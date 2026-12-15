@@ -83,10 +83,9 @@ fn diagnostics_beyond_the_level_cap_charge_one_aggregate() {
         count(&report, "onshape/assembly.mate-diagnostics-aggregated"),
         1
     );
-    assert!(report
-        .losses()
-        .iter()
-        .any(|loss| loss.detail.starts_with(&format!("{extra} additional mate diagnostics"))));
+    assert!(report.losses().iter().any(|loss| loss
+        .detail
+        .starts_with(&format!("{extra} additional mate diagnostics"))));
 }
 
 #[test]
