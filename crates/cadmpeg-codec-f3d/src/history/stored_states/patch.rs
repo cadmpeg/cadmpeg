@@ -63,11 +63,40 @@ fn within<R>(
     operations: &[&'static str],
     work: impl FnOnce() -> Result<R, CodecError>,
 ) -> Result<R, CodecError> {
-    match operations.split_first() {
-        None => work(),
-        Some((operation, rest)) => {
-            let _depth = ctx.enter_nested(operation)?;
-            within(ctx, rest, work)
+    const INNER_HEADROOM: u64 = 32;
+    if ctx.nesting_headroom()
+        >= cadmpeg_core::decode::u64_from_index(operations.len()) + INNER_HEADROOM
+    {
+        return work();
+    }
+    enter_within(ctx, operations, work)
+}
+
+fn enter_within<R>(
+    ctx: &DecodeContext<'_>,
+    operations: &[&'static str],
+    work: impl FnOnce() -> Result<R, CodecError>,
+) -> Result<R, CodecError> {
+    match operations {
+        [] => work(),
+        [a] => {
+            let _a = ctx.enter_nested(a)?;
+            work()
+        }
+        [a, b] => {
+            let _a = ctx.enter_nested(a)?;
+            let _b = ctx.enter_nested(b)?;
+            work()
+        }
+        [a, b, c] => {
+            let _a = ctx.enter_nested(a)?;
+            let _b = ctx.enter_nested(b)?;
+            let _c = ctx.enter_nested(c)?;
+            work()
+        }
+        [a, rest @ ..] => {
+            let _a = ctx.enter_nested(a)?;
+            enter_within(ctx, rest, work)
         }
     }
 }
