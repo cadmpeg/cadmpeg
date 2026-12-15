@@ -430,8 +430,9 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
 /// sole group of role 0x5 where it has no depth of its own. A hole with
 /// extent control 1 and only start-face operands is Through All, whether it
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
-/// not bound it. A saved-depth Hole with further face operands is read as
-/// Through All with a loss. Any other extent stays unread with a loss.
+/// not bound it. A saved-depth Hole with a sole end-face member keeps that
+/// face. A whole-body extent with further operands is Through All with a
+/// loss. Any other extent stays unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -450,8 +451,17 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
+        (Some(1), None) if saved && end_face(source) => Limit::ToGeometry {
+            target: source.members(
+                source.group(DesignOperandRole::ROLE_0X5),
+                "the face of the extent",
+            ),
+            offset: None,
+            extend: None,
+            far: None,
+        },
         (Some(1), depth) if saved != depth.is_some() && through_all(source) => Limit::ThroughAll,
-        (Some(1), None) if saved => {
+        (Some(1), None) if saved && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() => {
             source.assume(
                 F3dLossCode::HoleThroughAllAssumed,
                 "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-467)",
@@ -467,6 +477,16 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             Limit::Unread
         }
     })
+}
+
+fn end_face(source: &Source<'_>) -> bool {
+    let Some(group) = source.group(DesignOperandRole::ROLE_0X5) else {
+        return false;
+    };
+    let [member] = group.members() else {
+        return false;
+    };
+    source.read.face(source.scope, member.value).is_some()
 }
 
 /// Whether the face operands of a Through All hole name at most its start

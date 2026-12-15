@@ -651,6 +651,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
     };
     let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
     let unexplained = (Some(Limit::ThroughAll), false, true);
+    let unread = (Some(Limit::Unread), false, false);
     let through = (Some(Limit::ThroughAll), false, false);
     let follower = || face_at(33, 10, BoundedFace);
     let body = || vec![body_recipe(29, 9, &[])];
@@ -672,7 +673,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             Vec::new()
         ),
-        unexplained
+        unread
     );
     assert_eq!(
         through_all(
@@ -682,7 +683,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             Vec::new(),
             body()
         ),
-        unexplained
+        unread
     );
     assert_eq!(
         through_all(
@@ -731,7 +732,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
             body()
         ),
-        unexplained
+        unread
     );
     let start_after_body = [20, 21, 28, 29, 33, 34];
     assert_eq!(
@@ -1316,4 +1317,21 @@ fn a_start_face_that_the_placement_selects_is_noted() {
     assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
+}
+
+#[test]
+fn a_saved_depth_control_one_hole_keeps_its_end_face() {
+    use crate::records::recipes::ConstructionRecipeKind::Face;
+    let (limit, body_assumed, assumed) = through_all(
+        &[20, 21, 28, 29],
+        vec![face_at(29, 3, Face)],
+        &[29],
+        Vec::new(),
+        Vec::new(),
+    );
+    let Some(Limit::ToGeometry { target, .. }) = limit else {
+        panic!("expected the end face");
+    };
+    assert_eq!(names(&target), [29]);
+    assert!(!body_assumed && !assumed);
 }
