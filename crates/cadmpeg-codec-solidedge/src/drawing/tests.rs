@@ -288,6 +288,7 @@ fn short_view_keeps_identity_without_shifted_fields() {
         };
         assert!(sheet.items[0].position.is_none());
         assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 1);
+        assert_eq!(loss_count(&losses, "drawing.view-rotation-unread"), 1);
     }
 }
 
