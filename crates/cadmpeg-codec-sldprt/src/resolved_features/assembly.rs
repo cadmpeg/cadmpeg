@@ -319,6 +319,14 @@ fn type_scalars_from_archive(
             walk.native_body_lists.len()
         )));
     }
+    if !walk.macro_meshes.is_empty() {
+        let vertices: u64 = walk.macro_meshes.iter().map(|&(v, _)| u64::from(v)).sum();
+        let faces: u64 = walk.macro_meshes.iter().map(|&(_, f)| u64::from(f)).sum();
+        losses.push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(format!(
+            "{} macro-feature mesh body/bodies ({vertices} vertices, {faces} triangles) in {config_name} do not transfer to neutral geometry",
+            walk.macro_meshes.len(),
+        )));
+    }
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
