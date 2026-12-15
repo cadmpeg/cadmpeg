@@ -33,33 +33,146 @@ const PARALLEL_RECORDS: usize = 256;
 const CHUNK_RECORDS: usize = 256;
 const MIN_CHUNK_RECORDS: usize = 4;
 
+/// Thresholds for arenas holding large per-record payloads (such as
+/// `design.evaluations` and `process.states`).
+const HEAVY_PARALLEL_RECORDS: usize = 4;
+const HEAVY_CHUNK_RECORDS: usize = 8;
+const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
+
 /// The chunks per worker that an arena of few records splits into.
 const CHUNKS_PER_WORKER: usize = 8;
 
 /// The most bytes of rendered text that wait for the walk.
 const WAITING_BYTES: usize = 64 << 20;
 
+pub(super) trait RecordWeight {
+    const HEAVY: bool;
+}
+
+impl<T: RecordWeight + ?Sized> RecordWeight for &T {
+    const HEAVY: bool = T::HEAVY;
+}
+
+struct ArenaConfig {
+    parallel: usize,
+    min_chunk: usize,
+    chunk: usize,
+}
+
+const STANDARD_ARENA: ArenaConfig = ArenaConfig {
+    parallel: PARALLEL_RECORDS,
+    min_chunk: MIN_CHUNK_RECORDS,
+    chunk: CHUNK_RECORDS,
+};
+
+const HEAVY_ARENA: ArenaConfig = ArenaConfig {
+    parallel: HEAVY_PARALLEL_RECORDS,
+    min_chunk: HEAVY_MIN_CHUNK_RECORDS,
+    chunk: HEAVY_CHUNK_RECORDS,
+};
+
 /// Serializes `records` as the JSON array of its records, as `collect_seq`
 /// does, rendering a large arena on worker threads inside a pretty walk.
 pub(super) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
+    T: Serialize + Sync + RecordWeight,
+    S: Serializer,
+{
+    if T::HEAVY {
+        heavy_records(records, serializer)
+    } else {
+        records_with_config(
+            records.as_ref(),
+            serializer,
+            cadmpeg_core::parallelism(),
+            &STANDARD_ARENA,
+        )
+    }
+}
+
+/// Serializes heavy-record arenas (`design.evaluations`, `process.states`) in
+/// parallel starting at 4 records.
+pub(super) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+where
+    V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync,
     S: Serializer,
 {
-    records_on(records.as_ref(), serializer, cadmpeg_core::parallelism())
+    records_with_config(
+        records.as_ref(),
+        serializer,
+        cadmpeg_core::parallelism(),
+        &HEAVY_ARENA,
+    )
 }
 
 /// [`records`] on up to `workers` threads.
+#[cfg(test)]
 fn records_on<T, S>(records: &[T], serializer: S, workers: usize) -> Result<S::Ok, S::Error>
 where
     T: Serialize + Sync,
     S: Serializer,
 {
-    let walk = (records.len() >= PARALLEL_RECORDS && workers > 1)
+    records_with_config(records, serializer, workers, &STANDARD_ARENA)
+}
+
+#[cfg(test)]
+pub(crate) fn records_with_standard_for_test<T, S>(
+    records: &[T],
+    serializer: S,
+    workers: usize,
+) -> Result<S::Ok, S::Error>
+where
+    T: Serialize + Sync,
+    S: Serializer,
+{
+    records_with_config(records, serializer, workers, &STANDARD_ARENA)
+}
+
+#[cfg(test)]
+pub(crate) fn heavy_records_for_test<T, S>(
+    records: &[T],
+    serializer: S,
+    workers: usize,
+) -> Result<S::Ok, S::Error>
+where
+    T: Serialize + Sync,
+    S: Serializer,
+{
+    records_with_config(records, serializer, workers, &HEAVY_ARENA)
+}
+
+fn records_with_config<T, S>(
+    records: &[T],
+    serializer: S,
+    workers: usize,
+    cfg: &ArenaConfig,
+) -> Result<S::Ok, S::Error>
+where
+    T: Serialize + Sync,
+    S: Serializer,
+{
+    let walk = (records.len() >= cfg.parallel && workers > 1)
         .then(cadmpeg_core::finite_json::current_walk)
         .flatten();
     let Some(walk) = walk else {
+        if records.len() >= cfg.parallel
+            && workers > 1
+            && crate::bounds::probe::can_parallel_arena()
+        {
+            let size =
+                (records.len() / (CHUNKS_PER_WORKER * workers)).clamp(cfg.min_chunk, cfg.chunk);
+            if let Some(first_err) =
+                crate::bounds::probe::probe_arena_chunks(records, workers, size)
+            {
+                let mut seq = serializer.serialize_seq(Some(records.len()))?;
+                for record in &records[first_err..] {
+                    seq.serialize_element(record)?;
+                }
+                return seq.end();
+            }
+        }
         return serializer.collect_seq(records);
     };
     let entered = walk.depth();
@@ -73,8 +186,7 @@ where
     }
     let level = walk.level();
     let floats = walk.floats();
-    let size =
-        (records.len() / (CHUNKS_PER_WORKER * workers)).clamp(MIN_CHUNK_RECORDS, CHUNK_RECORDS);
+    let size = (records.len() / (CHUNKS_PER_WORKER * workers)).clamp(cfg.min_chunk, cfg.chunk);
     let chunk = |at: usize| &records[at * size..records.len().min((at + 1) * size)];
     let mut written = Ok(());
     stream(

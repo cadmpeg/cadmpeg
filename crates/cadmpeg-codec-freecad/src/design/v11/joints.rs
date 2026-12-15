@@ -1025,6 +1025,7 @@ fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
         Some(element) => Picked {
             target: PickTarget::Native { within: None },
@@ -1036,6 +1037,7 @@ fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         },
     }
 }

@@ -486,6 +486,7 @@ fn pick(name: &str) -> Option<Picked> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     })
 }
 

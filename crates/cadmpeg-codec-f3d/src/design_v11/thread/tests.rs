@@ -109,6 +109,7 @@ fn a_thread_class_without_an_extended_table_comes_from_its_prefix_class() {
         (DesignThreadForm::Standard, "6g"),
         (DesignThreadForm::StandardLegacy, "2A"),
         (DesignThreadForm::StandardCompact, "6g"),
+        (DesignThreadForm::StandardOwnersLeading, "6g"),
         (DesignThreadForm::Compact(None), "1B"),
         (DesignThreadForm::CompactOwnersLeading, "6H"),
         (DesignThreadForm::CompactOwnersTrailing, "3B"),
@@ -235,6 +236,14 @@ fn a_thread_notes_its_native_detail_and_its_start() {
         scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
     ]);
     assert!(detail(&hole.stated()).contains("40"));
+
+    let mut offset_thread = construction();
+    offset_thread.extended = None;
+    offset_thread.form = DesignThreadForm::StandardOwnersLeading;
+    let offset_stated = document(&offset_thread)
+        .owners([(20, 22.5), (30, 1.0)])
+        .stated();
+    assert!(offset_stated.lost("the start of the thread"));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::history_records::tail::{payload, same_content};
 use crate::history_records::{AsmHistoricalEntityDelta, AsmHistoricalTopology, AsmStateSnapshot};
 
 fn record(attribute: i64, carrier: i64) -> Record {

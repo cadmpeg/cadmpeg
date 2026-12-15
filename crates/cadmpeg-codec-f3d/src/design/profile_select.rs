@@ -101,7 +101,7 @@ fn histories_for_scope<'a>(
     histories: &'a [crate::history_records::AsmHistory],
 ) -> &'a [crate::history_records::AsmHistory] {
     if scope_histories.contains_key(scope_id) {
-        crate::history::history_states::bound_scope_history(scope_id, scope_histories, histories)
+        crate::history_records::states::bound_scope_history(scope_id, scope_histories, histories)
             .map_or(&[], std::slice::from_ref)
     } else {
         histories
@@ -430,7 +430,7 @@ fn bind_one_extrude_profile_selection(
                 );
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
-                    crate::history::history_states::effective_scope_previous_history_state_id(
+                    crate::history_records::states::effective_scope_previous_history_state_id(
                         scope,
                         scoped_histories,
                     );
@@ -1179,7 +1179,7 @@ fn bind_one_extrude_profile_selection(
             let scoped_histories =
                 histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
             let previous =
-                crate::history::history_states::effective_scope_previous_history_state_id(
+                crate::history_records::states::effective_scope_previous_history_state_id(
                     scope,
                     scoped_histories,
                 );
@@ -2523,9 +2523,9 @@ pub(crate) fn historical_extrude_to_distance(
         return None;
     }
     let end_topology = history.topology(end_state)?;
-    let end_points = crate::history::selection::FamilySlots::new(&end_topology.points);
-    let end_curves = crate::history::selection::FamilySlots::new(&end_topology.curves);
-    let end_surfaces = crate::history::selection::FamilySlots::new(&end_topology.surfaces);
+    let end_points = crate::history_records::FamilySlots::new(&end_topology.points);
+    let end_curves = crate::history_records::FamilySlots::new(&end_topology.curves);
+    let end_surfaces = crate::history_records::FamilySlots::new(&end_topology.surfaces);
     let mut chain = Vec::new();
     let mut cur = end_state;
     while cur.state_id != previous_state_id && chain.len() < 8 {
@@ -5582,7 +5582,7 @@ fn profile_curve_selection_candidates(
         return None;
     }
     let owner_reference = available!(u32::try_from(placement.entity_id.suffix()).ok());
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = crate::record_ids::neutral_sketch_id(placement);
     if !resolution
         .sketches
         .iter()
@@ -5792,7 +5792,7 @@ fn resolve_entity_selection_path(
         curve_ids.push(identity);
     }
 
-    let spatial_sketch = crate::ids::neutral_spatial_sketch_id(placement);
+    let spatial_sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
     if resolution
         .spatial_sketches
         .iter()
@@ -5824,7 +5824,7 @@ fn resolve_entity_selection_path(
         return PathCurves::spatial(sketch, curves).ok();
     }
 
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = crate::record_ids::neutral_sketch_id(placement);
     if !resolution
         .sketches
         .iter()
@@ -6233,7 +6233,7 @@ fn native_revolve_profile(
     if placements.next().is_some() {
         return native();
     }
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = crate::record_ids::neutral_sketch_id(placement);
     if !resolution
         .sketches
         .iter()
@@ -6348,7 +6348,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     if let Some(placement) =
                         placements.next().filter(|_| placements.next().is_none())
                     {
-                        let id = crate::ids::neutral_sketch_id(placement);
+                        let id = crate::record_ids::neutral_sketch_id(placement);
                         if let Some(sketch) =
                             resolution.sketches.iter().find(|sketch| sketch.id == id)
                         {
@@ -6408,7 +6408,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         if matches.next().is_some() {
             continue;
         }
-        let spatial_sketch_id = crate::ids::neutral_spatial_sketch_id(placement);
+        let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let resolved = if let Some(spatial_sketch) = resolution
             .spatial_sketches
             .iter()
@@ -6433,7 +6433,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 }
             }
         } else {
-            let sketch = crate::ids::neutral_sketch_id(placement);
+            let sketch = crate::record_ids::neutral_sketch_id(placement);
             if !resolution
                 .sketches
                 .iter()
@@ -6613,7 +6613,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             }
             (None, None) => continue,
         };
-        let spatial_sketch_id = crate::ids::neutral_spatial_sketch_id(placement);
+        let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let resolved = if let Some(spatial_sketch) = resolution
             .spatial_sketches
             .iter()
@@ -6638,7 +6638,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 }
             }
         } else {
-            let sketch_id = crate::ids::neutral_sketch_id(placement);
+            let sketch_id = crate::record_ids::neutral_sketch_id(placement);
             let Some(sketch) = resolution
                 .sketches
                 .iter()
@@ -6767,7 +6767,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         if matching_placements.next().is_some() {
             continue;
         }
-        let spatial_sketch_id = crate::ids::neutral_spatial_sketch_id(placement);
+        let spatial_sketch_id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let Some(spatial_sketch) = resolution
             .spatial_sketches
             .iter()
@@ -7270,7 +7270,7 @@ fn bind_planar_selection_operand(
     let (Some(placement), None) = (placements.next(), placements.next()) else {
         return Ok(());
     };
-    let sketch_id = crate::ids::neutral_sketch_id(placement);
+    let sketch_id = crate::record_ids::neutral_sketch_id(placement);
     let Some(sketch) = resolution
         .sketches
         .iter()

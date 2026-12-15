@@ -287,6 +287,7 @@ fn on_origin(active: f64, large: f64) -> Construction<kinds::Point> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Construction {
         inputs: vec![ConstructionInput {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::feature_project::scope_order::ScopeHistoryBinding;
-use crate::design::feature_project::scope_order::ScopeHistoryGraph;
+use crate::history::scope_graph::ScopeHistoryBinding;
+use crate::history::scope_graph::ScopeHistoryGraph;
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::HashMap;
 
@@ -25,11 +25,11 @@ fn work_point_history_state_keys_are_history_qualified() {
         component_namespaces: HashMap::from([
             (
                 scope_a.id.clone(),
-                crate::design::feature_project::scope_order::ComponentHistoryNamespace::Aggregate,
+                crate::history::scope_graph::ComponentHistoryNamespace::Aggregate,
             ),
             (
                 scope_b.id.clone(),
-                crate::design::feature_project::scope_order::ComponentHistoryNamespace::Aggregate,
+                crate::history::scope_graph::ComponentHistoryNamespace::Aggregate,
             ),
         ]),
         scopes_by_state: HashMap::new(),
@@ -105,8 +105,7 @@ fn history_state_predecessors_are_component_qualified() {
     let predecessor = graph
         .predecessor(&second, |_| true)
         .expect("component-qualified state chain");
-    let crate::design::feature_project::scope_order::ScopeHistoryPredecessor::Scope(predecessor) =
-        predecessor
+    let crate::history::scope_graph::ScopeHistoryPredecessor::Scope(predecessor) = predecessor
     else {
         panic!("component-local predecessor");
     };

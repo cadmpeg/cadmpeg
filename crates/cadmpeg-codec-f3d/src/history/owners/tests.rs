@@ -204,7 +204,7 @@ impl Document {
 
 fn definition(space: &DesignComponentNamingSpace) -> ProductDefinition {
     json::from_value(cadmpeg_core::json!({
-        "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
+        "id": crate::record_ids::neutral_component_id(&space.context_uuid), "kind": "part",
         "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "bodies": []
     }))
     .unwrap()
