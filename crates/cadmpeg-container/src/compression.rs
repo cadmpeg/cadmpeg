@@ -80,6 +80,234 @@ fn inflate_zlib_writer<'ctx, 'a>(
     Ok((writer, source_offset))
 }
 
+/// The fixed DCL literal code: per run, the repeat count less one in the
+/// high nibble and the code length in the low nibble, for literals 0 to 255.
+const DCL_LITERAL_RUNS: [u8; 98] = [
+    11, 124, 8, 7, 28, 7, 188, 13, 76, 4, 10, 8, 12, 10, 12, 10, 8, 23, 8, 9, 7, 6, 7, 8, 7, 6, 55,
+    8, 23, 24, 12, 11, 7, 9, 11, 12, 6, 7, 22, 5, 7, 24, 6, 11, 9, 6, 7, 22, 7, 11, 38, 7, 9, 8,
+    25, 11, 8, 11, 9, 12, 8, 12, 5, 38, 5, 38, 5, 11, 7, 5, 6, 21, 6, 10, 53, 8, 7, 24, 10, 27, 44,
+    253, 253, 253, 252, 252, 252, 13, 12, 45, 12, 45, 12, 61, 12, 45, 44, 173,
+];
+/// The fixed DCL length code, in the run form of [`DCL_LITERAL_RUNS`].
+const DCL_LENGTH_RUNS: [u8; 6] = [2, 35, 36, 53, 38, 23];
+/// The fixed DCL distance code, in the run form of [`DCL_LITERAL_RUNS`].
+const DCL_DISTANCE_RUNS: [u8; 7] = [2, 20, 53, 230, 247, 151, 248];
+/// The copy length of each length symbol before its extra bits.
+const DCL_LENGTH_BASE: [u16; 16] = [3, 2, 4, 5, 6, 7, 8, 9, 10, 12, 16, 24, 40, 72, 136, 264];
+/// The extra-bit count of each length symbol.
+const DCL_LENGTH_EXTRA: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+/// The copy length that ends a member.
+const DCL_END_LENGTH: u16 = 519;
+const DCL_MAX_CODE_BITS: usize = 13;
+/// The largest copy distance: 64 distance codes of the 4 KiB dictionary.
+const DCL_WINDOW: usize = 4096;
+
+/// Explodes one PKWARE Data Compression Library "implode" member that starts
+/// at `source`.
+///
+/// The member is a literal-mode byte (`0` stores each literal in 8 bits, `1`
+/// codes literals with the fixed literal code), a dictionary-size byte (`4`,
+/// `5` or `6`: a 1, 2 or 4 KiB window), and an LSB-first bit stream of
+/// literals and copies that ends at the copy length 519. `source` may extend
+/// past the member. Returns the expanded bytes and the byte count the member
+/// occupies. `spec` is charged through [`DecodeContext::begin_expand`].
+pub fn explode_dcl_member_owned(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<(Vec<u8>, usize), CodecError> {
+    let mut bits = DclBits::new(source.window());
+    let literal_mode = bits.take(8)?;
+    if literal_mode > 1 {
+        return Err(CodecError::malformed(format_args!(
+            "DCL implode header names literal mode {literal_mode}"
+        )));
+    }
+    let dictionary = bits.take(8)?;
+    if !(4..=6).contains(&dictionary) {
+        return Err(CodecError::malformed(format_args!(
+            "DCL implode header names dictionary code {dictionary}"
+        )));
+    }
+    let dictionary = u8::try_from(dictionary)
+        .map_err(|_| CodecError::Malformed("DCL dictionary code overflow".into()))?;
+    let literals = (literal_mode == 1).then(|| DclCode::new(&DCL_LITERAL_RUNS));
+    let lengths = DclCode::new(&DCL_LENGTH_RUNS);
+    let distances = DclCode::new(&DCL_DISTANCE_RUNS);
+    let mut output = DclOutput::new(ctx.begin_expand(spec)?);
+    loop {
+        if bits.take(1)? == 0 {
+            let literal = match &literals {
+                Some(code) => code.decode(&mut bits)?,
+                None => u8::try_from(bits.take(8)?)
+                    .map_err(|_| CodecError::Malformed("DCL literal overflow".into()))?,
+            };
+            output.push(literal)?;
+            continue;
+        }
+        let symbol = usize::from(lengths.decode(&mut bits)?);
+        let length = DCL_LENGTH_BASE[symbol] + bits.take(DCL_LENGTH_EXTRA[symbol])?;
+        if length == DCL_END_LENGTH {
+            break;
+        }
+        let low_bits = if length == 2 { 2 } else { dictionary };
+        let distance = (usize::from(distances.decode(&mut bits)?) << low_bits)
+            + usize::from(bits.take(low_bits)?)
+            + 1;
+        output.copy(distance, usize::from(length))?;
+    }
+    Ok((output.finish()?, bits.consumed()))
+}
+
+/// An LSB-first bit reader over one DCL member.
+struct DclBits<'a> {
+    input: &'a [u8],
+    consumed: usize,
+    buffer: u32,
+    count: u8,
+}
+
+impl<'a> DclBits<'a> {
+    fn new(input: &'a [u8]) -> Self {
+        Self {
+            input,
+            consumed: 0,
+            buffer: 0,
+            count: 0,
+        }
+    }
+
+    /// The next `need` bits, `need` at most 8, first bit lowest.
+    fn take(&mut self, need: u8) -> Result<u16, CodecError> {
+        while self.count < need {
+            let byte = *self
+                .input
+                .get(self.consumed)
+                .ok_or_else(|| CodecError::Malformed("truncated DCL implode member".into()))?;
+            self.consumed += 1;
+            self.buffer |= u32::from(byte) << self.count;
+            self.count += 8;
+        }
+        let value = self.buffer & ((1 << need) - 1);
+        self.buffer >>= need;
+        self.count -= need;
+        u16::try_from(value).map_err(|_| CodecError::Malformed("DCL bit field overflow".into()))
+    }
+
+    /// The bytes read: the unread bits of the last byte are its padding.
+    fn consumed(&self) -> usize {
+        self.consumed
+    }
+}
+
+/// One fixed DCL prefix code, its codes stored with every bit inverted.
+struct DclCode {
+    counts: [u16; DCL_MAX_CODE_BITS + 1],
+    symbols: [u8; 256],
+}
+
+impl DclCode {
+    fn new(runs: &[u8]) -> Self {
+        let mut lengths = [0_u8; 256];
+        let mut symbol_count = 0;
+        for &run in runs {
+            for _ in 0..=run >> 4 {
+                lengths[symbol_count] = run & 15;
+                symbol_count += 1;
+            }
+        }
+        let lengths = &lengths[..symbol_count];
+        let mut counts = [0_u16; DCL_MAX_CODE_BITS + 1];
+        for &length in lengths {
+            counts[usize::from(length)] += 1;
+        }
+        let mut offsets = [0_u16; DCL_MAX_CODE_BITS + 1];
+        let mut next = 0;
+        for (offset, &count) in offsets.iter_mut().zip(&counts).skip(1) {
+            *offset = next;
+            next += count;
+        }
+        let mut symbols = [0_u8; 256];
+        for (symbol, &length) in (0..=u8::MAX).zip(lengths) {
+            let slot = &mut offsets[usize::from(length)];
+            symbols[usize::from(*slot)] = symbol;
+            *slot += 1;
+        }
+        Self { counts, symbols }
+    }
+
+    /// Reads one canonical code, shortest codes first, one inverted bit at a time.
+    fn decode(&self, bits: &mut DclBits<'_>) -> Result<u8, CodecError> {
+        let mut code = 0_u16;
+        let mut first = 0_u16;
+        let mut index = 0_u16;
+        for &count in &self.counts[1..] {
+            code |= bits.take(1)? ^ 1;
+            if code < first + count {
+                return Ok(self.symbols[usize::from(index + code - first)]);
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        Err(CodecError::Malformed(
+            "DCL code names no symbol of its table".into(),
+        ))
+    }
+}
+
+/// The exploded bytes: the last [`DCL_WINDOW`] bytes for copies, and the
+/// expansion writer that charges the output.
+struct DclOutput<'ctx, 'a> {
+    writer: ExpandWriter<'ctx, 'a>,
+    window: [u8; DCL_WINDOW],
+    pending: [u8; INFLATE_CHUNK],
+    pending_len: usize,
+    produced: usize,
+}
+
+impl<'ctx, 'a> DclOutput<'ctx, 'a> {
+    fn new(writer: ExpandWriter<'ctx, 'a>) -> Self {
+        Self {
+            writer,
+            window: [0; DCL_WINDOW],
+            pending: [0; INFLATE_CHUNK],
+            pending_len: 0,
+            produced: 0,
+        }
+    }
+
+    fn push(&mut self, byte: u8) -> Result<(), CodecError> {
+        self.window[self.produced % DCL_WINDOW] = byte;
+        self.produced += 1;
+        self.pending[self.pending_len] = byte;
+        self.pending_len += 1;
+        if self.pending_len == INFLATE_CHUNK {
+            self.writer.write(&self.pending)?;
+            self.pending_len = 0;
+        }
+        Ok(())
+    }
+
+    fn copy(&mut self, distance: usize, length: usize) -> Result<(), CodecError> {
+        if distance > self.produced {
+            return Err(CodecError::malformed(format_args!(
+                "DCL copy distance {distance} reaches before the start of the {}-byte output",
+                self.produced
+            )));
+        }
+        for _ in 0..length {
+            self.push(self.window[(self.produced - distance) % DCL_WINDOW])?;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Vec<u8>, CodecError> {
+        self.writer.write(&self.pending[..self.pending_len])?;
+        self.writer.finalize_owned()
+    }
+}
+
 /// Inflates exactly one zlib member and rejects truncation or trailing input.
 pub fn inflate_zlib_exact<'a>(
     ctx: &DecodeContext<'a>,
@@ -270,6 +498,7 @@ mod tests {
         inflate_zlib_member, inflate_zlib_member_owned,
     };
 
+    mod explode;
     mod zstd;
 
     #[test]
