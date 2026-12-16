@@ -958,6 +958,7 @@ pub(crate) fn project(
                 &mut emitted,
                 surface,
                 0,
+                losses,
             )? {
                 continue;
             }

@@ -172,6 +172,7 @@ pub(super) fn construction_surface(
     emitted: &mut Emitted,
     index: u32,
     depth: usize,
+    losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
     let CarrierSource { nodes, stream } = source;
     let lengths = (
@@ -180,8 +181,10 @@ pub(super) fn construction_surface(
         ir.geometry.procedural_surfaces.len(),
         ir.geometry.procedural_curves.len(),
     );
-    let result = construction_surface_inner(ctx, source, ir, emitted, index, depth);
+    let loss_count = losses.len();
+    let result = construction_surface_inner(ctx, source, ir, emitted, index, depth, losses);
     if !matches!(result, Ok(true)) {
+        losses.truncate(loss_count);
         ir.geometry.surfaces.truncate(lengths.0);
         ir.geometry.curves.truncate(lengths.1);
         ir.geometry.procedural_surfaces.truncate(lengths.2);
@@ -200,6 +203,7 @@ fn construction_surface_inner(
     emitted: &mut Emitted,
     index: u32,
     depth: usize,
+    losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
     let CarrierSource { nodes, stream } = source;
     let owner = resolved_surface(nodes, stream, index);
@@ -215,15 +219,24 @@ fn construction_surface_inner(
     let Some(node) = nodes.get(&index).copied() else {
         return Ok(false);
     };
-    let dependency = |index, ir: &mut CadIr, emitted: &mut Emitted| {
-        construction_surface(ctx, source, ir, emitted, index, depth + 1)
+    let dependency = |index, ir: &mut CadIr, emitted: &mut Emitted, losses: &mut Vec<LossNote>| {
+        construction_surface(ctx, source, ir, emitted, index, depth + 1, losses)
     };
+    if node.kind() == kind::SWEPT_SURF {
+        super::swept_surface(source, ir, emitted, index, node, losses)?;
+        return Ok(ir.geometry.surfaces.last().is_some_and(|surface| {
+            !matches!(
+                surface.geometry.solved(),
+                Some(SolvedSurfaceGeometry::Unknown { .. })
+            )
+        }));
+    }
     let definition = match node.kind() {
         kind::BLEND_BOUND => {
             let Some(blend) = node.pointer("blend") else {
                 return Ok(false);
             };
-            return dependency(blend, ir, emitted);
+            return dependency(blend, ir, emitted, losses);
         }
         kind::BLEND_SURF => {
             let (Some(supports), Some(spine), Some(radii)) = (
@@ -233,14 +246,14 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
-            if node.char("blend_type") != Some(b'R')
+            if !matches!(node.char("blend_type"), Some(b'R' | b'E'))
                 || radii.iter().any(|r| !r.is_finite() || *r == 0.0)
                 || (radii[0].abs() - radii[1].abs()).abs() > 1.0e-9
             {
                 return Ok(false);
             }
             for support in supports {
-                if !dependency(support, ir, emitted)? {
+                if !dependency(support, ir, emitted, losses)? {
                     return Ok(false);
                 }
             }
@@ -313,6 +326,13 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
+            if node.char("blend_type") == Some(b'E') {
+                losses.push(
+                    SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
+                        "BLEND_SURF subtype E uses the shared constant circular canal reading",
+                    ),
+                );
+            }
             ProceduralSurfaceDefinition::Blend(payload)
         }
         kind::OFFSET_SURF => {
@@ -320,7 +340,7 @@ fn construction_surface_inner(
             else {
                 return Ok(false);
             };
-            if !dependency(support, ir, emitted)? {
+            if !dependency(support, ir, emitted, losses)? {
                 return Ok(false);
             }
             let support = resolved_surface(nodes, stream, support);

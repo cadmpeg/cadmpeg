@@ -51,6 +51,7 @@ pub(crate) enum SolidEdgeLossCode {
     PrimaryStateAssumed,
     SurfaceUnsupported,
     SurfaceSpunUnsupported,
+    SurfaceBlendSubtypeAssumed,
     SurfaceSpunDirectionAssumed,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
@@ -220,6 +221,10 @@ impl SolidEdgeLossCode {
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceBlendSubtypeAssumed => (
+                "surface.blend-subtype-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
             Self::SurfaceSpunDirectionAssumed => (
                 "surface.spun-direction-assumed",
                 LossTaxonomy::CarrierAxisInferred,
