@@ -3,6 +3,9 @@
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{isver, objat, ver_or, FFFEFF};
+use crate::layout::context_form_a_tail as form_a_tail;
+use crate::layout::context_form_a_tail_middle as form_a_middle;
+use crate::layout::context_form_a_tail_short as form_a_short;
 
 /// `xform`: u8 1, u8 0, a flag, 12 or 3 f64, f64 1, u8 0.
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
@@ -23,29 +26,27 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(m))
 }
 
-/// A context component of some parts below `swVersion` 11000 holds a word
-/// other than 4 and 5 after its pointers, and writes the object of the
-/// referenced entity in place of the 16 bytes `ff` (EV-57).
+/// A context component of a file below `swVersion` 11000 can hold a word other than 4 and 5 after
+/// its pointers, and write the object of the referenced entity in place of the 16 bytes `ff`
+/// (EV-57).
 mod context_old {
     use super::{objat, ver_or, Reader};
+    use crate::layout::context_old_lead as lead;
 
     pub(super) const WORD_VERSION: u32 = 11000;
-    /// Four zero bytes, u32 `1`, four zero bytes, u32 `0` or `1` and nine zero bytes.
-    pub(super) const LEAD_LEN: usize = 25;
-    const ONE_AT: usize = 4;
-    const ZEROS_AT: usize = 8;
-    const FLAG_AT: usize = 12;
-    const TAIL_AT: usize = 16;
 
     /// Whether the lead and an object follow at the read position.
     pub(super) fn reference_follows(r: &Reader<'_>) -> bool {
         ver_or(r, 99999) < WORD_VERSION
-            && r.zeros(r.p, ONE_AT)
-            && r.eq(r.p + ONE_AT, &[1, 0, 0, 0])
-            && r.zeros(r.p + ZEROS_AT, FLAG_AT - ZEROS_AT)
-            && r.pu32(r.p + FLAG_AT).is_ok_and(|flag| flag <= 1)
-            && r.zeros(r.p + TAIL_AT, LEAD_LEN - TAIL_AT)
-            && objat(r, r.p + LEAD_LEN)
+            && r.zeros(r.p, lead::ONE)
+            && r.eq(r.p + lead::ONE, &lead::ONE_VALUE.to_le_bytes())
+            && r.zeros(
+                r.p + lead::ZEROS_AFTER_ONE,
+                lead::FLAG - lead::ZEROS_AFTER_ONE,
+            )
+            && r.pu32(r.p + lead::FLAG).is_ok_and(|flag| flag <= 1)
+            && r.zeros(r.p + lead::TAIL, lead::LEN - lead::TAIL)
+            && objat(r, r.p + lead::LEN)
     }
 }
 
@@ -604,12 +605,17 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
         r.u32()?;
         if context_old::reference_follows(r) {
-            r.skip(context_old::LEAD_LEN);
+            r.skip(crate::layout::context_old_lead::LEN);
             entity = r.ptr(None)?;
         } else {
             r.skip(24);
             r.expect_bytes(&[0xff; 16], "context ff")?;
-            context_ff_tail(r)?;
+            // The form A tail: zero bytes whose count the file's version selects.
+            match ver_or(r, 99999) {
+                11000 => r.expect_zeros(form_a_short::LEN, "context ff tail")?,
+                12000 => r.expect_zeros(form_a_middle::LEN, "context ff tail")?,
+                _ => r.skip(form_a_tail::LEN),
+            }
         }
         "A"
     } else {
@@ -651,29 +657,9 @@ pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The bytes after form A's sixteen `ff` bytes: eight zero bytes in a file of `swVersion` 11000,
-/// sixteen in a file of 12000, and twenty bytes otherwise.
-fn context_ff_tail(r: &mut Reader<'_>) -> Res<()> {
-    match ver_or(r, 99999) {
-        11000 => r.expect_zeros(CONTEXT_FF_TAIL_11000, "context ff tail"),
-        12000 => r.expect_zeros(CONTEXT_FF_TAIL_12000, "context ff tail"),
-        _ => {
-            r.skip(CONTEXT_FF_TAIL);
-            Ok(())
-        }
-    }
-}
-
-/// The bytes after form A's sixteen `ff` bytes in a file of `swVersion` other than 11000 and 12000.
-const CONTEXT_FF_TAIL: usize = 20;
-/// The zero bytes after form A's sixteen `ff` bytes in a file of `swVersion` 11000.
-const CONTEXT_FF_TAIL_11000: usize = 8;
-/// The zero bytes after form A's sixteen `ff` bytes in a file of `swVersion` 12000.
-const CONTEXT_FF_TAIL_12000: usize = 16;
-
 /// The referenced entity that a component's context chain component holds in place, when the
 /// owner's next context component follows: u16 `0` and u16 `0` or `1` before it, or, after an
-/// edge, the zero bytes of [`context_edge_lead`]. Such a component writes no byte and no entity
+/// edge, the edge context lead. Such a face, edge or vertex component writes no byte and no entity
 /// pointer after its context component.
 pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
     let V::Ptr(entity) = component.value()?.get("entity") else {
@@ -683,7 +669,11 @@ pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
         r.tagged_class_at(at)
             .is_some_and(|class| &**class == "moContextChainComponent_c")
     };
-    let edge_lead = context_edge_lead(r);
+    let edge_lead = if super::feature::before_named_string(r) {
+        crate::layout::edge_context_lead_narrow::LEN
+    } else {
+        crate::layout::edge_context_lead::LEN
+    };
     let follows =
         (r.zeros(r.p, 2) && r.pu16(r.p + 2).is_ok_and(|word| word <= 1) && context_at(r.p + 4))
             || (entity.class() == Some("moEdgeRef_c")
@@ -691,21 +681,6 @@ pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
                 && context_at(r.p + edge_lead));
     (entity.is_obj() && follows).then(|| (**entity).clone())
 }
-
-/// The zero bytes between an edge component whose context component holds the edge in place and
-/// its owner's next context component: 64, and 60 in a file of `swVersion` below 10000.
-fn context_edge_lead(r: &Reader<'_>) -> usize {
-    if super::feature::before_named_string(r) {
-        CONTEXT_EDGE_LEAD - CONTEXT_EDGE_NEAR
-    } else {
-        CONTEXT_EDGE_LEAD
-    }
-}
-
-/// The zero bytes of [`context_edge_lead`] from `swVersion` 10000.
-const CONTEXT_EDGE_LEAD: usize = 64;
-/// How many fewer of those zero bytes a file of `swVersion` below 10000 writes.
-const CONTEXT_EDGE_NEAR: usize = 4;
 
 /// `moChainComponent_c`.
 pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {

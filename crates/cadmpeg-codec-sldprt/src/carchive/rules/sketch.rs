@@ -127,10 +127,6 @@ const SHORT_BLOCK_VERSION_AT: usize = 94;
 /// The bytes that precede the block's leading u32, u16 and pointer in such a file.
 const SHORT_BLOCK_SKIP: usize = 54;
 
-/// Where that pointer stands: the zero bytes before an edge's second context component in such a
-/// file.
-const SHORT_COMPONENT_AT: usize = SHORT_BLOCK_SKIP + 6;
-
 /// The zero bytes that lead the handle block of a `moCompVertex_c` component with a name.
 const NAMED_VERTEX_LEAD: usize = 6;
 
@@ -138,72 +134,19 @@ const NAMED_VERTEX_LEAD: usize = 6;
 /// `swVersion` below 10000.
 const NAMED_VERTEX_NEAR: usize = 4;
 
-/// Where the two i32 `-12345` stand in the handle block of a vertex with a name.
-const NAMED_BLOCK_PAIR_AT: usize = 20;
-
-/// Where the four zero bytes after them stand.
-const NAMED_BLOCK_GAP_AT: usize = 28;
-
-/// Where the version word stands.
-const NAMED_BLOCK_VERSION_AT: usize = 32;
-
-/// The zero bytes between the version word and the name.
-const NAMED_BLOCK_ZEROS: usize = 18;
-
-/// The length of the block, where the name's string marker stands.
-const NAMED_BLOCK_LEN: usize = 54;
-
-/// Where the name's string marker stands when the handle block of a vertex or face with a name
-/// follows at `at`: six zero bytes and the block, four bytes shorter before 10000. Two i32 `-12345`
-/// with a zero or handle-block version, or two other u32 with a handle-block version, stand in the
-/// block's pair.
-fn named_block_name_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    let near = if before_named_string(reader) {
-        NAMED_VERTEX_NEAR
-    } else {
-        0
-    };
-    let blk = at + NAMED_VERTEX_LEAD;
-    let pair = blk + NAMED_BLOCK_PAIR_AT - near;
-    let version = blk + NAMED_BLOCK_VERSION_AT - near;
-    let sentinels = reader.eq(pair, &M12345[..8])
-        && (reader.zeros(version, 4) || is_handle_block_version(reader, version));
-    let name = blk + NAMED_BLOCK_LEN - near;
-    (reader.zeros(at, NAMED_VERTEX_LEAD)
-        && (sentinels || named_words_block(reader, pair))
-        && reader.zeros(blk + NAMED_BLOCK_GAP_AT - near, 4)
-        && reader.zeros(version + 4, NAMED_BLOCK_ZEROS)
-        && reader.eq(name, &[0xff, 0xfe, 0xff]))
-    .then_some(name)
-}
-
-/// Whether a named handle block whose pair stands at `pair` holds two other u32 in place of its two
-/// i32 `-12345`: a non-zero pair, four zero bytes, a handle-block version, eighteen zero bytes and
-/// the name's string marker.
-fn named_words_block(reader: &Reader<'_>, pair: usize) -> bool {
-    let version = pair + NAMED_BLOCK_VERSION_AT - NAMED_BLOCK_PAIR_AT;
-    !reader.zeros(pair, 8)
-        && reader.zeros(pair + NAMED_BLOCK_GAP_AT - NAMED_BLOCK_PAIR_AT, 4)
-        && is_handle_block_version(reader, version)
-        && reader.zeros(version + 4, NAMED_BLOCK_ZEROS)
-        && reader.eq(
-            pair + NAMED_BLOCK_LEN - NAMED_BLOCK_PAIR_AT,
-            &[0xff, 0xfe, 0xff],
-        )
-}
-
-/// The zero bytes between an in-context vertex's context component and its name, when the
-/// component ends with its handle block's version.
-const CONTEXT_VERTEX_NAME_LEAD: usize = 18;
-
-/// Whether `context`, read before the read position, has form B and the entity's zero bytes and
-/// name follow it.
-fn context_name_follows(reader: &Reader<'_>, context: &Ptr) -> bool {
-    context
-        .value()
-        .is_some_and(|value| value.get("form").as_str() == Some("B"))
-        && reader.zeros(reader.p, CONTEXT_VERTEX_NAME_LEAD)
-        && reader.eq(reader.p + CONTEXT_VERTEX_NAME_LEAD, &[0xff, 0xfe, 0xff])
+/// Whether the named handle block at `block` holds two other u32 in place of its two i32 `-12345`:
+/// a non-zero pair, u32 `0`, a handle-block version, eighteen zero bytes and the name's string
+/// marker.
+fn named_words_block(reader: &Reader<'_>, block: usize) -> bool {
+    !reader.zeros(
+        block + two_word::FIRST_WORD,
+        two_word::RESERVED - two_word::FIRST_WORD,
+    ) && reader.zeros(
+        block + two_word::RESERVED,
+        two_word::VERSION - two_word::RESERVED,
+    ) && is_handle_block_version(reader, block + two_word::VERSION)
+        && reader.zeros(block + two_word::TAIL, two_word::LEN - two_word::TAIL)
+        && reader.eq(block + two_word::LEN, &[0xff, 0xfe, 0xff])
 }
 
 fn named_zero_version_block(reader: &Reader<'_>, at: usize) -> bool {
@@ -338,8 +281,13 @@ use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::compact_mirror_plane_tail as compact_plane;
+use crate::layout::context_vertex_name_tail as name_tail;
+use crate::layout::edge_context_lead_narrow as edge_lead_narrow;
+use crate::layout::face_support_two_sentinel as wide_support;
+use crate::layout::face_support_two_sentinel_narrow as narrow_support;
 use crate::layout::mfc_new_class_header as class_head;
 use crate::layout::named_two_sentinel_sketch_handle as named_handle;
+use crate::layout::named_two_word_sketch_handle as two_word;
 use crate::layout::relation_handle_cell_narrow as handle_cell;
 use crate::layout::sketch_block_map_entry as block_map;
 use crate::layout::sketch_block_object_head as block_head;
@@ -2624,20 +2572,9 @@ fn ingroup(r: &mut Reader<'_>, k: u32) -> Res<u32> {
     chains(r)
 }
 
-/// Offsets in the face-support block that holds two i32 -12345 where later
-/// files hold three (EV-55).
-mod support_pair {
-    pub(super) const LEAD_ZEROS: usize = 8;
-    pub(super) const FRAME_AT: usize = 12;
-    pub(super) const FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
-    pub(super) const PAIR_AT: usize = 24;
-    pub(super) const PAIR_LEN: usize = 8;
-    pub(super) const ZEROS_AT: usize = 32;
-    pub(super) const VERSION_AT: usize = 36;
-    pub(super) const TAIL_AT: usize = 40;
-    /// How much nearer the fields after the lead stand below 10000.
-    pub(super) const NEAR: usize = 4;
-}
+/// Zero bytes, i32 `-1` and zero bytes: the frame of a two-sentinel face-support block that is
+/// not zero bytes alone.
+const SUPPORT_MINUS_ONE_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
 /// Zero bytes before the four f64 of a face-support block: twelve, or eight in
 /// some parts of `swVersion` 10000 (EV-55). The eight-byte form is taken when
@@ -2659,40 +2596,38 @@ fn support_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
     }
 }
 
-/// The bytes up to the four f64, when the block at the read position holds two
-/// i32 -12345 after the frame of its lead: eight zero bytes and a u32 word, then
-/// zero bytes or the frame zero bytes, i32 -1 and zero bytes. Below 10000 the
-/// lead holds four zero bytes, and the version can be a handle-block version.
-fn support_pair_len(r: &Reader<'_>) -> Option<usize> {
-    if let Some(len) = support_pair_len_at(r, 0, false) {
-        return Some(len);
-    }
-    if before_named_string(r) {
-        support_pair_len_at(r, support_pair::NEAR, true)
-    } else {
-        None
-    }
-}
-
-/// [`support_pair_len`] for a block whose fields after the lead stand `near` bytes nearer; a
-/// handle-block version stands in place of the version number when `handle_version` is set.
-fn support_pair_len_at(r: &Reader<'_>, near: usize, handle_version: bool) -> Option<usize> {
-    let p = r.p;
-    let frame = r.zeros(p + support_pair::FRAME_AT - near, support_pair::FRAME.len())
-        || r.eq(p + support_pair::FRAME_AT - near, &support_pair::FRAME);
-    let version = p + support_pair::VERSION_AT - near;
-    let versioned = isver(r, version) || (handle_version && is_handle_block_version(r, version));
-    if r.zeros(p, support_pair::LEAD_ZEROS - near)
-        && frame
-        && r.eq(
-            p + support_pair::PAIR_AT - near,
-            &M12345[..support_pair::PAIR_LEN],
+/// The bytes up to the four f64, when the block at the read position has the two-sentinel face
+/// form (EV-55), or its narrow form with a version number or a handle-block version when `narrow`.
+fn two_sentinel_support_len(r: &Reader<'_>, narrow: bool) -> Option<usize> {
+    let (word, frame, sentinel, reserved, version, end) = if narrow {
+        (
+            narrow_support::WORD,
+            narrow_support::FRAME,
+            narrow_support::FIRST_SENTINEL,
+            narrow_support::RESERVED,
+            narrow_support::VERSION,
+            narrow_support::LEN,
         )
-        && r.zeros(p + support_pair::ZEROS_AT - near, 4)
+    } else {
+        (
+            wide_support::WORD,
+            wide_support::FRAME,
+            wide_support::FIRST_SENTINEL,
+            wide_support::RESERVED,
+            wide_support::VERSION,
+            wide_support::LEN,
+        )
+    };
+    let p = r.p;
+    let framed = r.zeros(p + frame, sentinel - frame) || r.eq(p + frame, &SUPPORT_MINUS_ONE_FRAME);
+    let versioned = isver(r, p + version) || (narrow && is_handle_block_version(r, p + version));
+    if r.zeros(p, word)
+        && framed
+        && r.eq(p + sentinel, &M12345[..8])
+        && r.zeros(p + reserved, version - reserved)
         && versioned
     {
-        support_tail(r, p + support_pair::TAIL_AT - near)
-            .map(|tail| support_pair::TAIL_AT - near + tail)
+        support_tail(r, p + end).map(|tail| end + tail)
     } else {
         None
     }
@@ -2760,7 +2695,14 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             r.expect_bytes(&zeros12_then(&[0xff; 4]), "support -1")?;
         }
     } else {
-        if let Some(len) = support_pair_len(r) {
+        let two_sentinel = two_sentinel_support_len(r, false).or_else(|| {
+            if before_named_string(r) {
+                two_sentinel_support_len(r, true)
+            } else {
+                None
+            }
+        });
+        if let Some(len) = two_sentinel {
             r.p += len;
             if st == 1 {
                 for _ in 0..4 {
@@ -4332,7 +4274,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                 && reader.zeros(at + 66 + 32, HANDLE_ZERO_VERSION_TAIL)
                 && !reader.zeros(at + 66 + 32 + HANDLE_ZERO_VERSION_TAIL, 4))
             || (eclass == Some("moCompEdge_c") && named_zero_version_block(reader, at + 66))
-            || (eclass == Some("moCompEdge_c") && named_words_block(reader, at + 66 + 20)))
+            || (eclass == Some("moCompEdge_c") && named_words_block(reader, at + 66)))
     {
         reader.skip(58);
         let kind = cseh_tail(reader, false)?;
@@ -4349,7 +4291,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                         at + SHORT_BLOCK_PAIR_AT - named_handle::FIRST_SENTINEL,
                     ))))
             || (eclass == Some("moCompEdge_c")
-                && named_words_block(reader, at + SHORT_BLOCK_PAIR_AT)))
+                && named_words_block(reader, at + SHORT_BLOCK_PAIR_AT - two_word::FIRST_WORD)))
     {
         reader.skip(SHORT_BLOCK_SKIP);
         let kind = cseh_tail(reader, false)?;
@@ -4357,14 +4299,15 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if before_named_string(reader)
         && eclass == Some("moCompEdge_c")
-        && reader.zeros(at, SHORT_COMPONENT_AT)
+        && reader.zeros(at, edge_lead_narrow::LEN)
         && isclass(
             reader,
-            at + SHORT_COMPONENT_AT,
+            at + edge_lead_narrow::LEN,
             &["moContextChainComponent_c"],
         )?
     {
-        // Before 10000 the second context component of an edge stands four bytes nearer.
+        // Before 10000 the second context component of an edge follows the narrow edge context
+        // lead.
         reader.skip(SHORT_BLOCK_SKIP);
         let kind = cseh_tail(reader, false)?;
         return Ok(V::List(vec![V::from(entry), kind]));
@@ -4382,10 +4325,17 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if let Some(lead) = context_lead {
         reader.skip(lead);
         let context = reader.ptr(None)?;
-        if context_name_follows(reader, &context) {
-            // A form B component ends with its handle block's version; zero bytes and the name
-            // follow, and no backed-up point.
-            reader.skip(CONTEXT_VERTEX_NAME_LEAD);
+        // A form B component ends with its handle block's version; zero bytes and the name
+        // follow, and no backed-up point.
+        let tail = reader.p - name_tail::ZEROS;
+        if context
+            .value()
+            .is_some_and(|value| value.get("form").as_str() == Some("B"))
+            && is_handle_block_version(reader, tail)
+            && reader.zeros(reader.p, name_tail::LEN - name_tail::ZEROS)
+            && reader.eq(tail + name_tail::LEN, &[0xff, 0xfe, 0xff])
+        {
+            reader.p = tail + name_tail::LEN;
             let nm = V::Str(reader.cstring()?);
             return Ok(V::List(vec![V::from(entry), V::None, nm]));
         }
@@ -4411,12 +4361,34 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         };
         return Ok(V::List(vec![V::from(entry), V::None, nm]));
     }
-    if let Some(name) = named_block_name_at(reader, at).filter(|_| {
-        eclass == Some("moCompVertex_c") || (in_extent && eclass == Some("moCompFace_c"))
-    }) {
-        // A vertex or face with a name writes its handle block without the trailing zero bytes, so
-        // that the name follows it at once.
-        reader.p = name;
+    // A vertex or face with a name writes its handle block without the trailing zero bytes, so that
+    // the name follows it at once; before 10000 the block stands four bytes nearer.
+    let block = at + NAMED_VERTEX_LEAD
+        - if before_named_string(reader) {
+            NAMED_VERTEX_NEAR
+        } else {
+            0
+        };
+    let sentinels = || {
+        let version = block + named_handle::VERSION;
+        reader.eq(block + named_handle::FIRST_SENTINEL, &M12345[..8])
+            && reader.zeros(
+                block + named_handle::RESERVED,
+                named_handle::VERSION - named_handle::RESERVED,
+            )
+            && (reader.zeros(version, named_handle::TAIL - named_handle::VERSION)
+                || is_handle_block_version(reader, version))
+            && reader.zeros(
+                block + named_handle::TAIL,
+                named_handle::LEN - named_handle::TAIL,
+            )
+            && reader.eq(block + named_handle::LEN, &[0xff, 0xfe, 0xff])
+    };
+    if (eclass == Some("moCompVertex_c") || (in_extent && eclass == Some("moCompFace_c")))
+        && reader.zeros(at, NAMED_VERTEX_LEAD)
+        && (sentinels() || named_words_block(reader, block))
+    {
+        reader.p = block + named_handle::LEN;
         let nm = V::Str(reader.cstring()?);
         return Ok(V::List(vec![V::from(entry), V::None, nm]));
     }
@@ -4973,7 +4945,7 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         // The version u32 of the block: zero, or a handle block version.
         let version_word = r.zeros(p + 32, 4) || handle_version(r, p + 32);
         if (two && version_word && r.zeros(p + 36, 18) && r.eq(p + 54, &[0xff, 0xfe, 0xff]))
-            || named_words_block(r, p + 20)
+            || named_words_block(r, p)
         {
             r.skip(54);
             return Ok(V::List(vec![V::None, V::Str(r.cstring()?)]));
@@ -6853,8 +6825,11 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
     let cc = r.ptr(None)?;
     if cc.is_obj() {
-        if is_handle_block_version(r, r.p) && r.zeros(r.p + 4, TEMP_AXIS_COMPONENT_ZEROS) {
-            // The handle block's version, below the versions that the context component reads.
+        if is_handle_block_version(r, r.p)
+            && !isver(r, r.p)
+            && r.zeros(r.p + 4, TEMP_AXIS_COMPONENT_ZEROS)
+        {
+            // A handle-block version below the version numbers that the context component reads.
             r.skip(4);
         }
         tempaxis_tail(r, "temp axis -1")?;

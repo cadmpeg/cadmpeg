@@ -2910,7 +2910,9 @@ pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     let me = r.last_class();
     let component = r.obj(Some(UCS))?;
-    if let Some(entity) = super::ctx::context_entity(r, &component) {
+    if let Some(entity) = super::ctx::context_entity(r, &component)
+        .filter(|_| matches!(me.as_deref(), Some("moCompEdge_c" | "moCompVertex_c")))
+    {
         return Ok(V::from(entity));
     }
     r.u8()?;
