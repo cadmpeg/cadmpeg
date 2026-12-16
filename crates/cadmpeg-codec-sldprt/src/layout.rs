@@ -2315,22 +2315,22 @@ pub(crate) mod revolution_line_reference_record_tail {
     pub(crate) const ZERO_VALUE: [u8; 1] = [0x00];
 }
 
-/// Byte offsets for the `revolution_line_reference_addressed_prefix` record.
+/// Byte offsets for the `revolution_line_reference_versioned_prefix` record.
 ///
 /// Spec §2. Record length 32 B.
 ///
 /// ```text
 /// Offsets begin at the end of the three handles; the axis tail follows at +32.
 /// ```
-pub(crate) mod revolution_line_reference_addressed_prefix {
+pub(crate) mod revolution_line_reference_versioned_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 32;
     /// Offset of `zero_word` (`bytes[4]`). Spec §2.
     pub(crate) const ZERO_WORD: usize = 0;
     /// Stated value of `zero_word` (`bytes[4]`). Spec §2.
     pub(crate) const ZERO_WORD_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-    /// Offset of `address` (`u32`, little-endian). Spec §2.
-    pub(crate) const ADDRESS: usize = 4;
+    /// Offset of `version` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSION: usize = 4;
     /// Offset of `zero_run` (`bytes[12]`). Spec §2.
     pub(crate) const ZERO_RUN: usize = 8;
     /// Stated value of `zero_run` (`bytes[12]`). Spec §2.
@@ -2345,6 +2345,28 @@ pub(crate) mod revolution_line_reference_addressed_prefix {
     pub(crate) const ZERO_SCALAR: usize = 24;
     /// Stated value of `zero_scalar` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `linear_pattern_reverse_flags` record.
+///
+/// Spec §2. Record length 6 B.
+///
+/// ```text
+/// Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+/// ```
+pub(crate) mod linear_pattern_reverse_flags {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `first` (`u8`). Spec §2.
+    pub(crate) const FIRST: usize = 0;
+    /// Offset of `second` (`u8`). Spec §2.
+    pub(crate) const SECOND: usize = 1;
+    /// Offset of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO: usize = 2;
+    /// Stated value of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO_VALUE: [u8; 2] = [0x00, 0x00];
+    /// Stated value of `separator` (`bytes[2]`). Spec §2.
+    pub(crate) const SEPARATOR_VALUE: [u8; 2] = [0x00, 0x00];
 }
 
 /// Byte offsets for the `blend_options_block` record.

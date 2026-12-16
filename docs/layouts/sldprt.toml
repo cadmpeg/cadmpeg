@@ -9851,11 +9851,11 @@ anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
 [[record]]
-name = "revolution_line_reference_addressed_prefix"
+name = "revolution_line_reference_versioned_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
 kind = "byte"
 section = "2"
-anchor = "A three-handle addressed prefix stores"
+anchor = "A three-handle versioned prefix stores"
 size = 32
 endianness = "little"
 note = "Offsets begin at the end of the three handles; the axis tail follows at +32."
@@ -9869,11 +9869,11 @@ anchor = "a zero u32 at +0"
 value = [0x0, 0x0, 0x0, 0x0]
 
 [[record.field]]
-name = "address"
+name = "version"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "a nonzero stream address at +4"
+anchor = "a nonzero version number at +4"
 
 [[record.field]]
 name = "zero_run"
@@ -9898,6 +9898,46 @@ type = "bytes[8]"
 source = "spec"
 anchor = "a zero f64 at +24"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "linear_pattern_reverse_flags"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs", "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"]
+kind = "byte"
+section = "2"
+anchor = "holds the reverse flags"
+size = 6
+endianness = "little"
+note = "Offsets begin at the reverse-flag u32; the first direction's reference follows at +6."
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Its byte 0 is the flag of the first direction"
+
+[[record.field]]
+name = "second"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "its byte 1 is the flag of the second direction"
+
+[[record.field]]
+name = "zero"
+offset = 2
+type = "bytes[2]"
+source = "spec"
+anchor = "bytes 2 and 3 are zero"
+value = [0x0, 0x0]
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "bytes[2]"
+source = "spec"
+anchor = "The u32 before u16 `0` and the first direction's reference"
+value = [0x0, 0x0]
 
 [[record]]
 name = "blend_options_block"
@@ -14432,11 +14472,11 @@ source = "spec"
 anchor = "zero u32 at +8"
 
 [[record.field]]
-name = "address"
+name = "version"
 offset = 12
 type = "u32"
 source = "spec"
-anchor = "nonzero stream address at +12"
+anchor = "nonzero version number at +12"
 
 [[record.field]]
 name = "prefix_zero"

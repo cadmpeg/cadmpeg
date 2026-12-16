@@ -1291,6 +1291,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         axis_reference: None,
         body_carrier: None,
         mirror_plane: None,
+        reverse: None,
         other_sources: true,
     }];
     let positions = HashMap::from([(7, 20), (8, 30)]);
