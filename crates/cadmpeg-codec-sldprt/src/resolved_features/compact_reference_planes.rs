@@ -68,11 +68,8 @@ impl CompactReferencePlaneIndex {
         let mut component_frames = Vec::new();
         for offset in memchr::memchr_iter(0x3f, payload) {
             if let Some(start) = offset.checked_sub(46) {
-                if let Some(bytes) = payload.get(start..start + COMPACT_REFERENCE_PLANE_RECORD_LEN)
-                {
-                    if let Some(source) = compact_declared_reference_plane_record(bytes) {
-                        declared.push((start, source));
-                    }
+                if let Some(source) = compact_declared_reference_plane_record(payload, start) {
+                    declared.push((start, source));
                 }
                 if let Some(record) = component_frame_record(payload, start) {
                     component_frames.push((start, record));
@@ -443,9 +440,12 @@ fn principal_trailer(bytes: &[u8], reserved: usize, kind: usize, sentinel: usize
         && View::u32_le_at(bytes, sentinel) == Some(u32::MAX)
 }
 
-fn compact_declared_reference_plane_record(bytes: &[u8]) -> Option<u32> {
+/// The feature number of the declared Front record that starts at `start`
+/// (`sldprt.md` §2): the u32 at +0, or, in the padded form, whose u32 at +0 is
+/// a time stamp and whose u32 at +4 is zero, the u32 before the record.
+fn compact_declared_reference_plane_record(payload: &[u8], start: usize) -> Option<u32> {
+    let bytes = payload.get(start..start + COMPACT_REFERENCE_PLANE_RECORD_LEN)?;
     let identity = View::u32_le_at(bytes, 0)?;
-    let legacy_source = View::u16_le_at(bytes, 10)?;
     let trailer = bytes.get(47..63)?;
     let common = bytes.get(12..39)?.iter().all(|byte| *byte == 0)
         && bytes.get(39..47) == Some(&1.0f64.to_le_bytes())
@@ -456,23 +456,16 @@ fn compact_declared_reference_plane_record(bytes: &[u8]) -> Option<u32> {
         && trailer[8..11] == [0xff; 3]
         && trailer[11..15] == [0; 4]
         && trailer[15] >= 0x65;
-    if !common {
+    if !common || identity == 0 || bytes.get(8..12) != Some(&[0, 0, 3, 0]) {
         return None;
     }
-    if identity != 0
-        && !(bytes.get(4..10)?.iter().all(|byte| *byte == 0) && legacy_source != 0)
-        && bytes.get(8..12) == Some(&[0, 0, 3, 0])
-    {
-        Some(identity)
-    } else if identity != 0
-        && identity != u32::MAX
-        && legacy_source != 0
-        && bytes.get(4..10)?.iter().all(|byte| *byte == 0)
-    {
-        Some(u32::from(legacy_source))
-    } else {
-        None
+    if bytes.get(4..8) != Some(&[0; 4]) {
+        return Some(identity);
     }
+    if identity == u32::MAX {
+        return None;
+    }
+    View::u32_le_at(payload, start.checked_sub(4)?).filter(|source| *source != 0)
 }
 
 #[cfg(test)]

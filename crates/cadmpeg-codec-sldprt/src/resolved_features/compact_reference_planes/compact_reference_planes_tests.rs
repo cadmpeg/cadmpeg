@@ -32,25 +32,40 @@ fn compact_reference_plane_source_requires_the_complete_trailer() {
     assert_eq!(compact_reference_plane_source(&payload), None);
 }
 
+/// The padded declared Front record stores a time stamp at +0 and a zero u32
+/// at +4; the plane's feature number is the u32 before the record, and the
+/// u16 at +10 is the Front selector `3` (`sldprt.md` §2).
 #[test]
-fn compact_legacy_reference_plane_source_uses_the_embedded_u16_id() {
-    let mut payload = b"moCompRefPlane_c".to_vec();
-    payload.extend([0; 12]);
-    let start = payload.len();
-    payload.extend(0x4f96_6817u32.to_le_bytes());
-    payload.extend([0; 6]);
-    payload.extend(3u16.to_le_bytes());
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 4]);
-
-    assert_eq!(compact_reference_plane_source(&payload), Some(3));
-    payload[start + 10..start + 12].fill(0);
-    assert_eq!(compact_reference_plane_source(&payload), None);
+fn padded_declared_record_takes_the_feature_number_before_it() {
+    let record = |feature_number: u32, selector: u16| {
+        let mut payload = b"moCompRefPlane_c".to_vec();
+        payload.extend([0; 8]);
+        payload.extend(feature_number.to_le_bytes());
+        payload.extend(0x4f96_6817u32.to_le_bytes());
+        payload.extend([0; 6]);
+        payload.extend(selector.to_le_bytes());
+        payload.extend([0; 27]);
+        payload.extend(1.0f64.to_le_bytes());
+        payload.extend([
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+            0x00, 0x68,
+        ]);
+        payload.extend([0; 4]);
+        payload
+    };
+    for (feature_number, selector, expected) in [
+        (2, 3, Some(2)),
+        (3, 3, Some(3)),
+        (0, 3, None),
+        (2, 2, None),
+        (2, 0, None),
+    ] {
+        assert_eq!(
+            compact_reference_plane_source(&record(feature_number, selector)),
+            expected,
+            "feature number {feature_number}, selector {selector}"
+        );
+    }
 }
 
 #[test]
