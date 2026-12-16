@@ -435,7 +435,7 @@ impl Projection<'_> {
         };
         let solid_output = |cut: Option<bool>| SolidOutput {
             boolean: match cut {
-                Some(true) => Some(Boolean::Apply {
+                Some(true) if all_read => Some(Boolean::Apply {
                     op: cadmpeg_ir::design::options::BooleanOp::Cut,
                     targets: Some(cadmpeg_ir::design::options::Targets::All),
                 }),
