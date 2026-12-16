@@ -606,6 +606,31 @@ fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
     }
 }
 
+/// A text in the sketch has no line record and leaves the named line's
+/// position known.
+#[test]
+fn a_text_in_the_sketch_leaves_the_named_line_read() {
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    let mut part = stored_in_order(part(FULL, &lines, vec![naming(about_y(), 3)]));
+    part.read
+        .sketch_texts
+        .push(crate::design_read::sketches::SketchText {
+            id: SketchEntityId::mint(entity("text")).unwrap(),
+            sketch: SketchId::mint(SKETCH).unwrap(),
+            content: "A".to_owned(),
+            format: None,
+            anchor: Some(Point2::new(5.0, 5.0)),
+        });
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+        .is_none());
+}
+
 /// A named line whose record lies off the axis is charged; a position that
 /// names no line record falls back to the line on the axis as an inference,
 /// without the charge.

@@ -43,7 +43,7 @@ pub(crate) struct SketchText {
     pub(crate) format: Option<(String, SketchTextSize)>,
     /// Its position in the sketch's coordinates. `None` for a text on a
     /// path, whose path curve the decoder does not resolve, and for a
-    /// position that does not project.
+    /// position off the sketch plane or that does not project.
     pub(crate) anchor: Option<Point2>,
 }
 

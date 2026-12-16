@@ -8,7 +8,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
@@ -417,8 +419,8 @@ fn on_axis<'a>(
 
 /// The line of `sketch` at `position` among its line records in stored
 /// order. Every line of the sketch has a stored record in one lane. A line
-/// without a stored record, or an entity whose curve is unsolved, leaves the
-/// positions unknown.
+/// without a stored record, or an entity whose curve is unsolved and that may
+/// be a line, leaves the positions unknown.
 fn line_record<'a>(
     sketch: &SketchId,
     position: u16,
@@ -442,10 +444,16 @@ fn line_record<'a>(
     lines.get(usize::from(position)).map(|(_, entity)| *entity)
 }
 
-/// Whether `entity` is a line, where its curve is known.
+/// Whether `entity` is a line, where its curve is known. A block instance or
+/// a text has no line record of its own.
 fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { form, .. }
+            if matches!(**form, EntityForm::BlockInstance(_) | EntityForm::Text(_)) =>
+        {
+            return Some(false);
+        }
         EntityDefinition::Defined { solved, .. } => solved.as_ref(),
     };
     Some(matches!(curve?, PlanarCurve::Line { .. }))
