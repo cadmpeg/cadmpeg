@@ -801,3 +801,188 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
     assert_eq!(parallel, serial);
     assert_eq!(constrained, serial);
 }
+
+#[test]
+fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
+    use crate::design_v11::states::steps::{Current, Source, StepStop, Stepper, Steps};
+
+    struct StopAt(usize);
+    impl StepStop for StopAt {
+        fn stops(&mut self, _: &cadmpeg_ir::design::evaluation::StateDelta, _: &Source) -> bool {
+            if self.0 == 0 {
+                return true;
+            }
+            self.0 -= 1;
+            false
+        }
+    }
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    let wants_desc: Vec<Want> = wanted.iter().rev().cloned().collect();
+    let mut targets: Vec<Option<Want>> = wants_desc.iter().cloned().map(Some).collect();
+    if let Some(repeated) = wants_desc.get(3).cloned() {
+        targets.push(Some(repeated));
+    }
+
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    let run_stepper = |workers: usize,
+                       work_limit: usize,
+                       max_retained_bytes: u64,
+                       max_recursion_depth: u64,
+                       stop_after: Option<usize>|
+     -> (Result<Steps, String>, usize, Option<String>) {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_retained_bytes = max_retained_bytes;
+        policy.limits.max_recursion_depth = max_recursion_depth;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), work_limit);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            if let Some(limit) = stop_after {
+                stepper.set_stop(Box::new(StopAt(limit)));
+            }
+            let read = reader
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current_bodies,
+                        keys: &BTreeSet::new(),
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut stepper,
+                    workers,
+                )
+                .expect("no ceiling");
+            let steps = read.map(|_| stepper.finish());
+            let remaining = reader.work.remaining();
+            let refusal = ctx.resource_refusal().map(|r| format!("{r:?}"));
+            (steps, remaining, refusal)
+        })
+    };
+
+    let default_policy = DecodePolicy::default();
+    let baseline = run_stepper(
+        1,
+        MAX_STATE_WORK,
+        default_policy.limits.max_retained_bytes,
+        default_policy.limits.max_recursion_depth,
+        None,
+    );
+    let spent = MAX_STATE_WORK - baseline.1;
+    assert!(spent > 0);
+    for workers in [2, 4, 8] {
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                None,
+            ),
+            baseline
+        );
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                Some(12),
+            ),
+            run_stepper(
+                1,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_recursion_depth,
+                Some(12),
+            )
+        );
+        for budget in [spent, spent.saturating_sub(1), 0] {
+            assert_eq!(
+                run_stepper(
+                    workers,
+                    budget,
+                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                ),
+                run_stepper(
+                    1,
+                    budget,
+                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                )
+            );
+        }
+        assert_eq!(
+            run_stepper(
+                workers,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                18,
+                None,
+            ),
+            run_stepper(
+                1,
+                MAX_STATE_WORK,
+                default_policy.limits.max_retained_bytes,
+                18,
+                None,
+            )
+        );
+    }
+
+    let retained_bytes = retained(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+        drop(reader.read_with_workers(
+            ctx,
+            &blob(&bytes),
+            &HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            },
+            &wanted,
+            &mut stepper,
+            1,
+        ));
+    });
+    for limit in [retained_bytes, retained_bytes.saturating_sub(1), 0] {
+        let serial_refusal = run_stepper(
+            1,
+            MAX_STATE_WORK,
+            limit,
+            default_policy.limits.max_recursion_depth,
+            None,
+        );
+        for workers in [2, 4, 8] {
+            assert_eq!(
+                run_stepper(
+                    workers,
+                    MAX_STATE_WORK,
+                    limit,
+                    default_policy.limits.max_recursion_depth,
+                    None,
+                ),
+                serial_refusal
+            );
+        }
+    }
+}

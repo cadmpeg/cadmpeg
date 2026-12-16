@@ -238,13 +238,113 @@ impl MemberKeys {
         let mut native_targets = BTreeMap::new();
         if ir.native.namespace("f3d").is_some() {
             let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
-            for (arena, records) in namespace.arenas_mut() {
-                for record in records {
-                    let Some(target) = map(record.id()) else {
-                        continue;
-                    };
-                    native_targets.insert(record.id().to_owned(), target);
-                    *record = super::merge::rescope_record(ctx, record, arena.as_str(), &map)?;
+            let workers = cadmpeg_core::parallelism();
+            let mut arena_entries: Vec<(String, Vec<cadmpeg_ir::NativeRecord>)> = namespace
+                .arenas_mut()
+                .iter_mut()
+                .filter(|(_, records)| !records.is_empty())
+                .map(|(arena, records)| (arena.as_str().to_owned(), std::mem::take(records)))
+                .collect();
+            let total: usize = arena_entries.iter().map(|(_, records)| records.len()).sum();
+            if workers > 1 && total >= 16 {
+                struct NativeChunk {
+                    arena_pos: usize,
+                    start: usize,
+                    end: usize,
+                }
+                let chunk_size = (total / workers).clamp(16, 128);
+                let mut chunks = Vec::new();
+                for (arena_pos, (_, records)) in arena_entries.iter().enumerate() {
+                    let mut start = 0;
+                    while start < records.len() {
+                        let end = (start + chunk_size).min(records.len());
+                        chunks.push(NativeChunk {
+                            arena_pos,
+                            start,
+                            end,
+                        });
+                        start = end;
+                    }
+                }
+                let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+                    let (ref arena_name, ref records) = arena_entries[chunk.arena_pos];
+                    let mut rescoped = Vec::with_capacity(chunk.end - chunk.start);
+                    let mut targets = Vec::new();
+                    for record in &records[chunk.start..chunk.end] {
+                        if let Some(target) = map(record.id()) {
+                            targets.push((record.id().to_owned(), target));
+                            let next = super::merge::rescope_record(
+                                local,
+                                record,
+                                arena_name.as_str(),
+                                &map,
+                            )
+                            .ok()?;
+                            rescoped.push(next);
+                        } else {
+                            rescoped.push(record.clone());
+                        }
+                    }
+                    Some((rescoped, targets))
+                });
+                let mut out_arenas: Vec<Vec<cadmpeg_ir::NativeRecord>> = arena_entries
+                    .iter()
+                    .map(|(_, records)| Vec::with_capacity(records.len()))
+                    .collect();
+                let mut committed = 0usize;
+                for (chunk, fork) in chunks.iter().zip(forks) {
+                    if !ctx.commit_fork(&fork) {
+                        break;
+                    }
+                    let (rescoped, targets) = fork.value;
+                    native_targets.extend(targets);
+                    out_arenas[chunk.arena_pos].extend(rescoped);
+                    committed += 1;
+                }
+                for chunk in &chunks[committed..] {
+                    let (ref arena_name, ref records) = arena_entries[chunk.arena_pos];
+                    for record in &records[chunk.start..chunk.end] {
+                        if let Some(target) = map(record.id()) {
+                            native_targets.insert(record.id().to_owned(), target);
+                            out_arenas[chunk.arena_pos].push(super::merge::rescope_record(
+                                ctx,
+                                record,
+                                arena_name.as_str(),
+                                &map,
+                            )?);
+                        } else {
+                            out_arenas[chunk.arena_pos].push(record.clone());
+                        }
+                    }
+                }
+                for ((arena_name, _), rescoped) in arena_entries.into_iter().zip(out_arenas) {
+                    if let Some(slot) = namespace
+                        .arenas_mut()
+                        .iter_mut()
+                        .find(|(k, _)| k.as_str() == arena_name)
+                        .map(|(_, v)| v)
+                    {
+                        *slot = rescoped;
+                    }
+                }
+            } else {
+                for (arena_name, mut records) in arena_entries.drain(..) {
+                    for record in &mut records {
+                        let Some(target) = map(record.id()) else {
+                            continue;
+                        };
+                        native_targets.insert(record.id().to_owned(), target);
+                        *record =
+                            super::merge::rescope_record(ctx, record, arena_name.as_str(), &map)?;
+                    }
+                    if let Some(slot) = namespace
+                        .arenas_mut()
+                        .iter_mut()
+                        .find(|(k, _)| k.as_str() == arena_name)
+                        .map(|(_, v)| v)
+                    {
+                        *slot = records;
+                    }
                 }
             }
         }
@@ -255,7 +355,13 @@ impl MemberKeys {
             map: &map,
         };
         let geometry = std::mem::take(&mut ir.geometry);
-        ir.geometry.extend_rewritten(geometry, &mut rewrite)?;
+        super::merge::extend_topology_parallel(
+            ctx,
+            &mut ir.geometry,
+            geometry,
+            &native_text,
+            &map,
+        )?;
         let model = std::mem::take(&mut ir.model);
         ir.model.extend_rewritten(model, &mut rewrite)?;
         *joints = std::mem::take(joints)
