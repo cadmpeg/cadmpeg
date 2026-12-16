@@ -520,6 +520,11 @@ metres and varies the radius linearly along the advance. Zero radii select
 the angle taper; a zero angle gives a constant radius. The end pitch and
 pitch increment are lengths in metres.
 
+Identifier `0` in the fields at 352 to 520 names no object and states nothing.
+A taper angle, end pitch, pitch increment or radius object that does not read
+leaves the feature unresolved. An object at 520 that does not read marks the
+feature as incomplete. Each case adds `feature.extent-unread`.
+
 The extent kind is `13` for a finite helix and `15` for a helix limited
 by two planes.
 

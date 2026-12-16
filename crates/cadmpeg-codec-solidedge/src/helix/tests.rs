@@ -221,6 +221,30 @@ fn an_unknown_start_end_or_hand_value_is_unread() {
 }
 
 #[test]
+fn a_pitch_or_taper_slot_that_names_no_readable_object_leaves_the_helix_unread() {
+    for slot in [352, 408, 436, 464, 492] {
+        unread(&helix(&HelixSpec {
+            unread_slot: Some(slot),
+            ..HelixSpec::default()
+        }));
+    }
+}
+
+#[test]
+fn an_unread_option_selector_marks_the_helix_as_incomplete() {
+    let result = helix(&HelixSpec {
+        unread_slot: Some(520),
+        ..HelixSpec::default()
+    });
+    sweep_of(&result);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
 fn a_profile_centred_on_the_axis_is_unread() {
     unread(&decode(helix_document(
         &XY,

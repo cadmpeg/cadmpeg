@@ -29,8 +29,8 @@ use cadmpeg_ir::design::names::CodecName;
 
 use crate::construction;
 use crate::extents::{
-    axis_at, double_slot, is, output, profile_of, profile_selection, Profile, KIND_FINITE,
-    MM_PER_M, PART_CLASS,
+    axis_at, double_slot, is, optional_double_slot, output, profile_of, profile_selection, Profile,
+    KIND_FINITE, MM_PER_M, PART_CLASS,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::helix_options;
@@ -40,14 +40,13 @@ use crate::psm::{Cluster, Object, TypeTable};
 /// The function of a helical protrusion.
 const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
 
-/// The additional stored options (§6.5).
-const UNSETTLED_AFTER_NAME: [usize; 6] = [
-    helix_options::TAPER_ANGLE,
-    helix_options::END_PITCH,
-    helix_options::PITCH_INCREMENT,
-    helix_options::START_RADIUS,
-    helix_options::END_RADIUS,
-    helix_options::OPTION_SELECTOR,
+/// The stored options that set the pitch law and the taper (§6.5).
+const LAW_SLOTS: [(usize, &str); 5] = [
+    (helix_options::TAPER_ANGLE, "taper angle"),
+    (helix_options::END_PITCH, "end pitch"),
+    (helix_options::PITCH_INCREMENT, "pitch increment"),
+    (helix_options::START_RADIUS, "start radius"),
+    (helix_options::END_RADIUS, "end radius"),
 ];
 
 /// The values of the slot that names the end of the profile plane the helix
@@ -129,13 +128,22 @@ fn frame(
     })
 }
 
+/// A helix that reads.
+struct Read {
+    operation: FeatureOperation,
+    /// The end pitch or the pitch increment is not zero.
+    variable_pitch: bool,
+    /// Why the option selector does not read.
+    selector_unread: Option<String>,
+}
+
 fn helix(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     profile: &Profile,
-) -> Result<FeatureOperation, String> {
+) -> Result<Read, String> {
     let kind = double_slot(
         cluster,
         types,
@@ -196,23 +204,27 @@ fn helix(
         "revolutions",
         NativeOption::Real(Dimension::Literal(revolutions)),
     );
-    for after in UNSETTLED_AFTER_NAME {
-        // A slot that holds no number states nothing.
-        if let Ok(value) = double_slot(cluster, types, object, end, after, "unsettled slot") {
-            if let Some(value) = FiniteReal::new(value) {
-                insert(
-                    &mut native_options,
-                    &format!("slot_{after}"),
-                    NativeOption::Real(Dimension::Literal(value)),
-                );
-            }
+    let mut law = [0.0_f64; LAW_SLOTS.len()];
+    for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
+        if let Some(value) = optional_double_slot(cluster, types, object, end, after, what)? {
+            *stored = value;
+            insert_slot(&mut native_options, after, value);
         }
     }
-    let angle = double_slot(cluster, types, object, end, 352, "taper angle").unwrap_or(0.0);
-    let start_radius = double_slot(cluster, types, object, end, 464, "start radius").unwrap_or(0.0);
-    let end_radius = double_slot(cluster, types, object, end, 492, "end radius").unwrap_or(0.0);
+    let [angle, end_pitch, pitch_increment, start_radius, end_radius] = law;
+    let selector = optional_double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        helix_options::OPTION_SELECTOR,
+        "option selector",
+    );
+    if let Ok(Some(value)) = selector {
+        insert_slot(&mut native_options, helix_options::OPTION_SELECTOR, value);
+    }
     let taper = taper(angle, start_radius, end_radius)?;
-    Ok(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
+    let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
         section: HelicalSection::Profile(profile_selection(&profile.id)?),
         helix: Helix {
             placement: Construction::<kinds::Frame> {
@@ -232,7 +244,12 @@ fn helix(
         output: output(false),
         native_options,
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    Ok(Read {
+        operation,
+        variable_pitch: end_pitch != 0.0 || pitch_increment != 0.0,
+        selector_unread: selector.err(),
+    })
 }
 
 fn taper(angle: f64, start_radius: f64, end_radius: f64) -> Result<Option<HelixTaper>, String> {
@@ -255,6 +272,17 @@ fn taper(angle: f64, start_radius: f64, end_radius: f64) -> Result<Option<HelixT
         None
     };
     Ok(taper)
+}
+
+/// The native option of the value a slot stores.
+fn insert_slot(options: &mut NativeOptions, after: usize, value: f64) {
+    if let Some(value) = FiniteReal::new(value) {
+        insert(
+            options,
+            &format!("slot_{after}"),
+            NativeOption::Real(Dimension::Literal(value)),
+        );
+    }
 }
 
 fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
@@ -295,18 +323,27 @@ pub(crate) fn project(
             None => Err("the profile is not a stated sketch".to_owned()),
         };
         match read {
-            Ok(operation) => {
-                let variable_pitch = [408, 436].into_iter().any(|after| {
-                    double_slot(cluster, types, &object, end, after, "pitch option")
-                        .is_ok_and(|value| value != 0.0)
-                });
+            Ok(Read {
+                operation,
+                variable_pitch,
+                selector_unread,
+            }) => {
                 if variable_pitch {
                     losses.push(SolidEdgeLossCode::FeatureHelixPitchAssumed.note(
                         "The helix uses the stored nominal pitch and height; the end pitch and pitch increment remain native options.",
                     ));
                 }
+                if let Some(reason) = &selector_unread {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "an option of the helix of feature object {:#x} does not read: {reason}",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
+                    if selector_unread.is_some() {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
