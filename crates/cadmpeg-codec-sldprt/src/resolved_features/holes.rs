@@ -6,7 +6,9 @@ use super::hole_profile::{
     drawn_hole, hole_sketch_construction, is_hole_profile_construction, DrawnHole, HoleHead,
     HoleProfile, HoleTip, Shown,
 };
-use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
+use super::reference_geometry::{
+    explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
+};
 use super::scalars::{feature_object_name, FeatureObjectNames};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
@@ -1475,11 +1477,12 @@ impl SupportFrame {
 }
 
 /// What the archive walk of a lane read for sketch planes: the `sgSketch`
-/// plane pointers (§2.3) and the class that each map index names.
+/// plane pointers (§2.3), the class that each map index names and where the
+/// walk stopped.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LaneWalk<'a> {
     pub(crate) pointers: &'a [SketchPlanePointer],
-    pub(crate) tags: Option<&'a HashMap<u16, String>>,
+    pub(crate) classes: WalkedClasses<'a>,
 }
 
 /// The support frame of the profile `[start, end)`. A frame that its own
@@ -1500,7 +1503,7 @@ pub(super) fn feature_input_support_frame_with_cache(
         payload,
         plane_frames,
         plane_index,
-        walk.tags,
+        walk.classes,
         [context_start, start, end],
         Inheritance::Inherited,
     );
@@ -1514,7 +1517,7 @@ pub(super) fn feature_input_support_frame_with_cache(
                 payload,
                 plane_frames,
                 plane_index,
-                walk.tags,
+                walk.classes,
                 [plane.start, plane.start, plane.end],
                 Inheritance::Own {
                     feature: plane.feature,
@@ -1544,7 +1547,7 @@ fn own_component_frame(
 
 /// The support frame that the plane records of `[start, end)` give: its
 /// principal-plane component records, then its plane reference, component
-/// frame records, face frame or explicit frame. `tags` names the class of
+/// frame records, face frame or explicit frame. `classes` names the class of
 /// each map index the archive walk read. `inheritance` says whether a
 /// reference of the preceding object from `context_start`, or the lane
 /// default, stands in for a reference the interval lacks.
@@ -1553,7 +1556,7 @@ fn own_support_frame(
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    tags: Option<&HashMap<u16, String>>,
+    classes: WalkedClasses<'_>,
     [context_start, start, end]: [usize; 3],
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
@@ -1570,7 +1573,7 @@ fn own_support_frame(
         payload,
         plane_frames,
         plane_index,
-        tags,
+        classes,
         [context_start, start, end],
         inheritance,
     )
@@ -1627,7 +1630,7 @@ pub(super) fn reference_support_frame(
         payload,
         plane_frames,
         plane_index,
-        None,
+        WalkedClasses::default(),
         [context_start, start, end],
     )
 }
@@ -1637,7 +1640,7 @@ pub(super) fn reference_support_frame_with_cache(
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    tags: Option<&HashMap<u16, String>>,
+    classes: WalkedClasses<'_>,
     interval: [usize; 3],
 ) -> Option<SupportFrame> {
     scoped_reference_support_frame(
@@ -1645,7 +1648,7 @@ pub(super) fn reference_support_frame_with_cache(
         payload,
         plane_frames,
         plane_index,
-        tags,
+        classes,
         interval,
         Inheritance::Inherited,
     )
@@ -1656,7 +1659,7 @@ fn scoped_reference_support_frame(
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    tags: Option<&HashMap<u16, String>>,
+    classes: WalkedClasses<'_>,
     [context_start, start, end]: [usize; 3],
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
@@ -1675,10 +1678,11 @@ fn scoped_reference_support_frame(
     ) {
         return Some(SupportFrame::stored(frame));
     }
-    if !plane_index.holds_plane_record(start, end) {
-        if let Some(face) = payload
-            .get(start..end)
-            .and_then(|object| super::reference_geometry::profile_face_plane_frame(object, tags))
+    if !plane_index.holds_plane_record(start, end)
+        && !plane_index.holds_unread_frame_record(start, end)
+    {
+        if let Some(face) =
+            super::reference_geometry::profile_face_plane_frame(payload, [start, end], classes)
         {
             return Some(SupportFrame {
                 frame: face.frame,

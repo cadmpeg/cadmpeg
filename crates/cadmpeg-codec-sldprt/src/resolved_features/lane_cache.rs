@@ -192,7 +192,10 @@ impl CachedLaneContext<'_, '_> {
         self.exact
             .map(|exact| super::holes::LaneWalk {
                 pointers: exact.planes(&lane.id),
-                tags: exact.known_tags(&lane.id),
+                classes: super::reference_geometry::WalkedClasses {
+                    tags: exact.known_tags(&lane.id),
+                    stop: exact.walk_stop(&lane.id),
+                },
             })
             .unwrap_or_default()
     }

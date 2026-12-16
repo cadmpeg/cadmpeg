@@ -37,6 +37,9 @@ pub(crate) struct CompactReferencePlaneIndex {
     class_end: Option<usize>,
     declared: Vec<(usize, u32)>,
     component_frames: Vec<(usize, ComponentFrame)>,
+    /// The starts of the records whose first frame reads (`first_frame`),
+    /// whatever their trailer, in byte order.
+    frame_heads: Vec<usize>,
     principal_components: Vec<(usize, crate::classification::PrincipalPlane)>,
 }
 
@@ -102,11 +105,16 @@ impl CompactReferencePlaneIndex {
         }
         component_frames.sort_by_key(|(start, _)| *start);
         component_frames.dedup_by_key(|(start, _)| *start);
+        let frame_heads = memchr::memmem::find_iter(payload, &1.0f64.to_le_bytes())
+            .filter_map(|scale| scale.checked_sub(component_frame::SCALE))
+            .filter(|&start| payload.get(start..).and_then(first_frame).is_some())
+            .collect();
         Self {
             payload_len: payload.len(),
             class_end,
             declared,
             component_frames,
+            frame_heads,
             principal_components,
         }
     }
@@ -129,6 +137,22 @@ impl CompactReferencePlaneIndex {
             COMPACT_COMPONENT_PLANE_RECORD_LEN,
             |(offset, _)| *offset,
         ))
+    }
+
+    /// Whether `[start, end)` holds a record whose first frame reads but that
+    /// no component frame record read here holds: a record of another trailer
+    /// or second rotation (`sldprt.md` §2, open item DI-73).
+    pub(super) fn holds_unread_frame_record(&self, start: usize, end: usize) -> bool {
+        let first = self.frame_heads.partition_point(|head| *head < start);
+        self.frame_heads[first..]
+            .iter()
+            .take_while(|head| **head + component_frame::SCALE + 8 <= end)
+            .any(|&head| {
+                !self
+                    .component_frames
+                    .iter()
+                    .any(|(record, frame)| *record <= head && head < frame.end)
+            })
     }
 
     pub(super) fn has_component_frame(&self, start: usize, end: usize) -> bool {
@@ -451,15 +475,7 @@ fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame
 /// origin is `-M * t`. The flag is whether the second frame is a half turn
 /// about the u-axis or the v-axis.
 fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool)> {
-    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
-        || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
-    {
-        return None;
-    }
-    let frame = axes_frame(
-        read_matrix(bytes, component_frame::BASIS)?,
-        read_vector(bytes, component_frame::TRANSLATION)?,
-    )?;
+    let frame = first_frame(bytes)?;
     let (len, inward) = if bytes
         .get(second_translation::SECOND_MARKER..second_translation::SECOND_FLAG)
         == Some(&[0, 1, 0])
@@ -474,6 +490,23 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool)> {
         .then_some((component_frame::LEN, false))?
     };
     Some((len, frame, inward))
+}
+
+/// The first frame of a component frame record with a matrix, whatever
+/// follows it: the reserved fields and the selector zero, the matrix-present
+/// byte `1`, a row-major orthonormal right-handed matrix `M` whose columns
+/// are the u-axis, v-axis and normal, a translation `t` and the scale `1`.
+fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
+    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
+        || bytes.get(component_frame::MATRIX_PRESENT) != Some(&1)
+        || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
+    {
+        return None;
+    }
+    axes_frame(
+        read_matrix(bytes, component_frame::BASIS)?,
+        read_vector(bytes, component_frame::TRANSLATION)?,
+    )
 }
 
 /// The length of a component frame record whose first frame is followed by
@@ -669,8 +702,8 @@ pub(crate) enum PlaneBinding {
     /// does not bind, or that a sketch block definition holds.
     FrontFallback,
     /// The face frame of a plane-data object of the profile's own object that
-    /// is written as a class token where the archive walk read no declaration
-    /// of `moFaceRefPlnData_c`, taken as an object of that class (EV-130).
+    /// is written as a class token after the stop of the archive walk, taken
+    /// as a `moFaceRefPlnData_c` object (`sldprt.md` §2).
     FaceClassAssumed,
 }
 
@@ -830,9 +863,9 @@ impl PlaneBindings {
         if face_class.count() > 0 {
             routes.push(format!(
                 "{} take the face frame of a plane-data object of their own object that is \
-                 written as a class token, where the archive walk of their lane read no \
-                 declaration of `moFaceRefPlnData_c`; the decoder takes the token for that \
-                 class, open item EV-130 ({face_class})",
+                 written as a class token after the stop of the archive walk of their lane, \
+                 whose map index is at or above the map counter at the stop; the decoder \
+                 takes the token for `moFaceRefPlnData_c` (sldprt.md §2) ({face_class})",
                 face_class.count(),
             ));
         }

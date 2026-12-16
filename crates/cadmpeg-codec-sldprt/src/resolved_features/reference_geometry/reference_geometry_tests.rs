@@ -1640,12 +1640,27 @@ mod coordinate_systems;
 mod offset_planes;
 mod plane_frames;
 
+/// The walk readings `tags` and `stop` as one value.
+fn classes(
+    tags: Option<&HashMap<u16, String>>,
+    stop: Option<crate::carchive::WalkStop>,
+) -> super::WalkedClasses<'_> {
+    super::WalkedClasses { tags, stop }
+}
+
+/// The face frame of the whole of `payload`, read with `classes`.
+fn face_plane(payload: &[u8], classes: super::WalkedClasses<'_>) -> Option<super::FacePlane> {
+    super::profile_face_plane_frame(payload, [0, payload.len()], classes)
+}
+
 /// The first matrix column is the u-axis: on a face whose normal is `+X`
-/// with u-axis `(0, 0, -1)`, the first matrix row is `(0, 0, 1)`.
+/// with u-axis `(0, 0, -1)`, the first matrix row is `(0, 0, 1)`. A body that
+/// reads no frame is skipped, and frames that differ give none.
 #[test]
 fn profile_face_plane_reads_the_matrix_and_the_minimal_forms() {
-    use super::{profile_face_plane_frame, FacePlane};
+    use super::{FacePlane, WalkedClasses};
     const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    let none = WalkedClasses::default();
     let declared = |body: &[u8]| [DECLARATION, body].concat();
     let side = face_plane_matrix_body(
         [0.03, 0.0, 0.0],
@@ -1665,37 +1680,38 @@ fn profile_face_plane_reads_the_matrix_and_the_minimal_forms() {
         })
     };
     let payload = declared(&side);
-    assert_eq!(profile_face_plane_frame(&payload, None), stored(side_frame));
-    assert_eq!(
-        profile_face_plane_frame(&payload[..payload.len() - 1], None),
-        None
-    );
+    assert_eq!(face_plane(&payload, none), stored(side_frame));
+    assert_eq!(face_plane(&payload[..payload.len() - 1], none), None);
     let top = declared(&face_plane_minimal_body([0.0, 0.0, 0.015]));
     let top_frame = (
         Point3::new(0.0, 0.0, 15.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
     );
-    assert_eq!(profile_face_plane_frame(&top, None), stored(top_frame));
+    assert_eq!(face_plane(&top, none), stored(top_frame));
     assert_eq!(
-        profile_face_plane_frame(&[payload.clone(), payload.clone()].concat(), None),
+        face_plane(&[payload.clone(), payload.clone()].concat(), none),
         stored(side_frame)
     );
-    assert_eq!(
-        profile_face_plane_frame(&[payload.clone(), top].concat(), None),
-        None
-    );
-    let mut unflagged = payload;
+    assert_eq!(face_plane(&[payload.clone(), top].concat(), none), None);
+    let mut unflagged = payload.clone();
     unflagged[DECLARATION.len() + matrix_plane::FRAME_MARKER] = 2;
-    assert_eq!(profile_face_plane_frame(&unflagged, None), None);
+    assert_eq!(face_plane(&unflagged, none), None);
+    assert_eq!(
+        face_plane(&[unflagged, payload].concat(), none),
+        stored(side_frame)
+    );
 }
 
 /// A body behind six zero bytes and a class token is the class's where the
-/// walk gives the token's index the class; where the walk gives the class no
-/// index, a token above every index the walk read is taken for the class.
+/// walk's class map gives the token's index the class. Where the walk stopped
+/// before the class declaration, a token at or after the stop whose index is
+/// at or above the map counter at the stop is taken for the class; a walk
+/// that reached the end of its stream gives no such token.
 #[test]
 fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
-    use super::{profile_face_plane_frame, FacePlane};
+    use super::FacePlane;
+    use crate::carchive::WalkStop;
     const INDEX: u16 = 0x123;
     let body = face_plane_minimal_body([0.0, 0.0, 0.015]);
     let written =
@@ -1718,37 +1734,48 @@ fn profile_face_plane_reads_tokens_by_the_walked_class_map() {
             .map(|&(index, class)| (index, class.to_owned()))
             .collect::<HashMap<_, _>>()
     };
+    let stop = |at, counter| Some(WalkStop { at, counter });
     let payload = token(INDEX);
     let named = tags(&[(INDEX, "moFaceRefPlnData_c")]);
     assert_eq!(
-        profile_face_plane_frame(&payload, Some(&named)),
+        face_plane(&payload, classes(Some(&named), None)),
         read(false)
     );
     let other = tags(&[
         (INDEX, "moFixedRefPlnData_c"),
         (0x200, "moFaceRefPlnData_c"),
     ]);
-    assert_eq!(profile_face_plane_frame(&payload, Some(&other)), None);
-    let below = tags(&[(0x100, "moCompFace_c")]);
-    assert_eq!(profile_face_plane_frame(&payload, Some(&below)), read(true));
-    let above = tags(&[(0x200, "moCompFace_c")]);
-    assert_eq!(profile_face_plane_frame(&payload, Some(&above)), None);
-    assert_eq!(profile_face_plane_frame(&payload, None), read(true));
-    let declared = [
-        &b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c"[..],
+    assert_eq!(face_plane(&payload, classes(Some(&other), None)), None);
+    let walked = tags(&[(0x100, "moCompFace_c")]);
+    assert_eq!(face_plane(&payload, classes(Some(&walked), None)), None);
+    assert_eq!(face_plane(&payload, classes(None, None)), None);
+    for (at, counter, expected) in [
+        (0, 0x110, read(true)),
+        (0, u32::from(INDEX), read(true)),
+        (0, u32::from(INDEX) + 1, None),
+        (9, 0x110, None),
+    ] {
+        assert_eq!(
+            face_plane(&payload, classes(Some(&walked), stop(at, counter))),
+            expected,
+            "stop at {at}, counter {counter:#x}"
+        );
+    }
+    let after_stop = classes(Some(&walked), stop(0, 0x110));
+    let declaration = &b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c"[..];
+    let agreeing = [declaration, &body, &token(0x300)].concat();
+    assert_eq!(face_plane(&agreeing, after_stop), read(false));
+    let differing = [
+        declaration,
         &face_plane_minimal_body([0.0, 0.0, 0.02]),
         &token(0x300),
     ]
     .concat();
-    assert_eq!(
-        profile_face_plane_frame(&declared, Some(&below))
-            .map(|face| (face.frame.0, face.class_assumed)),
-        Some((Point3::new(0.0, 0.0, 20.0), false))
-    );
+    assert_eq!(face_plane(&differing, after_stop), None);
     let conflicting = [
         token(0x300),
         written(0x301, &face_plane_minimal_body([0.0, 0.0, 0.02])),
     ]
     .concat();
-    assert_eq!(profile_face_plane_frame(&conflicting, Some(&below)), None);
+    assert_eq!(face_plane(&conflicting, after_stop), None);
 }

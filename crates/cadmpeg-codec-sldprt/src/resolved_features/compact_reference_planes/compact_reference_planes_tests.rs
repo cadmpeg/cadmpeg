@@ -216,6 +216,7 @@ fn compact_component_second_frame_keeps_the_first_frame() {
             );
             assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
             assert_eq!(index.inward_normal([0, 0, end], expected), inward && read);
+            assert_eq!(index.holds_unread_frame_record(0, end), !placed);
         }
     }
 }
@@ -291,6 +292,7 @@ fn indexed_profile_frames_resolve_each_record_interval() {
         payload_len: records * width,
         class_end: None,
         declared: Vec::new(),
+        frame_heads: Vec::new(),
         principal_components: Vec::new(),
         component_frames: (0..records)
             .map(|i| {
@@ -326,6 +328,7 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
         payload_len: width * 3,
         class_end: None,
         declared: Vec::new(),
+        frame_heads: Vec::new(),
         principal_components: Vec::new(),
         component_frames: [(0, 7, first), (width, 7, first), (width * 2, 9, second)]
             .into_iter()

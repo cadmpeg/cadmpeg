@@ -129,6 +129,9 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
+    /// Where the walk of each lane stopped; a lane whose walk reached the
+    /// end of its stream has no entry.
+    stops: HashMap<String, crate::carchive::WalkStop>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -180,6 +183,18 @@ impl ExactProfiles {
 
     pub(crate) fn known_tags(&self, lane: &str) -> Option<&HashMap<u16, String>> {
         self.known_tags.get(lane)
+    }
+
+    /// Keep where the walk of the lane `lane` stopped, if it stopped.
+    pub(crate) fn insert_walk_stop(&mut self, lane: &str, stop: Option<crate::carchive::WalkStop>) {
+        if let Some(stop) = stop {
+            self.stops.insert(lane.to_owned(), stop);
+        }
+    }
+
+    /// Where the walk of the lane `lane` stopped.
+    pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
+        self.stops.get(lane).copied()
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
@@ -1956,7 +1971,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    cached_context.walk(lane).tags,
+                    cached_context.walk(lane).classes,
                     [context_start, start, end],
                 )
             } else {
