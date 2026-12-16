@@ -79,23 +79,69 @@ fn resolve_with_bridge(
         return Ok(None);
     };
     let mut rings = Vec::new();
+    let mut split_rings = Vec::new();
+    let mut has_split = false;
+    let mut all_exact = true;
     for region in regions {
         let mut members = Vec::new();
+        let mut concrete = Vec::new();
+        let mut split_carriers = Vec::new();
         for member in &region.members {
-            let Some(entity) =
+            if let Some(entity) =
                 sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
-            else {
+            {
+                concrete.push(entity.clone());
+                if all_exact {
+                    members.push((
+                        SketchEntityUse {
+                            entity: entity.clone(),
+                            reversed: member.incidence_flag,
+                        },
+                        member.incidence_values.map(u32::from),
+                    ));
+                }
+            } else if bridge.is_none() {
+                let Some(carrier) = super::sketch_profile_member_split_carrier(
+                    stream,
+                    owner,
+                    member,
+                    sketch,
+                    curves,
+                    entities,
+                    resolution.linear_tolerance,
+                ) else {
+                    return Ok(None);
+                };
+                has_split = true;
+                all_exact = false;
+                split_carriers.push(carrier);
+            } else {
                 return Ok(None);
-            };
-            members.push((
-                SketchEntityUse {
-                    entity: entity.clone(),
-                    reversed: member.incidence_flag,
-                },
-                member.incidence_values.map(u32::from),
-            ));
+            }
         }
-        rings.push(members);
+        if all_exact {
+            rings.push(members);
+        }
+        split_rings.push(crate::design::geometry::SplitMemberRing {
+            concrete,
+            split_carriers,
+        });
+    }
+    if has_split {
+        let unnamed = unnamed_curves(curves, sketch, entities);
+        let Some(regions) = crate::design::geometry::arrangement_regions_matching_split_rings(
+            sketch,
+            entities,
+            &split_rings,
+            &unnamed,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        else {
+            return Ok(None);
+        };
+        return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
     }
     let has_bridge = bridge.is_some();
     if let Some(bridge) = bridge {

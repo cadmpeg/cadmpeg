@@ -50,10 +50,11 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 
 /// Maximum serialized support-UV lane length admitted by one model record.
@@ -1000,10 +1001,27 @@ fn serialized_support_uv_seed_for_side(
 }
 
 /// Complete pending EXT11 support-UV lanes within the geometry budget.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn complete_ext11_support_uv_with_budget(
     ir: &mut CadIr,
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    complete_ext11_support_uv_with_budget_and_workers(
+        ir,
+        pending,
+        geometry_budget,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+/// Complete pending EXT11 support-UV lanes within the geometry budget using at
+/// most `workers` threads.
+pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
+    ir: &mut CadIr,
+    pending: &[PendingExt11SupportUv],
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     struct Ext11Task<'a> {
         procedural_id: &'a ProceduralCurveId,
@@ -1056,9 +1074,10 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
         });
     }
     let mut assigned_list = Vec::new();
-    if tasks.len() >= 4 && cadmpeg_core::parallelism() > 1 {
-        attempt_in_order(
-            (geometry_budget.ctx, cadmpeg_core::parallelism()),
+    let workers = workers.max(1);
+    if tasks.len() >= 4 && workers > 1 {
+        attempt_in_order_conflict_aware(
+            (geometry_budget.ctx, workers),
             &tasks,
             &mut BlendGrids::new(),
             || {
@@ -1067,6 +1086,22 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
                     .flatten()
                     .map(|frozen| (frozen, geometry_budget.remaining()))
             },
+            (
+                |task: &Ext11Task<'_>| {
+                    [
+                        is_blend_surface(&model_index, task.surfaces[0])
+                            .then_some(task.surfaces[0]),
+                        is_blend_surface(&model_index, task.surfaces[1])
+                            .then_some(task.surfaces[1]),
+                    ]
+                },
+                |_: &BlendGrids, surface: &SurfaceId| {
+                    geometry_budget
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+                },
+            ),
             |ctx, (frozen, allowance), _, task| {
                 let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
                 let assigned = assign_ext11_support_uv_to_surfaces_with_index(
@@ -1325,6 +1360,28 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: Option<SupportUvLaneWork>,
 ) -> Result<SupportUvValidationResult, cadmpeg_core::CodecError> {
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
+        ctx,
+        ir,
+        pending,
+        validated_lanes,
+        support_budget,
+        geometry_budget,
+        (lane_work, cadmpeg_core::parallelism()),
+    )
+}
+
+/// Invalidate support lanes that disagree with their surface using at most
+/// `workers` threads.
+pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    pending: &[PendingExt11SupportUv],
+    validated_lanes: &BTreeSet<(ProceduralCurveId, usize)>,
+    support_budget: &WorkBudget,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    (lane_work, workers): (Option<SupportUvLaneWork>, usize),
+) -> Result<SupportUvValidationResult, cadmpeg_core::CodecError> {
     if pending.is_empty() {
         return Ok(SupportUvValidationResult {
             endpoint_witnesses: BTreeMap::new(),
@@ -1521,9 +1578,10 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
             }
             Ok(outcome)
         };
-        if tasks.len() >= 4 && cadmpeg_core::parallelism() > 1 {
-            attempt_in_order(
-                (ctx, cadmpeg_core::parallelism()),
+        let workers = workers.max(1);
+        if tasks.len() >= 4 && workers > 1 {
+            attempt_in_order_conflict_aware(
+                (ctx, workers),
                 &tasks,
                 &mut BlendGrids::new(),
                 || {
@@ -1544,6 +1602,21 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                         .frozen_blend_frame_cache()
                         .map(|frozen| (frozen, geom_allowance, support_budget.remaining()))
                 },
+                (
+                    |task: &InvalidateTask<'_>| {
+                        [
+                            is_blend_surface_geometry(&index, task.geometry)
+                                .then_some(task.surface),
+                            None,
+                        ]
+                    },
+                    |_: &BlendGrids, surface: &SurfaceId| {
+                        geometry_budget
+                            .blend_frame_cache()
+                            .borrow()
+                            .has_surface_warm(surface)
+                    },
+                ),
                 |fork_ctx, (frozen, geom_allowance, support_allowance), _, task| {
                     let fork_geom = GeometryWorkBudget::forked(fork_ctx, *geom_allowance, frozen);
                     let fork_support = WorkBudget::new(*support_allowance);
@@ -1615,7 +1688,10 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
         }
         (invalid, endpoint_witnesses, lane_geometry_exhausted)
     };
-    let mut positions = HashMap::new();
+    let mut positions = HashMap::with_capacity_and_hasher(
+        ir.geometry.procedural_curves.len(),
+        FastBuildHasher::default(),
+    );
     if !invalid.is_empty() {
         for (position, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
             positions
@@ -1804,36 +1880,41 @@ fn complete_support_uv_wave(
         drop(wave);
         drop(model_index);
         let cache_backed_constructions = cache_backed_constructions(ir);
-        for (procedural_id, side, pcurve, effective_fit_tolerance, off_edge_boundary) in
-            replacements
-        {
-            let Some(procedural) = ir
-                .geometry
-                .procedural_curves
-                .iter_mut()
-                .find(|procedural| procedural.id == procedural_id)
-            else {
-                continue;
-            };
-            let completed = procedural.edit_definition(|definition| {
-                let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                    return false;
+        if !replacements.is_empty() {
+            let mut procedural_indices = HashMap::with_capacity_and_hasher(
+                ir.geometry.procedural_curves.len(),
+                FastBuildHasher::default(),
+            );
+            for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+                procedural_indices.insert(procedural.id.as_str().to_owned(), index);
+            }
+            for (procedural_id, side, pcurve, effective_fit_tolerance, off_edge_boundary) in
+                replacements
+            {
+                let Some(&index) = procedural_indices.get(procedural_id.as_str()) else {
+                    continue;
                 };
-                if context.sides()[side].pcurve.is_none() {
-                    context.set_unmapped_pcurve(side, Some(pcurve));
-                    true
-                } else {
-                    false
+                let procedural = &mut ir.geometry.procedural_curves[index];
+                let completed = procedural.edit_definition(|definition| {
+                    let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                        return false;
+                    };
+                    if context.sides()[side].pcurve.is_none() {
+                        context.set_unmapped_pcurve(side, Some(pcurve));
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if completed {
+                    raises.note_chart_completed(&procedural.id, side);
                 }
-            });
-            if completed {
-                raises.note_chart_completed(&procedural.id, side);
-            }
-            if completed && off_edge_boundary {
-                raises.note_off_edge_boundary(&procedural.id, side);
-            }
-            if completed && cache_backed_constructions.contains(&procedural.id) {
-                raises.require(&procedural.id, effective_fit_tolerance);
+                if completed && off_edge_boundary {
+                    raises.note_off_edge_boundary(&procedural.id, side);
+                }
+                if completed && cache_backed_constructions.contains(&procedural.id) {
+                    raises.require(&procedural.id, effective_fit_tolerance);
+                }
             }
         }
     }
@@ -2024,6 +2105,32 @@ struct SpeculativeLane {
 /// its lane slice, holds its support work, and answers the blend-frame
 /// certificates and blend grids it read as it would after the attempts
 /// before it.
+pub(super) fn is_blend_surface(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> bool {
+    index
+        .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+        .is_some_and(|surface| is_blend_surface_geometry(index, &surface.geometry))
+}
+
+fn is_blend_surface_geometry(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    geometry: &SurfaceGeometry,
+) -> bool {
+    match geometry {
+        SurfaceGeometry::Procedural { construction, .. } => index
+            .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
+            .is_some_and(|procedural| {
+                matches!(
+                    procedural.definition(),
+                    ProceduralSurfaceDefinition::Blend(_)
+                )
+            }),
+        SurfaceGeometry::Solved(_) => false,
+    }
+}
+
 fn complete_lane_tasks(
     wave: &WaveModel<'_, '_>,
     tasks: &[LaneTask<'_>],
@@ -2032,7 +2139,7 @@ fn complete_lane_tasks(
     sinks: &mut WaveSinks<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let slice = parent.slice_limit(lane_work.slice);
-    attempt_in_order(
+    attempt_in_order_conflict_aware(
         (parent.ctx, workers),
         tasks,
         &mut BlendGrids::new(),
@@ -2042,6 +2149,27 @@ fn complete_lane_tasks(
                 .flatten()
                 .map(|frozen| (frozen, support_budget.remaining()))
         },
+        (
+            |task| {
+                [
+                    task.sides[0]
+                        .surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(wave.index, surface)),
+                    task.sides[1]
+                        .surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(wave.index, surface)),
+                ]
+            },
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || parent
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
+        ),
         |ctx, (frozen, support_allowance), grids, task| {
             speculate_lane(wave, task, ctx, (*support_allowance, slice), frozen, grids)
         },
@@ -2127,6 +2255,184 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
             if take(grids, task, forks.next())?.is_break() {
                 return Ok(());
             }
+        }
+    }
+    Ok(())
+}
+
+/// Attempt `tasks` in order on up to `workers` threads using a conflict-aware
+/// sliding prefetch window (`WINDOW = (8 * workers).max(32)`). At most one
+/// un-warmed task per cold blend surface launches in each speculative wave;
+/// warm blend surfaces and non-blend surfaces launch concurrently up to
+/// `LAUNCH_CAP = (4 * workers).max(16)`, committing strictly in task order.
+pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
+    (ctx, workers): (&DecodeContext<'_>, usize),
+    tasks: &'t [T],
+    grids: &mut BlendGrids,
+    ahead: impl Fn() -> Option<B>,
+    (conflict_surfaces, is_warm): (
+        impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
+        impl Fn(&BlendGrids, &SurfaceId) -> bool,
+    ),
+    speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
+    take: impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    attempt_in_order_conflict_aware_with_cap(
+        ((ctx, workers), (8 * workers).max(32)),
+        tasks,
+        grids,
+        ahead,
+        (conflict_surfaces, is_warm),
+        speculate,
+        take,
+    )
+}
+
+pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: Send>(
+    ((ctx, workers), launch_cap): ((&DecodeContext<'_>, usize), usize),
+    tasks: &'t [T],
+    grids: &mut BlendGrids,
+    ahead: impl Fn() -> Option<B>,
+    (conflict_surfaces, is_warm): (
+        impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
+        impl Fn(&BlendGrids, &SurfaceId) -> bool,
+    ),
+    speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
+    mut take: impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    if workers <= 1 || tasks.len() <= 1 {
+        for task in tasks {
+            if take(grids, task, None)?.is_break() {
+                return Ok(());
+            }
+        }
+        return Ok(());
+    }
+    let launch_cap = launch_cap.max(workers).max(16);
+    let window = launch_cap.max((32 * workers).max(64));
+    let projections = super::geometry_work::projections::Projections::current();
+    let mut cursor = 0usize;
+    let mut prefetched: VecDeque<Option<Option<Forked<R>>>> = VecDeque::with_capacity(window);
+    let mut warmed: HashSet<&SurfaceId, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
+
+    let note_warm = |warmed: &mut HashSet<&'t SurfaceId, FastBuildHasher>, task: &'t T| {
+        for surface in conflict_surfaces(task).into_iter().flatten() {
+            warmed.insert(surface);
+        }
+    };
+
+    while cursor < tasks.len() {
+        while matches!(prefetched.front(), Some(Some(_))) {
+            let fork_opt = prefetched.pop_front().flatten().flatten();
+            let task = &tasks[cursor];
+            if take(grids, task, fork_opt)?.is_break() {
+                return Ok(());
+            }
+            note_warm(&mut warmed, task);
+            cursor += 1;
+        }
+        if cursor >= tasks.len() {
+            break;
+        }
+        let Some(inputs) = ahead() else {
+            let task = &tasks[cursor];
+            if take(grids, task, None)?.is_break() {
+                return Ok(());
+            }
+            note_warm(&mut warmed, task);
+            prefetched.pop_front();
+            cursor += 1;
+            continue;
+        };
+
+        let max_off = window.min(tasks.len() - cursor);
+        let mut launch = Vec::new();
+        let mut claimed_cold: HashSet<&SurfaceId, FastBuildHasher> =
+            HashSet::with_hasher(FastBuildHasher::default());
+        launch.push(0);
+        for surface in conflict_surfaces(&tasks[cursor]).into_iter().flatten() {
+            if !warmed.contains(surface) && !is_warm(grids, surface) {
+                claimed_cold.insert(surface);
+            }
+        }
+        for off in 1..max_off {
+            if launch.len() >= launch_cap {
+                break;
+            }
+            if matches!(prefetched.get(off), Some(Some(_))) {
+                continue;
+            }
+            let surfaces = conflict_surfaces(&tasks[cursor + off]);
+            let mut conflict = false;
+            for surface in surfaces.into_iter().flatten() {
+                if !warmed.contains(surface)
+                    && !is_warm(grids, surface)
+                    && claimed_cold.contains(surface)
+                {
+                    conflict = true;
+                    break;
+                }
+            }
+            if conflict {
+                continue;
+            }
+            for surface in surfaces.into_iter().flatten() {
+                if !warmed.contains(surface) && !is_warm(grids, surface) {
+                    claimed_cold.insert(surface);
+                }
+            }
+            launch.push(off);
+        }
+
+        if launch.len() <= 1 {
+            let task = &tasks[cursor];
+            if take(grids, task, None)?.is_break() {
+                return Ok(());
+            }
+            note_warm(&mut warmed, task);
+            prefetched.pop_front();
+            cursor += 1;
+            continue;
+        }
+
+        let batch_grids = &*grids;
+        let forks = ctx.fork_each(workers, &launch, |fork, &off| {
+            super::geometry_work::projections::Projections::scoped(projections.as_ref(), || {
+                speculate(fork, &inputs, batch_grids, &tasks[cursor + off])
+            })
+        });
+        if forks.is_empty() {
+            let task = &tasks[cursor];
+            if take(grids, task, None)?.is_break() {
+                return Ok(());
+            }
+            note_warm(&mut warmed, task);
+            prefetched.pop_front();
+            cursor += 1;
+            continue;
+        }
+        let fork_count = forks.len();
+        for (&off, fork) in launch.iter().zip(forks) {
+            while prefetched.len() <= off {
+                prefetched.push_back(None);
+            }
+            prefetched[off] = Some(Some(fork));
+        }
+        if fork_count < launch.len() {
+            let failed_off = launch[fork_count];
+            while prefetched.len() <= failed_off {
+                prefetched.push_back(None);
+            }
+            prefetched[failed_off] = Some(None);
         }
     }
     Ok(())
@@ -3485,7 +3791,7 @@ fn complete_coupled_support_uv(
     };
     let slice = geometry_budget.slice_limit(lane_work.slice);
     let parent = geometry_budget;
-    attempt_in_order(
+    attempt_in_order_conflict_aware(
         (parent.ctx, workers),
         &tasks,
         &mut BlendGrids::new(),
@@ -3494,6 +3800,21 @@ fn complete_coupled_support_uv(
                 .then(|| parent.frozen_blend_frame_cache())
                 .flatten()
         },
+        (
+            |task| {
+                [
+                    is_blend_surface(&model_index, task.surfaces[0]).then_some(task.surfaces[0]),
+                    is_blend_surface(&model_index, task.surfaces[1]).then_some(task.surfaces[1]),
+                ]
+            },
+            |grids, surface| {
+                grids.contains_key(surface)
+                    || parent
+                        .blend_frame_cache()
+                        .borrow()
+                        .has_surface_warm(surface)
+            },
+        ),
         |ctx, frozen, grids, task| {
             let lane = GeometryWorkBudget::forked(ctx, slice, frozen);
             let mut lane_grids = LaneGrids::new(grids);
@@ -3573,33 +3894,38 @@ fn complete_coupled_support_uv(
     drop(tasks);
     drop(model_index);
     let cache_backed_constructions = cache_backed_constructions(ir);
-    for (procedural_id, side, pcurve, effective_fit_tolerance) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
-            continue;
-        };
-        let Some(context) = procedural.intersection_context_mut() else {
-            continue;
-        };
+    if !replacements.is_empty() {
+        let mut procedural_indices = HashMap::with_capacity_and_hasher(
+            ir.geometry.procedural_curves.len(),
+            FastBuildHasher::default(),
+        );
+        for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+            procedural_indices.insert(procedural.id.as_str().to_owned(), index);
+        }
+        for (procedural_id, side, pcurve, effective_fit_tolerance) in replacements {
+            let Some(&index) = procedural_indices.get(procedural_id.as_str()) else {
+                continue;
+            };
+            let procedural = &mut ir.geometry.procedural_curves[index];
+            let Some(context) = procedural.intersection_context_mut() else {
+                continue;
+            };
 
-        if context.sides()[side].pcurve.is_none() {
-            context.set_unmapped_pcurve(side, Some(pcurve));
-            ledger.note_chart_completed(&procedural_id, side);
-            if let Some(effective_fit_tolerance) = cache_backed_constructions
-                .contains(&procedural_id)
-                .then(|| {
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
-                        effective_fit_tolerance,
-                    )
-                    .ok()
-                })
-                .flatten()
-            {
-                ledger.require(&procedural_id, effective_fit_tolerance);
+            if context.sides()[side].pcurve.is_none() {
+                context.set_unmapped_pcurve(side, Some(pcurve));
+                ledger.note_chart_completed(&procedural_id, side);
+                if let Some(effective_fit_tolerance) = cache_backed_constructions
+                    .contains(&procedural_id)
+                    .then(|| {
+                        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
+                            effective_fit_tolerance,
+                        )
+                        .ok()
+                    })
+                    .flatten()
+                {
+                    ledger.require(&procedural_id, effective_fit_tolerance);
+                }
             }
         }
     }
@@ -4021,6 +4347,23 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
+        ir,
+        intersection_stream,
+        annotations,
+        geometry_budget,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+/// Attach charts for one stream using at most `workers` threads.
+pub(crate) fn attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
+    ir: &mut CadIr,
+    intersection_stream: IntersectionStream<'_>,
+    annotations: &mut AnnotationBuilder,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
     let IntersectionStream {
         graph,
         scope,
@@ -4046,6 +4389,7 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
         annotations,
         (validated_endpoint_witnesses, raises),
         geometry_budget,
+        workers,
     )?;
     Ok(())
 }
@@ -4059,12 +4403,32 @@ pub fn attach_completed_intersection_pcurves_for_model_with_budget(
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
+        ir,
+        sources,
+        annotations,
+        proofs,
+        geometry_budget,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+/// Re-run chart attachment over the complete model using at most `workers` threads.
+pub(crate) fn attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
+    ir: &mut CadIr,
+    sources: &[IntersectionCompletionSource<'_>],
+    annotations: &mut AnnotationBuilder,
+    proofs: (&EndpointWitnesses, &CompletionLedger),
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
     attach_completed_intersection_pcurves_for_sources_with_budget(
         ir,
         sources,
         annotations,
         proofs,
         geometry_budget,
+        workers,
     )?;
     Ok(())
 }
@@ -4075,23 +4439,32 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     annotations: &mut AnnotationBuilder,
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (validated_endpoint_witnesses, raises) = proofs;
     let mut source_prefixes = Vec::new();
     for source in sources {
         source_prefixes.push(source.scope.prefix());
     }
-    let mut loop_faces = BTreeMap::new();
+    let mut loop_faces: HashMap<
+        &cadmpeg_ir::ids::LoopId,
+        &cadmpeg_ir::ids::FaceId,
+        FastBuildHasher,
+    > = HashMap::with_capacity_and_hasher(ir.geometry.loops.len(), FastBuildHasher::default());
     for loop_ in &ir.geometry.loops {
         loop_faces.insert(&loop_.id, &loop_.face);
     }
-    let mut face_surfaces = BTreeMap::new();
+    let mut face_surfaces: HashMap<&cadmpeg_ir::ids::FaceId, &SurfaceId, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
     for face in &ir.geometry.faces {
         face_surfaces.insert(&face.id, &face.surface);
     }
-    let mut edge_curves = BTreeMap::new();
-    let mut edge_tolerances = BTreeMap::new();
-    let mut edge_intervals = BTreeMap::new();
+    let mut edge_curves: HashMap<&cadmpeg_ir::ids::EdgeId, &CurveId, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
+    let mut edge_tolerances: HashMap<&cadmpeg_ir::ids::EdgeId, f64, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
+    let mut edge_intervals: HashMap<&cadmpeg_ir::ids::EdgeId, [f64; 2], FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
     for edge in &ir.geometry.edges {
         if let Some(curve) = edge.curve() {
             edge_curves.insert(&edge.id, curve);
@@ -4103,7 +4476,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             .param_range()
             .and_then(|range| super::pcurves::ordered_parameter_range(range.get()))
         {
-            edge_intervals.insert(edge.id.clone(), interval);
+            edge_intervals.insert(&edge.id, interval);
         }
     }
     let mut coedge_candidates = Vec::new();
@@ -4143,9 +4516,10 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     if coedge_candidates.is_empty() {
         return Ok(());
     }
-    let mut required_keys = BTreeSet::new();
+    let mut required_keys: HashSet<(&CurveId, &SurfaceId), FastBuildHasher> =
+        HashSet::with_capacity_and_hasher(coedge_candidates.len(), FastBuildHasher::default());
     for (_, _, curve, surface, _, _) in &coedge_candidates {
-        required_keys.insert((curve.clone(), surface.clone()));
+        required_keys.insert((curve, surface));
     }
     let mut candidates =
         BTreeMap::<(CurveId, SurfaceId), Vec<(PcurveGeometry, [f64; 2], Option<f64>)>>::new();
@@ -4185,10 +4559,10 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             let (Some(surface), Some(pcurve)) = (&side.surface, &side.pcurve) else {
                 continue;
             };
-            let key = ((*owner).clone(), (*surface).clone());
-            if !required_keys.contains(&key) {
+            if !required_keys.contains(&(owner, surface)) {
                 continue;
             }
+            let key = ((*owner).clone(), (*surface).clone());
 
             let values = match candidates.entry(key) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -4209,7 +4583,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
 
     let replacements = {
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let mut edge_endpoint_contracts = BTreeMap::new();
+        let mut edge_endpoint_contracts: HashMap<cadmpeg_ir::ids::EdgeId, _, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(coedge_candidates.len(), FastBuildHasher::default());
         for (_, edge_id, ..) in &coedge_candidates {
             if edge_endpoint_contracts.contains_key(edge_id) {
                 continue;
@@ -4222,7 +4597,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         // A chart carrier's serialized endpoint witnesses are a necessary
         // edge-incidence condition. Reuse a prior sample-wise proof; evaluate
         // the face surface only for keys without that proof.
-        let mut endpoint_admissible_keys = BTreeSet::new();
+        let mut endpoint_admissible_keys: HashSet<(CurveId, SurfaceId), FastBuildHasher> =
+            HashSet::with_capacity_and_hasher(coedge_candidates.len(), FastBuildHasher::default());
         for (_, edge_id, curve, surface, edge_tolerance, _) in &coedge_candidates {
             let key = ((*curve).clone(), (*surface).clone());
             let Some(values) = candidates.get(&key) else {
@@ -4253,8 +4629,11 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 endpoint_admissible_keys.insert(key);
             }
         }
-        let mut witnessed_keys = BTreeSet::new();
-        let mut candidate_endpoints = BTreeMap::new();
+        let mut witnessed_keys: HashSet<(CurveId, SurfaceId), FastBuildHasher> =
+            HashSet::with_hasher(FastBuildHasher::default());
+        let mut candidate_endpoints: HashMap<(CurveId, SurfaceId), _, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(candidates.len(), FastBuildHasher::default());
+        let mut endpoint_tasks = Vec::new();
         for (key, values) in &candidates {
             if !endpoint_admissible_keys.contains(key) {
                 continue;
@@ -4270,23 +4649,109 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             );
             if witness.is_some() {
                 witnessed_keys.insert((key.0.clone(), key.1.clone()));
-            }
-            let endpoints = if witness.is_some() {
-                witness
+                candidate_endpoints.insert((key.0.clone(), key.1.clone()), witness);
             } else {
-                pcurve_surface_endpoints_with_index_and_budget(
-                    &model_index,
-                    &key.1,
-                    &candidate.0,
-                    None,
-                    geometry_budget,
-                )?
-            };
-            candidate_endpoints.insert((key.0.clone(), key.1.clone()), endpoints);
+                endpoint_tasks.push((key, &candidate.0));
+            }
+        }
+        if !endpoint_tasks.is_empty() {
+            let workers = workers.max(1);
+            let projections = super::geometry_work::projections::Projections::current();
+            attempt_in_order_conflict_aware(
+                (
+                    geometry_budget.ctx,
+                    if endpoint_tasks.len() >= 4 {
+                        workers
+                    } else {
+                        1
+                    },
+                ),
+                &endpoint_tasks,
+                &mut BlendGrids::new(),
+                || {
+                    (!geometry_budget.exhausted())
+                        .then(|| geometry_budget.frozen_blend_frame_cache())
+                        .flatten()
+                        .map(|frozen| (frozen, geometry_budget.remaining()))
+                },
+                (
+                    |task| {
+                        [
+                            is_blend_surface(&model_index, &task.0 .1).then_some(&task.0 .1),
+                            None,
+                        ]
+                    },
+                    |_, surface| {
+                        geometry_budget
+                            .blend_frame_cache()
+                            .borrow()
+                            .has_surface_warm(surface)
+                    },
+                ),
+                |ctx, (frozen, allowance), _, task| {
+                    let work = GeometryWorkBudget::forked(ctx, *allowance, frozen);
+                    let endpoints = super::geometry_work::projections::Projections::scoped(
+                        projections.as_ref(),
+                        || {
+                            pcurve_surface_endpoints_with_index_and_budget(
+                                &model_index,
+                                &task.0 .1,
+                                task.1,
+                                None,
+                                &work,
+                            )
+                        },
+                    )
+                    .ok()?;
+                    Some((
+                        endpoints,
+                        work.consumed(),
+                        work.exhausted(),
+                        work.into_blend_frame_fork()?,
+                    ))
+                },
+                |_, task, fork| {
+                    let accepted = fork.filter(|fork| {
+                        let (_, consumed, exhausted, frames) = &fork.value;
+                        !*exhausted
+                            && !geometry_budget.exhausted()
+                            && geometry_budget.remaining() >= *consumed
+                            && geometry_budget.admits_blend_frame_fork(frames)
+                            && geometry_budget.ctx.commit_fork(fork)
+                    });
+                    let endpoints = if let Some(fork) = accepted {
+                        let (endpoints, consumed, _, frames) = fork.value;
+                        if geometry_budget.consume_work(consumed).is_err() {
+                            return Ok(ControlFlow::Break(()));
+                        }
+                        geometry_budget.absorb_blend_frame_fork(frames);
+                        endpoints
+                    } else {
+                        pcurve_surface_endpoints_with_index_and_budget(
+                            &model_index,
+                            &task.0 .1,
+                            task.1,
+                            None,
+                            geometry_budget,
+                        )?
+                    };
+                    candidate_endpoints.insert((task.0 .0.clone(), task.0 .1.clone()), endpoints);
+                    Ok(ControlFlow::Continue(()))
+                },
+            )?;
         }
         let mut replacements = Vec::new();
         let mut pending = Vec::new();
-        let schedule = Schedule::default();
+        let default_schedule = Schedule::default();
+        let workers = workers.max(1);
+        let schedule = Schedule {
+            workers,
+            serial_span: if coedge_candidates.len() >= 16 && workers > 1 {
+                std::time::Duration::ZERO
+            } else {
+                default_schedule.serial_span
+            },
+        };
         let started = (!schedule.runs_serially()).then(std::time::Instant::now);
         let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>| -> Result<(), ResourceLimit> {
             measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
@@ -4393,6 +4858,21 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         flush(&mut pending)?;
         replacements
     };
+    let mut existing_pcurves: HashSet<PcurveId, FastBuildHasher> =
+        HashSet::with_capacity_and_hasher(
+            ir.geometry.pcurves.len() + replacements.len(),
+            FastBuildHasher::default(),
+        );
+    for pcurve in &ir.geometry.pcurves {
+        existing_pcurves.insert(pcurve.id.clone());
+    }
+    let mut coedge_indices =
+        HashMap::with_capacity_and_hasher(ir.geometry.coedges.len(), FastBuildHasher::default());
+    for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
+        if coedge.pcurves.is_empty() {
+            coedge_indices.entry(coedge.id.clone()).or_insert(index);
+        }
+    }
     for (coedge_id, source_index, (geometry, metadata)) in replacements {
         let source = &sources[source_index];
         let Some(fin_xmt) = coedge_id
@@ -4409,12 +4889,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 .kind(crate::xt::identity::XtIdentityKind::IntersectionPcurveCompleted),
             fin_xmt,
         )?;
-        if ir
-            .geometry
-            .pcurves
-            .iter()
-            .any(|pcurve| pcurve.id == pcurve_id)
-        {
+        if !existing_pcurves.insert(pcurve_id.clone()) {
             continue;
         }
         if let Some(fin) = source.graph.get(NodeKind::Fin, fin_xmt) {
@@ -4447,17 +4922,15 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             geometry,
             metadata,
         });
-        if let Some(coedge) = ir
-            .geometry
-            .coedges
-            .iter_mut()
-            .find(|coedge| coedge.id == coedge_id && coedge.pcurves.is_empty())
-        {
-            coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve: pcurve_id,
-                isoparametric: None,
-                parameter_range: None,
-            });
+        if let Some(&coedge_index) = coedge_indices.get(&coedge_id) {
+            let coedge = &mut ir.geometry.coedges[coedge_index];
+            if coedge.pcurves.is_empty() {
+                coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
+                    pcurve: pcurve_id,
+                    isoparametric: None,
+                    parameter_range: None,
+                });
+            }
         }
     }
     Ok(())
@@ -4482,7 +4955,7 @@ const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
 
 /// Bound the traces held while earlier coedges settle their blend samples.
-const STATEMENT_BATCH: usize = 128;
+const STATEMENT_BATCH: usize = 512;
 /// Statements measured on forks of one blend-frame cache, per worker thread.
 const DEPARTURES_PER_WORKER: usize = 8;
 
@@ -4591,6 +5064,12 @@ fn measure_departures(
         done += 1;
     }
     let rest = &mut statements[done..];
+    if rest.len() <= 2 || schedule.workers <= 1 {
+        for statement in rest {
+            statement.finish(index, budget)?;
+        }
+        return Ok(());
+    }
     for batch in rest.chunks_mut(DEPARTURES_PER_WORKER * schedule.workers.max(1)) {
         let forks = budget
             .frozen_blend_frame_cache()
@@ -4608,7 +5087,7 @@ fn measure_departures(
                     })
             });
         let mut forks = forks.into_iter();
-        for statement in batch {
+        for statement in &mut *batch {
             let measured = forks.next().and_then(|fork| {
                 (budget.admits_blend_frame_fork(&fork.value.1) && budget.ctx.commit_fork(&fork))
                     .then_some(fork.value)
@@ -4618,7 +5097,9 @@ fn measure_departures(
                     budget.absorb_blend_frame_fork(cache);
                     (statement.ends, statement.departure) = measured;
                 }
-                None => statement.finish(index, budget)?,
+                None => {
+                    statement.finish(index, budget)?;
+                }
             }
         }
     }
