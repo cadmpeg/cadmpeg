@@ -3061,6 +3061,7 @@ fn build_ir(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories: &histories,
@@ -3667,7 +3668,6 @@ fn build_ir(
                 form_padding,
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
-                    planes: &plane_bindings,
                     exact_profiles: &exact_profiles,
                 },
                 datums: &design_history.datums,

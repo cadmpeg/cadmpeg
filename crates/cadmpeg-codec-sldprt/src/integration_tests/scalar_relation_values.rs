@@ -40,7 +40,6 @@ impl Fixture {
             suppressed: false,
             native_ref: "feature".into(),
             role: Role::Sketch(Some(sketch_id.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };

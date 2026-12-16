@@ -75,7 +75,6 @@ fn feature(feature_ref: &str, sketch: &SketchId) -> Node {
         suppressed: false,
         native_ref: feature_ref.into(),
         role: Role::Sketch(Some(sketch.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

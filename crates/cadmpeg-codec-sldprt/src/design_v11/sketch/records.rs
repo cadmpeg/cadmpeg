@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::relations::SketchConstraint;
-use crate::design_read::sketches::{Sketch, SketchEntity};
+use crate::design_read::sketches::{Sketch, SketchEntity, SketchText};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity,
 };
@@ -33,6 +33,7 @@ pub(super) struct Planar<'a> {
     pub(super) owner: Option<(&'a Node, bool)>,
     pub(super) entities: Vec<&'a SketchEntity>,
     pub(super) constraints: Vec<&'a SketchConstraint>,
+    pub(super) texts: Vec<&'a SketchText>,
 }
 
 /// What the read holds of one spatial sketch.
@@ -59,6 +60,10 @@ impl<'a> Records<'a> {
         for constraint in &read.sketch_constraints {
             let sketch = planar.entry(&constraint.sketch).or_default();
             sketch.constraints.push(constraint);
+        }
+        for text in &read.sketch_texts {
+            let sketch = planar.entry(&text.sketch).or_default();
+            sketch.texts.push(text);
         }
         let mut spatial = HashMap::<_, Spatial<'_>>::new();
         for record in &read.spatial_sketches {

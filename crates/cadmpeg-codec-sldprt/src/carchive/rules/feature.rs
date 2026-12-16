@@ -1295,6 +1295,7 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use crate::layout::revolution_end_spec as rev_end;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -3782,14 +3783,19 @@ const REVOLVE_FACE_REACH: usize = 512;
 /// The zero bytes between a revolve end's u32 and its face reference.
 const REVOLVE_FACE_GAP: usize = 4;
 
-/// `moRevEndSpec_c`.
+/// `moRevEndSpec_c` ([`rev_end`]): a u32, eight zero bytes and the end
+/// condition, then the end's face or its values.
 pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
-    let t = r.u32()?;
-    let face_at = r.p + 12 + REVOLVE_FACE_GAP;
-    if r.zeros(r.p, 8) && r.zeros(r.p + 12, REVOLVE_FACE_GAP) && objat(r, face_at) {
-        // An end at a face: eight zero bytes, a u32, zero bytes and the face reference.
-        r.skip(8);
-        let word = r.u32()?;
+    let start = r.p;
+    let lead = r.pu32(start + rev_end::LEAD)?;
+    let zero_run = r.zeros(
+        start + rev_end::ZERO_RUN,
+        rev_end::CONDITION - rev_end::ZERO_RUN,
+    );
+    let condition = r.pu32(start + rev_end::CONDITION)?;
+    let face_at = start + rev_end::ZERO_GAP + REVOLVE_FACE_GAP;
+    if zero_run && r.zeros(start + rev_end::ZERO_GAP, REVOLVE_FACE_GAP) && objat(r, face_at) {
+        // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
         // The face's handle block and box, the end's values and zero bytes up to the next object.
@@ -3810,21 +3816,28 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         let values = r.slice(r.p, end - r.p).to_vec();
         r.p = end;
         return Ok(V::map([
-            ("type", V::from(t)),
-            ("word", V::from(word)),
+            ("lead", V::from(lead)),
+            ("condition", V::from(condition)),
             ("face", V::from(face)),
             ("values", V::Bytes(values)),
         ]));
     }
-    if !r.zeros(r.p, 8) || !r.zeros(r.p + 12, 12) {
+    if !zero_run
+        || !r.zeros(
+            start + rev_end::ZERO_GAP,
+            rev_end::VALUES - rev_end::ZERO_GAP,
+        )
+    {
         return Err(bad("rev end 24 zero"));
     }
-    r.pu32(r.p + 8)?;
-    r.skip(24);
+    r.p = start + rev_end::VALUES;
     r.f64()?;
     r.f64()?;
-    r.expect_zeros(8, "rev end 8 zero")?;
-    Ok(V::from(t))
+    r.expect_zeros(rev_end::LEN - rev_end::ZERO_TAIL, "rev end 8 zero")?;
+    Ok(V::map([
+        ("lead", V::from(lead)),
+        ("condition", V::from(condition)),
+    ]))
 }
 
 /// A body head's `g == 1` continuation (with the u16 1, 18 bytes and u32 1
@@ -4734,7 +4747,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         } else if drafted_block_behind(reader)?
             || short_block_behind(reader)
             || block74_at(reader)
-            || vertex_block_at(reader)?
+            || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
         } else {

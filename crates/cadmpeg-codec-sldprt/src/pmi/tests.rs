@@ -116,7 +116,6 @@ fn named_feature(id: &str, name: &str) -> Node {
         suppressed: false,
         native_ref: String::new(),
         role: Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

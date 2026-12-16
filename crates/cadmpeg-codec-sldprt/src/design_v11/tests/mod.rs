@@ -21,7 +21,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -101,17 +100,15 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
     source
 }
 
-/// No seed list, and no sketch that a principal-plane component places.
+/// No seed list and no walked profile.
 fn witnessed() -> super::Witnessed<'static> {
     static NONE: LazyLock<(
         WalkedPatterns,
-        PlaneBindings,
         crate::resolved_features::profiles::ExactProfiles,
     )> = LazyLock::new(Default::default);
-    let (patterns, planes, exact_profiles) = &*NONE;
+    let (patterns, exact_profiles) = &*NONE;
     super::Witnessed {
         patterns,
-        planes,
         exact_profiles,
     }
 }
@@ -1964,6 +1961,7 @@ mod revolve;
 mod rollback;
 mod scene_lights;
 mod sketch_kinds;
+mod sketch_text;
 pub(crate) mod state_zero;
 
 #[test]

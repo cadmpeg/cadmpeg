@@ -2,12 +2,11 @@
 
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
-use crate::design_read::nodes::Node;
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -15,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_DIMENSIONED_CIRCLE_SURFACE_TRANSFORMS_E8: f64 = 1.0e-8;
-const EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8: f64 = 1.0e-8;
 
 /// The origin, the normal and the u axis of a sketch in model space.
 pub(crate) type Frame = (FinitePoint3, FiniteVector3, FiniteVector3);
@@ -54,18 +52,6 @@ pub(super) enum ProfileAxis {
 }
 
 impl MarkerTransform {
-    /// The transform that turns the pair half a turn about the frame origin.
-    fn half_turn() -> Self {
-        Self {
-            axes: Axes::Aligned {
-                swap: false,
-                u: Sign::Negative,
-                v: Sign::Negative,
-            },
-            translation: (0, 0),
-        }
-    }
-
     pub(super) fn identity() -> Self {
         Self {
             axes: Axes::Aligned {
@@ -135,103 +121,33 @@ impl MarkerTransform {
     }
 }
 
-/// The principal planes in whose component frames the marker pairs of a
-/// sketch are sketch coordinates.
-pub(crate) const PRINCIPAL_COMPONENTS: [(crate::classification::PrincipalPlane, &str); 2] = [
-    (
-        crate::classification::PrincipalPlane::Top,
-        "principal-top-component",
-    ),
-    (
-        crate::classification::PrincipalPlane::Right,
-        "principal-right-component",
-    ),
-];
-
-/// Whether `frame` is a principal component frame.
-fn principal_component_frame(frame: (Point3, Vector3, Vector3)) -> bool {
-    PRINCIPAL_COMPONENTS
-        .into_iter()
-        .any(|(plane, _)| super::compact_reference_planes::principal_sketch_frame(plane) == frame)
-}
-
-/// Records on `node` that its sketch's marker pairs are sketch coordinates in
-/// the frame of the principal plane `component`, which the profile's own
-/// principal-plane component record names (`PlaneBinding::Principal`).
-pub(super) fn record_component_marker_coordinates(
-    node: &mut Node,
-    component: Option<crate::classification::PrincipalPlane>,
-) {
-    if let Some(component) = component {
-        if PRINCIPAL_COMPONENTS
-            .into_iter()
-            .any(|(plane, _)| plane == component)
-        {
-            node.component = Some(component);
-        }
-    }
-}
-
-pub(super) fn component_sketch_marker_transform(
+/// The transform the sketch placement gives the feature-input marker pair:
+/// the local sketch coordinate on the frame of a support plane (`sldprt.md`
+/// §2), else the model-component reading.
+pub(super) fn sketch_frame_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    local: bool,
 ) -> Option<MarkerTransform> {
     match sketch.resolved_placement() {
-        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum, local),
+        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum),
         None => Some(MarkerTransform::identity()),
     }
 }
 
 /// The transform that `frame` gives the feature-input marker pair of
-/// `sketch`, whose own principal-plane component record gave the frame where
-/// the pair is `local`.
+/// `sketch`: the identity for a sketch on its support plane's frame, whose
+/// pair is the local sketch coordinate (`sldprt.md` §2), else the
+/// model-component reading of the frame (open item DI-80).
 pub(super) fn frame_marker_transform(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     frame: Frame,
     quantum: f64,
-    local: bool,
 ) -> Option<MarkerTransform> {
-    let (origin, normal, u_axis) = frame;
-    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    if local && principal_component_frame((origin, normal, u_axis))
-        || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis)
-    {
+    if support_plane_sketch_kind(sketch) {
         return Some(MarkerTransform::identity());
-    }
-    if support_plane_sketch_kind(sketch) && turned_right_frame(origin, normal, u_axis) {
-        return Some(MarkerTransform::half_turn());
     }
     axis_aligned_sketch_frame_marker_transform(frame, quantum)
         .or_else(|| affine_sketch_frame_marker_transform(frame, quantum))
-}
-
-pub(super) fn feature_sketch_marker_transform(
-    sketch: &crate::design_read::sketches::Sketch,
-    quantum: f64,
-    nodes: &[Node],
-) -> Option<MarkerTransform> {
-    component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, nodes))
-}
-
-/// Whether the marker pairs of `sketch` are sketch coordinates in the frame
-/// of the principal plane that its feature names.
-pub(super) fn local_markers(sketch: &cadmpeg_ir::design::ids::SketchId, nodes: &[Node]) -> bool {
-    nodes
-        .iter()
-        .any(|node| node.component.is_some() && node.sketch() == Some(sketch))
-}
-
-/// The transform the sketch placement gives the feature-input marker pair. On
-/// the frame of a support plane whose frame family `local_pair_frame` admits,
-/// the pair is the local sketch coordinate (`sldprt.md` §2); on a frame that
-/// `turned_right_frame` admits, it is the local coordinate of the Right frame;
-/// on any other frame it is the model-component reading.
-pub(super) fn sketch_frame_marker_transform(
-    sketch: &crate::design_read::sketches::Sketch,
-    quantum: f64,
-) -> Option<MarkerTransform> {
-    component_sketch_marker_transform(sketch, quantum, false)
 }
 
 fn axis_aligned_sketch_frame_marker_transform(
@@ -335,59 +251,6 @@ fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool
         })
 }
 
-/// Whether the feature-input marker pair of a sketch on its support plane's
-/// frame is the local sketch coordinate (`sldprt.md` §2): on a frame whose
-/// normal is oblique to the model axes; on a frame with `N=+X`, `U=-Z` (the
-/// Right frame and its offsets) or `N=-X`, `U=+Z` whose origin lies on the `X`
-/// axis; and on a frame with `N=+Y` whose origin lies on the `Y` axis, with
-/// `U=-X`, or with `U=+X` other than the Top frame itself. On a frame with
-/// `N=+X`, `U=+Z` whose origin lies on the `X` axis, `turned_right_frame`
-/// reads the pair as the local coordinate of the Right frame. On every other
-/// axis-parallel frame, the Top frame and the frames whose origin is displaced
-/// within the plane among them, the decoder keeps the model-component reading
-/// (open item DI-80); a Top sketch that a principal-plane component record
-/// places reads locally through `component_sketch_marker_transform`.
-fn local_pair_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
-    const EPS: f64 = EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8;
-    let (normal_length, u_length) = (normal.norm(), u_axis.norm());
-    if !(normal_length > f64::EPSILON && u_length > f64::EPSILON) {
-        return false;
-    }
-    let normal = [normal.x, normal.y, normal.z].map(|value| value / normal_length);
-    let u_axis = [u_axis.x, u_axis.y, u_axis.z].map(|value| value / u_length);
-    if !normal.iter().any(|value| (value.abs() - 1.0).abs() <= EPS) {
-        return true;
-    }
-    let along = |vector: [f64; 3], axis: usize, sign: f64| (vector[axis] * sign - 1.0).abs() <= EPS;
-    let on_x_axis = origin.y.abs() <= EPS && origin.z.abs() <= EPS;
-    let on_y_axis = origin.x.abs() <= EPS && origin.z.abs() <= EPS;
-    on_x_axis
-        && (along(normal, 0, 1.0) && along(u_axis, 2, -1.0)
-            || along(normal, 0, -1.0) && along(u_axis, 2, 1.0))
-        || along(normal, 1, 1.0)
-            && on_y_axis
-            && (along(u_axis, 0, -1.0) || along(u_axis, 0, 1.0) && origin.y.abs() > EPS)
-}
-
-/// Whether the frame has `N=+X` and `U=+Z` and its origin lies on the `X`
-/// axis. On such a frame the feature-input marker pair of a sketch on its
-/// support plane is the local sketch coordinate of the Right frame
-/// (`N=+X`, `U=-Z`), the frame turned half a turn about its normal
-/// (`sldprt.md` §2).
-fn turned_right_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
-    const EPS: f64 = EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8;
-    let (normal_length, u_length) = (normal.norm(), u_axis.norm());
-    if !(normal_length > f64::EPSILON && u_length > f64::EPSILON) {
-        return false;
-    }
-    let normal = [normal.x, normal.y, normal.z].map(|value| value / normal_length);
-    let u_axis = [u_axis.x, u_axis.y, u_axis.z].map(|value| value / u_length);
-    origin.y.abs() <= EPS
-        && origin.z.abs() <= EPS
-        && (normal[0] - 1.0).abs() <= EPS
-        && (u_axis[2] - 1.0).abs() <= EPS
-}
-
 /// The model-component reading of the feature-input marker pair on a frame the
 /// decoder computed with an oblique normal: the two model-coordinate components
 /// other than the normal's dominant one, lifted onto the plane and projected
@@ -460,10 +323,9 @@ pub(super) fn marker_transforms_with_frame_fallback(
     candidates: Vec<MarkerTransform>,
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    nodes: &[Node],
 ) -> Vec<MarkerTransform> {
     if candidates.is_empty() {
-        feature_sketch_marker_transform(sketch, quantum, nodes)
+        sketch_frame_marker_transform(sketch, quantum)
             .into_iter()
             .collect()
     } else {
