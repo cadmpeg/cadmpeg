@@ -278,6 +278,20 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             else {
                 return Ok(None);
             };
+            if distance != 0.0 {
+                let tangent = super::curve_tangent_solved(self.admission, curve, parameter)
+                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+                    .get();
+                let acceleration =
+                    super::curve_second_derivative_solved(self.admission, curve, parameter)
+                        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+                        .get();
+                let transverse = tangent - super::scale_vector(direction, tangent.dot(direction));
+                let scale = 1.0 - distance * acceleration.dot(normal) / transverse.dot(transverse);
+                if !scale.is_finite() || scale <= SECTION_RESIDUAL {
+                    return Ok(None);
+                }
+            }
             self.parameters = Some([parameter, 0.0]);
             return Ok(Some(offset(foot, &[(distance, normal)])));
         }
@@ -861,6 +875,9 @@ fn sweep_foot(
     point: Point3,
     previous: Option<f64>,
 ) -> Result<Option<(Point3, Vector3, f64)>, EvaluationFailure<Point3>> {
+    let Some(direction) = unit(direction) else {
+        return Ok(None);
+    };
     let project = |v: Vector3| v - super::scale_vector(direction, v.dot(direction));
     let parameter = match curve {
         SolvedCurveGeometry::Line(line) => {
@@ -874,6 +891,9 @@ fn sweep_foot(
             if circle.frame().axis().as_raw().cross(direction).norm() == 0.0 =>
         {
             let radial = project(difference(point, circle.center().get()));
+            if radial.norm() <= SECTION_RESIDUAL {
+                return Ok(None);
+            }
             radial
                 .dot(
                     circle
@@ -894,8 +914,16 @@ fn sweep_foot(
                 ),
                 _ => ([0.0, std::f64::consts::TAU], true),
             };
-            let mut t = previous.unwrap_or(domain[0]);
-            if previous.is_none() {
+            let descended = match previous {
+                Some(start) => descend_to_sweep_foot(
+                    admission, curve, direction, point, domain, closed, start,
+                )?,
+                None => None,
+            };
+            if let Some(parameter) = descended {
+                parameter
+            } else {
+                let mut start = domain[0];
                 let mut best = f64::INFINITY;
                 let steps = f64_from_index(SPINE_SEARCH_STEPS).ok_or(EvaluationFailure::NoValue)?;
                 for i in 0..=SPINE_SEARCH_STEPS {
@@ -905,49 +933,17 @@ fn sweep_foot(
                     let d = project(difference(p, point)).norm();
                     if d < best {
                         best = d;
-                        t = u;
+                        start = u;
                     }
                 }
-            }
-            for _ in 0..NURBS_ITERATIONS {
-                let p = super::decode::curve_point_solved(admission, curve, t)?.get();
-                let tangent = super::curve_tangent_solved(admission, curve, t)
-                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                    .get();
-                let tangent = project(tangent);
-                let acceleration = super::curve_second_derivative_solved(admission, curve, t)
-                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                    .get();
-                let denominator =
-                    tangent.dot(tangent) + project(difference(p, point)).dot(project(acceleration));
-                if denominator == 0.0 {
+                let Some(parameter) = descend_to_sweep_foot(
+                    admission, curve, direction, point, domain, closed, start,
+                )?
+                else {
                     return Ok(None);
-                }
-                let next = t - project(difference(p, point)).dot(tangent) / denominator;
-                let next = if closed && (next < domain[0] || next > domain[1]) {
-                    domain[0] + (next - domain[0]).rem_euclid(domain[1] - domain[0])
-                } else {
-                    next.clamp(domain[0], domain[1])
                 };
-                if next == t {
-                    break;
-                }
-                t = next;
+                parameter
             }
-            let p = super::decode::curve_point_solved(admission, curve, t)?.get();
-            let tangent = project(
-                super::curve_tangent_solved(admission, curve, t)
-                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                    .get(),
-            );
-            let residual = project(difference(p, point)).dot(tangent);
-            if !residual.is_finite()
-                || ((closed || (t > domain[0] && t < domain[1]))
-                    && residual.abs() > SECTION_RESIDUAL * tangent.norm())
-            {
-                return Ok(None);
-            }
-            t
         }
         _ => return Ok(None),
     };
@@ -962,6 +958,63 @@ fn sweep_foot(
             parameter,
         )
     }))
+}
+
+/// The parameter of a local minimum of the distance from `point` to the
+/// directrix, both seen along the unit `direction`, from `start`. Absent when
+/// the search ends at a maximum or where the directrix is not normal to the
+/// line to `point`.
+fn descend_to_sweep_foot(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    curve: &SolvedCurveGeometry,
+    direction: Vector3,
+    point: Point3,
+    domain: [f64; 2],
+    closed: bool,
+    start: f64,
+) -> Result<Option<f64>, EvaluationFailure<Point3>> {
+    let project = |v: Vector3| v - super::scale_vector(direction, v.dot(direction));
+    let state = |t: f64| -> Result<(f64, f64, f64), EvaluationFailure<Point3>> {
+        let p = super::decode::curve_point_solved(admission, curve, t)?.get();
+        let tangent = project(
+            super::curve_tangent_solved(admission, curve, t)
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+                .get(),
+        );
+        let acceleration = project(
+            super::curve_second_derivative_solved(admission, curve, t)
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+                .get(),
+        );
+        let arm = project(difference(p, point));
+        Ok((
+            arm.dot(tangent),
+            tangent.dot(tangent) + arm.dot(acceleration),
+            tangent.norm(),
+        ))
+    };
+    let mut t = start;
+    for _ in 0..NURBS_ITERATIONS {
+        let (slope, curvature, _) = state(t)?;
+        if curvature == 0.0 {
+            return Ok(None);
+        }
+        let next = t - slope / curvature;
+        let next = if closed && (next < domain[0] || next > domain[1]) {
+            domain[0] + (next - domain[0]).rem_euclid(domain[1] - domain[0])
+        } else {
+            next.clamp(domain[0], domain[1])
+        };
+        if next == t {
+            break;
+        }
+        t = next;
+    }
+    let (slope, curvature, speed) = state(t)?;
+    Ok(
+        (slope.is_finite() && slope.abs() <= SECTION_RESIDUAL * speed && curvature > 0.0)
+            .then_some(t),
+    )
 }
 
 fn closest_on_edge(edge: &SolvedCurveGeometry, point: Point3) -> Option<Point3> {
@@ -1520,11 +1573,11 @@ mod tests {
         use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
         let mut ir = crate::CadIr::empty();
         let mut ids = [
-            SurfaceId::mint("test:sweep:left").unwrap(),
-            SurfaceId::mint("test:sweep:right").unwrap(),
+            SurfaceId::mint("test:sweep:left#0").unwrap(),
+            SurfaceId::mint("test:sweep:right#0").unwrap(),
         ];
         for (side, x) in [-3.0, 3.0].into_iter().enumerate() {
-            let curve = CurveId::mint(format!("test:sweep:curve{side}")).unwrap();
+            let curve = CurveId::mint(format!("test:sweep:curve#{side}")).unwrap();
             let geometry = if rational {
                 let poles = [
                     (1.0, 0.0),
@@ -1576,9 +1629,9 @@ mod tests {
                 parameter_range: None,
                 geometry: CurveGeometry::Solved(geometry),
             });
-            let base = crate::ids::SurfaceId::mint(format!("test:sweep:base{side}")).unwrap();
+            let base = crate::ids::SurfaceId::mint(format!("test:sweep:base#{side}")).unwrap();
             let construction =
-                ProceduralSurfaceId::mint(format!("test:sweep:construction{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:construction#{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: base.clone(),
                 source_object: None,
@@ -1600,7 +1653,7 @@ mod tests {
                 continue;
             }
             let construction =
-                ProceduralSurfaceId::mint(format!("test:sweep:offset{side}")).unwrap();
+                ProceduralSurfaceId::mint(format!("test:sweep:offset#{side}")).unwrap();
             ir.geometry.surfaces.push(Surface {
                 id: ids[side].clone(),
                 source_object: None,
@@ -1626,7 +1679,7 @@ mod tests {
         use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
         use crate::geometry::{Curve, CurveGeometry};
         let (mut ir, ids) = swept_circle_model(2.0, 0.0, true);
-        let spine = crate::ids::CurveId::mint("test:sweep:spine").unwrap();
+        let spine = crate::ids::CurveId::mint("test:sweep:spine#0").unwrap();
         let chart = NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 2.0, 2.0],
@@ -1792,6 +1845,95 @@ mod tests {
                 )
                 .unwrap()
                 .is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn sweep_foot_rejects_ambiguous_axis_and_normalizes_direction() {
+        let curve = SolvedCurveGeometry::Circle(
+            crate::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let direction = Vector3::new(0.0, 0.0, 7.0);
+        assert!(super::sweep_foot(
+            EvaluationAdmission::Standard,
+            &curve,
+            direction,
+            Point3::new(0.0, 0.0, 3.0),
+            None
+        )
+        .unwrap()
+        .is_none());
+        let (foot, _, _) = super::sweep_foot(
+            EvaluationAdmission::Standard,
+            &curve,
+            direction,
+            Point3::new(3.0, 0.0, 4.0),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(distance(foot, Point3::new(2.0, 0.0, 4.0)) < 1e-9);
+    }
+
+    #[test]
+    fn sweep_foot_does_not_reuse_a_stationary_maximum() {
+        let (ir, ids) = swept_circle_model(2.0, 0.0, true);
+        let index = crate::index::ModelIndex::build(&ir);
+        let section =
+            super::support_geometry(EvaluationAdmission::Standard, &index, &ids[0]).unwrap();
+        let mut support = Support::from_section(EvaluationAdmission::Standard, section);
+        support.parameters = Some([2.0, 0.0]);
+        let foot = support
+            .closest_foot(Point3::new(2.0, 0.0, 1.0))
+            .unwrap()
+            .unwrap();
+        assert!(distance(foot, Point3::new(-1.0, 0.0, 1.0)) < 1e-9);
+    }
+
+    #[test]
+    fn sweep_foot_does_not_use_a_clamped_endpoint_as_a_surface_normal_foot() {
+        let curve = SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                None,
+                false,
+            )
+            .unwrap(),
+        );
+        assert!(super::sweep_foot(
+            EvaluationAdmission::Standard,
+            &curve,
+            Vector3::new(0.0, 0.0, 1.0),
+            Point3::new(3.0, 1.0, 0.0),
+            None
+        )
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn sweep_offset_rejects_a_collapsed_or_inverted_section() {
+        for rational in [false, true] {
+            for distance in [-2.0, -3.0] {
+                let (ir, ids) = swept_circle_model(2.0, distance, rational);
+                let index = crate::index::ModelIndex::build(&ir);
+                let section =
+                    super::support_geometry(EvaluationAdmission::Standard, &index, &ids[0])
+                        .unwrap();
+                let mut support = Support::from_section(EvaluationAdmission::Standard, section);
+                assert!(support
+                    .closest_foot(Point3::new(2.0, 0.0, 1.0))
+                    .unwrap()
+                    .is_none());
             }
         }
     }
