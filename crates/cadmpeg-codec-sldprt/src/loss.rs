@@ -845,8 +845,8 @@ pub(crate) enum SldprtLossCode {
     /// regenerates them from the font.
     DesignSketchTextOutlineDropped,
     /// Sketch texts state no layout and no anchor: they run along a path
-    /// whose curve the decoder does not resolve, or their position does not
-    /// project.
+    /// whose curve the decoder does not resolve, or their position lies off
+    /// the sketch plane or does not project.
     DesignSketchTextUnplaced,
     /// Sketch texts state no font or no cap height: their character format
     /// is the document's, one written earlier, or a point size.

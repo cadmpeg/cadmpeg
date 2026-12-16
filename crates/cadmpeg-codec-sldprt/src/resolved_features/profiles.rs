@@ -822,8 +822,10 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                     origin, normal, u_axis,
                 ) {
-                    Ok(placement) => placement
-                        .with_inward_normal(plane_index.inward_normal((origin, normal, u_axis))),
+                    Ok(placement) => placement.with_inward_normal(
+                        plane_index
+                            .inward_normal([context_start, start, end], (origin, normal, u_axis)),
+                    ),
                     Err(_) => continue,
                 },
                 profiles: crate::design_read::sketches::SketchProfiles::default(),
@@ -1792,7 +1794,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         sketch: sketch.clone(),
                         content: text.content.clone(),
                         format,
-                        anchor: (!text.on_path).then(|| project(text.position)).flatten(),
+                        anchor: text.position.filter(|_| !text.on_path).and_then(project),
                     });
                 }
             };
@@ -1945,7 +1947,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
-            let inward = support.is_some_and(|support| plane_index.inward_normal(support.frame));
+            let inward = support.is_some_and(|support| {
+                plane_index.inward_normal([context_start, start, end], support.frame)
+            });
             let frame = support.map(|support| support.frame).or_else(|| {
                 block_definition.then_some((
                     Point3::new(0.0, 0.0, 0.0),
@@ -5608,7 +5612,7 @@ mod detached_legacy_sketch_tests {
         let walked = |at, size, on_path| WalkedText {
             at,
             content: "Label A".to_owned(),
-            position: [0.01, -0.02],
+            position: Some([0.01, -0.02]),
             format: Some(WalkedCharFormat {
                 at: 0,
                 font: "Font A".to_owned(),

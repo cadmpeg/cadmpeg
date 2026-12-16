@@ -291,19 +291,34 @@ impl CompactReferencePlaneIndex {
         unique(context_start)
     }
 
-    /// Whether the component frame records of the lane that store `frame`
+    /// Whether the component frame records of a profile that store `frame`
     /// turn it by a half turn about its u-axis or its v-axis: the normal of
-    /// such a sketch points into the face it lies on (`sldprt.md` §2).
-    /// Records of the frame that disagree give `false`.
-    pub(super) fn inward_normal(&self, frame: PlaneFrame) -> bool {
-        let mut records = self
-            .component_frames
-            .iter()
-            .map(|(_, record)| record)
-            .filter(|record| record.frame == frame);
-        records
-            .next()
-            .is_some_and(|first| first.inward && records.all(|record| record.inward))
+    /// such a sketch points into the face it lies on (`sldprt.md` §2). The
+    /// records of the profile interval decide before those of its enclosing
+    /// context, as for [`Self::profile_component_frame`]; records of the
+    /// frame that disagree give `false`.
+    pub(super) fn inward_normal(
+        &self,
+        [context_start, profile_start, profile_end]: [usize; 3],
+        frame: PlaneFrame,
+    ) -> bool {
+        let inward_in = |start| {
+            let mut records = self
+                .component_frames_in(start, profile_end)
+                .filter(|record| record.frame == frame);
+            let first = records.next()?;
+            Some(first.inward && records.all(|record| record.inward == first.inward))
+        };
+        if profile_start > profile_end {
+            return false;
+        }
+        inward_in(profile_start)
+            .or_else(|| {
+                (context_start <= profile_end)
+                    .then(|| inward_in(context_start))
+                    .flatten()
+            })
+            .unwrap_or(false)
     }
 }
 

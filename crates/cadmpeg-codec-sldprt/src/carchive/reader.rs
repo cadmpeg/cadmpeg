@@ -413,8 +413,9 @@ pub(crate) struct WalkedText {
     pub(crate) at: usize,
     /// The text.
     pub(crate) content: String,
-    /// Its position in sketch axes, in metres.
-    pub(crate) position: [f64; 2],
+    /// Its position in sketch axes, in metres; `None` where the stored
+    /// third coordinate is not zero, which places it off the sketch plane.
+    pub(crate) position: Option<[f64; 2]>,
     /// Its character format, written in place or earlier in the stream.
     /// `None` for a text with no format of its own, which takes the
     /// document's.
