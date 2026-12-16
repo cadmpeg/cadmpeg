@@ -80,6 +80,9 @@ pub(crate) struct Walk {
     pub(crate) stop_at: usize,
     /// The map counter where the walk ended or stopped.
     pub(crate) counter: u32,
+    /// The tag positions of the objects open at the stop, outermost first; empty for a walk that
+    /// reached the end.
+    pub(crate) open_at_stop: Vec<usize>,
 }
 
 /// Where a walk that did not reach the end of its stream stopped: the read
@@ -344,6 +347,11 @@ fn read<'b>(
         stop_site,
         stop_at: r.p,
         counter: r.counter,
+        open_at_stop: if matches!(status, Status::Stop(_)) && r.stop_site.is_some() {
+            r.stop_open
+        } else {
+            Vec::new()
+        },
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,

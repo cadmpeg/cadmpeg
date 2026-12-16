@@ -3,7 +3,7 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{known, stream, walk_with, walk_with_known};
+use super::{known, put_cstring, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
@@ -57,6 +57,20 @@ fn an_inline_declaration_names_its_class() {
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 1);
     assert_eq!(&*walk.trace[0].class, NODE_NAME);
+}
+
+#[test]
+fn a_stopped_walk_lists_the_objects_open_at_the_stop() {
+    let mut object = vec![0x01, 0x80];
+    put_cstring(&mut object, "A");
+    let unknown_at = 6 + object.len();
+    object.extend_from_slice(&[0xff, 0xff, 0, 0]);
+    object.extend_from_slice(&3_u16.to_le_bytes());
+    object.extend_from_slice(b"xyz");
+    let bytes = stream(2, &object);
+    let walk = walk_with(&bytes, &DecodePolicy::desktop());
+    assert!(matches!(walk.status, Status::Stop(Stop::Unknown(_))));
+    assert_eq!(walk.open_at_stop, [unknown_at]);
 }
 
 #[test]

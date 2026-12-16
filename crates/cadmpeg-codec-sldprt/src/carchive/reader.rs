@@ -551,6 +551,9 @@ pub(crate) struct Reader<'b> {
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
+    /// The tag positions of the objects open when [`Self::stop_site`] was recorded, outermost first,
+    /// with the refused object last.
+    pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
 }
@@ -624,6 +627,8 @@ pub(crate) struct MarkOwner {
     pub(crate) end: usize,
     /// The name of the innermost open named object around the record.
     pub(crate) owner: Option<String>,
+    /// The tag position of the object that holds the record.
+    pub(crate) holder: Option<usize>,
 }
 
 /// The most exact positions a reader keeps.
@@ -732,6 +737,7 @@ impl<'b> Reader<'b> {
             pattern_seeds: Vec::new(),
             base_bodies: Vec::new(),
             stop_site: None,
+            stop_open: Vec::new(),
             last_tag: None,
             checkpoints: Vec::new(),
         }
@@ -1403,6 +1409,12 @@ impl<'b> Reader<'b> {
                     at,
                     tag: w,
                 });
+                self.stop_open = self
+                    .open
+                    .iter()
+                    .map(|&(_, open)| open)
+                    .chain(std::iter::once(at))
+                    .collect();
             }
             Err(_) => {}
         }

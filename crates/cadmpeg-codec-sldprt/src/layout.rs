@@ -5205,6 +5205,84 @@ pub(crate) mod favourite_view_string_tail {
     pub(crate) const LEN: usize = 12;
 }
 
+/// Byte offsets for the `favourite_flag_lead_before_5000` record.
+///
+/// Spec §Dimension display objects. Record length 42 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_5000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 38;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_6000` record.
+///
+/// Spec §Dimension display objects. Record length 44 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_6000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 40;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_7000` record.
+///
+/// Spec §Dimension display objects. Record length 72 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_7000 {
+    /// Stated value of `head` (`bytes[8]`). Spec §Dimension display objects.
+    pub(crate) const HEAD_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 68;
+}
+
+/// Byte offsets for the `display_object_string_before_7000` record.
+///
+/// Spec §Dimension display objects. Record length 82 B.
+///
+/// ```text
+/// Offsets from the end of a display-dimension object's identifiers in a file whose `swVersion` is below 7000, up to the marker of its `CString`.
+/// ```
+pub(crate) mod display_object_string_before_7000 {
+    /// Offset of `string_mark` (`bytes[3]`). Spec §Dimension display objects.
+    pub(crate) const STRING_MARK: usize = 79;
+}
+
+/// Byte offsets for the `dimension_handle_end_before_5000` record.
+///
+/// Spec §Dimension display objects. Record length 7 B.
+///
+/// ```text
+/// The zero byte, i32 `-1` and zero bytes that end a dimension handle in a file whose `swVersion` is below 5000.
+/// ```
+pub(crate) mod dimension_handle_end_before_5000 {
+    /// Stated value of `zeros` (`bytes[2]`). Spec §Dimension display objects.
+    pub(crate) const ZEROS_VALUE: [u8; 2] = [0x00, 0x00];
+}
+
+/// Byte offsets for the `ent_handle_body_before_7000` record.
+///
+/// Spec §Sketch objects. Record length 10 B.
+///
+/// ```text
+/// The body of an `sgEntHandle` after its class in a file whose `swVersion` is below 7000.
+/// ```
+pub(crate) mod ent_handle_body_before_7000 {
+    /// Record length in bytes. Spec §Sketch objects.
+    pub(crate) const LEN: usize = 10;
+}
+
 /// Byte offsets for the `split_body_single_input_head` record.
 ///
 /// Spec §2.3. Record length 66 B.
