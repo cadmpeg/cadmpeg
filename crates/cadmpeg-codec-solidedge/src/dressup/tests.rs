@@ -14,8 +14,8 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::math::Vector3;
 
 use crate::test_support::{dressup_document, Dress, HoleProps, Member2d, ProfileFrame, Slot};
@@ -194,6 +194,14 @@ fn simple_hole_four_millimetres_through_all() {
     assert_eq!(bore(hole).head, Some(HoleHead::Plain));
     assert_eq!(hole.extent, Some(Limit::ThroughAll));
     assert_eq!(hole.thread, None);
+    assert!(matches!(
+        &hole.targets,
+        Some(Targets::Selected(Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            ..
+        }))
+    ));
     let at = points(&result, hole);
     assert_eq!(at.len(), 1);
     assert!(near(at[0][0], 10.0) && near(at[0][1], 20.0) && near(at[0][2], 0.0));
@@ -506,15 +514,26 @@ fn variable_radius_round_states_a_station_at_each_vertex() {
 }
 
 #[test]
-fn variable_radius_stations_follow_the_vertex_order() {
+fn variable_radius_stations_run_in_order_of_fraction() {
     let result = variable_round(
         [[0.02, -0.015, 0.02], [-0.02, -0.015, 0.02]],
         [0.005, 0.002],
         0.04,
     );
     let found = stations(&result);
-    assert!(near(found[0].0, 1.0) && near(found[0].1, 5.0));
-    assert!(near(found[1].0, 0.0) && near(found[1].1, 2.0));
+    assert!(near(found[0].0, 0.0) && near(found[0].1, 2.0));
+    assert!(near(found[1].0, 1.0) && near(found[1].1, 5.0));
+}
+
+#[test]
+fn variable_radius_vertices_at_one_end_stay_unresolved() {
+    let result = variable_round(
+        [[-0.02, -0.015, 0.02], [-0.02, -0.015, 0.02]],
+        [0.002, 0.004],
+        0.04,
+    );
+    assert!(unresolved(&result, OperationFamily::Fillet));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
 #[test]
@@ -664,6 +683,7 @@ fn thread_depth_is_a_blind_thread_length_in_millimetres() {
             Some(ThreadLength::Blind(length)) => assert!(near(mm(Some(length)), depth)),
             other => panic!("expected a blind thread length, found {other:?}"),
         }
+        assert!(codes(&result).contains(&"feature.thread-depth-assumed".to_owned()));
     }
 }
 
@@ -671,6 +691,7 @@ fn thread_depth_is_a_blind_thread_length_in_millimetres() {
 fn zero_thread_depth_states_no_thread_length() {
     let result = threaded(3);
     assert_eq!(hole(&result).thread.as_ref().unwrap().length, None);
+    assert!(!codes(&result).contains(&"feature.thread-depth-assumed".to_owned()));
 }
 
 #[test]

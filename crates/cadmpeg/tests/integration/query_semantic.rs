@@ -33,6 +33,8 @@ use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, Occurrence, ProductDefinition, Storage, IR_VERSION};
 
+use serde_json::Value;
+
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
 
@@ -49,7 +51,7 @@ fn save(dir: &Path, name: &str, mut ir: CadIr) -> PathBuf {
     write(dir, name, &ir.to_canonical_json().unwrap())
 }
 
-fn query_ok(args: &[&str]) -> String {
+pub(crate) fn query_ok(args: &[&str]) -> String {
     let output = cadmpeg()
         .args(args)
         .assert()
@@ -71,7 +73,7 @@ fn query_note(args: &[&str], note: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn table(stdout: &str) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn table(stdout: &str) -> (Vec<String>, Vec<Vec<String>>) {
     let mut lines = stdout.lines();
     let header = split(lines.next().unwrap());
     (header, lines.map(split).collect())
@@ -81,12 +83,12 @@ fn split(line: &str) -> Vec<String> {
     line.split('\t').map(str::to_owned).collect()
 }
 
-fn cell<'a>(header: &[String], row: &'a [String], name: &str) -> &'a str {
+pub(crate) fn cell<'a>(header: &[String], row: &'a [String], name: &str) -> &'a str {
     let index = header.iter().position(|column| column == name).unwrap();
     &row[index]
 }
 
-fn find_row<'a>(
+pub(crate) fn find_row<'a>(
     header: &[String],
     rows: &'a [Vec<String>],
     column: &str,
@@ -97,7 +99,7 @@ fn find_row<'a>(
         .unwrap_or_else(|| panic!("no row with {column} {value}"))
 }
 
-fn payload(stdout: &str, view: &str) -> Vec<serde_json::Value> {
+pub(crate) fn payload(stdout: &str, view: &str) -> Vec<serde_json::Value> {
     let value: serde_json::Value =
         cadmpeg_core::serde_erase::json::from_slice(stdout.as_bytes()).unwrap();
     assert_eq!(value["command"], "query");
@@ -289,7 +291,8 @@ fn params_lists_the_expression_chain_and_a_config_override() {
             "scope",
             "id",
             "name",
-            "kind",
+            "owner",
+            "value_kind",
             "unit",
             "driver",
             "expression",
@@ -305,7 +308,7 @@ fn params_lists_the_expression_chain_and_a_config_override() {
     assert_eq!(cell(&header, depth, "value"), "25");
     assert_eq!(cell(&header, depth, "driver"), "expression");
     assert_eq!(cell(&header, depth, "overridden"), "no");
-    assert_eq!(cell(&header, depth, "kind"), "length");
+    assert_eq!(cell(&header, depth, "value_kind"), "length");
     assert_eq!(cell(&header, depth, "unit"), "mm");
     assert_eq!(cell(&header, width, "value"), "10");
     assert_eq!(cell(&header, width, "overridden"), "no");
@@ -350,8 +353,8 @@ fn params_json_matches_the_table_and_reads_stdin() {
     let rows = payload(&stdout, "params");
     assert_eq!(rows.len(), 2);
     let depth = rows.iter().find(|row| row["name"] == "d").unwrap();
-    assert_eq!(depth["value"], "25");
-    assert_eq!(depth["overridden"], "no");
+    assert_eq!(depth["value"], 25.0);
+    assert_eq!(depth["overridden"], false);
     assert!(depth["expression_form"].is_object());
     assert!(depth["value_form"].is_object());
     let stdin = cadmpeg()
@@ -435,29 +438,29 @@ fn features_follow_the_timeline_and_a_config_suppression() {
             "operation",
             "suppressed",
             "rolled_back",
-            "state_status"
+            "status"
         ]
     );
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| cell(&header, row, "name") != "Loose"));
     assert_eq!(cell(&header, &rows[0], "name"), "Sheet");
     assert_eq!(cell(&header, &rows[0], "operation"), "spreadsheet");
-    assert_eq!(cell(&header, &rows[0], "state_status"), "stateless");
+    assert_eq!(cell(&header, &rows[0], "status"), "stateless");
     assert_eq!(cell(&header, &rows[0], "rolled_back"), "no");
     assert_eq!(cell(&header, &rows[0], "ordinal"), "0");
     assert_eq!(cell(&header, &rows[1], "name"), "Pad");
     assert_eq!(cell(&header, &rows[1], "operation"), "unresolved:extrude");
     assert_eq!(cell(&header, &rows[1], "suppressed"), "no");
-    assert_eq!(cell(&header, &rows[1], "state_status"), "current");
+    assert_eq!(cell(&header, &rows[1], "status"), "current");
     assert_eq!(cell(&header, &rows[1], "rolled_back"), "no");
     assert_eq!(cell(&header, &rows[2], "name"), "Tip");
-    assert_eq!(cell(&header, &rows[2], "state_status"), "none");
+    assert_eq!(cell(&header, &rows[2], "status"), "none");
     assert_eq!(cell(&header, &rows[2], "rolled_back"), "yes");
     let suppressed = query_ok(&["query", "features", file, "--config", "Off", "--json"]);
     let rows = payload(&suppressed, "features");
     let pad = rows.iter().find(|row| row["name"] == "Pad").unwrap();
-    assert_eq!(pad["suppressed"], "yes");
-    assert_eq!(pad["state_status"], "stateless");
+    assert_eq!(pad["suppressed"], true);
+    assert_eq!(pad["status"], "stateless");
     assert_eq!(pad["ordinal"], 1);
     let bare = save(dir.path(), "unplaced.cadir.json", unplaced_feature());
     let stdout = query_note(
@@ -466,7 +469,7 @@ fn features_follow_the_timeline_and_a_config_suppression() {
     );
     assert_eq!(
         stdout,
-        "scope\tcontainer\tordinal\tid\tname\toperation\tsuppressed\trolled_back\tstate_status\n"
+        "scope\tcontainer\tordinal\tid\tname\toperation\tsuppressed\trolled_back\tstatus\n"
     );
 }
 
@@ -477,7 +480,6 @@ fn history_lists_current_states_and_chained_evaluations() {
     let file = path.to_str().unwrap();
     let stdout = query_ok(&["query", "history", file]);
     let (header, rows) = table(&stdout);
-    assert_eq!(header.len(), 9);
     assert_eq!(
         header,
         [
@@ -485,11 +487,12 @@ fn history_lists_current_states_and_chained_evaluations() {
             "configuration",
             "kind",
             "id",
+            "name",
             "position",
             "status",
             "base",
-            "has_content",
-            "bodies"
+            "bodies",
+            "base_depth"
         ]
     );
     assert_eq!(rows.len(), 4);
@@ -499,34 +502,34 @@ fn history_lists_current_states_and_chained_evaluations() {
         id::<EvaluationId>("evaluation", "e0").as_str()
     );
     assert_eq!(cell(&header, &rows[0], "status"), "failed");
-    assert_eq!(cell(&header, &rows[0], "has_content"), "no");
-    assert_eq!(cell(&header, &rows[0], "bodies"), "0");
+    assert_eq!(cell(&header, &rows[0], "bodies"), "");
     assert_eq!(cell(&header, &rows[0], "base"), "");
     assert!(cell(&header, &rows[0], "position").starts_with("tool:"));
     let first = id::<EvaluationId>("evaluation", "e1");
     assert_eq!(cell(&header, &rows[1], "id"), first.as_str());
     assert_eq!(cell(&header, &rows[1], "base"), "empty");
     assert_eq!(cell(&header, &rows[1], "bodies"), "1");
-    assert_eq!(cell(&header, &rows[1], "has_content"), "yes");
-    assert_eq!(cell(&header, &rows[2], "kind"), "current");
+    assert_eq!(cell(&header, &rows[2], "kind"), "current_state");
     assert_eq!(
         cell(&header, &rows[2], "id"),
         cell(&header, &rows[2], "position")
     );
     assert_eq!(cell(&header, &rows[2], "bodies"), "3");
-    assert_eq!(cell(&header, &rows[2], "has_content"), "yes");
     assert_eq!(cell(&header, &rows[2], "base"), "");
     assert_eq!(
         cell(&header, &rows[3], "id"),
         id::<EvaluationId>("evaluation", "e2").as_str()
     );
     assert_eq!(cell(&header, &rows[3], "base"), first.as_str());
-    assert_eq!(cell(&header, &rows[3], "bodies"), "2");
+    assert_eq!(cell(&header, &rows[3], "bodies"), "3");
     let json = payload(&query_ok(&["query", "history", file, "--json"]), "history");
     assert_eq!(json[0]["base_depth"], 0);
+    assert_eq!(json[0]["bodies"], serde_json::Value::Null);
+    assert_eq!(json[0]["base"], serde_json::Value::Null);
     assert_eq!(json[1]["base_depth"], 1);
+    assert_eq!(json[1]["bodies"], 1);
     assert_eq!(json[2]["base_depth"], 0);
-    assert_eq!(json[2]["name"], "Part");
+    assert_eq!(json[2]["name"], "First");
     assert_eq!(json[3]["base_depth"], 2);
     assert_eq!(json[3]["name"], "Second");
 }
@@ -542,7 +545,8 @@ fn assembly_walks_occurrences_and_counts_a_bom() {
         header,
         [
             "path",
-            "occurrence_id",
+            "id",
+            "name",
             "parent",
             "prototype",
             "prototype_name",
@@ -563,19 +567,20 @@ fn assembly_walks_occurrences_and_counts_a_bom() {
     assert_eq!(cell(&header, &rows[0], "parent"), "");
     assert_eq!(
         cell(&header, &rows[1], "path"),
-        format!("{}/{}", arm.as_str(), bolt.as_str())
+        format!("{} > {}", arm.as_str(), bolt.as_str())
     );
     assert_eq!(cell(&header, &rows[1], "parent"), arm.as_str());
     assert_eq!(cell(&header, &rows[1], "prototype_name"), "Bolt");
     assert_eq!(cell(&header, &rows[1], "external_doc"), "bolt.par");
     assert_eq!(cell(&header, &rows[1], "transform_kind"), "similarity");
-    assert_eq!(cell(&header, &rows[1], "suppressed"), "no");
-    assert_eq!(cell(&header, &rows[2], "occurrence_id"), cover.as_str());
+    assert_eq!(cell(&header, &rows[1], "suppressed"), "unknown");
+    assert_eq!(cell(&header, &rows[1], "visible"), "unknown");
+    assert_eq!(cell(&header, &rows[2], "id"), cover.as_str());
     assert_eq!(cell(&header, &rows[2], "prototype_name"), "Cover");
     assert_eq!(cell(&header, &rows[2], "external_doc"), "cover.par");
     assert_eq!(cell(&header, &rows[2], "transform_kind"), "rigid");
     assert_eq!(cell(&header, &rows[2], "visible"), "no");
-    assert_eq!(cell(&header, &rows[2], "suppressed"), "no");
+    assert_eq!(cell(&header, &rows[2], "suppressed"), "unknown");
     let bom = query_ok(&["query", "assembly", file, "--bom"]);
     let (bom_header, bom_rows) = table(&bom);
     assert_eq!(
@@ -614,8 +619,8 @@ fn assembly_walks_occurrences_and_counts_a_bom() {
         .iter()
         .find(|row| row["prototype_name"] == "Cover")
         .unwrap();
-    assert_eq!(cover_row["suppressed"], "yes");
-    assert_eq!(cover_row["visible"], "no");
+    assert_eq!(cover_row["suppressed"], true);
+    assert_eq!(cover_row["visible"], false);
     assert_eq!(cover_row["transform_kind"], "rigid");
 }
 
@@ -626,11 +631,11 @@ fn dependents_lists_downstream_and_upstream_reads() {
     let file = path.to_str().unwrap();
     let width = id::<ParameterId>("parameter", "w");
     let downstream = query_ok(&["query", "dependents", file, "--parameter", "w"]);
-    assert_dependents(&downstream, "downstream");
+    assert_dependents(&downstream);
     let by_id = query_ok(&["query", "dependents", file, "--parameter", width.as_str()]);
-    assert_dependents(&by_id, "downstream");
+    assert_dependents(&by_id);
     let by_suffix = query_ok(&["query", "dependents", file, "--parameter", "#w"]);
-    assert_dependents(&by_suffix, "downstream");
+    assert_dependents(&by_suffix);
     let upstream = query_ok(&[
         "query",
         "dependents",
@@ -659,7 +664,6 @@ fn dependents_lists_downstream_and_upstream_reads() {
     let rows = payload(&base, "dependents");
     let span = rows.iter().find(|row| row["name"] == "span").unwrap();
     assert_eq!(span["via"], "state_read");
-    assert_eq!(span["direction"], "downstream");
     let ambiguous = save(dir.path(), "widths.cadir.json", ambiguous_widths());
     let stderr = cadmpeg()
         .args([
@@ -702,13 +706,79 @@ fn dependents_lists_downstream_and_upstream_reads() {
         .code(2);
 }
 
-fn assert_dependents(stdout: &str, direction: &str) {
+#[test]
+fn dependents_follow_what_an_edit_invalidates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = dependents_document();
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", "stored"),
+        scope: id("product-definition", "part"),
+        configuration: Some(id("configuration", "alt")),
+        of: Evaluated::State(after("base")),
+        status: EvaluationStatus::Current,
+        content: Some(with_bodies(
+            StateBase::Evaluation(id("evaluation", "pad")),
+            &["stored"],
+        )),
+        native_ref: None,
+    });
+    let path = save(dir.path(), "stored.cadir.json", document);
+    let file = path.to_str().unwrap();
+
+    let downstream = query_ok(&["query", "dependents", file, "--parameter", "w"]);
+    let (header, rows) = table(&downstream);
+    let ids: Vec<&str> = rows.iter().map(|row| cell(&header, row, "id")).collect();
+    assert!(ids.contains(&"test:query:evaluation#pad"), "{downstream}");
+    assert!(
+        !ids.contains(&"test:query:evaluation#stored"),
+        "{downstream}"
+    );
+
+    let upstream = query_ok(&[
+        "query",
+        "dependents",
+        file,
+        "--feature",
+        "Pad",
+        "--upstream",
+    ]);
+    let (header, rows) = table(&upstream);
+    assert!(
+        rows.iter().all(|row| {
+            let kind = cell(&header, row, "kind");
+            kind != "evaluation" && kind != "current_state"
+        }),
+        "{upstream}"
+    );
+}
+
+#[test]
+fn dependents_scope_filters_every_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = save(dir.path(), "dependents.cadir.json", dependents_document());
+    let file = path.to_str().unwrap();
+    let scoped = query_ok(&[
+        "query",
+        "dependents",
+        file,
+        "--parameter",
+        "w",
+        "--scope",
+        "Part",
+    ]);
+    let (header, rows) = table(&scoped);
+    assert!(!rows.is_empty());
+    assert!(rows
+        .iter()
+        .all(|row| cell(&header, row, "scope") == "test:query:product-definition#part"));
+}
+
+fn assert_dependents(stdout: &str) {
     let (header, rows) = table(stdout);
-    assert_eq!(header, ["direction", "kind", "id", "name", "via"]);
+    assert_eq!(header, ["scope", "kind", "id", "name", "via"]);
     let width = find_row(&header, &rows, "name", "w");
     assert_eq!(cell(&header, width, "via"), "seed");
     assert_eq!(cell(&header, width, "kind"), "parameter");
-    assert_eq!(cell(&header, width, "direction"), direction);
     let depth = find_row(&header, &rows, "name", "d");
     assert_eq!(cell(&header, depth, "via"), "expression_ref");
     let pad = find_row(&header, &rows, "name", "Pad");
@@ -733,10 +803,10 @@ fn empty_design_prints_headers_for_the_list_views() {
     let path = save(dir.path(), "empty.cadir.json", CadIr::empty());
     let file = path.to_str().unwrap();
     let cases = [
-        ("params", "scope\tid\tname\tkind\tunit\tdriver\texpression\tvalue\toverridden\n", "(no parameters)"),
-        ("features", "scope\tcontainer\tordinal\tid\tname\toperation\tsuppressed\trolled_back\tstate_status\n", "(no features)"),
-        ("history", "scope\tconfiguration\tkind\tid\tposition\tstatus\tbase\thas_content\tbodies\n", "(no history)"),
-        ("assembly", "path\toccurrence_id\tparent\tprototype\tprototype_name\texternal_doc\tsuppressed\tvisible\ttransform_kind\n", "(no occurrences)"),
+        ("params", "scope\tid\tname\towner\tvalue_kind\tunit\tdriver\texpression\tvalue\toverridden\n", "(no parameters)"),
+        ("features", "scope\tcontainer\tordinal\tid\tname\toperation\tsuppressed\trolled_back\tstatus\n", "(no features)"),
+        ("history", "scope\tconfiguration\tkind\tid\tname\tposition\tstatus\tbase\tbodies\tbase_depth\n", "(no history)"),
+        ("assembly", "path\tid\tname\tparent\tprototype\tprototype_name\texternal_doc\tsuppressed\tvisible\ttransform_kind\n", "(no occurrences)"),
     ];
     for (view, header, note) in cases {
         let stdout = query_note(&["query", view, file], note);
@@ -752,8 +822,9 @@ fn empty_design_prints_headers_for_the_list_views() {
         .stderr
         .clone();
     let stderr = String::from_utf8(stderr).unwrap();
-    assert!(stderr.contains("no parameter matches"));
-    assert!(stderr.contains("(none)"));
+    assert!(
+        stderr.contains("no parameter matches \"w\" (--parameter); the document has no parameter")
+    );
 }
 
 fn params_document() -> CadIr {
@@ -1066,6 +1137,7 @@ fn dependents_document() -> CadIr {
             "Pad",
             FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("test:op"),
+                marker: None,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("test:depth"),
                     NativeOption::Length(Dimension::Parameter(depth.clone())),
@@ -1180,7 +1252,7 @@ fn assembly_config_suppresses_a_child_of_a_scoped_subassembly() {
             .iter()
             .find(|row| row["prototype_name"] == name)
             .unwrap();
-        assert_eq!(row["suppressed"], "yes", "{name}");
+        assert_eq!(row["suppressed"], true, "{name}");
     }
     let bom = payload(
         &query_ok(&[
@@ -1213,8 +1285,8 @@ fn assembly_config_applies_a_nested_override() {
         .iter()
         .find(|row| row["prototype_name"] == "Bolt")
         .unwrap();
-    assert_eq!(arm["suppressed"], "no");
-    assert_eq!(bolt["suppressed"], "yes");
+    assert_eq!(arm["suppressed"], Value::Null);
+    assert_eq!(bolt["suppressed"], true);
 }
 
 #[test]
@@ -1234,7 +1306,7 @@ fn assembly_config_does_not_count_a_prototype_override_twice() {
     let slot = id::<OccurrenceId>("occurrence", "slot");
     let placed: Vec<_> = rows
         .iter()
-        .filter(|row| row["occurrence_id"] == piece.as_str())
+        .filter(|row| row["id"] == piece.as_str())
         .collect();
     assert_eq!(placed.len(), 1);
     assert_eq!(placed[0]["parent"], slot.as_str());
@@ -1315,7 +1387,7 @@ fn assembly_config_overrides_a_parent_selected_subassembly_configuration() {
         .iter()
         .find(|row| row["prototype_name"] == "Bolt")
         .unwrap();
-    assert_eq!(bolt["suppressed"], "yes");
+    assert_eq!(bolt["suppressed"], true);
 }
 
 #[test]
@@ -1349,8 +1421,8 @@ fn features_treat_an_arrangement_suppression_as_stateless() {
         "features",
     );
     let pad = rows.iter().find(|row| row["name"] == "Pad").unwrap();
-    assert_eq!(pad["suppressed"], "yes");
-    assert_eq!(pad["state_status"], "stateless");
+    assert_eq!(pad["suppressed"], true);
+    assert_eq!(pad["status"], "stateless");
 }
 
 #[test]
@@ -1364,20 +1436,20 @@ fn active_arrangements_apply_with_no_configuration() {
     let file = path.to_str().unwrap();
     let params = payload(&query_ok(&["query", "params", file, "--json"]), "params");
     let width = params.iter().find(|row| row["name"] == "w").unwrap();
-    assert_eq!(width["value"], "7");
+    assert_eq!(width["value"], 7.0);
     assert_eq!(width["expression"], "7[mm]");
-    assert_eq!(width["overridden"], "yes");
+    assert_eq!(width["overridden"], true);
     let features = payload(
         &query_ok(&["query", "features", file, "--json"]),
         "features",
     );
     let pad = features.iter().find(|row| row["name"] == "Pad").unwrap();
-    assert_eq!(pad["suppressed"], "yes");
-    assert_eq!(pad["state_status"], "stateless");
+    assert_eq!(pad["suppressed"], true);
+    assert_eq!(pad["status"], "stateless");
     let tip = features.iter().find(|row| row["name"] == "Tip").unwrap();
     assert_eq!(tip["operation"], "spreadsheet");
-    assert_eq!(tip["suppressed"], "no");
-    assert_eq!(tip["state_status"], "stateless");
+    assert_eq!(tip["suppressed"], false);
+    assert_eq!(tip["status"], "stateless");
 }
 
 #[test]
@@ -1403,7 +1475,7 @@ fn an_exact_parameter_name_beats_an_id_suffix() {
         .stderr
         .clone();
     let stderr = String::from_utf8(stderr).unwrap();
-    assert!(stderr.contains("no parameter matches"));
+    assert!(stderr.contains("--parameter is empty"), "{stderr}");
 }
 
 #[test]

@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
+mod shell;
 mod split_sketch_tool;
 mod stored_form;
 
@@ -302,7 +303,7 @@ impl Document {
     }
 
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
-        crate::ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
+        crate::record_ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
 
     /// A parameter of the first feature whose source role is `role`.
@@ -356,7 +357,7 @@ impl Document {
             .records
             .design_parameter_scopes
             .iter()
-            .map(crate::ids::neutral_feature_id)
+            .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
@@ -515,7 +516,7 @@ pub(in crate::design_v11) fn reference(input: &ConstructionInput) -> &OrderedSel
 
 pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     PickTarget::Datum {
-        feature: crate::ids::neutral_feature_id(plane),
+        feature: crate::record_ids::neutral_feature_id(plane),
         part: None,
     }
 }
@@ -1205,7 +1206,7 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
     let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
-    let id = crate::ids::neutral_feature_id(&seed);
+    let id = crate::record_ids::neutral_feature_id(&seed);
     let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
     let seeds = |scopes: Vec<DesignParameterScope>| {
         let stated = Document::new(scopes)

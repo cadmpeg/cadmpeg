@@ -1,8 +1,8 @@
 # cadmpeg-codec-rhino
 
-Reads and writes Rhino `.3dm` archives through [`cadmpeg-ir`][ir].
+`cadmpeg-codec-rhino` reads and writes Rhino `.3dm` archives through [`cadmpeg-ir`][ir].
 
-Decodes `.3dm` chunk and table streams across archive versions 1 through 90, and performs explicitly versioned source-less writing to archive versions 50, 60, 70, and 80.
+The codec decodes `.3dm` chunk and table streams across archive versions 1 through 90, and performs explicitly versioned source-less writing to archive versions 50, 60, 70, and 80.
 
 <!-- generated: capability rhino -->
 
@@ -42,7 +42,7 @@ Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::
 
 A `.3dm` archive is a versioned chunk and table stream. Decode frames the object, layer, material, instance, view, settings, and history tables and transfers built-in geometry (points, curves, surfaces, meshes, extrusions, SubD control cages, valid Breps), presentation, product structure, and history records into `CadIr`.
 
-Lengths and length-valued tolerances convert to millimetres. Angles, unit vectors, knots, UV parameters, relative tolerances, and hatch pattern scales keep their native scale. Unsupported records retain identity and bounded raw bytes (or exact length plus SHA-256) as unknown records.
+Lengths and length-valued tolerances convert to millimetres. Angles, unit vectors, knots, UV parameters, relative tolerances, and hatch pattern scales retain their native scale. Unsupported records retain identity and bounded raw bytes (or exact length plus SHA-256) as unknown records.
 
 ## Encode
 

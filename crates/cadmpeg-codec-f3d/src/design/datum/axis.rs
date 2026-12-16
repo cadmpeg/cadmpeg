@@ -92,6 +92,7 @@ fn native_input(
             body: None,
         }),
         resolved: None,
+        resolution: None,
     };
     Some(ConstructionInput {
         role: None,

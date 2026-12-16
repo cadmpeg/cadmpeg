@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene rows compose with document occurrence ownership and archive scope.
 
-use crate::scene::SceneBinding;
+use crate::records::scene::SceneBinding;
 use crate::test_support::scene::{override_row, with_world};
 use cadmpeg_core::serde_erase::json;
 

@@ -144,6 +144,7 @@ fn group(
         member_slots,
         slots,
         inferred: false,
+        member_evidence: Vec::new(),
     });
     group
 }

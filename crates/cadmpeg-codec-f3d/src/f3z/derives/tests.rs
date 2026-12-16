@@ -260,6 +260,7 @@ fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
             index,
             FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).unwrap(),
+                marker: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

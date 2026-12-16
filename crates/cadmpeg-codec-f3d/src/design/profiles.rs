@@ -255,6 +255,11 @@ pub(crate) enum ProfileRef {
         sketch: SpatialSketchId,
         profiles: NonEmpty<u32>,
     },
+    /// Curves of a spatial sketch, in boundary or path order.
+    SpatialSketchEntities {
+        sketch: SpatialSketchId,
+        entities: NonEmpty<SpatialSketchEntityId>,
+    },
     /// The records that select the profile in a known spatial sketch.
     SpatialSketchSelection {
         sketch: SpatialSketchId,
@@ -270,6 +275,14 @@ impl ProfileRef {
     ) -> Result<Self, &'static str> {
         let profiles = NonEmpty::distinct(profiles)?;
         Ok(Self::SpatialSketchProfiles { sketch, profiles })
+    }
+
+    pub(crate) fn spatial_sketch_entities(
+        sketch: SpatialSketchId,
+        entities: Vec<SpatialSketchEntityId>,
+    ) -> Result<Self, &'static str> {
+        let entities = NonEmpty::distinct(entities)?;
+        Ok(Self::SpatialSketchEntities { sketch, entities })
     }
 
     pub(crate) fn spatial_sketch_selection(

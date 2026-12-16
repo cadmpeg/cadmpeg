@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
-use cadmpeg_ir::design::options::{Thickness, WallSide};
+use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
@@ -123,6 +123,8 @@ struct Read {
     selection_unread: bool,
     /// The feature is tapped and its thread is not stated.
     thread_unread: bool,
+    /// The feature states its stored thread depth as a blind length.
+    thread_depth_assumed: bool,
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
@@ -283,7 +285,7 @@ fn proxy_at<'a>(
 
 /// The size of a variable-radius set: one station for each vertex proxy,
 /// placed at fraction 0 where the vertex is the start of the edge and at
-/// fraction 1 where it is the end (§7.3).
+/// fraction 1 where it is the end, in order of fraction (§7.3).
 fn variable_size(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -314,7 +316,7 @@ fn variable_size(
         at.checked_add(SECTION_GAP)
             .ok_or_else(|| "a slot offset overflows".to_owned())
     })?;
-    let mut points = Vec::new();
+    let mut points: Vec<(f64, NonNegativeLength)> = Vec::new();
     for j in 0..count {
         let vertex = proxy_at(
             cluster,
@@ -344,16 +346,27 @@ fn variable_size(
         .ok_or_else(|| format!("vertex {j} has no radius"))?;
         let value = NonNegativeLength::new(radius * MM_PER_M)
             .ok_or_else(|| format!("the vertex radius {radius} is not a length"))?;
-        points.push(ValueStation {
-            at: StationAt::Parameter {
-                along: Along::Chain {},
-                fraction: Some(Dimension::Literal(
-                    Fraction::new(fraction).ok_or_else(|| "the fraction is invalid".to_owned())?,
-                )),
-            },
-            value: Some(Dimension::Literal(value)),
-        });
+        points.push((fraction, value));
     }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if points.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("two vertices of a variable-radius set lie at one end of the edge".to_owned());
+    }
+    let points = points
+        .into_iter()
+        .map(|(fraction, value)| {
+            Ok(ValueStation {
+                at: StationAt::Parameter {
+                    along: Along::Chain {},
+                    fraction: Some(Dimension::Literal(
+                        Fraction::new(fraction)
+                            .ok_or_else(|| "the fraction is invalid".to_owned())?,
+                    )),
+                },
+                value: Some(Dimension::Literal(value)),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(FilletSize::Variable(Stations {
         points,
         law: None,
@@ -470,6 +483,7 @@ fn hole(
     };
     let mut thread = None;
     let mut thread_unread = false;
+    let mut thread_depth_assumed = false;
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
@@ -496,6 +510,9 @@ fn hole(
         HOLE_TAPPED => {
             thread = thread_spec(&prop);
             thread_unread = thread.is_none();
+            thread_depth_assumed = thread
+                .as_ref()
+                .is_some_and(|thread| thread.length.is_some());
             if head_diameter > 0.0 && head_depth > 0.0 {
                 counterbore()?
             } else {
@@ -554,13 +571,18 @@ fn hole(
             extent: Some(extent),
             standard: None,
             thread,
-            targets: None,
+            targets: Some(Targets::Selected(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
             series: Vec::new(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
         selection_unread: false,
         thread_unread,
+        thread_depth_assumed,
     })
 }
 
@@ -643,6 +665,7 @@ fn round(
         })),
         selection_unread,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -708,6 +731,7 @@ fn chamfer(
         })),
         selection_unread: !stated || has_reference,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -758,6 +782,7 @@ fn thinwall(
         })),
         selection_unread: true,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -776,6 +801,7 @@ pub(crate) fn project(
 ) {
     let mut selections = 0_usize;
     let mut threads = 0_usize;
+    let mut depths = 0_usize;
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -813,6 +839,7 @@ pub(crate) fn project(
                     feature.definition.operation = read.operation;
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
+                    depths += usize::from(read.thread_depth_assumed);
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
@@ -832,6 +859,12 @@ pub(crate) fn project(
         losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
             "{threads} tapped hole feature(s) store a thread that is not read; each states its \
              tap drill bore without a thread"
+        )));
+    }
+    if depths > 0 {
+        losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
+            "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
+             method; each states the depth as a blind thread length"
         )));
     }
 }

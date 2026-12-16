@@ -12,10 +12,6 @@ type ScanConstructor = fn(
     cadmpeg_core::decode::View<'_>,
     &cadmpeg_core::scan::ScanBudget<'_>,
 ) -> cadmpeg_core::scan::DesignScan;
-type CompoundScanProbe = fn(
-    &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-    &cadmpeg_core::scan::ScanBudget<'_>,
-) -> Result<bool, cadmpeg_core::scan::StopReason>;
 
 #[cfg(any(
     feature = "fcstd",
@@ -29,11 +25,13 @@ type CompoundScanProbe = fn(
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -41,12 +39,6 @@ macro_rules! scan_backend {
     (F3D) => {
         Some(cadmpeg_codec_f3d::F3dCodec::scan_design_with_budget)
     };
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_design_with_budget)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_design_with_budget)
-    };
     ($name:ident) => {
         None
     };
@@ -64,43 +56,13 @@ macro_rules! scan_backend {
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape",
-    feature = "solidcraft"
-))]
-macro_rules! compound_scan_probe {
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_detect_compound)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_detect_compound)
-    };
-    ($name:ident) => {
-        None
-    };
-}
-
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "inventor",
-    feature = "sldprt",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "sat",
-    feature = "pvz",
-    feature = "usd",
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -151,7 +113,6 @@ pub struct NativeDescriptor {
     pub(crate) decoder: DecoderConstructor,
     pub(crate) scanner: Option<ScanConstructor>,
     pub(crate) zip_scan_probe: Option<fn(&str) -> bool>,
-    pub(crate) compound_scan_probe: Option<CompoundScanProbe>,
 }
 
 impl NativeDescriptor {
@@ -375,7 +336,6 @@ macro_rules! reader {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -420,7 +380,6 @@ macro_rules! writable {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -452,7 +411,7 @@ writable!(
 reader!(
     SOLIDEDGE,
     FormatId::new("solidedge"),
-    &["par", "psm", "asm"],
+    &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
 #[cfg(feature = "ironcad")]

@@ -38,7 +38,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
     SpineLimits, Sweep, SweepControls, SweepSection,
 };
-use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -121,6 +121,7 @@ fn picked(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -208,6 +209,13 @@ impl Projection<'_> {
             .map(|signature| selections.edge(signature))
             .collect::<Option<Vec<_>>>()?;
         (!picks.is_empty()).then_some(picks)
+    }
+
+    fn fillet_start(&self, signatures: &[String]) -> Option<Picked> {
+        let [signature] = signatures else {
+            return None;
+        };
+        self.selections.as_ref()?.fillet_start(signature)
     }
 
     /// The selection of the face `signature` for a sketch with `frame`: the
@@ -568,7 +576,10 @@ impl Projection<'_> {
                                     })
                                     .collect::<Result<_, CodecError>>()?,
                                 law: None,
-                                chain_start: None,
+                                chain_start: self
+                                    .fillet_start(edge_signatures)
+                                    .map(|pick| picks_of(vec![pick], Vec::new()))
+                                    .transpose()?,
                             }),
                         }),
                         profile: None,
@@ -737,7 +748,10 @@ impl Projection<'_> {
                     smoothing: None,
                     section_law: None,
                 },
-                output: output(),
+                output: SolidOutput {
+                    body: Some(BodyForm::Solid),
+                    ..output()
+                },
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -776,6 +790,7 @@ impl Projection<'_> {
             Operation::Unmapped(name) => FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
+                marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },
@@ -1136,26 +1151,6 @@ pub(crate) fn project(
             "the logical of a blind end condition is read as the reversal of the sketch normal",
         ));
     }
-    let variable = history
-        .features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.operation,
-                Operation::Fillet {
-                    end_radius: Some(_),
-                    ..
-                }
-            )
-        })
-        .map(|feature| feature.name.as_str())
-        .collect::<Vec<_>>();
-    if !variable.is_empty() {
-        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
-            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
-            variable.join(", ")
-        )));
-    }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
         "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
     ));
@@ -1207,6 +1202,27 @@ pub(crate) fn project(
             }
             _ => {}
         }
+    }
+    let variable = history
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.operation,
+                Operation::Fillet {
+                    end_radius: Some(_),
+                    edge_signatures,
+                    ..
+                } if projection.fillet_start(edge_signatures).is_none()
+            )
+        })
+        .map(|feature| feature.name.as_str())
+        .collect::<Vec<_>>();
+    if !variable.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
+            variable.join(", ")
+        )));
     }
     for parameter in &history.parameters {
         projection

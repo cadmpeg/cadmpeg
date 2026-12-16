@@ -38,6 +38,7 @@ use crate::geometry::InlineCurve;
 use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
@@ -996,7 +997,7 @@ pub enum TextLayout<S: SketchSpace> {
     },
 }
 
-/// A block definition placed at its `Insertion` point.
+/// A block definition placed in host-sketch coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1018,6 +1019,13 @@ pub struct BlockInstance {
         deserialize_with = "deserialize_scale"
     )]
     pub scale: Option<Dimension<FiniteReal>>,
+    /// The resolved planar placement in host-sketch coordinates.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement"
+    )]
+    pub placement: Option<Transform2>,
 }
 
 /// A constraint of a sketch: a relation or a dimension.
@@ -1742,6 +1750,7 @@ cadmpeg_core::named_optional_field!(deserialize_native<T>, T, "native");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_oblique<T>, T, "oblique");
 cadmpeg_core::named_optional_field!(deserialize_piece<T>, T, "piece");
+cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_range<T>, T, "range");
 cadmpeg_core::named_optional_field!(deserialize_reversed<T>, T, "reversed");
 cadmpeg_core::named_optional_field!(deserialize_scale<T>, T, "scale");

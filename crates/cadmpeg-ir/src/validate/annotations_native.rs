@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of borrowed annotations and native product links.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
 use crate::document::CadIr;
 use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::FastBuildHasher;
 use crate::native::view::{NativeEntity, NativeView};
 use crate::report::{
     check::{Check, Finding},
@@ -78,9 +79,9 @@ crate::document::classified_arena_registry!(define_entity_projection);
 /// where it could not be serialized.
 struct Unindexed<'ir> {
     ir: &'ir CadIr,
-    records: std::cell::OnceCell<BTreeSet<&'ir str>>,
-    ids: BTreeSet<(&'ir str, &'ir str)>,
-    projected: BTreeMap<(&'ir str, &'ir str), Option<serde_json::Value>>,
+    records: std::cell::OnceCell<HashSet<&'ir str, FastBuildHasher>>,
+    ids: HashMap<&'ir str, HashSet<&'ir str, FastBuildHasher>, FastBuildHasher>,
+    projected: HashMap<(&'ir str, &'ir str), Option<serde_json::Value>, FastBuildHasher>,
 }
 
 impl<'ir> Unindexed<'ir> {
@@ -94,8 +95,8 @@ impl<'ir> Unindexed<'ir> {
         let mut unindexed = Self {
             ir,
             records: std::cell::OnceCell::new(),
-            ids: BTreeSet::new(),
-            projected: BTreeMap::new(),
+            ids: HashMap::default(),
+            projected: HashMap::default(),
         };
         if !annotations
             .provenance
@@ -105,7 +106,7 @@ impl<'ir> Unindexed<'ir> {
         {
             return Ok(unindexed);
         }
-        unindexed.ids = crate::annotations::delta_records(ir);
+        unindexed.ids = crate::annotations::delta_records_map(ir);
         let wanted = annotations
             .exactness()
             .iter()
@@ -115,20 +116,22 @@ impl<'ir> Unindexed<'ir> {
                 }
                 _ => None,
             })
-            .collect::<BTreeSet<_>>();
-        for (qualifier, records) in crate::annotations::deltas(ir) {
-            for (record, value) in
-                records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
-            {
-                let value = match value {
-                    Ok(value) => Some(value),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                unindexed
-                    .projected
-                    .entry((qualifier, record))
-                    .or_insert(value);
+            .collect::<HashSet<_, FastBuildHasher>>();
+        if !wanted.is_empty() {
+            for (qualifier, records) in crate::annotations::deltas(ir) {
+                for (record, value) in
+                    records.project_records(ctx, |record| wanted.contains(&(qualifier, record)))
+                {
+                    let value = match value {
+                        Ok(value) => Some(value),
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(_) => None,
+                    };
+                    unindexed
+                        .projected
+                        .entry((qualifier, record))
+                        .or_insert(value);
+                }
             }
         }
         Ok(unindexed)
@@ -142,12 +145,13 @@ impl<'ir> Unindexed<'ir> {
                 all_ids.contains(id)
                     || self
                         .records
-                        .get_or_init(|| crate::annotations::design_and_process_records(self.ir))
+                        .get_or_init(|| crate::annotations::design_and_process_records_set(self.ir))
                         .contains(id)
             }
-            AnnotationTarget::Delta { qualifier, record } => {
-                self.ids.contains(&(qualifier, record))
-            }
+            AnnotationTarget::Delta { qualifier, record } => self
+                .ids
+                .get(qualifier)
+                .is_some_and(|records| records.contains(record)),
         }
     }
 }
@@ -159,10 +163,12 @@ pub(super) fn check_annotations(
     all_ids: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
+    let mut has_wanted = false;
     let mut wanted = BorrowedIdentities::build(|add| {
         for (key, note) in annotations.exactness() {
             if let (AnnotationTarget::Entity(id), false) = (key.target(), note.fields().is_empty())
             {
+                has_wanted = true;
                 add(
                     id,
                     Requested {
@@ -173,14 +179,16 @@ pub(super) fn check_annotations(
             }
         }
     });
-    view.for_each(|_, _, records| {
-        for record in records.records() {
-            if let Some(request) = wanted.get_mut(record.id()) {
-                request.candidate.get_or_insert(Candidate::Native(record));
+    if has_wanted {
+        view.for_each(|_, _, records| {
+            for record in records.records() {
+                if let Some(request) = wanted.get_mut(record.id()) {
+                    request.candidate.get_or_insert(Candidate::Native(record));
+                }
             }
-        }
-    });
-    entity_projection(ctx, view.ir, &mut wanted)?;
+        });
+        entity_projection(ctx, view.ir, &mut wanted)?;
+    }
     let mut unindexed = Unindexed::of(ctx, view.ir, annotations)?;
     for key in annotations.provenance.keys() {
         if !unindexed.resolves(key, all_ids) {

@@ -187,7 +187,7 @@ pub(crate) fn decode(
                     ctx,
                     &entry.name,
                     cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    crate::design::decode::record::give_up_error(
+                    crate::loss::give_up_error(
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
                         format_args!("T-spline control cage not decoded: {error}"),
                     ),
