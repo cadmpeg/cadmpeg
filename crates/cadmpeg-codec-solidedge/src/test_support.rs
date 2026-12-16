@@ -1921,7 +1921,7 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
         body[..8].copy_from_slice(&0.03_f64.to_le_bytes());
         body[8..16].copy_from_slice(&0.07_f64.to_le_bytes());
     }
-    body.extend_from_slice(&(units.len() as u32).to_le_bytes()[..width]);
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes()[..width]);
     for unit in units {
         body.extend_from_slice(&unit.to_le_bytes());
     }
