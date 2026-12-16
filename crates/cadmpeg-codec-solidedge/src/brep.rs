@@ -1919,7 +1919,7 @@ mod tests {
             let mut losses = Vec::new();
             trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
             assert_eq!(losses.is_empty(), placed);
-            let range = ir.geometry.edges[0].param_range();
+            let range = ir.geometry.edges[0].param_range().map(|range| range.get());
             assert_eq!(range.is_some(), placed);
             if let Some([start, end]) = range {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
