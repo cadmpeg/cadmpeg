@@ -162,7 +162,7 @@ impl<'a> Objects<'a> {
             let Some(Some(ids)) = scopes.next() else {
                 continue;
             };
-            if !ids.is_empty() && scopes.all(|scope| scope == Some(ids)) {
+            if scopes.all(|scope| scope == Some(ids)) {
                 hole_bodies.insert(record.id.clone(), ids.to_vec());
             }
         }

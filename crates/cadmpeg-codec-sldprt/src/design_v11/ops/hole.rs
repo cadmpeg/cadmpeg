@@ -619,6 +619,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
 /// The identifier names the body of the hole's input state, which the current
 /// partition can hold under another one.
 fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
+    if ids.is_empty() {
+        return None;
+    }
     super::picks::named(ids.iter().map(|&id| {
         (!matches!(id, 0 | u32::MAX)).then(|| {
             let mut picked = pick(PickTarget::Native { within: None });
