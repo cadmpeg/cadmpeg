@@ -52,11 +52,13 @@ fn count(value: f64) -> Option<u32> {
 
 /// `construction` with its inputs moved to a line that they pick and whose
 /// stored segment runs from the first to the second point of `segment`. The
-/// construction takes the line by `relation` in the line's own sense.
+/// construction takes the line by `relation`, against the line's sense where
+/// `reversed` holds.
 fn on_segment<K: ConstructionKind>(
     mut construction: Construction<K>,
     relation: Relation,
     (start, end): (FinitePoint3, FinitePoint3),
+    reversed: Option<bool>,
 ) -> Construction<K> {
     let line = Construction::<kinds::Curve> {
         inputs: std::mem::take(&mut construction.inputs),
@@ -75,7 +77,7 @@ fn on_segment<K: ConstructionKind>(
             line,
         )))),
         value: None,
-        reversed: Some(false),
+        reversed,
     }];
     construction
 }
@@ -246,7 +248,14 @@ impl Reader<'_> {
         let mut construction =
             self.placed("the direction references of a linear pattern", resolved);
         if let Some(segment) = direction.and_then(|direction| direction.segment) {
-            construction = on_segment(construction, Relation::Parallel, segment);
+            // The direction before its flip runs with the line; an unread
+            // flag leaves the sense of the direction unstated.
+            construction = on_segment(
+                construction,
+                Relation::Parallel,
+                segment,
+                reversed.map(|_| false),
+            );
         }
         let mut spaced = run(self.pitch(count, pitch));
         if let Some(reversed) = reversed {
@@ -329,7 +338,7 @@ impl Reader<'_> {
             self.placed("the axis reference of a circular pattern", axis)
         };
         let axis = match segment {
-            Some(segment) => on_segment(axis, Relation::Coincident, segment),
+            Some(segment) => on_segment(axis, Relation::Coincident, segment, Some(false)),
             None => axis,
         };
         let dimensions = self.dimensions();

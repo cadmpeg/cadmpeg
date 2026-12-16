@@ -201,6 +201,19 @@ fn a_full_turn_walked_pattern_fills_the_record() {
 }
 
 #[test]
+fn lanes_that_differ_only_in_the_axis_segment_fill_the_record() {
+    let mut line = pattern("CirPattern1", TAU);
+    line.axis_line = true;
+    let lanes = WalkedPatterns::from([
+        ("lane".to_owned(), vec![pattern("CirPattern1", TAU)]),
+        ("other".to_owned(), vec![line]),
+    ]);
+    let mut histories = history();
+    enrich_circular_patterns(&mut histories, &[], &lanes).unwrap();
+    assert_eq!(property(&histories, "SeedSources"), Some("41"));
+}
+
+#[test]
 fn a_partial_turn_disagreeing_lanes_or_a_stated_group_leave_the_record() {
     let mut partial = history();
     enrich_circular_patterns(&mut partial, &[], &walked(vec![pattern("CirPattern1", PI)])).unwrap();

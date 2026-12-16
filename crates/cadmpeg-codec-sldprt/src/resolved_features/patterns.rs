@@ -513,7 +513,7 @@ impl<'a> Object<'a> {
                 .map(|(block, reversed)| PatternDirection {
                     line: without_rounding(block.line.direction),
                     reversed: Some(reversed),
-                    segment: block.line.segment(),
+                    segment: Some((block.line.origin, block.line.end)),
                 })
                 .collect();
         }

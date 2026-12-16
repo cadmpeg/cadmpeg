@@ -249,11 +249,11 @@ fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, y, z)).unwrap()
 }
 
-/// The relation and the line of a construction whose one input is a `Whole`
-/// relation to a built line in the line's own sense.
+/// The relation, the line and the sense of a construction whose one input is
+/// a `Whole` relation to a built line.
 fn built_line<K: ConstructionKind>(
     construction: &Construction<K>,
-) -> (&Relation, &Construction<kinds::Curve>) {
+) -> (&Relation, &Construction<kinds::Curve>, Option<bool>) {
     let [input] = &construction.inputs[..] else {
         panic!("one input");
     };
@@ -265,8 +265,7 @@ fn built_line<K: ConstructionKind>(
     };
     let role = input.role.as_ref().expect("a role");
     assert_eq!(role.subject, Subject::Whole);
-    assert_eq!(input.reversed, Some(false));
-    (&role.relation, line)
+    (&role.relation, line, input.reversed)
 }
 
 #[test]
@@ -275,6 +274,7 @@ fn the_segment_of_an_axis_line_is_the_built_reference_of_a_circular_axis() {
         seeds: vec![Some("Sketch1")],
         axis: Some([0.01, 0.0, 0.005, 0.0, 0.0, 0.0, 1.0]),
         axis_line: true,
+        axis_reference: Some(88),
         ..Stored::default()
     };
     let dimensions = [("D1", "6"), ("D3", "360°")];
@@ -282,8 +282,9 @@ fn the_segment_of_an_axis_line_is_the_built_reference_of_a_circular_axis() {
         let PatternLayout::Circular(layout) = &pattern.layout else {
             panic!("the layout is circular");
         };
-        let (relation, line) = built_line(&layout.axis);
+        let (relation, line, reversed) = built_line(&layout.axis);
         assert_eq!(relation, &Relation::Coincident);
+        assert_eq!(reversed, Some(false));
         assert_eq!(
             line.resolved,
             Some(CurveValue::Segment {
@@ -291,7 +292,24 @@ fn the_segment_of_an_axis_line_is_the_built_reference_of_a_circular_axis() {
                 end: point(0.0, 5.0, 10.0),
             })
         );
-        assert!(reference_unread(line));
+        let [input] = &line.inputs[..] else {
+            panic!("the line has one input");
+        };
+        assert_eq!(
+            input.role.as_ref().map(|role| &role.relation),
+            Some(&Relation::Coincident)
+        );
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("the line picks the axis reference");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("the pick is named");
+        };
+        assert!(picks
+            .as_slice()
+            .iter()
+            .all(|picked| matches!(picked.target, PickTarget::Native { .. })
+                && picked.native.is_some()));
         assert_eq!(
             layout.axis.resolved.as_ref().map(|axis| axis.origin),
             Some(point(0.0, 5.0, 0.0))
@@ -929,6 +947,36 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
 }
 
 #[test]
+fn an_unread_flag_leaves_the_sense_to_the_line_of_a_run_unstated() {
+    let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![PatternDirection {
+                line: x(),
+                reversed: None,
+                segment: Some(segment),
+            }],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern(
+        "moLPattern_c",
+        &[("D1", "3"), ("D3", "10")],
+        stored,
+        |pattern, _, _| {
+            let [Some(first), None] = runs(pattern) else {
+                panic!("the layout has one run");
+            };
+            let (relation, _, reversed) = built_line(&first.direction);
+            assert_eq!(relation, &Relation::Parallel);
+            assert_eq!(reversed, None);
+            assert!(first.direction.after.is_empty());
+        },
+    );
+}
+
+#[test]
 fn the_segment_of_a_direction_line_is_the_built_reference_of_its_run() {
     let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
     let stored = Stored {
@@ -950,8 +998,9 @@ fn the_segment_of_a_direction_line_is_the_built_reference_of_its_run() {
             let [Some(first), None] = runs(pattern) else {
                 panic!("the layout has one run");
             };
-            let (relation, line) = built_line(&first.direction);
+            let (relation, line, reversed) = built_line(&first.direction);
             assert_eq!(relation, &Relation::Parallel);
+            assert_eq!(reversed, Some(false));
             assert_eq!(
                 line.resolved,
                 Some(CurveValue::Segment {

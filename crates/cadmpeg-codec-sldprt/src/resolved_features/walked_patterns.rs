@@ -9,6 +9,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::axes::line_segment;
 use super::scalars::FeatureObjectNames;
 use super::selections::generated_surface_identities;
 use crate::carchive::reader::V;
@@ -89,19 +90,11 @@ pub(crate) fn walked_circular(
         }
         Some((origin, UnitVector3::normalized(raw)?))
     });
-    let segment = pattern.axis.zip(axis).and_then(|((tail, _), (origin, _))| {
-        let length = tail[0] * NATIVE_TO_IR;
-        if !pattern.axis_line || !length.is_finite() || length <= 0.0 {
-            return None;
-        }
-        let start = origin.get();
-        let end = FinitePoint3::new(Point3::new(
-            start.x + length * tail[4],
-            start.y + length * tail[5],
-            start.z + length * tail[6],
-        ))?;
-        Some((origin, end))
-    });
+    let segment = pattern
+        .axis
+        .zip(axis)
+        .filter(|_| pattern.axis_line)
+        .and_then(|((tail, _), (origin, direction))| line_segment(origin, direction, tail[0]));
     let listed_value = |class: &str| {
         let mut values = pattern
             .parameters
@@ -168,8 +161,13 @@ pub(crate) fn enrich_circular_patterns(
                         .any(|pattern| pattern.pattern.as_deref() == Some(feature.name.as_str()))
                 })
                 .map(|lane| {
-                    walked_circular(walked, lane, &feature.name, |name| {
+                    let reading = walked_circular(walked, lane, &feature.name, |name| {
                         feature.parameters.contains_key(name)
+                    })?;
+                    // The record fields hold no segment, so lanes may disagree on it.
+                    Some(WalkedCircular {
+                        segment: None,
+                        ..reading
                     })
                 })
                 .collect::<Option<Vec<_>>>();

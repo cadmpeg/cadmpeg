@@ -78,27 +78,34 @@ pub(super) struct LineTail {
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
     /// The unit direction from the start to the end of the segment.
     pub(super) direction: UnitVector3,
-    /// The length of the segment, in millimetres.
-    pub(super) length: f64,
+    /// The end of the segment, in millimetres.
+    pub(super) end: cadmpeg_ir::units::FinitePoint3,
 }
 
-impl LineTail {
-    /// The start and the end of the segment.
-    pub(super) fn segment(
-        &self,
-    ) -> Option<(
-        cadmpeg_ir::units::FinitePoint3,
-        cadmpeg_ir::units::FinitePoint3,
-    )> {
-        let start = self.origin.get();
-        let direction = self.direction.as_raw();
-        let end = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            start.x + self.length * direction.x,
-            start.y + self.length * direction.y,
-            start.z + self.length * direction.z,
-        ))?;
-        Some((self.origin, end))
+/// The start and the end of the segment of a line that starts at `origin`,
+/// in millimetres, runs along `direction` and is `length` metres long: a
+/// positive length of at most 1e6 m.
+pub(super) fn line_segment(
+    origin: cadmpeg_ir::units::FinitePoint3,
+    direction: UnitVector3,
+    length: f64,
+) -> Option<(
+    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::units::FinitePoint3,
+)> {
+    const NATIVE_TO_IR: f64 = 1000.0;
+    if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
+        return None;
     }
+    let length = length * NATIVE_TO_IR;
+    let start = origin.get();
+    let direction = direction.as_raw();
+    let end = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        start.x + length * direction.x,
+        start.y + length * direction.y,
+        start.z + length * direction.z,
+    ))?;
+    Some((origin, end))
 }
 
 /// The segment an `moLineRef_w` record tail states: its length is positive
@@ -109,24 +116,23 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
         let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
     };
-    let length = value(record_tail::LENGTH)?;
-    if length <= 0.0 {
-        return None;
-    }
     let point = record_tail::POINT;
     let direction = record_tail::DIRECTION;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        value(point)? * NATIVE_TO_IR,
+        value(point + 8)? * NATIVE_TO_IR,
+        value(point + 16)? * NATIVE_TO_IR,
+    ))?;
+    let direction = stored_unit_direction([
+        value(direction)?,
+        value(direction + 8)?,
+        value(direction + 16)?,
+    ])?;
+    let (origin, end) = line_segment(origin, direction, value(record_tail::LENGTH)?)?;
     Some(LineTail {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            value(point)? * NATIVE_TO_IR,
-            value(point + 8)? * NATIVE_TO_IR,
-            value(point + 16)? * NATIVE_TO_IR,
-        ))?,
-        direction: stored_unit_direction([
-            value(direction)?,
-            value(direction + 8)?,
-            value(direction + 16)?,
-        ])?,
-        length: length * NATIVE_TO_IR,
+        origin,
+        direction,
+        end,
     })
 }
 
