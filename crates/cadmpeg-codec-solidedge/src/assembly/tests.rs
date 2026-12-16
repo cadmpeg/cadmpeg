@@ -422,7 +422,7 @@ fn mismatches(result: &DecodeResult) -> Vec<String> {
         .losses
         .iter()
         .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
-        .map(|loss| loss.message.to_string())
+        .map(|loss| loss.message.clone())
         .collect()
 }
 
