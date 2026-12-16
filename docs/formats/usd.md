@@ -1255,6 +1255,32 @@ The unit of an attribute of a joint can depend on the degree of freedom it acts 
 
 A relationship of a PhysX schema, such as `physxMimicJoint:*:referenceJoint`, targets a joint or a rigid body.
 
+### 16.9 Newton and MuJoCo schemas
+
+The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it.
+
+| Schema | Prim | Attributes |
+| --- | --- | --- |
+| `NewtonSceneAPI` | a `PhysicsScene` prim | `newton:maxSolverIterations`, `newton:timeStepsPerSecond` (uniform int), `newton:gravityEnabled` (bool), `newton:deterministic` (uniform token) |
+| `NewtonArticulationRootAPI` | an articulation root | `newton:selfCollisionEnabled` (bool), `newton:jointsAddMobility` (uniform bool) |
+| `NewtonJointAPI` | a joint | `newton:armature`, `newton:damping`, `newton:friction`, `newton:velocityLimit`, `newton:limitStiffness`, `newton:limitDamping` (float) |
+| `NewtonMimicAPI` | a joint | `newton:mimicEnabled` (bool), `newton:mimicJoint` (relationship), `newton:mimicCoef0`, `newton:mimicCoef1` (float) |
+| `MjcEqualityJointAPI` | a joint | `mjc:solref`, `mjc:solimp` (uniform double[]) |
+| `MjcJointAPI` | a joint | `mjc:armature`, `mjc:frictionloss` (uniform double) |
+
+Units are in layer units (§16.1). The joint type names the degree of freedom as in §16.8. An angle of a Newton attribute is in degrees.
+
+| Attribute | Linear | Angular |
+| --- | --- | --- |
+| `newton:armature`, `mjc:armature` | mass | mass · length² |
+| `newton:damping`, `newton:limitDamping` | force · s / length | torque · s / degree |
+| `newton:friction`, `mjc:frictionloss` | force | torque |
+| `newton:velocityLimit` | length / s | degree / s |
+| `newton:limitStiffness` | force / length | torque / degree |
+| `newton:mimicCoef0` | length | degree |
+
+`newton:mimicCoef1` has no unit: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
+
 ## 17. BrepArray
 
 A `BrepArray` prim holds one or more boundary representations (B-reps) in packed arrays. It is the preliminary `UsdSolid` schema: library `prelimUsdSolid`, class prefix `PrelimUsdSolid`. OpenUSD does not register the type. The type inherits `Gprim`, so a `BrepArray` prim has `extent`, `visibility`, and transform ops. A reader that does not know the type composes the prim and ignores it.

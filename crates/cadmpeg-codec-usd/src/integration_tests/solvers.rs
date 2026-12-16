@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The settings of the Newton and `MuJoCo` solver schemas decode in IR units
+//! and survive a write.
+
+use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
+
+use crate::test_support::{decode, encode};
+
+/// Relative agreement of a binary32 attribute with its scaled value.
+const FLOAT_TOLERANCE: f64 = 1e-6;
+
+fn close(found: f64, expected: f64) -> bool {
+    (found - expected).abs() <= FLOAT_TOLERANCE * expected.abs().max(1.0)
+}
+
+/// The value of property `name` of the settings of schema `schema`.
+fn solver_value(ir: &cadmpeg_ir::CadIr, schema: &str, name: &str) -> Option<SolverValue> {
+    ir.model
+        .solver_settings
+        .iter()
+        .filter(|settings| settings.schema == schema)
+        .find_map(|settings| settings.values.get(name).cloned())
+}
+
+fn real(value: Option<SolverValue>) -> f64 {
+    match value {
+        Some(SolverValue::Real { value, .. }) => value.get(),
+        other => panic!("not a real value: {other:?}"),
+    }
+}
+
+const NEWTON_ARM: &str = r#"#usda 1.0
+(
+    kilogramsPerUnit = 1
+    metersPerUnit = 0.01
+    upAxis = "Z"
+)
+
+def Xform "Arm" (
+    prepend apiSchemas = ["PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+)
+{
+    bool newton:selfCollisionEnabled = 0
+
+    def PhysicsScene "Scene" (
+        prepend apiSchemas = ["NewtonSceneAPI"]
+    )
+    {
+        uniform int newton:timeStepsPerSecond = 500
+    }
+
+    def Xform "Base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+    }
+
+    def Xform "Upper" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Lower" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PhysicsRevoluteJoint "Shoulder" (
+        prepend apiSchemas = ["NewtonJointAPI"]
+    )
+    {
+        rel physics:body0 = </Arm/Base>
+        rel physics:body1 = </Arm/Upper>
+        uniform token physics:axis = "X"
+        float newton:armature = 0.01
+        float newton:velocityLimit = 180
+    }
+
+    def PhysicsRevoluteJoint "Elbow" (
+        prepend apiSchemas = ["NewtonJointAPI", "NewtonMimicAPI", "MjcEqualityJointAPI"]
+    )
+    {
+        rel physics:body0 = </Arm/Upper>
+        rel physics:body1 = </Arm/Lower>
+        uniform token physics:axis = "X"
+        float newton:damping = 2
+        bool newton:mimicEnabled = 1
+        rel newton:mimicJoint = </Arm/Shoulder>
+        float newton:mimicCoef0 = 90
+        float newton:mimicCoef1 = -0.5
+        uniform double[] mjc:solref = [0.02, 1]
+        uniform double[] mjc:solimp = [0.9, 0.95, 0.001, 0.5, 2]
+    }
+}
+"#;
+
+/// The settings record of schema `schema` and the solver it names.
+fn settings_of<'ir>(ir: &'ir cadmpeg_ir::CadIr, schema: &str) -> &'ir SolverSettings {
+    ir.model
+        .solver_settings
+        .iter()
+        .find(|settings| settings.schema == schema)
+        .unwrap_or_else(|| panic!("no {schema} settings"))
+}
+
+/// The Newton and `MuJoCo` schemas decode as the settings of their solvers in
+/// IR units, and the mimic relationship names the leader joint feature.
+#[test]
+fn newton_and_mujoco_settings_decode_in_ir_units() {
+    let result = decode(NEWTON_ARM);
+    let ir = result.ir();
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("solver properties")
+                && !loss.message.contains("API schemas")),
+        "{:#?}",
+        result.report().losses
+    );
+    for (schema, solver) in [
+        ("NewtonArticulationRootAPI", "newton"),
+        ("NewtonSceneAPI", "newton"),
+        ("NewtonJointAPI", "newton"),
+        ("NewtonMimicAPI", "newton"),
+        ("MjcEqualityJointAPI", "mujoco"),
+    ] {
+        assert_eq!(settings_of(ir, schema).solver, solver, "{schema}");
+    }
+    assert!(matches!(
+        settings_of(ir, "NewtonArticulationRootAPI").target.entity,
+        SolverTarget::Articulation { .. }
+    ));
+    assert_eq!(
+        solver_value(
+            ir,
+            "NewtonArticulationRootAPI",
+            "newton:selfCollisionEnabled"
+        ),
+        Some(SolverValue::Bool { value: false })
+    );
+    assert_eq!(
+        solver_value(ir, "NewtonSceneAPI", "newton:timeStepsPerSecond"),
+        Some(SolverValue::Integer { value: 500 })
+    );
+    // Kilogram square centimetres to kilogram square millimetres; degrees
+    // to radians.
+    assert!(close(
+        real(solver_value(ir, "NewtonJointAPI", "newton:armature")),
+        1.0
+    ));
+    assert!(close(
+        real(solver_value(ir, "NewtonJointAPI", "newton:velocityLimit")),
+        std::f64::consts::PI
+    ));
+    assert!(close(
+        real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef0")),
+        std::f64::consts::FRAC_PI_2
+    ));
+    assert!(close(
+        real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef1")),
+        -0.5
+    ));
+    let shoulder = crate::ids::joint_feature("/Arm/Shoulder");
+    assert!(matches!(
+        solver_value(ir, "NewtonMimicAPI", "newton:mimicJoint"),
+        Some(SolverValue::Targets { targets })
+            if matches!(targets.as_slice(), [target] if matches!(
+                &target.entity,
+                SolverTarget::Joint { joint } if *joint == shoulder
+            ))
+    ));
+    let Some(SolverValue::Reals { values, dimension }) =
+        solver_value(ir, "MjcEqualityJointAPI", "mjc:solref")
+    else {
+        panic!("no solref");
+    };
+    assert_eq!(
+        dimension,
+        cadmpeg_ir::design::units::Quantity::of(0, 0, 0, 0)
+    );
+    assert_eq!(
+        values.iter().map(|value| value.get()).collect::<Vec<_>>(),
+        [0.02, 1.0]
+    );
+}
+
+/// A write keeps the Newton and `MuJoCo` schemas on the joint prims, in layer
+/// units, and a read of the written layer gives the same settings.
+#[test]
+fn newton_and_mujoco_settings_survive_a_write() {
+    let first = decode(NEWTON_ARM);
+    let (text, report) = encode(first.ir());
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("solver properties")),
+        "{:#?}",
+        report.losses
+    );
+    let elbow = text
+        .lines()
+        .skip_while(|line| !line.contains("PhysicsRevoluteJoint \"Elbow\""))
+        .find(|line| line.contains("prepend apiSchemas"))
+        .unwrap_or_else(|| panic!("no elbow schemas\n{text}"));
+    for schema in ["NewtonJointAPI", "NewtonMimicAPI", "MjcEqualityJointAPI"] {
+        assert!(elbow.contains(&format!("\"{schema}\"")), "{elbow}");
+    }
+    for line in [
+        "\"PhysicsArticulationRootAPI\", \"NewtonArticulationRootAPI\"",
+        "\"NewtonSceneAPI\"",
+        "bool newton:selfCollisionEnabled = 0",
+        "uniform int newton:timeStepsPerSecond = 500",
+        "float newton:mimicCoef0 = 90",
+        "float newton:mimicCoef1 = -0.5",
+        "float newton:velocityLimit = 180",
+        "uniform double[] mjc:solref = [0.02, 1]",
+        "uniform double[] mjc:solimp = [0.9, 0.95, 0.001, 0.5, 2]",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let mimic = text
+        .lines()
+        .find(|line| line.contains("rel newton:mimicJoint"))
+        .unwrap_or_else(|| panic!("no mimic relationship\n{text}"));
+    assert!(mimic.trim_end().ends_with("Shoulder>]"), "{mimic}");
+    let second = decode(&text);
+    let (before, after) = (&first.ir().model, &second.ir().model);
+    assert_eq!(before.solver_settings.len(), after.solver_settings.len());
+    for settings in &before.solver_settings {
+        let again = after
+            .solver_settings
+            .iter()
+            .find(|candidate| {
+                candidate.schema == settings.schema
+                    && candidate.values.keys().eq(settings.values.keys())
+            })
+            .unwrap_or_else(|| panic!("{} was not written\n{text}", settings.schema));
+        assert_eq!(again.solver, settings.solver);
+        for (name, value) in &settings.values {
+            match (value, again.values.get(name)) {
+                (
+                    SolverValue::Real {
+                        value: left,
+                        dimension,
+                    },
+                    Some(SolverValue::Real {
+                        value: right,
+                        dimension: other,
+                    }),
+                ) => {
+                    assert_eq!(dimension, other, "{name}");
+                    assert!(close(right.get(), left.get()), "{name}: {left:?} {right:?}");
+                }
+                (SolverValue::Targets { .. }, Some(SolverValue::Targets { .. })) => {}
+                (left, right) => assert_eq!(Some(left), right, "{name}"),
+            }
+        }
+    }
+}

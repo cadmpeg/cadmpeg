@@ -750,7 +750,7 @@ fn physx_settings_decode_in_ir_units() {
     assert!(
         result.report().losses.iter().all(|loss| !loss
             .message
-            .contains("PhysX properties were not transferred")),
+            .contains("solver properties were not transferred")),
         "{:#?}",
         result.report().losses
     );

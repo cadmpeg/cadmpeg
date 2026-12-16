@@ -2115,7 +2115,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::SolverPropertyNotTransferred,
         !tallies.solver_properties.is_empty(),
         format!(
-            "{} PhysX properties were not transferred: {}",
+            "{} solver properties were not transferred: {}",
             tallies.solver_properties.len(),
             joined(tallies.solver_properties.iter().cloned())
         ),
