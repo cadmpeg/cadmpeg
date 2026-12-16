@@ -5,7 +5,7 @@ use std::cell::Cell;
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::*;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -123,7 +123,7 @@ fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
     let replay = ReplaySolves::default();
     let calls = Cell::new(0);
     let solve = |word: u64| {
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
@@ -158,7 +158,7 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
     let replay = ReplaySolves::default();
     let calls = Cell::new(0);
     let solve = |word: u64, bytes: u64| {
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
@@ -426,7 +426,7 @@ fn rail_order_hits_repeat_the_charge_and_changes_force_a_new_read() {
     let calls = Cell::new(0);
     let read = |mark| {
         let at = solves.at_mark(&baseline, mark);
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         at.version()
             .unwrap()
             .stamp(&mut key, "test:model:blend#7")

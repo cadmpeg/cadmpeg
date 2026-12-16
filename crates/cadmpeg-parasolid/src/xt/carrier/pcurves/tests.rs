@@ -566,11 +566,12 @@ fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
         let transfers = super::WorkBudget::new(2);
         let mut accepted = Vec::new();
         super::boundary_attempts(
-            &[0, 1, 2, 3],
+            (&[0, 1, 2, 3], 1),
             &geometry,
             &transfers,
             &mut accepted,
             |results, &i| i != 1 || results.is_empty(),
+            (|_| [None, None], |_, _| false),
             |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
             |results, &i, value| results.push((i, value)),
         )

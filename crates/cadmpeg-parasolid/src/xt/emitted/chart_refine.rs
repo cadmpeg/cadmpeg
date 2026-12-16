@@ -84,8 +84,13 @@ pub(crate) fn refine(
     chart: &CurveGeometry,
     supports: [Support<'_, '_, '_>; 2],
 ) -> Result<Option<RefinedChart>, CodecError> {
+    let hoisted_feet = supports.map(|support| match support {
+        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
+        Support::Pipe(_) | Support::Track(..) => None,
+    });
     let refiner = Refiner {
         supports,
+        hoisted_feet,
         refusal: RefCell::new(None),
     };
     let refined = refine_with(&refiner, chart);
@@ -114,6 +119,7 @@ fn finish(
 /// resource refusal an evaluation met.
 struct Refiner<'a, 'ctx> {
     supports: [Support<'a, 'a, 'ctx>; 2],
+    hoisted_feet: [Option<evaluate::HoistedFoot>; 2],
     refusal: RefCell<Option<CodecError>>,
 }
 
@@ -151,6 +157,9 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     if knots.len() != points.len() + 2 || points.len() < 2 {
         return None;
     }
+    let pure_analytic = supports
+        .iter()
+        .all(|support| matches!(support, Support::Analytic(_)));
     let mut stored = Vec::with_capacity(points.len());
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
@@ -197,13 +206,24 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
     let mut from = 0;
     while from < last {
         // The farthest stored node one piece reaches within the tolerance.
-        let mut reach = None;
+        let mut reach: Option<(usize, f64)> = None;
         for to in from + 1..=last {
-            match departure(refiner, nodes[from], nodes[to]) {
-                Some(Departure { error, .. }) if error <= REFINED_CHORD_TOLERANCE_MM => {
-                    reach = Some((to, error));
+            if pure_analytic {
+                if !reach_within(refiner, nodes[from], nodes[to]) {
+                    break;
                 }
-                _ => break,
+                let Some((Departure { error, .. }, _)) = departure(refiner, nodes[from], nodes[to])
+                else {
+                    break;
+                };
+                reach = Some((to, error));
+            } else {
+                match departure(refiner, nodes[from], nodes[to]) {
+                    Some((Departure { error, .. }, _)) if error <= REFINED_CHORD_TOLERANCE_MM => {
+                        reach = Some((to, error));
+                    }
+                    _ => break,
+                }
             }
         }
         match reach {
@@ -216,6 +236,7 @@ fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<Refin
                 let (start, end) = (nodes[from], nodes[from + 1]);
                 split(
                     refiner,
+                    pure_analytic,
                     start,
                     end,
                     0,
@@ -282,16 +303,52 @@ fn bezier(control: &[Point3; 4], fraction: f64) -> Point3 {
     point
 }
 
-/// The largest distance of a checked interior point of the piece between two
-/// nodes from the intersection.
-fn departure(refiner: &Refiner<'_, '_>, start: Node, end: Node) -> Option<Departure> {
-    let control = piece(start, end)?;
-    let mut departure: f64 = 0.0;
-    let mut measured_on_supports = false;
-    for fraction in CHECK_FRACTIONS {
+/// Whether every checked interior point of the piece between `start` and
+/// `end` lies within [`REFINED_CHORD_TOLERANCE_MM`], stopping as soon as one
+/// exceeds it.
+fn reach_within(refiner: &Refiner<'_, '_>, start: Node, end: Node) -> bool {
+    let Some(control) = piece(start, end) else {
+        return false;
+    };
+    for fraction in [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875] {
         let sample = bezier(&control, fraction);
         let error = match project(refiner, sample) {
             Some((exact, _)) => exact.distance(sample),
+            None => {
+                let Some(error) = on_supports(refiner, sample) else {
+                    return false;
+                };
+                error
+            }
+        };
+        if error > REFINED_CHORD_TOLERANCE_MM {
+            return false;
+        }
+    }
+    true
+}
+
+/// The largest distance of a checked interior point of the piece between two
+/// nodes from the intersection, along with the projection at midpoint `0.5`
+/// if computed.
+fn departure(
+    refiner: &Refiner<'_, '_>,
+    start: Node,
+    end: Node,
+) -> Option<(Departure, Option<(Point3, Vector3)>)> {
+    let control = piece(start, end)?;
+    let mut departure: f64 = 0.0;
+    let mut measured_on_supports = false;
+    let mut midpoint = None;
+    for fraction in CHECK_FRACTIONS {
+        let sample = bezier(&control, fraction);
+        let error = match project(refiner, sample) {
+            Some((exact, tangent)) => {
+                if fraction == 0.5 {
+                    midpoint = Some((exact, tangent));
+                }
+                exact.distance(sample)
+            }
             None => {
                 measured_on_supports = true;
                 on_supports(refiner, sample)?
@@ -299,10 +356,13 @@ fn departure(refiner: &Refiner<'_, '_>, start: Node, end: Node) -> Option<Depart
         };
         departure = departure.max(error);
     }
-    Some(Departure {
-        error: departure,
-        measured_on_supports,
-    })
+    Some((
+        Departure {
+            error: departure,
+            measured_on_supports,
+        },
+        midpoint,
+    ))
 }
 
 /// The departure of a piece, and whether a checked point was measured
@@ -316,9 +376,11 @@ struct Departure {
 /// The larger distance of `point` from the two supports' surfaces.
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
-    for support in refiner.supports {
+    for (slot, support) in refiner.supports.iter().enumerate() {
         let (foot, _) = match support {
-            Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point)?,
+            Support::Analytic(surface) => {
+                refiner.hoisted_feet[slot].as_ref()?.foot(surface, point)?
+            }
             Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
         };
         distance = distance.max(foot.distance(point));
@@ -350,8 +412,10 @@ fn arc_tangent(point: Point3, neighbour: Point3, tangent: Option<Vector3>) -> Op
 
 /// Append the nodes after `start` up to and including `end`. `parent` is the
 /// departure of the piece this one halves.
+#[allow(clippy::too_many_arguments)]
 fn split(
     refiner: &Refiner<'_, '_>,
+    pure_analytic: bool,
     start: Node,
     end: Node,
     depth: usize,
@@ -360,10 +424,13 @@ fn split(
     chord_error_mm: &mut f64,
 ) -> Option<()> {
     let control = piece(start, end)?;
-    let Departure {
-        error: departure,
-        measured_on_supports,
-    } = departure(refiner, start, end)?;
+    let (
+        Departure {
+            error: departure,
+            measured_on_supports,
+        },
+        midpoint_projection,
+    ) = departure(refiner, start, end)?;
     let stalled = measured_on_supports
         && parent.is_some_and(|parent| departure > parent * SUPPORT_SPLIT_CONVERGENCE);
     if departure <= REFINED_CHORD_TOLERANCE_MM
@@ -376,7 +443,12 @@ fn split(
     if stalled || depth >= MAX_SUBDIVISION_DEPTH || out.len() >= MAX_REFINED_PIECES {
         return None;
     }
-    let (point, tangent) = match project(refiner, bezier(&control, 0.5)) {
+    let projected_midpoint = if pure_analytic {
+        midpoint_projection
+    } else {
+        project(refiner, bezier(&control, 0.5))
+    };
+    let (point, tangent) = match projected_midpoint {
         Some(exact) => exact,
         None => {
             let middle = bezier(&control, 0.5);
@@ -395,6 +467,7 @@ fn split(
     };
     split(
         refiner,
+        pure_analytic,
         start,
         middle,
         depth + 1,
@@ -404,6 +477,7 @@ fn split(
     )?;
     split(
         refiner,
+        pure_analytic,
         middle,
         end,
         depth + 1,
@@ -454,8 +528,20 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
     }
     let mut current = point;
     for _ in 0..MAX_NEWTON_STEPS {
-        let (a, na) = support_foot(refiner.supports[0], current)?;
-        let (b, nb) = support_foot(refiner.supports[1], current)?;
+        let (a, na) = match refiner.supports[0] {
+            Support::Analytic(surface) => {
+                refiner.hoisted_feet[0].as_ref()?.foot(surface, current)?
+            }
+            Support::Pipe(blend) => blend.pipe_foot(current)?,
+            Support::Track(..) => return None,
+        };
+        let (b, nb) = match refiner.supports[1] {
+            Support::Analytic(surface) => {
+                refiner.hoisted_feet[1].as_ref()?.foot(surface, current)?
+            }
+            Support::Pipe(blend) => blend.pipe_foot(current)?,
+            Support::Track(..) => return None,
+        };
         let cross = na.cross(nb);
         if cross.dot(cross) < MIN_TRANSVERSALITY {
             return None;
@@ -487,15 +573,6 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
         }
     }
     None
-}
-
-/// The point of `support` at or nearest `point` and its unit normal there.
-fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
-    match support {
-        Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point),
-        Support::Pipe(blend) => blend.pipe_foot(point),
-        Support::Track(..) => None,
-    }
 }
 
 #[cfg(test)]

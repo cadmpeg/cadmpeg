@@ -649,7 +649,14 @@ impl Reader<'_, '_> {
                 prefix,
             )
         };
-        self.replay_written(end, &line, &primary, &mut joined, read, output)?;
+        self.replay_written(
+            end,
+            &line,
+            (&primary, partition.payload.len()),
+            &mut joined,
+            read,
+            output,
+        )?;
         Ok(joined.unread)
     }
 
@@ -666,18 +673,34 @@ impl Reader<'_, '_> {
         self.replay_written(
             end,
             line,
-            primary,
+            (primary, 0),
             joined,
             |ctx, written, mark, prefix| Ok(read(ctx, written.records()?, mark, prefix)),
             output,
         )
     }
 
+    fn state_concurrency(&self, primary_bytes: usize) -> (usize, usize) {
+        if self.workers <= 1 {
+            return (self.workers, 1);
+        }
+        if primary_bytes > HEAVY_PRIMARY_PARTITION_BYTES {
+            let workers = self.workers.min(HEAVY_STATE_WORKERS);
+            let capacity = (workers * STATES_PER_WORKER).min(HEAVY_PENDING_STATES);
+            (workers, capacity)
+        } else {
+            let capacity = (self.workers * STATES_PER_WORKER)
+                .min(MEDIUM_PENDING_STATES)
+                .min(MAX_PENDING_STATES);
+            (self.workers, capacity)
+        }
+    }
+
     fn replay_written(
         &self,
         end: &End<'_>,
         line: &MainLine<'_>,
-        primary: &PrimaryRecords<'_>,
+        (primary, primary_bytes): (&PrimaryRecords<'_>, usize),
         joined: &mut Joined,
         read: impl Fn(&DecodeContext<'_>, Written, u32, &Prefix) -> Result<ReadResult, TransmitError>
             + Sync,
@@ -691,7 +714,8 @@ impl Reader<'_, '_> {
             }
         };
         let initial_empty = scout.state().is_empty();
-        if self.workers <= 1 {
+        let (workers, capacity) = self.state_concurrency(primary_bytes);
+        if workers <= 1 {
             return self.replay_from(
                 (end, line, primary),
                 (Some(scout), None, initial_empty),
@@ -703,7 +727,7 @@ impl Reader<'_, '_> {
         let queue = Queue::default();
         let prefix = joined.prefix.clone();
         std::thread::scope(|scope| {
-            for _ in 0..self.workers {
+            for _ in 0..workers {
                 scope.spawn(|| queue.work(Some(self.solves), &read, &prefix));
             }
             let _closing = Closing(&queue);
@@ -715,7 +739,7 @@ impl Reader<'_, '_> {
                 step_error: None,
                 pending: joined.states.keys().copied().collect(),
                 changed: end.held.has_bodies() == initial_empty,
-                capacity: (self.workers * STATES_PER_WORKER).min(MAX_PENDING_STATES),
+                capacity,
                 issued: BTreeSet::new(),
             };
             self.replay_from(
@@ -998,9 +1022,6 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    if written.records().is_err() {
-        return Err(TransmitError::Reframe);
-    }
     let decoded = match crate::decode::replayed_states::decode_written_state(
         ctx,
         site.section,
@@ -1008,8 +1029,13 @@ fn read_state_written(
         written,
         solves,
     ) {
-        Ok(Ok(decoded)) => decoded,
-        Ok(Err(reason)) => return Ok(Ok(Err(reason))),
+        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => decoded,
+        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+            return Ok(Ok(Err(reason)))
+        }
+        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+            return Err(TransmitError::Reframe)
+        }
         Err(error) => return Ok(Err(error)),
     };
     let records = match take_state(ctx, decoded.geometry, &decoded.bodies) {
@@ -1074,10 +1100,16 @@ const STATES_PER_WORKER: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
-const MAX_STATE_WORKERS: usize = 8;
+const MAX_STATE_WORKERS: usize = 12;
 /// Count completed and queued states against the same memory bound.
 // resource-cap: MAX_PENDING_STATES = N
-const MAX_PENDING_STATES: usize = 8;
+const MAX_PENDING_STATES: usize = 16;
+/// Primary partitions larger than this threshold hold large decoded state graphs,
+/// so clamp worker/pending concurrency to bound peak RSS.
+const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
+const HEAVY_STATE_WORKERS: usize = 10;
+const HEAVY_PENDING_STATES: usize = 10;
+const MEDIUM_PENDING_STATES: usize = 14;
 /// Cap queued written transmit buffers at 64 MiB across pending jobs.
 const PENDING_WRITTEN_BYTES_CAP: usize = 64 * 1024 * 1024;
 
@@ -1283,19 +1315,18 @@ impl Queue {
                 written_bytes,
                 checkpoint,
             } = job;
-            let outcome = if written.records().is_ok() {
+            // Count pending bytes only while the job sits unpopped in the queue,
+            // so in-flight state decodes do not stall the scout behind the queue cap.
+            self.pending_bytes
+                .fetch_sub(written_bytes, Ordering::Relaxed);
+            let outcome = {
                 let _worker = solves.map(|solves| solves.reserve_state_workers(1));
                 let arena = DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 read(&local, written, mark, prefix)
                     .ok()
                     .map(|result| (result, local.take_trace()))
-            } else {
-                drop(written);
-                None
             };
-            self.pending_bytes
-                .fetch_sub(written_bytes, Ordering::Relaxed);
             lock(&self.shared).done.insert(index, outcome);
             self.signal.notify_all();
         }

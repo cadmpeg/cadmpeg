@@ -44,6 +44,7 @@ struct Surface {
 
 struct Flight {
     runner: ThreadId,
+    allowance: usize,
     result: Mutex<FlightResult>,
     done: Condvar,
 }
@@ -92,7 +93,7 @@ impl Store {
         true
     }
 
-    fn start(&mut self, words: &[u64], query: Query) -> Lookup {
+    fn start(&mut self, words: &[u64], query: Query, allowance: usize) -> Lookup {
         if !self.surfaces.contains_key(words) {
             let Some(bytes) = u64_from_index(words.len())
                 .checked_mul(8)
@@ -125,6 +126,7 @@ impl Store {
         }
         let flight = Arc::new(Flight {
             runner: std::thread::current().id(),
+            allowance,
             result: Mutex::new(FlightResult::Running),
             done: Condvar::new(),
         });
@@ -143,7 +145,7 @@ struct Landing {
 
 enum Lookup {
     Hit(Entry),
-    Wait(Arc<Flight>),
+    Wait(Arc<Flight>, usize),
     Run(Arc<Flight>, Arc<[u64]>),
     Direct,
 }
@@ -256,17 +258,17 @@ pub(in crate::xt::carrier) fn solve(
                     .filter(|entry| entry.work <= budget.remaining())
             }) {
                 Lookup::Hit(entry.clone())
-            } else if let Some(flight) = surface.running.get(&query) {
+            } else if let Some(flight) = surface.running.get(&completed) {
                 if flight.runner == std::thread::current().id() {
                     Lookup::Direct
                 } else {
-                    Lookup::Wait(Arc::clone(flight))
+                    Lookup::Wait(Arc::clone(flight), flight.allowance)
                 }
             } else {
-                store.start(key.words(), query)
+                store.start(key.words(), completed, budget.remaining())
             }
         } else {
-            store.start(key.words(), query)
+            store.start(key.words(), completed, budget.remaining())
         }
     };
     let (flight, surface) = match lookup {
@@ -276,7 +278,7 @@ pub(in crate::xt::carrier) fn solve(
             }
             return run(budget);
         }
-        Lookup::Wait(flight) => {
+        Lookup::Wait(flight, allowance) => {
             let mut result = flight.result.lock().unwrap_or_else(PoisonError::into_inner);
             while matches!(*result, FlightResult::Running) {
                 result = flight
@@ -285,7 +287,9 @@ pub(in crate::xt::carrier) fn solve(
                     .unwrap_or_else(PoisonError::into_inner);
             }
             if let FlightResult::Finished(Some(entry)) = &*result {
-                if replay(ctx, budget, entry) {
+                if (!entry.exhausted || budget.remaining() <= allowance)
+                    && replay(ctx, budget, entry)
+                {
                     return Ok(entry.value);
                 }
             }
@@ -297,7 +301,7 @@ pub(in crate::xt::carrier) fn solve(
     let mut landing = Landing {
         shared: Arc::clone(&shared),
         surface,
-        query,
+        query: completed,
         flight,
         result: None,
     };
@@ -408,7 +412,7 @@ mod tests {
             tolerance: 0,
             allowance: Some(1),
         };
-        let Lookup::Run(_, key) = store.start(&[1], query) else {
+        let Lookup::Run(_, key) = store.start(&[1], query, 1) else {
             panic!("expected to start a projection");
         };
         store.generation += 1;
