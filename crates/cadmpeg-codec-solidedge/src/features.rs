@@ -821,6 +821,7 @@ pub(crate) fn project<'a>(
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
+    crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);

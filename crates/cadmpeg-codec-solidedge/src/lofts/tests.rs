@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Loft, SectionForm};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
+use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
@@ -91,13 +91,7 @@ fn two_sections_are_a_loft_in_stored_order() {
         ]
     );
     assert_eq!(loft.output.body, Some(BodyForm::Solid));
-    assert!(matches!(
-        loft.output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ));
+    assert!(matches!(loft.output.boolean, Some(Boolean::NewBody)));
     assert!(loft.guides.is_empty() && loft.spine.is_none());
     let owner = feature_id(10);
     let design = &result.ir().design;
