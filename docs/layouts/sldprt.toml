@@ -18774,6 +18774,96 @@ type = "bytes[12]"
 source = "spec"
 anchor = "twelve zero bytes can follow the bit-7 `CString`"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[[record]]
+name = "favourite_flag_lead_before_5000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "the run is 38 bytes below `swVersion` 5000"
+size = 42
+endianness = "little"
+note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000."
+
+[[record.gap]]
+offset = 0
+size = 38
+note = "The rule reads no field of the run."
+
+[[record.field]]
+name = "flag"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "a run of bytes and the flag word"
+
+[[record]]
+name = "favourite_flag_lead_before_6000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "40 bytes from 5000 below 6000"
+size = 44
+endianness = "little"
+note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000."
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "The rule reads no field of the run."
+
+[[record.field]]
+name = "flag"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "a run of bytes and the flag word"
+
+[[record]]
+name = "favourite_flag_lead_before_7000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "68 bytes from 6000 below 7000"
+size = 72
+endianness = "little"
+note = "Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "The rule reads no field of the run."
+
+[[record.field]]
+name = "flag"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "a run of bytes and the flag word"
+
+[[record]]
+name = "favourite_flag_lead_7000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "two `CString` values, little-endian i32 `-1` and the flag word"
+size = 8
+endianness = "little"
+note = "Offsets from the end of a favourite handle's sixth `CString` in a file whose `swVersion` is 7000 or above and below 8000."
+
+[[record.field]]
+name = "minus_one"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "little-endian i32 `-1` and the flag word"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "little-endian i32 `-1` and the flag word"
 
 [[record]]
 name = "bbox_component_body_continuation"

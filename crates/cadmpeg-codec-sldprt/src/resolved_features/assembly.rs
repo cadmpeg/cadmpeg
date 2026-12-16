@@ -381,11 +381,14 @@ fn type_scalars_from_archive(
         configuration = Some(ConfigurationMap::reconciled(count, &map));
     }
     if matches!(compound, Some(CompoundBasis::Reconciled { .. })) && !ended(&walk) {
+        let top_at = walk.top_at;
+        walk.marks.retain(|mark| mark.at < top_at);
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
             "the walk of {section} opens at count {count}, which a tag of a class it declares \
              pins and the class-index scan of {config_name} reconciles; the walk stops, so no \
              walk to the end of the stream confirms the count, and only what it read before \
-             the stop is kept"
+             the stop is kept, without the mark records of the object at offset {top_at} that \
+             it stopped in"
         )));
     }
     let bodies = std::mem::take(&mut walk.base_bodies);

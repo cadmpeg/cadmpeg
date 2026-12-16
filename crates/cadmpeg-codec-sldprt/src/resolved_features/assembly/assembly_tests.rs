@@ -96,6 +96,7 @@ fn scalar_archive_classes_map_each_value_offset() {
         tops: 1,
         stop_site: None,
         stop_at: 0,
+        top_at: 0,
     };
     let classes = scalar_archive_classes(&walk);
     assert_eq!(classes.get(&42), Some(&ArchiveParameterClass::Length));

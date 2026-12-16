@@ -27,13 +27,17 @@ const DISPLAY_GAP_LATE_VERSION: u32 = 14000;
 /// below [`DISPLAY_GAP_VERSION`].
 const DISPLAY_GAP_BEFORE_11000: usize = 105;
 
-/// The first `swVersion` whose display dimension writes [`DISPLAY_GAP_7000`] bytes between its
-/// identifiers and its `CString`, up to [`super::FIRST_BLOCK_CONTAINER_VERSION`].
+/// The `swVersion` whose display dimension writes [`DISPLAY_GAP_7000`] bytes between its identifiers and its
+/// `CString`.
 const DISPLAY_GAP_7000_VERSION: u32 = 7000;
 
-/// The bytes a display dimension writes between its identifiers and its `CString` from
-/// [`DISPLAY_GAP_7000_VERSION`] below [`super::FIRST_BLOCK_CONTAINER_VERSION`].
+/// The bytes a display dimension writes between its identifiers and its `CString` in a file of
+/// [`DISPLAY_GAP_7000_VERSION`].
 const DISPLAY_GAP_7000: usize = 101;
+
+/// The bytes a display dimension writes between its identifiers and its `CString` below
+/// [`DISPLAY_GAP_7000_VERSION`].
+const DISPLAY_GAP_BEFORE_7000: usize = 79;
 
 /// The bytes a display dimension writes between its identifiers and its string, in a file whose `swVersion` is
 /// [`DISPLAY_GAP_VERSION`] or above and below [`DISPLAY_GAP_LATE_VERSION`].
@@ -170,17 +174,28 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     let ids = u32s(r, k)?;
     let version = ver_or(r, 99999);
-    r.skip(
-        if (DISPLAY_GAP_7000_VERSION..super::FIRST_BLOCK_CONTAINER_VERSION).contains(&version) {
-            DISPLAY_GAP_7000
-        } else if version < DISPLAY_GAP_VERSION {
-            DISPLAY_GAP_BEFORE_11000
-        } else if version < DISPLAY_GAP_LATE_VERSION {
-            DISPLAY_GAP
-        } else {
-            DISPLAY_GAP_LATE
-        },
-    );
+    let gap = if version == DISPLAY_GAP_7000_VERSION {
+        DISPLAY_GAP_7000
+    } else if version < DISPLAY_GAP_7000_VERSION {
+        DISPLAY_GAP_BEFORE_7000
+    } else if version < super::FIRST_BLOCK_CONTAINER_VERSION {
+        // No layout is stated between 7000 and 8000: the gap of 7000 or of 8000 after which a `CString` stands.
+        let gap = [DISPLAY_GAP_7000, DISPLAY_GAP_BEFORE_11000]
+            .into_iter()
+            .find(|&gap| r.eq(r.p + gap, &FFFEFF))
+            .unwrap_or(DISPLAY_GAP_7000);
+        r.layout_assumptions.push(format!(
+            "display dimension of swVersion {version}: assume a {gap}-byte gap before its string"
+        ));
+        gap
+    } else if version < DISPLAY_GAP_VERSION {
+        DISPLAY_GAP_BEFORE_11000
+    } else if version < DISPLAY_GAP_LATE_VERSION {
+        DISPLAY_GAP
+    } else {
+        DISPLAY_GAP_LATE
+    };
+    r.skip(gap);
     if r.eq(r.p, &FFFEFF) {
         r.cstring()?;
     } else {
@@ -273,9 +288,7 @@ fn dimhandle_prefix(r: &mut Reader<'_>) -> Res<()> {
         && r.eq(r.p + DIM_HANDLE_BARE_ZEROS, &[0x00, 0xff, 0xff, 0xff, 0xff])
     {
         r.skip(DIM_HANDLE_BARE_ZEROS);
-        r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
-        r.expect_zeros(6, "dim handle 6 zero")?;
-        return Ok(());
+        return dimhandle_sentinel(r);
     }
     if ver_or(r, 99999) < DIM_HANDLE_FF_VERSION {
         r.skip(DIM_HANDLE_LEAD);
@@ -312,11 +325,26 @@ fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
     dimhandle_sentinel(r)
 }
 
+/// The zero byte, i32 `-1` and zero bytes that end a dimension handle.
 fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
     r.expect_bytes(&[0x00, 0xff, 0xff, 0xff, 0xff], "dim handle -1")?;
-    r.expect_zeros(6, "dim handle 6 zero")?;
+    let zeros = if ver_or(r, u32::MAX) < DIM_HANDLE_ZEROS_VERSION {
+        DIM_HANDLE_END_ZEROS_BEFORE_5000
+    } else {
+        DIM_HANDLE_END_ZEROS
+    };
+    r.expect_zeros(zeros, "dim handle 6 zero")?;
     Ok(())
 }
+
+/// The zero bytes after a dimension handle's i32 `-1`.
+const DIM_HANDLE_END_ZEROS: usize = 6;
+
+/// The first `swVersion` whose dimension handle writes [`DIM_HANDLE_END_ZEROS`] zero bytes after its i32 `-1`.
+const DIM_HANDLE_ZEROS_VERSION: u32 = 5000;
+
+/// The zero bytes after a dimension handle's i32 `-1` below [`DIM_HANDLE_ZEROS_VERSION`].
+const DIM_HANDLE_END_ZEROS_BEFORE_5000: usize = 2;
 
 /// The zero bytes a dimension handle with no component writes before its
 /// i32 `-1`.

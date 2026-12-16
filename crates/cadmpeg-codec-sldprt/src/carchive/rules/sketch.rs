@@ -5416,7 +5416,9 @@ pub(crate) fn enthandle(r: &mut Reader<'_>) -> Res<V> {
     let slot = r.u16()?;
     r.u32()?;
     r.u32()?;
-    r.expect_bytes(&[0, 0], "ent handle u16 0")?;
+    if handle_word(r) {
+        r.expect_bytes(&[0, 0], "ent handle u16 0")?;
+    }
     Ok(V::from(slot))
 }
 
@@ -5452,6 +5454,9 @@ const HANDLE_BODY_BEFORE_7000: usize = 6;
 const PLACEHOLDER_HANDLE_BODY: usize = 14;
 /// The bytes of an `sgEntHandle` object after its class.
 const ENT_HANDLE_BODY: usize = 12;
+/// The bytes of an `sgEntHandle` object after its class below [`HANDLE_WORD_VERSION`], which writes no u16 `0` after
+/// its u32 values.
+const ENT_HANDLE_BODY_BEFORE_7000: usize = 10;
 /// The bytes of an `sgSlotHandle` cell after its handle's body and selector: a u16 point index,
 /// i32 `-1` and u32 `0`.
 const SLOT_HANDLE_CELL: usize = 10;
@@ -5468,7 +5473,12 @@ fn handle_body_length(
         return None;
     }
     if class == "sgEntHandle" {
-        return Some((ENT_HANDLE_BODY, false));
+        let body = if handle_word(r) {
+            ENT_HANDLE_BODY
+        } else {
+            ENT_HANDLE_BODY_BEFORE_7000
+        };
+        return Some((body, false));
     }
     let body = if handle_word(r) {
         let slot = r.pu16(at).ok()?;

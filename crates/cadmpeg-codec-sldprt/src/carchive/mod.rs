@@ -78,6 +78,8 @@ pub(crate) struct Walk {
     pub(crate) stop_site: Option<reader::StopSite>,
     /// The read position at the stop.
     pub(crate) stop_at: usize,
+    /// Where the last top-level object the walk opened starts: at a stop, the object the walk stopped in.
+    pub(crate) top_at: usize,
 }
 
 impl Walk {
@@ -271,10 +273,12 @@ fn read<'b>(
     let mut r = reader::Reader::new(ctx, resolved, opening.at, known, opening.counter, ver);
     #[cfg(test)]
     let mut tops = 0;
+    let mut top_at = r.p;
     let mut status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
+        top_at = r.p;
         match r.ptr(None) {
             Ok(_) => {
                 #[cfg(test)]
@@ -309,6 +313,7 @@ fn read<'b>(
     let walk = Walk {
         stop_site,
         stop_at: r.p,
+        top_at,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,

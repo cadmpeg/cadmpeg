@@ -1420,6 +1420,9 @@ pub(crate) fn nodename(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Str(r.cstring()?))
 }
 
+/// The first `swVersion` whose named-object header writes a u32 at +12; below it the header ends at +12.
+const NAMED_WORD_VERSION: u32 = 6000;
+
 /// `named`: the named-object header.
 pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let nm = r.ptr(Some(&["moNodeName_c"]))?;
@@ -1428,7 +1431,9 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     let _boolean = r.u8()?;
     let _schema = r.u8()?;
     let oid = r.u32()?;
-    r.u32()?;
+    if ver_or(r, u32::MAX) >= NAMED_WORD_VERSION {
+        r.u32()?;
+    }
     let has_string = r.eq(r.p, &FFFEFF);
     if has_string == before_named_string(r) {
         r.layout_assumptions.push(format!(
@@ -5254,6 +5259,9 @@ const PMARK_ENTRIES: u32 = 4096;
 const PMARK_CLOSE_ZEROS: usize = 14;
 /// The zero bytes of the short closing form.
 const PMARK_SHORT_CLOSE_ZEROS: usize = 10;
+/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its GUID count; below it
+/// the form closes with ten.
+const PMARK_LONG_CLOSE_VERSION: u32 = 7000;
 
 /// Where the two identifier lists of an in-place mark record at `at` end: u16 `0`, the zero flag
 /// word, twelve bytes whose last eight are zero, then two lists, each a little-endian u32 count
@@ -5490,6 +5498,8 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && r.zeros(r.p + 4, 10) && objat(r, r.p + 14) {
             // u32 `1` and ten zero bytes in place of the fourteen.
             r.u32()?
+        } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
+            0
         } else {
             r.expect_zeros(4, "pmark 14 zero")?;
             0

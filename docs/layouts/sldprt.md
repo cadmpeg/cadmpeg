@@ -5544,6 +5544,71 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 12 | `zeros` | `bytes[12]` | little | spec | twelve zero bytes can follow the bit-7 `CString` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
+## `favourite_flag_lead_before_5000`
+
+Spec §Dimension display objects · layout: byte offsets · size: 42 B
+
+Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 38 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
+
+Unstated regions:
+
+- `0..38` (38 B): The rule reads no field of the run.
+
+## `favourite_flag_lead_before_6000`
+
+Spec §Dimension display objects · layout: byte offsets · size: 44 B
+
+Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
+
+Unstated regions:
+
+- `0..40` (40 B): The rule reads no field of the run.
+
+## `favourite_flag_lead_before_7000`
+
+Spec §Dimension display objects · layout: byte offsets · size: 72 B
+
+Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `flag` | `u32` | little | spec | a run of bytes and the flag word |
+
+Unstated regions:
+
+- `0..68` (68 B): The rule reads no field of the run.
+
+## `favourite_flag_lead_7000`
+
+Spec §Dimension display objects · layout: byte offsets · size: 8 B
+
+Offsets from the end of a favourite handle's sixth `CString` in a file whose `swVersion` is 7000 or above and below 8000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/favhandle.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `minus_one` | `bytes[4]` | little | spec | little-endian i32 `-1` and the flag word · value `[255, 255, 255, 255]` |
+| 4 | 4 | `flag` | `u32` | little | spec | little-endian i32 `-1` and the flag word |
+
 ## `bbox_component_body_continuation`
 
 Spec §Extrusion feature objects · layout: ordered slots (no stated byte offsets) · size: not stated

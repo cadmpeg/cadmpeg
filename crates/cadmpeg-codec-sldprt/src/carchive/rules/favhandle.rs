@@ -5,7 +5,29 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    FIRST_BLOCK_CONTAINER_VERSION,
 };
+use crate::layout::favourite_flag_lead_7000 as lead_7000;
+use crate::layout::favourite_flag_lead_before_5000 as lead_before_5000;
+use crate::layout::favourite_flag_lead_before_6000 as lead_before_6000;
+use crate::layout::favourite_flag_lead_before_7000 as lead_before_7000;
+
+/// The bytes between a favourite handle's four `CString` values and its flag word in a file whose `swVersion` is
+/// below 7000, as the first `swVersion` above each band and the length of the band's run.
+const FAV_FLAG_LEADS_BEFORE_7000: [(u32, usize); 3] = [
+    (5000, lead_before_5000::FLAG),
+    (6000, lead_before_6000::FLAG),
+    (7000, lead_before_7000::FLAG),
+];
+
+/// The run between a favourite handle's four `CString` values and its flag word in a file of `version`, when the
+/// handle writes no further `CString` before its flag word.
+fn flag_lead_before_7000(version: u32) -> Option<usize> {
+    FAV_FLAG_LEADS_BEFORE_7000
+        .iter()
+        .find(|&&(below, _)| version < below)
+        .map(|&(_, lead)| lead)
+}
 
 /// `favblock`: the length of a dimension's view block at `p`.
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
@@ -69,7 +91,7 @@ const FAV_BLOCK: usize = 40;
 const FAV_SHORT_BLOCK: usize = 36;
 
 /// The bytes between the string that the flag `0x80` announces and the next field, in a favourite handle in the short
-/// form.
+/// form and in every favourite handle of a file whose `swVersion` is below [`FIRST_BLOCK_CONTAINER_VERSION`].
 const FAV_SHORT_STRING_GAP: usize = 8;
 
 const FAV_VIEW_STRING_GAP: usize = crate::layout::favourite_view_string_tail::LEN;
@@ -94,20 +116,32 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..4 {
         s.push(V::from(r.cstring()?));
     }
-    r.skip(92);
-    s.push(V::from(r.cstring()?));
-    s.push(V::from(r.cstring()?));
-    r.skip(12);
-    s.push(V::from(r.cstring()?));
-    let short_form = short_favourite(r);
-    r.skip(if short_form {
-        FAV_SHORT_BLOCK
+    let version = ver_or(r, 99999);
+    let short_string_gap = if let Some(lead) = flag_lead_before_7000(version) {
+        r.skip(lead);
+        true
     } else {
-        FAV_BLOCK
-    });
-    if ver_or(r, 99999) >= FAVOURITE_LAST_STRING_VERSION {
+        r.skip(92);
         s.push(V::from(r.cstring()?));
-    }
+        s.push(V::from(r.cstring()?));
+        if version < FIRST_BLOCK_CONTAINER_VERSION {
+            r.expect_bytes(&lead_7000::MINUS_ONE_VALUE, "favourite handle i32 -1")?;
+            true
+        } else {
+            r.skip(12);
+            s.push(V::from(r.cstring()?));
+            let short_form = short_favourite(r);
+            r.skip(if short_form {
+                FAV_SHORT_BLOCK
+            } else {
+                FAV_BLOCK
+            });
+            if version >= FAVOURITE_LAST_STRING_VERSION {
+                s.push(V::from(r.cstring()?));
+            }
+            short_form
+        }
+    };
     if r.trace.len() > 1 && r.trace[r.trace.len() - 2].class.ends_with("PattCnt_c") {
         return Ok(list(s));
     }
@@ -279,7 +313,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         } else {
             14
         };
-        if short_form {
+        if short_string_gap {
             l = FAV_SHORT_STRING_GAP;
         } else if ver_or(r, 99999) < 12000 {
             for l2 in [12_usize, 13, 14] {

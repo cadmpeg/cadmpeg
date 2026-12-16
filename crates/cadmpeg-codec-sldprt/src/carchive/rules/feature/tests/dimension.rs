@@ -42,6 +42,34 @@ fn a_display_dimension_from_11000_writes_109_bytes_before_its_string() {
 }
 
 #[test]
+fn a_display_dimension_below_7000_writes_79_bytes_before_its_string() {
+    for version in [4700, 5000, 6000] {
+        let bytes = display_dimension(79);
+        let (result, end) = read_object(&bytes, Some(version), displaydim);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(end, bytes.len(), "{version}");
+    }
+    let (at_7000, _) = read_object(&display_dimension(79), Some(7000), displaydim);
+    assert!(at_7000.is_err());
+}
+
+#[test]
+fn a_display_dimension_between_7000_and_8000_takes_the_gap_its_string_follows_and_charges_it() {
+    for gap in [101, 105] {
+        let bytes = display_dimension(gap);
+        let (result, end) = read_object(&bytes, Some(7500), |r| {
+            let value = displaydim(r)?;
+            assert_eq!(r.layout_assumptions.len(), 1, "{gap}");
+            Ok(value)
+        });
+        assert!(result.is_ok(), "{gap}");
+        assert_eq!(end, bytes.len(), "{gap}");
+    }
+    let (at_7000, _) = read_object(&display_dimension(105), Some(7000), displaydim);
+    assert!(at_7000.is_err());
+}
+
+#[test]
 fn a_display_dimension_with_the_gap_of_the_other_layout_stops() {
     let (before, _) = read_object(&display_dimension(109), Some(10000), displaydim);
     assert!(before.is_err());
@@ -151,6 +179,18 @@ fn a_dimension_handle_before_11000_writes_fourteen_zero_bytes_after_its_first_42
         assert!(result.is_ok(), "{version}");
         assert_eq!(end, bytes.len(), "{version}");
     }
+}
+
+#[test]
+fn a_dimension_handle_below_5000_writes_two_zero_bytes_after_its_i32_minus_one() {
+    let mut bytes = feature_dimension_handle(9000);
+    let six_zeros = bytes.len() - 2 - 6;
+    bytes.drain(six_zeros..six_zeros + 4);
+    let (result, end) = read_object(&bytes, Some(4700), featdimhandle);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+    let (later, _) = read_object(&bytes, Some(5000), featdimhandle);
+    assert!(later.is_err());
 }
 
 #[test]

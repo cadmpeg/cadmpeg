@@ -5201,6 +5201,54 @@ pub(crate) mod favourite_view_string_tail {
     pub(crate) const LEN: usize = 12;
 }
 
+/// Byte offsets for the `favourite_flag_lead_before_5000` record.
+///
+/// Spec §Dimension display objects. Record length 42 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is below 5000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_5000 {
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 38;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_6000` record.
+///
+/// Spec §Dimension display objects. Record length 44 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 5000 or above and below 6000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_6000 {
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 40;
+}
+
+/// Byte offsets for the `favourite_flag_lead_before_7000` record.
+///
+/// Spec §Dimension display objects. Record length 72 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's four `CString` values in a file whose `swVersion` is 6000 or above and below 7000.
+/// ```
+pub(crate) mod favourite_flag_lead_before_7000 {
+    /// Offset of `flag` (`u32`, little-endian). Spec §Dimension display objects.
+    pub(crate) const FLAG: usize = 68;
+}
+
+/// Byte offsets for the `favourite_flag_lead_7000` record.
+///
+/// Spec §Dimension display objects. Record length 8 B.
+///
+/// ```text
+/// Offsets from the end of a favourite handle's sixth `CString` in a file whose `swVersion` is 7000 or above and below 8000.
+/// ```
+pub(crate) mod favourite_flag_lead_7000 {
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Dimension display objects.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+}
+
 /// Byte offsets for the `split_body_single_input_head` record.
 ///
 /// Spec §2.3. Record length 66 B.
