@@ -59,9 +59,14 @@ pub(crate) enum Reach {
     /// To one side: against the profile normal where it is `reversed`, with
     /// the depth of a blind extrusion.
     OneSided { reversed: bool, depth: Option<f64> },
-    /// `first` along the profile normal and `second` against it, over a
-    /// record whose reversal flag the decoder does not apply.
-    TwoSided { first: f64, second: f64 },
+    /// To both sides, with the depth `first` of the first direction and
+    /// `second` of the second: the first against the profile normal where it
+    /// is `reversed`, along it otherwise.
+    TwoSided {
+        reversed: bool,
+        first: f64,
+        second: f64,
+    },
 }
 
 impl Swept {
@@ -75,7 +80,7 @@ impl Swept {
     fn decidable(&self) -> bool {
         match self.reach {
             Reach::OneSided { depth, .. } => depth.is_some() || self.reversed_join(),
-            Reach::TwoSided { .. } => self.adds,
+            Reach::TwoSided { .. } => true,
         }
     }
 }
@@ -120,12 +125,6 @@ impl<'a> Evidence<'a> {
     /// Whether the solid holds the travel of `swept`, or contradicts it.
     pub(crate) fn verdict(&self, swept: &Swept) -> Option<bool> {
         verdict(swept, self.witness(swept)?, &self.work)
-    }
-
-    /// Whether the end caps confirm the reversal of `swept`.
-    pub(crate) fn confirms(&self, swept: &Swept) -> bool {
-        self.witness(swept)
-            .is_some_and(|witness| confirms(swept, &witness.caps, &self.work))
     }
 
     /// Whether the cut `swept` enters the material against its profile
@@ -258,7 +257,10 @@ fn samples(curve: &Curve) -> Vec<Point2> {
 /// on the profile normal's side of the profile plane, or for a start cap
 /// holding the profile with an end cap only on the opposite side. It holds
 /// it (`Some(true)`) for a reversal whose whole solid lies on the other
-/// side, or for a start cap with an end cap only on the stated side.
+/// side, or for a start cap with an end cap only on the stated side. Of a
+/// two-direction extrusion with two depths that differ, it holds the stated
+/// side where the end caps complete only the pair of that side, and
+/// contradicts it where they complete only the other pair.
 fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> {
     let normal = swept.normal;
     let side = swept
@@ -276,6 +278,13 @@ fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> 
         });
     if let Some(holds) = side {
         return work.charge().then_some(holds);
+    }
+    if let Reach::TwoSided {
+        reversed: stated, ..
+    } = swept.reach
+    {
+        let (reversed, unreversed) = two_sided_pairs(swept, &witness.caps, work)?;
+        return (reversed != unreversed && work.charge()).then_some(reversed == stated);
     }
     let Reach::OneSided {
         reversed,
@@ -310,25 +319,34 @@ fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> 
     (stated != opposite && work.charge()).then_some(stated)
 }
 
-/// Whether the end caps confirm the reversal of a two-direction extrusion:
-/// they lie at the first depth against the profile normal and at the
-/// second along it, the pair of the unreversed reading is incomplete, and
-/// the depths differ.
-fn confirms(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> bool {
-    let (Reach::TwoSided { first, second }, true, Some(points)) =
-        (&swept.reach, swept.adds, &swept.points)
+/// Whether the end caps of the two-direction extrusion `swept` complete the
+/// pair of its reversed reading (the first depth against the profile normal,
+/// the second along it) and the pair of its unreversed reading. An end cap of
+/// an extrusion that adds material faces away from the profile, and that of a
+/// cut faces back to it. `None` where the depths are equal, so that both
+/// readings give one shape.
+fn two_sided_pairs(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> Option<(bool, bool)> {
+    let (Reach::TwoSided { first, second, .. }, Some(points)) = (&swept.reach, &swept.points)
     else {
-        return false;
+        return None;
     };
+    let operation_sign = if swept.adds { 1.0 } else { -1.0 };
     let (first, second) = (*first, *second);
     if (first - second).abs() <= EPS_CARRIER_DISTANCE {
-        return false;
+        return None;
     }
     let normal = swept.normal;
-    let end = |offset: f64| end_cap(caps, points, normal, offset, offset.signum(), work);
-    let reversed = end(-first) && end(second);
-    let unreversed = end(first) && end(-second);
-    reversed && !unreversed && work.charge()
+    let end = |offset: f64| {
+        end_cap(
+            caps,
+            points,
+            normal,
+            offset,
+            offset.signum() * operation_sign,
+            work,
+        )
+    };
+    Some((end(-first) && end(second), end(first) && end(-second)))
 }
 
 /// Whether the cut `swept` enters the material against its profile normal.

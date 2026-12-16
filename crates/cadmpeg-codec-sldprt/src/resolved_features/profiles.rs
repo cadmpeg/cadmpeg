@@ -46,8 +46,8 @@ use super::relation_geometry::{declared_entity_handle_circular_marker, owned_rel
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
 use super::sketch_lists::{
-    construction_record, listed_entity, off_chord_arc, unchecked_record_conflict, ChordConflict,
-    FramedCurve, ListedEntity, SketchRecordLists,
+    construction_record, helper_record, listed_entity, off_chord_arc, unchecked_record_conflict,
+    ChordConflict, FramedCurve, ListedEntity, SketchRecordLists,
 };
 use super::sketch_projection::is_profile_stream_sketch;
 use super::stream_readings::{
@@ -119,6 +119,9 @@ impl NodePositions {
     }
 }
 
+/// Bit 15 of a class tag, set over the class's map index.
+const CLASS_TAG_BIT: u16 = 0x8000;
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -129,6 +132,9 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
+    /// Where the walk of each lane stopped; a lane whose walk reached the
+    /// end of its stream has no entry.
+    stops: HashMap<String, crate::carchive::WalkStop>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -180,6 +186,34 @@ impl ExactProfiles {
 
     pub(crate) fn known_tags(&self, lane: &str) -> Option<&HashMap<u16, String>> {
         self.known_tags.get(lane)
+    }
+
+    /// Keep where the walk of the lane `lane` stopped, if it stopped.
+    pub(crate) fn insert_walk_stop(&mut self, lane: &str, stop: Option<crate::carchive::WalkStop>) {
+        if let Some(stop) = stop {
+            self.stops.insert(lane.to_owned(), stop);
+        }
+    }
+
+    /// Where the walk of the lane `lane` stopped.
+    pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
+        self.stops.get(lane).copied()
+    }
+
+    /// The class tags that the walk of each lane gives the class `class`, by
+    /// lane id: bit 15 set over the class's map index.
+    pub(crate) fn class_tags(&self, class: &str) -> HashMap<String, Vec<u16>> {
+        self.known_tags
+            .iter()
+            .map(|(lane, known)| {
+                let tags = known
+                    .iter()
+                    .filter(|(&index, name)| name.as_str() == class && index & CLASS_TAG_BIT == 0)
+                    .map(|(&index, _)| index | CLASS_TAG_BIT)
+                    .collect();
+                (lane.clone(), tags)
+            })
+            .collect()
     }
 
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
@@ -805,7 +839,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                input_lanes.context.sketch_planes(lane),
+                input_lanes.context.walk(lane),
                 [context_start, start, end],
             )
             else {
@@ -1335,7 +1369,8 @@ pub(crate) struct Finalized {
 /// where it has them, and otherwise the marker role as its native kind with
 /// one loss per entity, charges one loss for each line whose curve record
 /// states another form, and one for each marker that only its record admits
-/// and whose record gives no entity.
+/// and whose record gives no entity. A spline record that gives no curve is
+/// charged once, by [`super::sketch_lists::report_unread_splines`].
 pub(crate) fn finalize_unread_marker_entities(
     sketch_entities: &mut Vec<SketchEntity>,
     held: HeldMarkerGeometry,
@@ -1433,6 +1468,9 @@ pub(crate) fn finalize_unread_marker_entities(
         else {
             continue;
         };
+        if matches!(conflict, ChordConflict::SplineUnread(_)) {
+            continue;
+        }
         losses.push(SldprtLossCode::SketchArcRecordConflict.note(format!(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
@@ -1446,6 +1484,9 @@ pub(crate) fn finalize_unread_marker_entities(
                 "its sgSketch record gives no point or curve in the sketch's coordinates".to_owned()
             }
         };
+        if matches!(conflict, Some(ChordConflict::SplineUnread(_))) {
+            continue;
+        }
         losses.push(SldprtLossCode::SketchMarkerRecordUnread.note(format!(
             "sketch {sketch}: marker {marker}, which the marker layouts skip, gives no entity: {reason}"
         )));
@@ -1956,9 +1997,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    context_start,
-                    start,
-                    end,
+                    cached_context.walk(lane).classes,
+                    [context_start, start, end],
                 )
             } else {
                 super::holes::feature_input_support_frame_with_cache(
@@ -1966,7 +2006,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    cached_context.sketch_planes(lane),
+                    cached_context.walk(lane),
                     [context_start, start, end],
                 )
             }
@@ -2979,6 +3019,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     if read {
                         entity.read_construction(construction);
                     }
+                    entity.helper = index_from_u64(marker.offset()).and_then(|offset| {
+                        helper_record(
+                            &lane.native_payload,
+                            record_lists,
+                            offset,
+                            cached_context
+                                .exact
+                                .and_then(|exact| exact.known_tags(&lane.id)),
+                        )
+                    });
                     if let Some(loss) = listed
                         .as_ref()
                         .and_then(|listed| listed.index_basis_loss.clone())

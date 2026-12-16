@@ -156,7 +156,8 @@ fn compact_component_right_matrix_places_an_offset_sketch_plane() {
 /// frame as the sketch frame and its feature number as the plane source. The
 /// second rotation is the identity or a half turn about one axis; a record
 /// with another second rotation places nothing. A half turn about the u-axis
-/// or the v-axis marks a normal that points into the face.
+/// or the v-axis marks a normal that points into the face. The trailer-kind
+/// word after the second frame is `4` or `3`.
 #[test]
 fn compact_component_second_frame_keeps_the_first_frame() {
     let first = component_record([
@@ -167,9 +168,9 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(1.0, 0.0, 0.0),
     );
-    let trailer = |payload: &mut Vec<u8>| {
+    let trailer = |payload: &mut Vec<u8>, kind: u32| {
         payload.push(0);
-        payload.extend(4u32.to_le_bytes());
+        payload.extend(kind.to_le_bytes());
         payload.extend([0xff; 4]);
         payload.extend([0; 8]);
     };
@@ -198,20 +199,25 @@ fn compact_component_second_frame_keeps_the_first_frame() {
         ),
         (quarter_turn, false, false),
     ] {
-        let mut payload = first[..119].to_vec();
-        payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
-        for value in second.into_iter().chain([1.0]) {
-            payload.extend(f64::to_le_bytes(value));
+        for (kind, read) in [(4, true), (3, true), (2, false)] {
+            let placed = placed && read;
+            let mut payload = first[..119].to_vec();
+            payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
+            for value in second.iter().copied().chain([1.0]) {
+                payload.extend(f64::to_le_bytes(value));
+            }
+            trailer(&mut payload, kind);
+            let index = CompactReferencePlaneIndex::new(&payload);
+            let end = payload.len();
+            assert_eq!(
+                index.profile_component_frame(0, 0, end),
+                placed.then_some(expected),
+                "kind {kind}"
+            );
+            assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
+            assert_eq!(index.inward_normal([0, 0, end], expected), inward && read);
+            assert_eq!(index.holds_unread_frame_record(0, end), !placed);
         }
-        trailer(&mut payload);
-        let index = CompactReferencePlaneIndex::new(&payload);
-        let end = payload.len();
-        assert_eq!(
-            index.profile_component_frame(0, 0, end),
-            placed.then_some(expected)
-        );
-        assert_eq!(index.profile_source(0, 0, end), placed.then_some(89));
-        assert_eq!(index.inward_normal([0, 0, end], expected), inward);
     }
 }
 
@@ -286,6 +292,7 @@ fn indexed_profile_frames_resolve_each_record_interval() {
         payload_len: records * width,
         class_end: None,
         declared: Vec::new(),
+        frame_heads: Vec::new(),
         principal_components: Vec::new(),
         component_frames: (0..records)
             .map(|i| {
@@ -321,6 +328,7 @@ fn indexed_component_frames_keep_complete_boundaries_and_ambiguity() {
         payload_len: width * 3,
         class_end: None,
         declared: Vec::new(),
+        frame_heads: Vec::new(),
         principal_components: Vec::new(),
         component_frames: [(0, 7, first), (width, 7, first), (width * 2, 9, second)]
             .into_iter()

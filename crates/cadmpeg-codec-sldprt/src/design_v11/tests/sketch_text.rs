@@ -36,12 +36,12 @@ fn a_sketch_text_is_stated_with_its_anchor_and_the_losses_of_what_it_drops() {
         SldprtLossCode::DesignSketchTextOutlineDropped,
         PLACED,
     );
+    let notes = typed.sketch_notes.notes();
     let note = |code: SldprtLossCode| {
-        typed
-            .sketch_notes
+        notes
             .iter()
             .find(|note| note.code == code.kind())
-            .unwrap_or_else(|| panic!("a {code:?} note: {:#?}", typed.sketch_notes))
+            .unwrap_or_else(|| panic!("a {code:?} note: {notes:#?}"))
     };
     let outlines = note(SldprtLossCode::DesignSketchTextOutlineDropped);
     assert!(outlines.message.contains(ON_PATH), "{}", outlines.message);

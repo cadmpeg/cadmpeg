@@ -6,7 +6,9 @@ use super::hole_profile::{
     drawn_hole, hole_sketch_construction, is_hole_profile_construction, DrawnHole, HoleHead,
     HoleProfile, HoleTip, Shown,
 };
-use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
+use super::reference_geometry::{
+    explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
+};
 use super::scalars::{feature_object_name, FeatureObjectNames};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
@@ -1442,7 +1444,7 @@ fn feature_input_sketch_frame_with_cache(
         payload,
         plane_frames,
         plane_index,
-        &[],
+        LaneWalk::default(),
         [context_start, start, end],
     )
     .map(|support| support.frame)
@@ -1474,17 +1476,26 @@ impl SupportFrame {
     }
 }
 
+/// What the archive walk of a lane read for sketch planes: the `sgSketch`
+/// plane pointers (§2.3), the class that each map index names and where the
+/// walk stopped.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LaneWalk<'a> {
+    pub(crate) pointers: &'a [SketchPlanePointer],
+    pub(crate) classes: WalkedClasses<'a>,
+}
+
 /// The support frame of the profile `[start, end)`. A frame that its own
 /// records do not settle (open item DI-73) gives way to the frame of the
 /// `moCompRefPlane_c` object that the profile's `sgSketch` plane pointer names
-/// (`pointers`, §2.3), where that object's own records settle one, then to a
+/// (`walk`, §2.3), where that object's own records settle one, then to a
 /// component frame record of the profile object.
 pub(super) fn feature_input_support_frame_with_cache(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    pointers: &[SketchPlanePointer],
+    walk: LaneWalk<'_>,
     [context_start, start, end]: [usize; 3],
 ) -> Option<SupportFrame> {
     let support = own_support_frame(
@@ -1492,19 +1503,21 @@ pub(super) fn feature_input_support_frame_with_cache(
         payload,
         plane_frames,
         plane_index,
+        walk.classes,
         [context_start, start, end],
         Inheritance::Inherited,
     );
     if support.is_some_and(SupportFrame::settled) {
         return support;
     }
-    pointed_plane(pointers, start, end)
+    pointed_plane(walk.pointers, start, end)
         .and_then(|plane| {
             own_support_frame(
                 cached_lane,
                 payload,
                 plane_frames,
                 plane_index,
+                walk.classes,
                 [plane.start, plane.start, plane.end],
                 Inheritance::Own {
                     feature: plane.feature,
@@ -1534,14 +1547,16 @@ fn own_component_frame(
 
 /// The support frame that the plane records of `[start, end)` give: its
 /// principal-plane component records, then its plane reference, component
-/// frame records or explicit frame. `inheritance` says whether a reference of
-/// the preceding object from `context_start`, or the lane default, stands in
-/// for a reference the interval lacks.
+/// frame records, face frame or explicit frame. `classes` names the class of
+/// each map index the archive walk read. `inheritance` says whether a
+/// reference of the preceding object from `context_start`, or the lane
+/// default, stands in for a reference the interval lacks.
 fn own_support_frame(
     cached_lane: Option<&super::lane_cache::CachedLane<'_>>,
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
+    classes: WalkedClasses<'_>,
     [context_start, start, end]: [usize; 3],
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
@@ -1558,6 +1573,7 @@ fn own_support_frame(
         payload,
         plane_frames,
         plane_index,
+        classes,
         [context_start, start, end],
         inheritance,
     )
@@ -1614,9 +1630,8 @@ pub(super) fn reference_support_frame(
         payload,
         plane_frames,
         plane_index,
-        context_start,
-        start,
-        end,
+        WalkedClasses::default(),
+        [context_start, start, end],
     )
 }
 
@@ -1625,16 +1640,16 @@ pub(super) fn reference_support_frame_with_cache(
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
-    context_start: usize,
-    start: usize,
-    end: usize,
+    classes: WalkedClasses<'_>,
+    interval: [usize; 3],
 ) -> Option<SupportFrame> {
     scoped_reference_support_frame(
         cached_lane,
         payload,
         plane_frames,
         plane_index,
-        [context_start, start, end],
+        classes,
+        interval,
         Inheritance::Inherited,
     )
 }
@@ -1644,6 +1659,7 @@ fn scoped_reference_support_frame(
     payload: &[u8],
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     plane_index: &CompactReferencePlaneIndex,
+    classes: WalkedClasses<'_>,
     [context_start, start, end]: [usize; 3],
     inheritance: Inheritance,
 ) -> Option<SupportFrame> {
@@ -1662,12 +1678,20 @@ fn scoped_reference_support_frame(
     ) {
         return Some(SupportFrame::stored(frame));
     }
-    if !plane_index.holds_plane_record(start, end) {
-        if let Some(frame) = payload
-            .get(start..end)
-            .and_then(super::reference_geometry::profile_face_plane_frame)
+    if !plane_index.holds_plane_record(start, end)
+        && !plane_index.holds_unread_frame_record(start, end)
+    {
+        if let Some(face) =
+            super::reference_geometry::profile_face_plane_frame(payload, [start, end], classes)
         {
-            return Some(SupportFrame::stored(frame));
+            return Some(SupportFrame {
+                frame: face.frame,
+                binding: if face.class_assumed {
+                    PlaneBinding::FaceClassAssumed
+                } else {
+                    PlaneBinding::Stored
+                },
+            });
         }
     }
     let reference = source_route.and_then(|(source, route)| {
@@ -1849,7 +1873,7 @@ pub(super) fn sketch_feature_frames_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                context.sketch_planes(lane),
+                context.walk(lane),
                 [context_start, start, end],
             ) else {
                 continue;

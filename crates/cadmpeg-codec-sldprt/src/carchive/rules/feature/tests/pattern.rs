@@ -70,6 +70,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     parameters: Vec::new(),
                     axis: None,
                     body_sources: None,
+                    axis_line: false,
                     axis_reference: None,
                     body_carrier: None,
                     mirror_plane: None,

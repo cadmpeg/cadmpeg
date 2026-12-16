@@ -24,6 +24,7 @@ mod projection_audit;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
+mod sketch_helpers;
 mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;

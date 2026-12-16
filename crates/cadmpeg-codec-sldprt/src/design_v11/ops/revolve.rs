@@ -420,7 +420,9 @@ fn on_axis<'a>(
 /// The line of `sketch` at `position` among its line records in stored
 /// order. Every line of the sketch has a stored record in one lane. A line
 /// without a stored record, or an entity whose curve is unsolved and that may
-/// be a line, leaves the positions unknown.
+/// be a line, leaves the positions unknown. A line record left out for the
+/// line it repeats counts at its own position and gives that line; a built
+/// line left out has no record and no position.
 fn line_record<'a>(
     sketch: &SketchId,
     position: u16,
@@ -434,6 +436,19 @@ fn line_record<'a>(
     {
         if is_line(entity)? {
             lines.push((stored_record(entity)?, entity));
+        }
+    }
+    for (dropped, kept) in context
+        .merged
+        .iter()
+        .filter(|(dropped, _)| &dropped.sketch == sketch)
+    {
+        let Some(record) = stored_record(dropped) else {
+            continue;
+        };
+        if is_line(dropped)? {
+            let kept = context.entities.iter().find(|entity| &entity.id == kept)?;
+            lines.push((record, kept));
         }
     }
     let (lane, _) = lines.first()?.0;

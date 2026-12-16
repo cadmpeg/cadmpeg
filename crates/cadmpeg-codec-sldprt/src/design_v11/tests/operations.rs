@@ -1321,8 +1321,9 @@ fn a_configuration_sketch_without_its_lane_link_is_named() {
     .unwrap();
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let notes = typed.sketch_notes.notes();
     let note = noted(
-        &typed.sketch_notes,
+        &notes,
         SldprtLossCode::DesignConfigurationDefinitionUnstated,
     )
     .expect("missing lane link is named");
