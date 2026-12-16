@@ -71,10 +71,16 @@ fn region_node(node: &Node) -> Option<RegionNode> {
     (node.kind == NodeKind::Region).then_some(())?;
     let mut at = 8 + node.shift;
     let refs = read_sequence_at::<5>(&node.bytes, &mut at)?;
-    let kind = match node.bytes.get(at)? {
-        b'S' => RegionKind::Solid,
-        b'V' => RegionKind::Void,
-        _ => return None,
+    let kind_at = |at| match node.bytes.get(at) {
+        Some(b'S') => Some(RegionKind::Solid),
+        Some(b'V') => Some(RegionKind::Void),
+        _ => None,
+    };
+    let kind = if let Some(kind) = kind_at(at) {
+        kind
+    } else {
+        pointer::read_at(&node.bytes, &mut at)?;
+        kind_at(at)?
     };
     Some(RegionNode {
         xmt: node.xmt(),
@@ -467,6 +473,125 @@ pub(crate) fn classify_native_shells<S: std::hash::BuildHasher>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn node(kind: NodeKind, xmt: u16, fields: Vec<u8>) -> Result<Node, CodecError> {
+        let mut bytes = vec![0, kind.code()];
+        bytes.extend_from_slice(&xmt.to_be_bytes());
+        bytes.extend_from_slice(&u32::from(xmt).to_be_bytes());
+        bytes.extend(fields);
+        Ok(Node {
+            kind,
+            xmt: crate::xmt::NonNullXmt::try_from(u32::from(xmt))
+                .map_err(CodecError::malformed)?,
+            pos: 0,
+            end: bytes.len(),
+            shift: 0,
+            bytes,
+        })
+    }
+
+    fn references(refs: &[u16]) -> Vec<u8> {
+        refs.iter()
+            .flat_map(|reference| reference.to_be_bytes())
+            .collect()
+    }
+
+    fn region_graph(framed: bool, missing_front: bool) -> Result<Graph, CodecError> {
+        let mut nodes = Vec::new();
+        for (xmt, next, previous, shell, kind) in [
+            (20, 3, 1, 13, b'V'),
+            (3, 21, 20, 11, b'S'),
+            (21, 22, 3, 14, b'V'),
+            (22, 1, 21, 15, b'V'),
+        ] {
+            let mut fields = references(&[1, 2, next, previous, shell]);
+            if framed {
+                fields.extend(references(&[1]));
+            }
+            fields.push(kind);
+            fields.extend(references(&[1]));
+            nodes.push(node(NodeKind::Region, xmt, fields)?);
+        }
+        for (xmt, body, next, back, region, front) in [
+            (11, 2, 12, 31, 3, 1),
+            (12, 2, 10, 32, 3, 1),
+            (10, 2, 1, 30, 3, 1),
+            (13, 1, 1, 1, 20, 30),
+            (14, 1, 1, 1, 21, if missing_front { 1 } else { 31 }),
+            (15, 1, 1, 1, 22, 32),
+        ] {
+            nodes.push(node(
+                NodeKind::Shell,
+                xmt,
+                references(&[1, body, next, back, 1, 1, region, front]),
+            )?);
+        }
+        for (xmt, back, front) in [(30, 10, 13), (31, 11, 14), (32, 12, 15)] {
+            let mut fields = references(&[1]);
+            fields.extend(crate::xt::driver::MISSING_TOLERANCE.to_be_bytes());
+            fields.extend(references(&[1, 1, 1, back, 1]));
+            fields.push(b'+');
+            fields.extend(references(&[1, 1, 1, 1, front]));
+            nodes.push(node(NodeKind::Face, xmt, fields)?);
+        }
+        let mut graph = Graph::default();
+        for node in nodes {
+            let key = (node.kind, node.xmt());
+            graph.by_kind.entry(node.kind).or_default().push(key);
+            graph.nodes.insert(key, node);
+        }
+        Ok(graph)
+    }
+
+    #[test]
+    fn optional_region_frames_preserve_exterior_and_two_cavity_roles() -> Result<(), CodecError> {
+        for (framed, kind) in [
+            (false, BodyKind::Solid),
+            (true, BodyKind::Solid),
+            (false, BodyKind::General),
+            (true, BodyKind::General),
+        ] {
+            let graph = region_graph(framed, false)?;
+            let evidence = shell_evidence(&graph, &BTreeMap::from([(2, kind)]));
+            let source = &evidence[&3];
+            assert!(source.complete);
+            assert_eq!(
+                source.shells,
+                vec![
+                    (11, Some(ShellRole::Cavity)),
+                    (12, Some(ShellRole::Cavity)),
+                    (10, Some(ShellRole::Exterior)),
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_front_chains_stay_unproved_with_region_frames() -> Result<(), CodecError> {
+        for framed in [false, true] {
+            let graph = region_graph(framed, true)?;
+            let evidence = shell_evidence(&graph, &BTreeMap::from([(2, BodyKind::Solid)]));
+            assert_eq!(
+                evidence[&3].shells,
+                vec![
+                    (11, None),
+                    (12, Some(ShellRole::Cavity)),
+                    (10, Some(ShellRole::Exterior)),
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unstated_region_kind_stays_unread() -> Result<(), CodecError> {
+        let mut fields = references(&[1, 2, 1, 1, 4, 1]);
+        fields.push(b'?');
+        fields.extend(references(&[1]));
+        assert!(region_node(&node(NodeKind::Region, 3, fields)?).is_none());
+        Ok(())
+    }
 
     #[test]
     fn multiple_exteriors_remain_unclassified() -> Result<(), CodecError> {
