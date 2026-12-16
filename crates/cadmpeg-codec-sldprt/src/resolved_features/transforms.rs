@@ -7,10 +7,12 @@ use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
@@ -694,7 +696,7 @@ fn unique_compatible_marker_transform(
                         .collect::<HashSet<_>>(),
                 )
             })
-            .collect(),
+            .collect::<HashMap<_, _>>(),
     );
     let [transform] = candidates.as_slice() else {
         return None;
@@ -702,33 +704,41 @@ fn unique_compatible_marker_transform(
     Some(*transform)
 }
 
-pub(super) fn compatible_marker_transform_candidates<V>(
-    compatible_locus_points: &HashMap<GridPoint, V>,
+pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
+    compatible_locus_points: &HashMap<GridPoint, V, S>,
 ) -> Vec<MarkerTransform>
 where
-    V: Borrow<HashSet<GridPoint>>,
+    V: Borrow<HashSet<GridPoint, VS>>,
+    S: BuildHasher,
+    VS: BuildHasher,
 {
-    let score = |axes: MarkerTransform| {
-        let mut translations = HashMap::<(i64, i64), usize>::new();
-        for (marker, loci) in compatible_locus_points {
-            let Some(marker) = axes.apply_axes(*marker) else {
+    let flattened: Vec<(GridPoint, Vec<(i64, i64)>)> = compatible_locus_points
+        .iter()
+        .filter_map(|(&marker, loci)| {
+            let cells: Vec<(i64, i64)> = loci
+                .borrow()
+                .iter()
+                .filter_map(|locus| locus.cells())
+                .collect();
+            (!cells.is_empty()).then_some((marker, cells))
+        })
+        .collect();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
+    let score = |axes: MarkerTransform,
+                 translations: &mut HashMap<(i64, i64), usize, FastBuildHasher>| {
+        translations.clear();
+        for &(marker, ref loci) in &flattened {
+            let Some(marker) = axes.apply_axes(marker) else {
                 continue;
             };
-            for locus in loci.borrow() {
-                let Some(locus) = locus.cells() else {
-                    continue;
-                };
-                let Some(translation) = locus
-                    .0
-                    .checked_sub(marker.0)
-                    .zip(locus.1.checked_sub(marker.1))
+            for &(lu, lv) in loci {
+                let Some(translation) = lu.checked_sub(marker.0).zip(lv.checked_sub(marker.1))
                 else {
                     continue;
                 };
                 *translations.entry(translation).or_default() += 1;
             }
         }
-        translations
     };
     let identity = MarkerTransform {
         axes: Axes::Aligned {
@@ -738,7 +748,8 @@ where
         },
         translation: (0, 0),
     };
-    if let Some(transform) = unique_scored_transform(identity, score(identity)) {
+    score(identity, &mut translations);
+    if let Some(transform) = unique_scored_transform(identity, &translations) {
         return vec![transform];
     }
     let mut candidates = Vec::new();
@@ -757,7 +768,9 @@ where
                     },
                     translation: (0, 0),
                 };
-                for (translation, count) in score(axes) {
+                score(axes, &mut translations);
+                let start = candidates.len();
+                for (&translation, &count) in &translations {
                     if count < maximum {
                         continue;
                     }
@@ -769,6 +782,10 @@ where
                         translation,
                         ..axes
                     });
+                }
+                if candidates.len() > start + 1 {
+                    let sort_from = start.min(candidates.len());
+                    candidates[sort_from..].sort_unstable_by_key(|t| t.translation);
                 }
             }
         }
@@ -785,7 +802,7 @@ where
 
 fn unique_scored_transform(
     axes: MarkerTransform,
-    translations: HashMap<(i64, i64), usize>,
+    translations: &HashMap<(i64, i64), usize, FastBuildHasher>,
 ) -> Option<MarkerTransform> {
     let maximum = translations
         .values()
@@ -793,8 +810,8 @@ fn unique_scored_transform(
         .max()
         .filter(|count| *count >= 2)?;
     let mut candidates = translations
-        .into_iter()
-        .filter_map(|(translation, count)| (count == maximum).then_some(translation));
+        .iter()
+        .filter_map(|(&translation, &count)| (count == maximum).then_some(translation));
     let translation = candidates.next()?;
     candidates.next().is_none().then_some(MarkerTransform {
         translation,

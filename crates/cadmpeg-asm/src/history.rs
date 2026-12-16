@@ -135,7 +135,7 @@ pub fn materialize_record_table<'a>(
         if i64::try_from(record.index).ok() != Some(entity_ref) {
             return None;
         }
-        for token in record.tokens.iter() {
+        for token in &*record.tokens {
             let Token::Ref(reference) = token else {
                 continue;
             };
@@ -716,12 +716,34 @@ fn resolve_revisions(
     }
     for (slot, record) in slots.iter().zip(&mut records) {
         record.index = usize::try_from((*slot)?).ok()?;
-        for token in std::sync::Arc::make_mut(&mut record.tokens) {
+        if !record.tokens.has_ref() {
+            continue;
+        }
+        let mut any_changed = false;
+        for token in &*record.tokens {
             if let Token::Ref(reference) = token {
                 if *reference >= 0 {
-                    *reference = (*slots.get(usize::try_from(*reference).ok()?)?)?;
+                    let mapped = (*slots.get(usize::try_from(*reference).ok()?)?)?;
+                    if mapped != *reference {
+                        any_changed = true;
+                    }
                 }
             }
+        }
+        if any_changed {
+            record.tokens.with_mut(|tokens| {
+                for token in tokens {
+                    if let Token::Ref(reference) = token {
+                        if *reference >= 0 {
+                            if let Some(Some(mapped)) =
+                                usize::try_from(*reference).ok().and_then(|i| slots.get(i))
+                            {
+                                *reference = *mapped;
+                            }
+                        }
+                    }
+                }
+            });
         }
     }
     Some(records)
@@ -769,14 +791,32 @@ pub fn historical_record_archive(
     for (&revision_ref, record) in &mut records {
         let &entity_ref = revision_entities.get(&revision_ref)?;
         record.index = usize::try_from(entity_ref).ok()?;
-        for token in std::sync::Arc::make_mut(&mut record.tokens) {
-            let Token::Ref(reference) = token else {
-                continue;
-            };
-            if *reference >= 0 {
-                let &entity_ref = revision_entities.get(reference)?;
-                *reference = entity_ref;
+        if !record.tokens.has_ref() {
+            continue;
+        }
+        let mut any_changed = false;
+        for token in &*record.tokens {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 {
+                    let &mapped = revision_entities.get(reference)?;
+                    if mapped != *reference {
+                        any_changed = true;
+                    }
+                }
             }
+        }
+        if any_changed {
+            record.tokens.with_mut(|tokens| {
+                for token in tokens {
+                    if let Token::Ref(reference) = token {
+                        if *reference >= 0 {
+                            if let Some(&mapped) = revision_entities.get(reference) {
+                                *reference = mapped;
+                            }
+                        }
+                    }
+                }
+            });
         }
     }
     Some(records)
