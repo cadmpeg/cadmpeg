@@ -70,34 +70,70 @@ fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     square_sum_unit_direction(values)
 }
 
-/// The axis an `moLineRef_w` record tail states: its scalar is positive, its
-/// point is in metres and its direction has unit length.
-fn line_reference_tail_axis(
-    payload: &[u8],
-    tail: usize,
-) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
+/// The segment of a line that the tail of an `moLineRef_w` record states
+/// (sldprt.md §2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct LineTail {
+    /// The start of the segment, in millimetres.
+    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    /// The unit direction from the start to the end of the segment.
+    pub(super) direction: UnitVector3,
+    /// The end of the segment, in millimetres.
+    pub(super) end: cadmpeg_ir::units::FinitePoint3,
+}
+
+/// The start and the end of the segment of a line that starts at `origin`,
+/// in millimetres, runs along `direction` and is `length` metres long: a
+/// positive length of at most 1e6 m.
+pub(super) fn line_segment(
+    origin: cadmpeg_ir::units::FinitePoint3,
+    direction: UnitVector3,
+    length: f64,
+) -> Option<(
+    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::units::FinitePoint3,
+)> {
+    const NATIVE_TO_IR: f64 = 1000.0;
+    if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
+        return None;
+    }
+    let length = length * NATIVE_TO_IR;
+    let start = origin.get();
+    let direction = direction.as_raw();
+    let end = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        start.x + length * direction.x,
+        start.y + length * direction.y,
+        start.z + length * direction.z,
+    ))?;
+    Some((origin, end))
+}
+
+/// The segment an `moLineRef_w` record tail states: its length is positive
+/// and in metres, its start is in metres and its direction has unit length.
+fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     const NATIVE_TO_IR: f64 = 1000.0;
     let value = |offset: usize| {
         let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
     };
-    if value(record_tail::SCALAR)? <= 0.0 {
-        return None;
-    }
     let point = record_tail::POINT;
     let direction = record_tail::DIRECTION;
-    Some((
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            value(point)? * NATIVE_TO_IR,
-            value(point + 8)? * NATIVE_TO_IR,
-            value(point + 16)? * NATIVE_TO_IR,
-        ))?,
-        stored_unit_direction([
-            value(direction)?,
-            value(direction + 8)?,
-            value(direction + 16)?,
-        ])?,
-    ))
+    let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        value(point)? * NATIVE_TO_IR,
+        value(point + 8)? * NATIVE_TO_IR,
+        value(point + 16)? * NATIVE_TO_IR,
+    ))?;
+    let direction = stored_unit_direction([
+        value(direction)?,
+        value(direction + 8)?,
+        value(direction + 16)?,
+    ])?;
+    let (origin, end) = line_segment(origin, direction, value(record_tail::LENGTH)?)?;
+    Some(LineTail {
+        origin,
+        direction,
+        end,
+    })
 }
 
 /// A line block of an `moLineRef_w` record (sldprt.md §2): two or three
@@ -106,10 +142,8 @@ fn line_reference_tail_axis(
 pub(super) struct LineBlock {
     /// The offset of the first handle word.
     pub(super) start: usize,
-    /// The point on the line, in millimetres.
-    pub(super) point: cadmpeg_ir::units::FinitePoint3,
-    /// The line direction.
-    pub(super) direction: UnitVector3,
+    /// The segment of the line that the tail states.
+    pub(super) line: LineTail,
     /// Whether a class declaration or an instance token follows the tail's
     /// zero byte.
     pub(super) terminated: bool,
@@ -189,14 +223,13 @@ pub(super) fn line_blocks(
             {
                 return None;
             }
-            let (point, direction) = line_reference_tail_axis(payload, tail)?;
+            let line = line_reference_tail(payload, tail)?;
             let after = tail + record_tail::LEN;
             let terminated = payload.get(after..after + CLASS_MARKER.len()) == Some(CLASS_MARKER)
                 || View::u16_le_at(payload, after).is_some_and(is_class_token);
             Some(LineBlock {
                 start: handle_start,
-                point,
-                direction,
+                line,
                 terminated,
             })
         });
@@ -215,7 +248,7 @@ fn line_reference_tail_axes(
 ) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     let mut axes = Vec::new();
     for block in line_blocks(payload, object_start, object_end) {
-        let axis = (block.point, block.direction);
+        let axis = (block.line.origin, block.line.direction);
         if block.terminated && !axes.contains(&axis) {
             axes.push(axis);
         }
@@ -301,14 +334,14 @@ pub(super) fn declared_line_reference_directions(
                 View::f64_le_at(payload, handle.checked_add(relative + 16)?)?,
             ])
         };
-        let addressed = payload.get(handle + 8..handle + 12) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle + 12).is_some_and(|address| address != 0);
+        let versioned = payload.get(handle + 8..handle + 12) == Some(&[0; 4])
+            && View::u32_le_at(payload, handle + 12).is_some_and(|version| version != 0);
         let compact_long_form = (payload.get(handle + 88..handle + 104) == Some(&[0; 16])
             && payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
             && payload.get(handle + 112..handle + 136) == Some(&[0; 24]))
             || (payload.get(handle + 104..handle + 112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
                 && payload.get(handle + 112..handle + 124) == Some(&[0; 12]));
-        let candidate = if addressed
+        let candidate = if versioned
             && !compact_long_form
             && payload.get(handle + 16..handle + 32) == Some(&[0; 16])
             && (32..88)
@@ -445,7 +478,7 @@ pub(super) fn compact_line_reference_directions(
         let Some(record) = payload.get(handle..end) else {
             continue;
         };
-        let Some(address) = View::u32_le_at(record, 12) else {
+        let Some(version) = View::u32_le_at(record, 12) else {
             continue;
         };
         if record[..8] != HANDLES || record[8..12] != [0; 4] {
@@ -465,7 +498,7 @@ pub(super) fn compact_line_reference_directions(
                 .and_then(|bytes| View::u16_le_at(bytes, 0))
                 .is_some_and(is_class_token)
         };
-        if address == 0 {
+        if version == 0 {
             let unshifted_termination = record.get(88..104) == Some(&[0; 16])
                 && record.get(104..112) == Some(&[1, 0, 0, 0, 1, 0, 0, 0])
                 && record.get(112..136) == Some(&[0; 24]);
@@ -571,7 +604,7 @@ pub(super) fn compact_line_reference_directions(
             }
         }
         // The final branch is the legacy unshifted fallback.  It is only a
-        // candidate when no addressed layout matched; otherwise its
+        // candidate when no versioned layout matched; otherwise its
         // overlapping scalar window would manufacture a second width.
         if directions.is_empty() && record.get(16..24) == Some(&[0; 8]) {
             if record.get(80..88) == Some(&[0; 8]) {
@@ -615,6 +648,9 @@ pub(super) struct LineReference {
     pub(super) line: Option<u16>,
     pub(super) origin: cadmpeg_ir::units::FinitePoint3,
     pub(super) direction: UnitVector3,
+    /// The end of the axis line, whose start is `origin`, where every record
+    /// that states the axis states it.
+    pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
 }
 
 fn revolution_line_reference_inputs(
@@ -646,11 +682,12 @@ fn revolution_line_reference_inputs(
                 == Some(&source_cell::MARKER_VALUE))
         .then_some((source, Some(line)))
     };
-    let reference = |(source, line): (u32, Option<u16>), (origin, direction)| LineReference {
+    let reference = |(source, line): (u32, Option<u16>), tail: LineTail| LineReference {
         source,
         line,
-        origin,
-        direction,
+        origin: tail.origin,
+        direction: tail.direction,
+        end: Some(tail.end),
     };
     let axis_record = |frame: usize, scalar_count: usize| {
         let record_end = frame.checked_add(scalar_count.checked_mul(8)?)?;
@@ -661,7 +698,7 @@ fn revolution_line_reference_inputs(
         for offset in (frame..tail).step_by(8) {
             scalar(offset)?;
         }
-        line_reference_tail_axis(payload, tail)
+        line_reference_tail(payload, tail)
     };
     let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
         (record_end..=record_end + maximum_padding).find(|offset| {
@@ -706,12 +743,8 @@ fn revolution_line_reference_inputs(
                 let handles_end = handle_start + 8;
                 let frame_gap = 16;
                 let frame = handles_end + frame_gap;
-                if let Some((scalar_count, (origin, direction))) = longest_terminated(frame, &[7]) {
-                    candidates.push((
-                        handle_start,
-                        scalar_count,
-                        reference(source, (origin, direction)),
-                    ));
+                if let Some((scalar_count, axis)) = longest_terminated(frame, &[7]) {
+                    candidates.push((handle_start, scalar_count, reference(source, axis)));
                 }
             }
         }
@@ -898,10 +931,10 @@ fn revolution_line_reference_inputs(
                     if !leading_values_are_zero(frame, scalar_count) {
                         continue;
                     }
-                    let Some((origin, direction)) = axis_record(frame, scalar_count) else {
+                    let Some(axis) = axis_record(frame, scalar_count) else {
                         continue;
                     };
-                    let candidate = reference(source, (origin, direction));
+                    let candidate = reference(source, axis);
                     let ranked = (handle_start, scalar_count, candidate);
                     if !candidates.contains(&ranked) {
                         candidates.push(ranked);
@@ -938,7 +971,12 @@ fn revolution_line_reference_inputs(
         .all(|candidate| candidate.line == first.line)
         .then_some(first.line)
         .flatten();
-    Some(LineReference { line, ..first })
+    let end = selected
+        .iter()
+        .all(|candidate| candidate.end == first.end)
+        .then_some(first.end)
+        .flatten();
+    Some(LineReference { line, end, ..first })
 }
 
 pub(super) fn temporary_axis_reference(
@@ -1035,6 +1073,9 @@ pub(crate) struct RevolutionInput {
     /// The position of the axis line among the line records of the profile
     /// sketch, counted from `0`, where the axis reference names it.
     pub(crate) line: Option<u16>,
+    /// The end of the axis line, whose start is the axis origin, where the
+    /// axis reference states it.
+    pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
     tails: Tails,
 }
 
@@ -1058,6 +1099,7 @@ impl RevolutionInput {
             self.axis.clone_from(&base.axis);
             self.sense = base.sense;
             self.line = base.line;
+            self.axis_end = base.axis_end;
         }
     }
 
@@ -1148,6 +1190,7 @@ pub(crate) fn revolution_inputs<'a>(
         HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
+    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::units::FinitePoint3>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
@@ -1216,6 +1259,9 @@ pub(crate) fn revolution_inputs<'a>(
                     .entry(feature.id.clone())
                     .or_default()
                     .push(line_reference.and_then(|input| input.line));
+                ends.entry(feature.id.clone())
+                    .or_default()
+                    .push(line_reference.and_then(|input| input.end));
                 inputs
                     .entry(feature.id.clone())
                     .or_default()
@@ -1243,6 +1289,7 @@ pub(crate) fn revolution_inputs<'a>(
                 axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
                 sense: axis.and_then(|_| agreed(senses.get(&id)?)),
                 line: axis.and_then(|_| agreed(lines.get(&id)?)),
+                axis_end: axis.and_then(|_| agreed(ends.get(&id)?)),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
@@ -2022,4 +2069,4 @@ fn bounded_profile_axis_coordinates(
 mod axes_tests;
 
 #[cfg(test)]
-mod addressed_reference_tests;
+mod versioned_reference_tests;

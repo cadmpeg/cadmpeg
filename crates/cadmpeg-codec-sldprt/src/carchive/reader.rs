@@ -578,6 +578,9 @@ pub(crate) struct PatternSeedList {
     pub(crate) parameters: Vec<ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
+    /// whose tail states a segment of its line.
+    pub(crate) axis_line: bool,
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
@@ -943,6 +946,7 @@ impl<'b> Reader<'b> {
             parameters: Vec::new(),
             axis: None,
             body_sources: None,
+            axis_line: false,
             axis_reference: None,
             body_carrier: None,
             other_sources: false,
@@ -986,8 +990,9 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// Give the seed list of the pattern being read its axis tail.
-    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8) {
+    /// Give the seed list of the pattern being read its axis tail, and
+    /// whether its axis reference is an `moLineRef_w`.
+    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8, line: bool) {
         let (V::List(values), Some(&(_, at))) = (tail, self.open.last()) else {
             return;
         };
@@ -1008,6 +1013,7 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.axis = Some((axis, flag));
+            list.axis_line = line;
         }
     }
 

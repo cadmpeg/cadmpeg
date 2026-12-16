@@ -2227,7 +2227,7 @@ Parsed by:
 
 Spec §2 · layout: byte offsets · size: 121 B
 
-Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneData_c`, `moConstraintCoincLinePerpPlaneRefplaneData_c`, `moFacePtRefPlnData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2240,7 +2240,7 @@ Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneDa
 
 Spec §2 · layout: byte offsets · size: 81 B
 
-Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
@@ -2556,7 +2556,7 @@ Parsed by:
 
 Spec §2 · layout: byte offsets · size: 57 B
 
-Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them.
+Offsets begin at the tail, the last seven values of an moLineRef_w scalar record and the zero byte after them. The tail states a segment of the line: its length, its start and its direction.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
@@ -2564,9 +2564,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `scalar` | `f64` | little | spec | one positive scalar at tail offset `+0` |
-| 8 | 24 | `point` | `f64[3]` | little | spec | a point on the axis in metres at tail offset `+8` |
-| 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
+| 0 | 8 | `length` | `f64` | little | spec | the length of a segment of the line in metres, a positive value, at tail offset `+0` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | the start of the segment, a point on the axis in metres, at tail offset `+8` |
+| 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction, from the start of the segment to its end, at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
 ## `revolution_line_reference_source_cell`
@@ -4377,9 +4377,9 @@ Parsed by:
 | 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1` · value `0` |
 | 123 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
 | 147 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_translation` the second frame is the flag byte `0`, a zero translation and f64 `1` |
-| 155 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
-| 156 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
-| 160 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 155 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
+| 156 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
+| 160 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 
 ## `compact_component_plane_second_rotation`
 
@@ -4405,9 +4405,9 @@ Parsed by:
 | 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity or a half turn about one axis of the first frame. |
 | 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
 | 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
-| 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
-| 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
-| 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` and the trailer-sentinel word follow the second frame |
+| 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
+| 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
+| 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 
 ## `compact_offset_front_plane_component`
 

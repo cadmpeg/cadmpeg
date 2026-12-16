@@ -426,6 +426,7 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
     }

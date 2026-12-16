@@ -45,10 +45,12 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
         value: V::List(Vec::new()),
     });
     let axis = [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0];
-    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1);
+    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1, true);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
-    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0);
+    assert!(reader.pattern_seeds[0].axis_line);
+    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0, false);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
+    assert!(reader.pattern_seeds[0].axis_line);
 }
 
 /// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
