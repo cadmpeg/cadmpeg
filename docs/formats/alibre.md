@@ -345,7 +345,7 @@ The decoder does not resolve the edges that a constraint names, the logicals of 
 
 ### Output body form
 
-`LOFTOPERATION` produces a solid. The record stores the section list and loft controls, with no thickness parameter. The decoder sets the loft output body form to `Solid`. The decoder leaves extrusion, revolution, and sweep output body forms unset.
+`LOFTOPERATION` produces a solid. The record stores the section list and loft controls, with no thickness parameter. The decoder sets the loft output body form to `Solid`. §4.2 gives the rule for the extrusion, revolution, and sweep output body form.
 
 ### Variable fillet chain origin
 
