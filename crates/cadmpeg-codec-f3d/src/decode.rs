@@ -2726,7 +2726,7 @@ impl<'a> F3dDecodeSession<'a> {
             };
             let (stored, annotations) = crate::scoped::scope(|scope| {
                 let handle = scope.spawn(annotate);
-                let stored = self.native.store(ctx, &mut f3d_namespace);
+                let stored = self.native.store_decoded(ctx, &mut f3d_namespace);
                 (stored, handle.join().unwrap_or_else(|_| annotate()))
             });
             stored?;
@@ -2797,9 +2797,10 @@ pub(crate) fn start_standalone<'h>(
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(std::mem::take(&mut buffers.solved), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
-    decoded
-        .records
-        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
+    decoded.records.compact_histories(
+        body_tails.as_deref().unwrap_or(&[]),
+        Some(&decoded.scope_histories),
+    );
     let histories = if ctx.wants(cadmpeg_core::decode::Product::StoredStates) {
         crate::design_v11::states::HistoryBreps::from_scan(scan, &buffers.breps, &decoded.records)
     } else {
@@ -2833,9 +2834,10 @@ pub(crate) fn decode_scanned_single(
 ) -> Result<Decoded, CodecError> {
     let mut decoded = standalone(std::collections::BTreeMap::new(), ctx, scan)?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
-    decoded
-        .records
-        .compact_histories(body_tails.as_deref().unwrap_or(&[]));
+    decoded.records.compact_histories(
+        body_tails.as_deref().unwrap_or(&[]),
+        Some(&decoded.scope_histories),
+    );
     let mut decoded = project_document(
         ctx,
         decoded,
@@ -3012,9 +3014,10 @@ pub(crate) fn decode_archive_member<'a>(
         std::collections::BTreeMap::new(),
     )?;
     let tail_nodes = std::mem::take(&mut decoded.tail_nodes);
-    decoded
-        .records
-        .compact_histories(tail_nodes.as_deref().unwrap_or(&[]));
+    decoded.records.compact_histories(
+        tail_nodes.as_deref().unwrap_or(&[]),
+        Some(&decoded.scope_histories),
+    );
     decoded.tail_nodes = tail_nodes;
     decoded.retain_image(scan.source_image)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
