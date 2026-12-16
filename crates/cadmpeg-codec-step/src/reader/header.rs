@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::parse::{Exchange, HeaderRecord, Value};
+use crate::parse::{Exchange, HeaderRecord, RawRecord, Value};
+
+use super::RecordExt;
 
 /// One header attribute: its record, its parameter position, and its key.
 struct Field {
@@ -144,8 +146,6 @@ pub(super) fn add_protocol_attributes(
     exchange: &Exchange,
     attributes: &mut BTreeMap<NonBlankString, String>,
 ) -> super::Claims {
-    use super::RecordExt;
-
     let mut claims = super::Claims::default();
     for (id, record) in exchange.entities_any(&["APPLICATION_PROTOCOL_DEFINITION"]) {
         if record.simple_name() != Some("APPLICATION_PROTOCOL_DEFINITION") {
@@ -180,15 +180,7 @@ pub(super) fn add_protocol_attributes(
             _ => None,
         };
         let context = application.and_then(|id| exchange.records().get(id));
-        let application_name = context.and_then(|context| {
-            if context.simple_name() != Some("APPLICATION_CONTEXT") {
-                return None;
-            }
-            let [Value::String(bytes)] = context.parameters() else {
-                return None;
-            };
-            exchange.decode_string(bytes).ok()
-        });
+        let application_name = context.and_then(|context| application_context(exchange, context));
         if let Some(application_name) = application_name {
             fields.push(("application_context.application", application_name));
         } else {
@@ -207,4 +199,14 @@ pub(super) fn add_protocol_attributes(
         }
     }
     claims
+}
+
+pub(super) fn application_context(exchange: &Exchange, record: &RawRecord) -> Option<String> {
+    if record.simple_name() != Some("APPLICATION_CONTEXT") {
+        return None;
+    }
+    let [Value::String(bytes)] = record.parameters() else {
+        return None;
+    };
+    exchange.decode_string(bytes).ok()
 }
