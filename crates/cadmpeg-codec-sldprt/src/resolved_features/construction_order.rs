@@ -6,16 +6,17 @@ use std::collections::HashMap;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjectNames;
-use crate::history::classify::scene_feature_tree_node_role;
+use crate::classification::TreeNodeRole;
+use crate::history::classify::feature_tree_node_role;
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 
 /// Order each history by the object-name roster of the active configuration.
 ///
 /// With no active index, the roster of the one configuration all rosters
-/// belong to applies. `scene_classes` maps source identifiers to the scene
-/// classes that the display lists bind them to. Nodes that model nothing take
-/// no part in construction order.
+/// belong to orders the history, and the loss names that roster.
+/// `scene_classes` maps source identifiers to the classes that scene-object
+/// records bind them to. Metadata nodes never charge the loss.
 pub(crate) fn assign(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -39,11 +40,13 @@ pub(crate) fn assign(
     };
     let active = active.map(|index| index.to_string());
     let mut candidates = in_configuration(active.as_deref());
+    let mut assumed = None;
     if candidates.is_empty() && active.is_none() {
         let mut configurations = rosters.iter().map(|lane| lane.configuration.as_deref());
         if let Some(Some(sole)) = configurations.next() {
             if configurations.all(|configuration| configuration == Some(sole)) {
                 candidates = in_configuration(Some(sole));
+                assumed = Some(sole);
             }
         }
     }
@@ -60,15 +63,15 @@ pub(crate) fn assign(
         })
     });
     let names = lane.map(|lane| FeatureObjectNames::new(&lane.names));
-    for history in histories {
-        let models_nothing = history
+    let mut classified = histories.to_vec();
+    crate::history::enrich_scene_classes(&mut classified, scene_classes);
+    for (history, classified) in histories.iter_mut().zip(&classified) {
+        let metadata = classified
             .features
             .iter()
-            .map(|feature| {
-                scene_feature_tree_node_role(feature, &history.features, scene_classes).is_some()
-            })
+            .map(|feature| metadata_node(feature, &classified.features))
             .collect::<Vec<_>>();
-        let steps = models_nothing.iter().filter(|nothing| !**nothing).count();
+        let steps = metadata.iter().filter(|metadata| !**metadata).count();
         if steps < 2 {
             continue;
         }
@@ -79,6 +82,12 @@ pub(crate) fn assign(
             )));
             continue;
         };
+        if let Some(configuration) = assumed {
+            losses.push(SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
+                "{} follows the Config-{configuration} roster: the active configuration index is unresolved",
+                history.id
+            )));
+        }
         let matches = history
             .features
             .iter()
@@ -100,10 +109,7 @@ pub(crate) fn assign(
             .iter()
             .enumerate()
             .filter(|(index, offset)| {
-                let unique = offset.is_some_and(|offset| claims[&offset] == 1);
-                let fixed_slot =
-                    models_nothing[*index] && !names.has_candidate(&history.features[*index]);
-                !unique && !fixed_slot
+                !metadata[*index] && !offset.is_some_and(|offset| claims[&offset] == 1)
             })
             .count();
         if unresolved > 0 {
@@ -175,6 +181,17 @@ pub(crate) fn assign(
             history.features.sort_by_key(|feature| feature.ordinal);
         }
     }
+}
+
+/// Whether `feature` is a metadata node: a feature-tree node role other than
+/// a feature folder or the model origin, with no nested features.
+fn metadata_node(feature: &Feature, features: &[Feature]) -> bool {
+    !matches!(
+        feature_tree_node_role(feature, features),
+        None | Some(TreeNodeRole::FeatureFolder | TreeNodeRole::ModelOrigin)
+    ) && !features
+        .iter()
+        .any(|other| other.tree_parent_record_id() == Some(feature.id.as_str()))
 }
 
 #[cfg(test)]
@@ -494,7 +511,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Boss", "Sketch", "Mirror"]
         );
-        assert!(losses.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].message.contains("follows the Config-0 roster"));
     }
 
     #[test]
@@ -527,6 +545,59 @@ mod tests {
             &HashMap::from([(338, "moAmbientLight_c".to_owned())]),
             &mut losses,
             None,
+        );
+        assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn folder_outside_the_roster_charges_the_loss() {
+        let mut folder = feature("Folder", 40, 1);
+        folder.input_class = Some("moFtrFolder_c".into());
+        let mut cut = feature("Cut", 41, 2);
+        cut.tree_parent = Some(crate::records::TreeParent::Record {
+            record_id: "Folder".into(),
+            source_id: None,
+        });
+        let mut history = history();
+        history.features = vec![
+            feature("Boss1", 30, 0),
+            folder,
+            cut,
+            feature("Boss2", 31, 3),
+        ];
+        let mut losses = Vec::new();
+        assign(
+            std::slice::from_mut(&mut history),
+            &[lane(&["Boss1", "Cut", "Boss2"])],
+            &HashMap::new(),
+            &mut losses,
+            Some(0),
+        );
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0]
+            .message
+            .contains("1 unmatched or ambiguous features"));
+    }
+
+    #[test]
+    fn metadata_with_a_roster_record_follows_the_roster() {
+        let mut history = history();
+        history.features[0].input_class = Some("moAmbientLight_c".into());
+        let mut losses = Vec::new();
+        assign(
+            std::slice::from_mut(&mut history),
+            &[lane(&["Sketch", "Mirror", "Boss", "unmatched"])],
+            &HashMap::new(),
+            &mut losses,
+            Some(0),
+        );
+        assert_eq!(
+            history
+                .features
+                .iter()
+                .map(|feature| feature.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Sketch", "Mirror", "Boss", "unmatched"]
         );
         assert!(losses.is_empty());
     }

@@ -73,3 +73,15 @@ pub(crate) fn sldprt_with_body_and_display_payload(body: &[u8], display: &[u8]) 
     f.extend(make_block(0x41, "Contents/DisplayLists", display));
     f
 }
+
+/// Append a class declaration followed by one scene source binding per
+/// identifier (`sldprt.md` §8).
+pub(crate) fn class_with_sources(payload: &mut Vec<u8>, name: &str, sources: &[u32]) {
+    payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+    payload.extend_from_slice(&(u16::try_from(name.len()).expect("length fits u16")).to_le_bytes());
+    payload.extend_from_slice(name.as_bytes());
+    for source in sources {
+        payload.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
+        payload.extend_from_slice(&source.to_le_bytes());
+    }
+}

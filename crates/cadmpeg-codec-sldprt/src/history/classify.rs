@@ -241,21 +241,6 @@ fn reserved_feature_tree_node_role(
     }
 }
 
-/// The role of a node that models nothing, with the scene class that the
-/// source identifier of a classless node carries.
-pub(crate) fn scene_feature_tree_node_role(
-    feature: &Feature,
-    history_features: &[Feature],
-    scene_classes: &HashMap<u32, String>,
-) -> Option<TreeNodeRole> {
-    feature_tree_node_role(feature, history_features).or_else(|| {
-        let source = feature
-            .source_value()
-            .filter(|_| classless_builtin_node(feature))?;
-        native_object_class(scene_classes.get(&source)?).tree_node()
-    })
-}
-
 pub(super) fn classless_builtin_node(feature: &Feature) -> bool {
     feature.input_class.is_none() && builtin_node_payload(feature)
 }

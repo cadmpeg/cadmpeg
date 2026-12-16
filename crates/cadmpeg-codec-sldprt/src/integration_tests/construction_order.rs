@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::tessellation::class_with_sources;
 use crate::SldprtCodec;
 
 #[test]
@@ -89,13 +90,13 @@ fn resolved_roster_reorders_siblings_and_retains_absorbed_sketch() {
 #[test]
 fn construction_roster_round_trip_keeps_native_history_digest() {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" id="0"/><Feature Name="Later" Type="Custom" id="9"/><Feature Name="Earlier" Type="Custom" id="8"/></Keywords>"#));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" id="0"/><Feature Name="Later" Type="Custom" id="10"/><Feature Name="Earlier" Type="Custom" id="9"/></Keywords>"#));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(&[
-            ("moFeature_c", "Earlier", 8),
-            ("moFeature_c", "Later", 9),
+            ("moFeature_c", "Earlier", 9),
+            ("moFeature_c", "Later", 10),
         ]),
     ));
     let decoded = SldprtCodec
@@ -171,42 +172,39 @@ fn names_and_order_losses(source: &[u8]) -> (Vec<String>, usize) {
 }
 
 #[test]
-fn sole_configuration_roster_orders_a_history_without_an_active_index() {
+fn sole_configuration_roster_orders_a_history_and_names_the_assumption() {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Feature Name="Later" Type="Custom" id="9"/><Feature Name="Earlier" Type="Custom" id="8"/></Keywords>"#));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Feature Name="Later" Type="Custom" id="10"/><Feature Name="Earlier" Type="Custom" id="9"/></Keywords>"#));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(&[
-            ("moFeature_c", "Earlier", 8),
-            ("moFeature_c", "Later", 9),
+            ("moFeature_c", "Earlier", 9),
+            ("moFeature_c", "Later", 10),
         ]),
     ));
     assert_eq!(
         names_and_order_losses(&source),
-        (vec!["Earlier".to_owned(), "Later".to_owned()], 0)
+        (vec!["Earlier".to_owned(), "Later".to_owned()], 1)
     );
 }
 
 #[test]
 fn scene_light_outside_the_roster_keeps_its_slot_without_loss() {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" id="0"/><Feature Name="Light A" Type="Light" id="40"/><Feature Name="Later" Type="Custom" id="9"/><Feature Name="Earlier" Type="Custom" id="8"/></Keywords>"#));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" id="0"/><Feature Name="Later" Type="Custom" id="10"/><Feature Name="Light A" Type="Light" id="40"/><Feature Name="Earlier" Type="Custom" id="9"/></Keywords>"#));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(&[
-            ("moFeature_c", "Earlier", 8),
-            ("moFeature_c", "Later", 9),
+            ("moFeature_c", "Earlier", 9),
+            ("moFeature_c", "Later", 10),
         ]),
     ));
-    let mut scene = vec![0xff, 0xff, 0x01, 0x00];
-    scene.extend_from_slice(&18u16.to_le_bytes());
-    scene.extend_from_slice(b"moDirectionLight_c");
-    scene.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x30, 0x40, 0, 0, 0, 0]);
-    scene.extend_from_slice(&40u32.to_le_bytes());
+    let mut scene = Vec::new();
+    class_with_sources(&mut scene, "moDirectionLight_c", &[40]);
     source.extend(make_block(0x42, "Contents/DisplayLists", &scene));
     let (names, losses) = names_and_order_losses(&source);
-    assert_eq!(names, ["Light A", "Earlier", "Later"]);
+    assert_eq!(names, ["Earlier", "Light A", "Later"]);
     assert_eq!(losses, 0);
 }
