@@ -2411,6 +2411,7 @@ mod tests {
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",
+                "design.hole-positions-witnessed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-direction-sense-assumed",
                 "design.extrude-sketch-empty",
