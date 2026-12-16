@@ -451,10 +451,10 @@ fn between_planes(
 /// The frame of the placed sketch `id`.
 fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
     let sketch = ir.design.sketches.iter().find(|sketch| &sketch.id == id)?;
-    match &sketch.plane {
-        cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) => plane.resolved.clone(),
-        _ => None,
-    }
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        return None;
+    };
+    plane.resolved.clone()
 }
 
 fn extrude(
@@ -757,14 +757,11 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
 /// The sketch `owner` owns, with sample points of its curves.
 fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
-    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    let frame = plane.resolved.clone()?;
-    profile_geometry(ir, &sketch.id, frame)
+    let frame = sketch_frame(ir, &sketch.id)?;
+    Some(profile_geometry(ir, &sketch.id, frame))
 }
 
-fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Option<Profile> {
+fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
     let mut points = Vec::new();
     let mut arcs = Vec::new();
     let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
@@ -812,12 +809,12 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Option<Prof
             _ => {}
         }
     }
-    Some(Profile {
+    Profile {
         id: id.clone(),
         frame,
         points,
         arcs,
-    })
+    }
 }
 
 /// The object of the first listed feature that can make or change a body:
@@ -898,7 +895,7 @@ pub(crate) fn project(
                     .collect::<Result<Vec<_>, _>>()?;
                 let geometry = sketches
                     .iter()
-                    .filter_map(|id| profile_geometry(ir, id, sketch_frame(ir, id)?))
+                    .filter_map(|id| Some(profile_geometry(ir, id, sketch_frame(ir, id)?)))
                     .collect::<Vec<_>>();
                 let operation = extrude(cluster, types, &object, end, cut, &sketches, &geometry)?;
                 if matches!(&operation, FeatureOperation::Extrude(extrude)
