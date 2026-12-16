@@ -1927,19 +1927,25 @@ const VERTEX_POINT_SENTINEL: [u8; 4] = (-12345_i32).to_le_bytes();
 
 /// The model position, in metres, that the point reference of an up-to-vertex
 /// end spec stores between its start at `child` and `end`: after the first
-/// run of two or more sentinel words, a zero u32, a nonzero version u32, as
-/// many zero u32 words as the run holds, and three f64 coordinates.
+/// run of two or more sentinel words, a zero u32, a nonzero schema version
+/// u32, as many zero u32 words as the run holds, and three f64 coordinates.
 fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
     use crate::layout::extrusion_vertex_point_tail as tail;
     let end = end.min(payload.len());
-    let first = child + memchr::memmem::find(payload.get(child..end)?, &VERTEX_POINT_SENTINEL)?;
-    let words = payload[first..end]
-        .chunks_exact(VERTEX_POINT_SENTINEL.len())
-        .take_while(|word| *word == VERTEX_POINT_SENTINEL)
-        .count();
-    let run_end = first + 4 * words;
-    if words < 2
-        || View::u32_le_at(payload, run_end + tail::ZERO_WORD) != Some(tail::ZERO_WORD_VALUE)
+    let mut first = child;
+    let (run_end, words) = loop {
+        first += memchr::memmem::find(payload.get(first..end)?, &VERTEX_POINT_SENTINEL)?;
+        let words = payload[first..end]
+            .chunks_exact(VERTEX_POINT_SENTINEL.len())
+            .take_while(|word| *word == VERTEX_POINT_SENTINEL)
+            .count();
+        let run_end = first + 4 * words;
+        if words >= 2 {
+            break (run_end, words);
+        }
+        first = run_end;
+    };
+    if View::u32_le_at(payload, run_end + tail::ZERO_WORD) != Some(tail::ZERO_WORD_VALUE)
         || View::u32_le_at(payload, run_end + tail::VERSION).is_none_or(|version| version == 0)
     {
         return None;
