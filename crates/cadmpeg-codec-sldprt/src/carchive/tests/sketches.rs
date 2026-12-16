@@ -374,11 +374,16 @@ fn a_text_that_refers_back_to_a_format_records_that_format() {
     assert_eq!(referring.format, first.format);
 }
 
-#[test]
-fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
+/// A compressed body (spec §2.3) of the payload `x`.
+fn path_body() -> Vec<u8> {
+    path_body_of(b"x", flate2::Compression::default())
+}
+
+/// A compressed body (spec §2.3) of `payload`, packed at `level`.
+fn path_body_of(payload: &[u8], level: flate2::Compression) -> Vec<u8> {
     use std::io::Write;
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(b"x").expect("encode");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
+    encoder.write_all(payload).expect("encode");
     let compressed = encoder.finish().expect("finish");
     let b = 24_usize.checked_add(compressed.len()).expect("length");
     let mut body = vec![0];
@@ -386,36 +391,130 @@ fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
     body.push(0);
     body.extend_from_slice(&u32::try_from(b).expect("b fits u32").to_le_bytes());
     body.extend_from_slice(&[0; 16]);
-    put_u32(&mut body, 1);
+    put_u32(
+        &mut body,
+        u32::try_from(payload.len()).expect("payload fits u32"),
+    );
     put_u32(
         &mut body,
         u32::try_from(compressed.len()).expect("cl fits u32"),
     );
     body.extend_from_slice(&compressed);
+    body
+}
+
+/// A text on a path up to its path's geometry block: the text head, a
+/// back-reference to the path, then `gap`.
+fn path_text_head(gap: &[u8]) -> Vec<u8> {
+    let mut bytes = text_head(0);
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&[5, 0]);
+    bytes.extend_from_slice(gap);
+    bytes
+}
+
+/// Reads `bytes` as one `moDimText_c` and asserts that it ends on a path at
+/// the end of `bytes`.
+fn assert_path_text(bytes: &[u8], case: &str) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect(case);
+    assert_eq!(reader.p, bytes.len(), "{case}");
+    assert!(
+        matches!(reader.texts.as_slice(), [text] if text.on_path),
+        "{case}"
+    );
+}
+
+#[test]
+fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
     // A line reference's u32 0, and bytes the path's references hold past
     // what their reader reads.
     for gap in [0, 4, 300] {
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-        let mut bytes = text_head(0);
-        bytes.extend(text_after_characters());
-        bytes.extend_from_slice(&[5, 0]);
         let fill = if gap > 4 { 7 } else { 0 };
-        bytes.extend(std::iter::repeat_n(fill, gap));
+        let mut bytes = path_text_head(&vec![fill; gap]);
         put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         bytes.extend_from_slice(&[0; 9]);
-        bytes.extend_from_slice(&body);
+        bytes.extend(path_body());
         bytes.extend_from_slice(&TEXT);
         bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-        let mut reader = reader_over(&ctx, &bytes);
-        super::super::rules::sketch::dimtext(&mut reader).expect("text on a path");
-        assert_eq!(reader.p, bytes.len(), "gap {gap}");
-        assert!(
-            matches!(reader.texts.as_slice(), [text] if text.on_path),
-            "gap {gap}"
-        );
+        assert_path_text(&bytes, &format!("gap {gap}"));
     }
+}
+
+#[test]
+fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
+    // The six f64 open with bytes that read as a body header; the line form
+    // places the body after them.
+    let mut frame = vec![0, 20, 0, 0, 0, 0, 15, 0, 0, 0];
+    frame.resize(6 * 8, 0x3f);
+    let mut bytes = path_text_head(&frame);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend(path_body());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    assert_path_text(&bytes, "a header inside the frame");
+}
+
+#[test]
+fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
+    // A body whose size has a low byte of `0x81`: the header's first two
+    // bytes read as a tag of class index 256.
+    let body = (1..400)
+        .map(|len| path_body_of(&vec![b'x'; len], flate2::Compression::none()))
+        .find(|body| body[1] == 0x81)
+        .expect("a payload length gives a size low byte of 0x81");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = path_text_head(&[0xee; 300]);
+    put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend(body);
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    reader
+        .known
+        .insert(256, std::sync::Arc::from("utCharFormat_c"));
+    super::super::rules::sketch::dimtext(&mut reader).expect("text on an arc-like path");
+    assert_eq!(reader.p, bytes.len());
+    assert!(matches!(reader.texts.as_slice(), [text] if text.on_path));
+    let [assumption] = reader.layout_assumptions.as_slice() else {
+        panic!("one layout assumption: {:?}", reader.layout_assumptions)
+    };
+    assert!(assumption.starts_with("text path:"), "{assumption}");
+}
+
+#[test]
+fn a_path_body_search_stops_at_the_next_class_tag() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    // No body before the next object's declaration; a later object's body
+    // after it is not the path's.
+    let mut bytes = path_text_head(&[0xee; 100]);
+    bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    bytes.extend_from_slice(
+        &u16::try_from("moDimText_c".len())
+            .expect("fits")
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(b"moDimText_c");
+    bytes.extend_from_slice(&[0xee; 20]);
+    bytes.extend(path_body());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    let stop = super::super::rules::sketch::dimtext(&mut reader)
+        .expect_err("no body before the next class tag");
+    assert!(
+        format!("{stop:?}").contains("text path: no body"),
+        "{stop:?}"
+    );
+    assert!(reader.texts.is_empty());
 }
 
 /// The text `A` as a Unicode `CString`.
