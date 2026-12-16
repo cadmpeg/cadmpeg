@@ -42,7 +42,7 @@ pub(crate) fn charge(
             }
             if held_bodies
                 .iter()
-                .any(|body| body.role == Role::Result && &body.feature == feature)
+                .any(|body| matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature)
             {
                 let Ok(state) = ir.resolved_evaluation_state(
                     &evaluation.id,

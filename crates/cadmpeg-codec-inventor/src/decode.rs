@@ -1018,6 +1018,7 @@ fn decode_container<'a>(
                     carrier,
                     &history_read,
                     &crate::feature::history_states::Inputs {
+                        results: &results,
                         features: &feature_inventory.features,
                         nodes: Nodes {
                             nodes,

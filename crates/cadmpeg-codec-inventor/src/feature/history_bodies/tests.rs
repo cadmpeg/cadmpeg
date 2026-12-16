@@ -615,3 +615,26 @@ fn naming_bound_result_requires_one_live_body() {
     result_requests(&records, &index, &mut requested, &mut outcome);
     assert!(requested.is_empty());
 }
+
+#[test]
+fn stored_result_key_selects_a_body_in_a_multiple_body_state() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let mut records = vec![record("extrude", "result", None, None)];
+    records[0].body_key = Some(10);
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9, 10],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].key, 10);
+    assert_eq!(requested[0].role, Role::LinkedResult);
+    requested.clear();
+    records[0].body_key = Some(11);
+    index.states[0].body_keys = vec![9];
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert!(requested.is_empty());
+}

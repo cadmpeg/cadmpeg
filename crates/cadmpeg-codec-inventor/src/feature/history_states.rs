@@ -583,6 +583,8 @@ cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
+    /// Stored result collections of the projected features.
+    pub(crate) results: &'a [super::result::FeatureResult],
     /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
     /// History nodes, and the operation records keyed by their record id.
@@ -659,6 +661,9 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             )
         })
         .collect::<HashMap<_, _>>();
+    let results = cadmpeg_core::decode::unique_index(
+        inputs.results.iter().map(|result| (&result.output_of, result)),
+    );
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
         let native = node.record.as_str();
@@ -680,7 +685,17 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 })
                 .map(|(_, output)| output.id()),
             ),
-            _ => (Check::None, None),
+            _ => (
+                Check::None,
+                results
+                    .get(&node.id)
+                    .copied()
+                    .flatten()
+                    .and_then(|result| match result.bodies.as_slice() {
+                        [wrapper] => Some(wrapper.as_str().to_owned()),
+                        _ => None,
+                    }),
+            ),
         };
         let link = wrapper
             .as_deref()
@@ -737,6 +752,7 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
+        record.body_key = key;
         return record;
     }
     let Some(key) = key else {

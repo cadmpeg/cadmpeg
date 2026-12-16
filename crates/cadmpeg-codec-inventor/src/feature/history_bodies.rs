@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{
-    Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
+    creates_body, Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
 };
 use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
@@ -59,6 +59,8 @@ pub(crate) enum Role {
     Split,
     /// The sole body of a naming-bound feature state.
     Result,
+    /// The stored result wrapper selects the body key.
+    LinkedResult,
 }
 
 /// One body to extract.
@@ -206,7 +208,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
         };
         let ordinal = match role {
             Role::Split => state.state_before,
-            Role::Base | Role::Result => Some(after.ordinal),
+            Role::Base | Role::Result | Role::LinkedResult => Some(after.ordinal),
         };
         let Some(ordinal) = ordinal else {
             continue;
@@ -231,7 +233,7 @@ fn result_requests(
     outcome: &mut Outcome,
 ) {
     for (record, row) in records.iter().enumerate() {
-        if row.binding != Binding::Bound || row.body_key.is_some() {
+        if row.binding != Binding::Bound || creates_body(&row.kind) || row.kind == SPLIT_TAG {
             continue;
         }
         let Some(after) = row.state_after else {
@@ -243,16 +245,21 @@ fn result_requests(
         else {
             continue;
         };
-        let [key] = state.body_keys.as_slice() else {
-            continue;
+        let (key, role) = match row.body_key {
+            Some(key) if state.body_keys.binary_search(&key).is_ok() => (key, Role::LinkedResult),
+            Some(_) => continue,
+            None => match state.body_keys.as_slice() {
+                [key] => (*key, Role::Result),
+                _ => continue,
+            },
         };
         requested.push(Want {
             index: requested.len(),
             record,
             ordinal: after.ordinal,
             state_id: after.state_id,
-            key: *key,
-            role: Role::Result,
+            key,
+            role,
         });
         outcome.requested += 1;
     }

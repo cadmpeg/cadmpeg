@@ -686,6 +686,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         operations.insert(feature.id(), extrude_record());
     }
     let inputs = |wrapper_links| Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -743,6 +744,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -785,6 +787,7 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let records = join(
         &index(),
         &Inputs {
+            results: &[],
             features: &features,
             nodes: Nodes {
                 nodes: &model,
@@ -805,6 +808,7 @@ fn a_validated_arena_refuses_a_forged_record() {
     let features = [source(1, 5, &[])];
     let model = [node(&features[0], "Extrude")];
     let inputs = Inputs {
+        results: &[],
         features: &features,
         nodes: Nodes {
             nodes: &model,
@@ -941,4 +945,38 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         bodies: crate::feature::history_bodies::Built::default(),
     })
     .is_empty());
+}
+
+#[test]
+fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
+    let feature = source(1, 6, &[]);
+    let wrappers = [wrapper_property(10)];
+    let links = [link(20, 7)];
+    let joins = [wrapper_link(&wrappers[0], &links[0])];
+    let model = [node(&feature, "Extrude")];
+    let operations = BTreeMap::from([(feature.id(), extrude_record())]);
+    let results = [crate::feature::result::FeatureResult::new(
+        &feature.identity,
+        vec![cadmpeg_core::text::NonBlankString::new(wrappers[0].id()).unwrap()],
+        wrappers[0].id(),
+    )
+    .unwrap()
+    .unwrap()];
+    let features = [feature];
+    let records = join(
+        &index(),
+        &Inputs {
+            results: &results,
+            features: &features,
+            nodes: Nodes {
+                nodes: &model,
+                operations: &operations,
+            },
+            kernel_links: &links,
+            wrapper_links: &joins,
+            properties: &wrappers,
+        },
+    );
+    assert_eq!(records[0].binding, Binding::Bound);
+    assert_eq!(records[0].body_key, Some(7));
 }
