@@ -34,7 +34,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{double_value, key_point_extent, ref_axis};
+use crate::layout::{double_value, key_point_extent, multi_profile_slots, ref_axis};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -53,7 +53,6 @@ pub(crate) const SIDE_AFTER_NAME: usize = 128;
 /// The extent kind and side of a hole (§7.2).
 pub(crate) const KIND_AFTER_NAME_HOLE: usize = 208;
 pub(crate) const SIDE_AFTER_NAME_HOLE: usize = 236;
-const PROFILE_SIDE_AFTER_NAME: usize = 156;
 const DEPTH_AFTER_NAME: usize = 184;
 const AXIS_AFTER_NAME: usize = 184;
 const ANGLE_AFTER_NAME: usize = 212;
@@ -325,13 +324,13 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
-    if profiles.len() > 1 && slot(object, end, PROFILE_SIDE_AFTER_NAME)? != 0 {
+    if profiles.len() > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
         double_slot(
             cluster,
             types,
             object,
             end,
-            PROFILE_SIDE_AFTER_NAME,
+            multi_profile_slots::PROFILE_SIDE,
             "profile side",
         )?;
     }
