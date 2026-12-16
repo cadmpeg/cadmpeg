@@ -279,6 +279,7 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
         stated: Some(statement),
         driving: true,
         value: None,
+        class: None,
     };
     let named = [
         (
