@@ -250,3 +250,34 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
         assert!(delta.removed.is_empty());
     }
 }
+
+#[test]
+fn revisions_linear_two_pointer_changes_match_unordered_last_write_wins() {
+    let before: Revisions = [(5, 50), (1, 10), (3, 30), (1, 11)].into_iter().collect();
+    let current: Revisions = [(9, 90), (3, 31), (1, 11), (7, 70), (3, 32)]
+        .into_iter()
+        .collect();
+    let head: Revisions = [(1, 11), (3, 32), (12, 120)].into_iter().collect();
+
+    assert_eq!(before.len(), 3);
+    assert_eq!(current.len(), 4);
+
+    let (changed, historical) = current.changes(Some(&before), Some(&head));
+    for slot in [3, 7, 9] {
+        assert!(changed.contains(slot), "expected slot {slot} changed");
+    }
+    assert!(!changed.contains(1));
+    assert!(!changed.contains(5));
+    for slot in [7, 9] {
+        assert!(historical.contains(slot), "expected slot {slot} historical");
+    }
+    assert!(!historical.contains(1));
+    assert!(!historical.contains(3));
+    assert!(!historical.contains(12));
+
+    let (all_changed, all_historical) = current.changes(None, None);
+    for slot in [1, 3, 7, 9] {
+        assert!(all_changed.contains(slot));
+        assert!(all_historical.contains(slot));
+    }
+}
