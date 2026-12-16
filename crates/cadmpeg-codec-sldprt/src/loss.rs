@@ -722,10 +722,15 @@ pub(crate) enum SldprtLossCode {
     /// A body outside the current state has no resolved configuration
     /// evaluation and is retained as an unproduced scope body.
     DesignConfigurationBodyUnplaced,
-    /// Configurations that are not active state no suppression of their
-    /// own: the decoder reads one suppression per feature, from the feature
-    /// tree, which every configuration shares (DI-110).
+    /// The suppression of a feature in a configuration is not read: the
+    /// configuration has no lane, the lane holds no feature object of the
+    /// feature, or the object's block holds an input written in place or a
+    /// flag other than `0` or `1` (DI-110). The feature keeps its suppression
+    /// from the feature tree there.
     DesignConfigurationSuppressionUnread,
+    /// A feature that the feature tree states suppressed has the flag `0` in a
+    /// configuration's lane. The feature keeps the feature tree's suppression.
+    DesignSuppressionLaneDisagreement,
     /// Features whose definition or sketch is not stated as the lane of a
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
@@ -1175,6 +1180,7 @@ impl SldprtLossCode {
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
             Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
+            Self::DesignSuppressionLaneDisagreement => "design.suppression-lane-disagreement",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
             Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
@@ -1481,6 +1487,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1646,6 +1653,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -2308,6 +2316,7 @@ mod tests {
                 "design.configuration-state-unplaced",
                 "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
+                "design.suppression-lane-disagreement",
                 "design.configuration-definition-unstated",
                 "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",

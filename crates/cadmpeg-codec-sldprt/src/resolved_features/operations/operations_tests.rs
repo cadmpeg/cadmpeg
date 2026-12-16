@@ -246,7 +246,7 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
-    // An older schema stores u64(1) in the field before the final token.
+    // The u16 at +30 is the suppression flag of the lane's configuration.
     lane.native_payload[trailer + 30] = 1;
     assert_eq!(
         feature_inline_operation_fields(&lane, &name),

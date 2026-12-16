@@ -81,6 +81,11 @@ const FOLDER_FLAG: u16 = 1;
 /// The i32 `-1` that the tail of a handle block after a vertex reference can start with.
 const END_HANDLE_MINUS_ONE: [u8; 4] = [0xff; 4];
 
+/// The twelve bytes after the inputs of a feature that the lane's
+/// configuration suppresses: a u32 `0`, the suppression flag `1`, a u16 `0`
+/// and a u32 `0` (`sldprt.md` §2.3).
+const SUPPRESSED_HEAD: [u8; 12] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+
 /// The length of the handle block that stands at `at` between a vertex reference of a plane by references and the
 /// object of the next reference: the block, its optional i32 `-1`, its zero bytes and its f64. `None` when no such
 /// block stands there or no object follows it.
@@ -1780,7 +1785,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 })
             {
                 12
-            } else if reader.eq(reader.p, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+            } else if reader.eq(reader.p, &SUPPRESSED_HEAD)
                 && tailat(reader, reader.p + 12 + 35)?.is_some()
             {
                 if EXTRUDE.contains(&class) {

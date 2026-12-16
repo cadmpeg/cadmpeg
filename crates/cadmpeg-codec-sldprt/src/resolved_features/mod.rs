@@ -164,6 +164,8 @@ pub(crate) mod terminations;
 
 pub(crate) mod walked_patterns;
 
+pub(crate) mod suppression;
+
 pub(crate) mod sweeps;
 
 mod grid;
