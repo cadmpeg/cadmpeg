@@ -2726,18 +2726,98 @@ const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
 /// token of its plane-data object in the shorter form (`sldprt.md` §2).
 const PLANE_DATA_TOKEN_ZEROS: usize = 6;
 
-pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
-    const TOKEN: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
-    let mut unique = None;
-    for offset in memchr::memmem::find_iter(payload, TOKEN) {
-        let body = offset + TOKEN.len();
-        let frame = fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)?;
-        if unique.is_some_and(|existing| existing != frame) {
-            return None;
-        }
-        unique = Some(frame);
+/// The class whose objects store the frame of the face that a profile lies
+/// on (`sldprt.md` §2).
+const FACE_PLANE_DATA_CLASS: &str = "moFaceRefPlnData_c";
+
+/// The frame of the face that a profile lies on, as the profile object's
+/// `moFaceRefPlnData_c` objects store it, and whether the decoder takes a
+/// class token that the archive walk does not name as that class (open item
+/// EV-130).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FacePlane {
+    pub(super) frame: PlaneFrame,
+    pub(super) class_assumed: bool,
+}
+
+/// The face frame that the `moFaceRefPlnData_c` objects of a profile object
+/// store (`sldprt.md` §2). An object is written as the class declaration or
+/// as a class token behind six zero bytes, and its body follows at once.
+/// `tags` names the class of each map index that the archive walk of the lane
+/// read. A token is the class where `tags` gives its index that class. Where
+/// `tags` is absent or gives the class no index, the walk read no declaration
+/// of the class, so the class has an index above every index the walk read:
+/// such a token is taken for the class, with `class_assumed`. The named
+/// objects must store one frame, and an invalid declared body gives none; the
+/// tokens taken for the class apply only where no object is named.
+pub(super) fn profile_face_plane_frame(
+    payload: &[u8],
+    tags: Option<&HashMap<u16, String>>,
+) -> Option<FacePlane> {
+    const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    let class_index = tags.and_then(|tags| {
+        tags.iter()
+            .filter(|(_, class)| class.as_str() == FACE_PLANE_DATA_CLASS)
+            .map(|(index, _)| *index)
+            .min()
+    });
+    let highest_read = tags.and_then(|tags| tags.keys().max().copied());
+    let mut named = Vec::new();
+    for offset in memchr::memmem::find_iter(payload, DECLARATION) {
+        named.push(face_plane_data_frame(
+            payload.get(offset + DECLARATION.len()..)?,
+        )?);
     }
-    unique
+    let mut unnamed = Vec::new();
+    for body in PLANE_DATA_TOKEN_ZEROS + 2..payload.len() {
+        let token_at = body - 2;
+        if payload[token_at - PLANE_DATA_TOKEN_ZEROS..token_at] != [0; PLANE_DATA_TOKEN_ZEROS] {
+            continue;
+        }
+        let Some(token) = View::u16_le_at(payload, token_at) else {
+            continue;
+        };
+        if token == u16::MAX || token & 0x8000 == 0 {
+            continue;
+        }
+        let index = token & 0x7fff;
+        let unread = class_index.is_none() && highest_read.is_none_or(|highest| index > highest);
+        let list = if class_index == Some(index) {
+            &mut named
+        } else if unread {
+            &mut unnamed
+        } else {
+            continue;
+        };
+        if let Some(frame) = face_plane_data_frame(&payload[body..]) {
+            list.push(frame);
+        }
+    }
+    let one = |frames: &[PlaneFrame]| {
+        let (first, rest) = frames.split_first()?;
+        rest.iter().all(|frame| frame == first).then_some(*first)
+    };
+    if named.is_empty() {
+        one(&unnamed).map(|frame| FacePlane {
+            frame,
+            class_assumed: true,
+        })
+    } else {
+        one(&named).map(|frame| FacePlane {
+            frame,
+            class_assumed: false,
+        })
+    }
+}
+
+/// The frame of a `moFaceRefPlnData_c` body (`sldprt.md` §2): flag byte `1`
+/// opens the 121-byte matrix frame and flag byte `0` the 81-byte frame.
+fn face_plane_data_frame(body: &[u8]) -> Option<PlaneFrame> {
+    match body.get(data_head::FLAG)? {
+        1 => matrix_reference_plane_frame(body.get(..matrix_plane::LEN)?),
+        0 => minimal_reference_plane_frame(body.get(..minimal_plane::LEN)?),
+        _ => None,
+    }
 }
 
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
@@ -2859,13 +2939,7 @@ fn constraint_reference_plane_frame(
                 payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
             )
         }
-        "moFaceRefPlnData_c" => {
-            fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?).or_else(|| {
-                minimal_reference_plane_frame(
-                    payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
-                )
-            })
-        }
+        FACE_PLANE_DATA_CLASS => face_plane_data_frame(payload.get(body..)?),
         _ => None,
     }
 }

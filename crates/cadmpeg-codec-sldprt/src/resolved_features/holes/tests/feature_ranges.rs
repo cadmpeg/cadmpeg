@@ -41,7 +41,7 @@ fn own_principal_component_record_names_the_profile_plane() {
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{
         feature_input_sketch_frame, feature_input_support_frame_with_cache,
-        principal_profile_frame, reference_support_frame,
+        principal_profile_frame, reference_support_frame, LaneWalk,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
@@ -110,7 +110,7 @@ fn own_principal_component_record_names_the_profile_plane() {
                     &payload,
                     &frames,
                     &index,
-                    &[],
+                    LaneWalk::default(),
                     [context, start, payload.len()],
                 )
                 .map(|support| support.binding),
@@ -324,7 +324,9 @@ fn support_frame_records_a_principal_top_reference() {
         principal_sketch_frame, CompactReferencePlaneIndex,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, SupportFrame};
+    use crate::resolved_features::holes::{
+        feature_input_support_frame_with_cache, LaneWalk, SupportFrame,
+    };
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -349,7 +351,7 @@ fn support_frame_records_a_principal_top_reference() {
                 &payload,
                 &frames,
                 &index,
-                &[],
+                LaneWalk::default(),
                 [0, 0, payload.len()],
             ),
             Some(SupportFrame {
@@ -370,7 +372,7 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::holes::feature_input_support_frame_with_cache;
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -388,7 +390,7 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [context, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding))
@@ -411,7 +413,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{
-        feature_input_support_frame_with_cache, principal_profile_frame,
+        feature_input_support_frame_with_cache, principal_profile_frame, LaneWalk,
     };
     use std::collections::HashMap;
 
@@ -462,7 +464,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [0, start, declared_only_end],
         )
         .map(|support| (support.frame, support.binding));
@@ -472,7 +474,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [0, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding));
@@ -555,6 +557,92 @@ fn picture_object_does_not_end_the_support_interval() {
     assert!(!ranges.contains_key("picture"));
 }
 
+/// A `moFaceRefPlnData_c` body with flag `1` (`sldprt.md` §2) for the face
+/// `y = 20` mm: the origin `(0, 0.02, 0)` m, the normal `(0, 1, 0)`, the flag
+/// and the row-major matrix whose columns are the u-axis `(1, 0, 0)`, the
+/// v-axis `(0, 0, -1)` and the normal.
+fn face_plane_body() -> Vec<u8> {
+    use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
+    let mut body = vec![0; matrix_plane::LEN];
+    for (offset, values) in [
+        (matrix_plane::ORIGIN, [0.0_f64, 0.02, 0.0]),
+        (matrix_plane::NORMAL, [0.0, 1.0, 0.0]),
+        (matrix_plane::BASIS_MATRIX, [1.0, 0.0, 0.0]),
+        (matrix_plane::BASIS_MATRIX + 24, [0.0, 0.0, 1.0]),
+        (matrix_plane::BASIS_MATRIX + 48, [0.0, -1.0, 0.0]),
+    ] {
+        for (index, value) in values.into_iter().enumerate() {
+            let at = offset + index * 8;
+            body[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    body[matrix_plane::FRAME_MARKER] = 1;
+    body
+}
+
+/// A face-plane data object written as a class token places a profile whose
+/// own object holds no plane record. The frame is stored where the walk names
+/// the token's class, and assumed where the walk read no class map.
+#[test]
+fn profile_face_frame_from_a_class_token() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    const INDEX: u16 = 0x0123;
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    payload.extend([0; 6]);
+    payload.extend((0x8000 | INDEX).to_le_bytes());
+    payload.extend(face_plane_body());
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let face = (
+        Point3::new(0.0, 20.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let bind = |tags| {
+        feature_input_support_frame_with_cache(
+            None,
+            &payload,
+            &frames,
+            &index,
+            LaneWalk {
+                pointers: &[],
+                tags,
+            },
+            [0, start, payload.len()],
+        )
+        .map(|support| (support.frame, support.binding))
+    };
+    let named = HashMap::from([(INDEX, "moFaceRefPlnData_c".to_owned())]);
+    assert_eq!(bind(Some(&named)), Some((face, PlaneBinding::Stored)));
+    assert_eq!(bind(None), Some((face, PlaneBinding::FaceClassAssumed)));
+    let other = HashMap::from([
+        (INDEX, "moFixedRefPlnData_c".to_owned()),
+        (0x0200, "moFaceRefPlnData_c".to_owned()),
+    ]);
+    assert_eq!(
+        bind(Some(&other)),
+        Some((
+            principal_sketch_frame(PrincipalPlane::Front),
+            PlaneBinding::Borrowed { own_records: false }
+        ))
+    );
+}
+
 #[test]
 fn profile_face_frame_overrides_inherited_front_reference() {
     use crate::classification::PrincipalPlane;
@@ -570,11 +658,7 @@ fn profile_face_frame_overrides_inherited_front_reference() {
     let start = payload.len();
     payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
     let body = payload.len();
-    payload.resize(body + 97, 0);
-    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload[body + 48] = 1;
+    payload.extend(face_plane_body());
     let frames = HashMap::from([(
         2,
         SketchPlaneFrame::from_frame(
@@ -618,12 +702,7 @@ fn profile_face_frame_yields_to_a_plane_record_of_the_profile() {
     let start = super::profile_reference_plane_payload(false).len();
     let mut payload = super::profile_reference_plane_payload(true);
     payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
-    let body = payload.len();
-    payload.resize(body + 97, 0);
-    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload[body + 48] = 1;
+    payload.extend(face_plane_body());
     let frames = HashMap::from([(
         2,
         SketchPlaneFrame::from_frame(

@@ -667,6 +667,10 @@ pub(crate) enum PlaneBinding {
     /// profile's principal-plane component records `principal_profile_frame`
     /// does not bind, or that a sketch block definition holds.
     FrontFallback,
+    /// The face frame of a plane-data object of the profile's own object that
+    /// is written as a class token where the archive walk read no declaration
+    /// of `moFaceRefPlnData_c`, taken as an object of that class (EV-130).
+    FaceClassAssumed,
 }
 
 /// The binding route of each profile sketch whose route is not
@@ -751,6 +755,7 @@ impl PlaneBindings {
         let mut borrowed_over_own = PlaneGroups::default();
         let mut lane_frame = PlaneGroups::default();
         let mut front_fallback = crate::loss::NamedCount::default();
+        let mut face_class = PlaneGroups::default();
         for sketch in sketches {
             let Some(placement) = sketch
                 .resolved_placement()
@@ -769,6 +774,7 @@ impl PlaneBindings {
                 }
                 Some(PlaneBinding::LaneFrame) => lane_frame.push(placement, name),
                 Some(PlaneBinding::FrontFallback) => front_fallback.push(name),
+                Some(PlaneBinding::FaceClassAssumed) => face_class.push(placement, name),
                 _ => {}
             }
         }
@@ -820,11 +826,21 @@ impl PlaneBindings {
                 front_fallback.count(),
             ));
         }
+        if face_class.count() > 0 {
+            routes.push(format!(
+                "{} take the face frame of a plane-data object of their own object that is \
+                 written as a class token, where the archive walk of their lane read no \
+                 declaration of `moFaceRefPlnData_c`; the decoder takes the token for that \
+                 class, open item EV-130 ({face_class})",
+                face_class.count(),
+            ));
+        }
         let total = borrowed.count()
             + borrowed_over_own.count()
             + top_reference.count()
             + lane_frame.count()
-            + front_fallback.count();
+            + front_fallback.count()
+            + face_class.count();
         (total > 0).then(|| {
             crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
                 "{total} profile sketch(es) lie on a plane the decoder assumes \

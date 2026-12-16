@@ -788,7 +788,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 &lane.native_payload,
                 plane_frames,
                 plane_index,
-                input_lanes.context.sketch_planes(lane),
+                input_lanes.context.walk(lane),
                 [context_start, start, end],
             )
             else {
@@ -1937,9 +1937,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    context_start,
-                    start,
-                    end,
+                    cached_context.walk(lane).tags,
+                    [context_start, start, end],
                 )
             } else {
                 super::holes::feature_input_support_frame_with_cache(
@@ -1947,7 +1946,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     plane_frames,
                     plane_index,
-                    cached_context.sketch_planes(lane),
+                    cached_context.walk(lane),
                     [context_start, start, end],
                 )
             }
