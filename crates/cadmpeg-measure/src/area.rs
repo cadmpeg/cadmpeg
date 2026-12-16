@@ -813,7 +813,7 @@ pub(crate) fn region_area(
             chart,
             Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
         ) || chart.elliptic())
-            && resolved.net_shift[0] != 0
+            && resolved.net_shift != [0, 0]
             || !shape.integral_exact
         {
             loop_integral(eval, chart, resolved, region.base, scale)?

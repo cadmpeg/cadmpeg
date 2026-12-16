@@ -195,3 +195,264 @@ fn state_faces_checkpoint_chunks_match_visit_topologies() {
     assert_eq!(parallel, serial);
     assert_eq!(parallel.len(), state_count);
 }
+
+#[test]
+fn parallel_body_recipe_and_edge_identity_match_serial() {
+    use crate::history::binding_histories::BindingHistories;
+    use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
+    use crate::history::selection::bind_edge_identity_history;
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use crate::records::topology::body_recipe::{
+        DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+        DesignOperandOwner,
+    };
+    use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
+    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_ir::ids::FaceId;
+    use std::collections::{HashMap, HashSet};
+
+    let candidate = FaceId::mint("f3d:brep:entity#10").expect("identity grammar");
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let make_body_topo = |edge_base: i64| AsmHistoricalTopology {
+        bodies: vec![1, 4],
+        regions: vec![2, 5],
+        shells: vec![3, 6],
+        faces: vec![10, 11, 12, 20],
+        edges: vec![edge_base, edge_base + 2],
+        surfaces: vec![100, 101, 102, 200],
+        body_regions: vec![relation(1, vec![2]), relation(4, vec![5])],
+        region_shells: vec![relation(2, vec![3]), relation(5, vec![6])],
+        shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])],
+        shell_wire_edges: vec![relation(3, Vec::new()), relation(6, Vec::new())],
+        shell_free_vertices: vec![relation(3, Vec::new()), relation(6, Vec::new())],
+        face_loops: vec![
+            relation(10, Vec::new()),
+            relation(11, Vec::new()),
+            relation(12, Vec::new()),
+            relation(20, Vec::new()),
+        ],
+        face_surfaces: vec![
+            AsmHistoricalCarrierBinding {
+                entity: 10,
+                carrier: 100,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 11,
+                carrier: 101,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 12,
+                carrier: 102,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 20,
+                carrier: 200,
+            },
+        ],
+        ..AsmHistoricalTopology::default()
+    };
+
+    let mut histories = Vec::new();
+    let mut recipe_scopes = Vec::new();
+    let mut recipe_operands = Vec::new();
+    let mut edge_scopes = Vec::new();
+    let mut edge_operands = Vec::new();
+    let mut scope_histories = HashMap::new();
+
+    for index in 0..4_u32 {
+        let base_state = i64::from(index) * 10 + 1;
+        let prev_id = base_state;
+        let curr_id = base_state + 1;
+        let edge_base = i64::from(index) * 10 + 17;
+        let hist_id = format!("f3d:Breps.BlobParts/BREP.{index}");
+        let make_state = |state_id: i64, topology: AsmHistoricalTopology, next_ref| {
+            (
+                AsmDeltaState {
+                    id: format!("{hist_id}:asm-delta-state#{state_id}"),
+                    parent: hist_id.clone(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(topology),
+                Vec::new(),
+            )
+        };
+        let previous = make_state(prev_id, make_body_topo(edge_base), None);
+        let current = make_state(curr_id, make_body_topo(edge_base), Some(prev_id));
+        histories.push(crate::test_support::history::history(
+            hist_id.clone(),
+            0,
+            None,
+            false,
+            vec![current, previous],
+        ));
+
+        let scope_idx = 10 + index * 20;
+        let mut r_scope = DesignParameterScope::empty(
+            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{scope_idx}"),
+            DesignFeatureKind::Extrude,
+            scope_idx,
+        );
+        r_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(curr_id);
+            })
+            .unwrap();
+        scope_histories.insert(r_scope.id.clone(), hist_id.clone());
+        recipe_scopes.push(r_scope);
+
+        recipe_operands.push(
+            DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+                id: format!(
+                    "f3d:Design/BulkStream.dat:design-body-recipe-operand#{}",
+                    scope_idx + 1
+                ),
+                scope_record_index: scope_idx,
+                owner: DesignOperandOwner::Group {
+                    group_record_index: scope_idx + 10,
+                    group_member_ordinal: 0,
+                },
+                record_index: scope_idx + 1,
+                byte_offset: 0,
+                class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned())
+                    .unwrap(),
+                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                    "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
+                )
+                .unwrap(),
+                asset_id_offset: 56,
+                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                    "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
+                )
+                .unwrap(),
+                context_id_offset: 132,
+                selector_tail: None,
+                references: vec![DesignBodyRecipeReference {
+                    design_reference: 301 + u64::from(index),
+                    design_reference_offset: 25,
+                    form: 33,
+                    form_offset: 33,
+                    candidate_faces: vec![candidate.clone()],
+                    preceding_candidate_faces: Vec::new(),
+                    preceding_body_slots: Vec::new(),
+                }],
+                nested_record_index: u64::from(scope_idx + 4),
+                nested_record_index_offset: 38,
+                recipe_id: "recipe".into(),
+                resolved_face_slot: None,
+                resolved_body_state_id: None,
+                resolved_body_slot: None,
+                resolved_body_face_slots: Vec::new(),
+                next_record_index: scope_idx + 5,
+                next_byte_offset: 256,
+            })
+            .unwrap(),
+        );
+
+        let fillet_idx = 100 + index * 20;
+        let fillet_scope: DesignParameterScope = json_wire::from_value(cadmpeg_core::json!({
+            "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
+            "byte_offset": 0,
+            "class_tag": "300",
+            "record_index": fillet_idx,
+            "frame_length": 200,
+            "kind": "Fillet",
+            "kind_offset": 32,
+            "feature_ordinal": index + 1,
+            "feature_ordinal_offset": 128,
+            "history_state_id": curr_id,
+            "history_state_id_offset": 24,
+            "previous_history_state_id": prev_id,
+            "previous_history_state_id_offset": 158,
+            "reference_count_offset": 9,
+            "reference_members": [fillet_idx + 1],
+            "reference_member_offsets": [14],
+            "paired_class_tag": "261",
+            "paired_byte_offset": 200
+        }))
+        .expect("Fillet scope");
+        scope_histories.insert(fillet_scope.id.clone(), hist_id.clone());
+        edge_scopes.push(fillet_scope);
+
+        edge_operands.push(
+            json_wire::from_value::<DesignEdgeIdentityOperand>(cadmpeg_core::json!({
+                "id": format!("f3d:Design/BulkStream.dat:identity#{}", fillet_idx + 2),
+                "scope_record_index": fillet_idx,
+                "group_record_index": fillet_idx + 1,
+                "group_member_ordinal": 0,
+                "record_index": fillet_idx + 2,
+                "byte_offset": 0,
+                "class_tag": "277",
+                "compact_layout": true,
+                "local_id": edge_base,
+                "local_id_offset": 23,
+                "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                "asset_id_offset": 41,
+                "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+                "context_id_offset": 117
+            }))
+            .expect("edge identity"),
+        );
+    }
+
+    let mut parallel_recipes = recipe_operands.clone();
+    let mut serial_recipes = recipe_operands;
+    let mut release_histories = histories.clone();
+    bind_body_recipe_operand_history_candidates(
+        &mut parallel_recipes,
+        &[],
+        &recipe_scopes,
+        BindingHistories::Release(&mut release_histories),
+    )
+    .unwrap();
+    bind_body_recipe_operand_history_candidates(
+        &mut serial_recipes,
+        &[],
+        &recipe_scopes,
+        BindingHistories::Shared(&histories),
+    )
+    .unwrap();
+    assert_eq!(parallel_recipes, serial_recipes);
+    assert!(parallel_recipes
+        .iter()
+        .all(|op| op.resolved_face_slot == Some(10) && op.resolved_body_slot == Some(1)));
+
+    let mut parallel_edges = edge_operands.clone();
+    let mut serial_edges = edge_operands;
+    let mut release_edge_histories = histories.clone();
+    bind_edge_identity_history(
+        &mut parallel_edges,
+        &[],
+        &edge_scopes,
+        BindingHistories::Release(&mut release_edge_histories),
+        &scope_histories,
+        &HashSet::new(),
+    );
+    bind_edge_identity_history(
+        &mut serial_edges,
+        &[],
+        &edge_scopes,
+        BindingHistories::Shared(&histories),
+        &scope_histories,
+        &HashSet::new(),
+    );
+    assert_eq!(parallel_edges, serial_edges);
+    assert!(parallel_edges.iter().enumerate().all(
+        |(i, op)| op.resolved_edge_slot == Some(i64::from(u32::try_from(i).unwrap()) * 10 + 17)
+    ));
+}
