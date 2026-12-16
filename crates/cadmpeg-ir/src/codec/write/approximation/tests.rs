@@ -1294,3 +1294,91 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
         }
     }
 }
+
+#[test]
+fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
+    use super::{AheadKind, AheadRequest, BatchCommitOutcome};
+
+    let (mut ir, curve0) = cylinder_on_spline_intersection(1.0e-5);
+    let mut twin = ir.geometry.curves.last().unwrap().clone();
+    twin.id = CurveId::mint("test:approximation:curve#atomic-batch-twin").unwrap();
+    let curve1 = twin.id.clone();
+    ir.geometry.curves.push(twin);
+    let requests = [
+        AheadRequest::ExactIntersection(curve0.as_str()),
+        AheadRequest::ExactIntersection(curve1.as_str()),
+    ];
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut ahead = Approximator::new(&ir, &context);
+    ahead.fit_requests_ahead_with_workers(&requests, 4);
+    assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
+
+    let items = vec![
+        (AheadKind::ExactIntersection, curve0.as_str()),
+        (AheadKind::ExactIntersection, curve1.as_str()),
+        (
+            AheadKind::ExactIntersection,
+            "test:missing:curve#nonexistent",
+        ),
+    ];
+    let dummy_fork = context
+        .fork_each(2, &[0_u8, 1_u8], |_, _| Some(()))
+        .pop()
+        .unwrap();
+    let before_samples = ahead.budget.samples;
+    let before_poles = ahead.budget.poles;
+    assert_eq!(
+        ahead.commit_ahead_batch_with_chunk(&items, &dummy_fork),
+        BatchCommitOutcome::ApproximatorMismatch
+    );
+    // Neither budget nor ahead caches were mutated for earlier items in the failed batch.
+    assert_eq!(ahead.budget.samples, before_samples);
+    assert_eq!(ahead.budget.poles, before_poles);
+    assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
+    assert!(ahead.exact_intersections.is_empty());
+
+    // Simulate a chunk fork that trips the context's entity ceiling after ahead items pass.
+    let mut tight_policy = DecodePolicy::default();
+    tight_policy.limits.max_entities = 2;
+    let tight_arena = DecodeArena::new();
+    let tight_ctx = DecodeContext::new(&tight_arena, &tight_policy, DecodeDepth::Design);
+    let mut tight_ahead = Approximator::new(&ir, &tight_ctx);
+    tight_ahead.fit_requests_ahead_with_workers(&requests, 4);
+    let heavy_fork = tight_ctx
+        .fork_each(2, &[0_u8, 1_u8], |fork_ctx, _| {
+            fork_ctx.charge_entities(2, "test entity refusal").ok()?;
+            Some(())
+        })
+        .pop()
+        .unwrap();
+    tight_ctx
+        .charge_entities(1, "consume parent entity budget")
+        .unwrap();
+    let valid_items = vec![
+        (AheadKind::ExactIntersection, curve0.as_str()),
+        (AheadKind::ExactIntersection, curve1.as_str()),
+    ];
+    let tight_samples = tight_ahead.budget.samples;
+    let tight_poles = tight_ahead.budget.poles;
+    assert_eq!(
+        tight_ahead.commit_ahead_batch_with_chunk(&valid_items, &heavy_fork),
+        BatchCommitOutcome::ContextRefused
+    );
+    assert_eq!(tight_ahead.budget.samples, tight_samples);
+    assert_eq!(tight_ahead.budget.poles, tight_poles);
+    assert!(tight_ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(tight_ahead.exact_ahead.contains_key(curve1.as_str()));
+    assert!(tight_ahead.exact_intersections.is_empty());
+
+    assert_eq!(
+        ahead.commit_ahead_batch_with_chunk(&valid_items, &dummy_fork),
+        BatchCommitOutcome::Committed
+    );
+    assert!(ahead.exact_ahead.is_empty());
+    assert!(ahead.exact_intersections.contains_key(curve0.as_str()));
+    assert!(ahead.exact_intersections.contains_key(curve1.as_str()));
+}
