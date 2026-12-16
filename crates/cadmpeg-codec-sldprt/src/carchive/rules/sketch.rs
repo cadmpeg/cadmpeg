@@ -7678,15 +7678,7 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None);
     reader.st.sk.set_byref(false);
     let path = path?;
-    // The compressed body's header ends the path's geometry block, whose
-    // length varies with the path's curves and references.
-    let after_path = reader.p;
-    let Some(at) = (after_path..after_path + TEXT_PATH_BODY_REACH)
-        .find(|&at| body_header_at(reader, at).unwrap_or(false))
-    else {
-        return Err(bad("text path: no body"));
-    };
-    reader.p = at;
+    reader.p = text_path_body(reader, reader.p)?;
     blob(reader)?;
     reader.cstring()?;
     reader.expect_bytes(&[1, 0, 0, 0, 1, 0, 0, 0], "text 1 1")?;
@@ -7698,6 +7690,38 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         ("path", V::from(path)),
     ]))
 }
+
+/// Where a text path's compressed body starts, for references that end at
+/// `after_path`. A line reference's geometry block comes first: six f64 and
+/// nine zero bytes, after a u32 `0` when the reference writes one. Another
+/// block (after an arc, or references holding further records) ends at the
+/// first body header before the next class tag, within
+/// [`TEXT_PATH_BODY_REACH`] bytes.
+fn text_path_body(reader: &Reader<'_>, after_path: usize) -> Res<usize> {
+    let line_form = [0, 4]
+        .into_iter()
+        .filter(|&gap| reader.zeros(after_path, gap))
+        .map(|gap| after_path + gap + TEXT_PATH_LINE_BLOCK)
+        .find(|&at| {
+            reader.zeros(at - TEXT_PATH_LINE_ZEROS, TEXT_PATH_LINE_ZEROS)
+                && body_header_at(reader, at).unwrap_or(false)
+        });
+    if let Some(at) = line_form {
+        return Ok(at);
+    }
+    let cap = super::feature::next_object_within(reader, after_path, TEXT_PATH_BODY_REACH)?
+        .unwrap_or(after_path + TEXT_PATH_BODY_REACH);
+    (after_path..cap)
+        .find(|&at| body_header_at(reader, at).unwrap_or(false))
+        .ok_or_else(|| bad("text path: no body"))
+}
+
+/// The zero bytes that end a line reference's geometry block.
+const TEXT_PATH_LINE_ZEROS: usize = 9;
+
+/// The bytes of a line reference's geometry block: six f64 and
+/// [`TEXT_PATH_LINE_ZEROS`] zero bytes.
+const TEXT_PATH_LINE_BLOCK: usize = 6 * 8 + TEXT_PATH_LINE_ZEROS;
 
 /// The most bytes from a text path's references to its compressed body.
 const TEXT_PATH_BODY_REACH: usize = 512;
