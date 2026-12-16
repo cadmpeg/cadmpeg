@@ -173,7 +173,6 @@ pub(super) fn construction_surface(
     index: u32,
     depth: usize,
 ) -> Result<bool, CodecError> {
-    let CarrierSource { nodes, stream } = source;
     let lengths = (
         ir.geometry.surfaces.len(),
         ir.geometry.curves.len(),
