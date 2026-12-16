@@ -183,13 +183,25 @@ pub enum AttributeUnresolved {
 /// Returns an error when an admitted value lane cannot be materialized.
 pub fn attribute_facts(bytes: &[u8]) -> Result<AttributeFacts, CodecError> {
     let primary = readers::terminated_nodes(bytes);
+    attribute_facts_with_primary(bytes, primary.as_ref())
+}
+
+/// [`attribute_facts`] reusing an already-framed primary node sequence when present.
+///
+/// # Errors
+///
+/// Returns an error when an admitted value lane cannot be materialized.
+pub fn attribute_facts_with_primary(
+    bytes: &[u8],
+    primary: Option<&PrimaryRecords<'_>>,
+) -> Result<AttributeFacts, CodecError> {
     let path = match primary {
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
     let instances = readers::entity_51_records(bytes);
     let mut unresolved = Vec::new();
-    let (definitions, values) = match &primary {
+    let (definitions, values) = match primary {
         Some(primary) => {
             let declarations = super::attribute_nodes::declarations(bytes, primary);
             refused_definitions(primary, &declarations, &mut unresolved);

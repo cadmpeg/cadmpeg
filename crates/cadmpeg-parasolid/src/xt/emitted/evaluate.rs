@@ -663,7 +663,17 @@ const ROUNDING_RELATIVE: f64 = 16.0 * f64::EPSILON;
 /// rounding of those parameters. Steps there stop shrinking above the fixed
 /// tolerance, so once the steps run out, a final step within that rounding
 /// still converges.
-enum HoistedAnalytic {
+pub(crate) enum HoistedFoot {
+    Plane {
+        base: cadmpeg_ir::math::Point3,
+        u_axis: cadmpeg_ir::math::Vector3,
+        v_axis: cadmpeg_ir::math::Vector3,
+        uu: f64,
+        uv: f64,
+        vv: f64,
+        determinant: f64,
+        unit_normal: cadmpeg_ir::math::Vector3,
+    },
     Cylinder {
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::math::Vector3,
@@ -679,6 +689,7 @@ enum HoistedAnalytic {
         radius: f64,
         ratio: f64,
         slope: f64,
+        init_tan: f64,
     },
     Sphere {
         base: cadmpeg_ir::math::Point3,
@@ -698,233 +709,312 @@ enum HoistedAnalytic {
     },
 }
 
-#[must_use]
-pub(crate) fn analytic_surface_foot(
-    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    point: cadmpeg_ir::math::Point3,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = surface else {
-        return None;
-    };
-    let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
-    let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
-    let [mut u, mut v] = [parameters.get().u, parameters.get().v];
-    let combine2 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3| {
-        Vector3::new(
-            f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0)),
-            f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0)),
-            f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0)),
-        )
-    };
-    let combine3 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3, f2: f64, v2: Vector3| {
-        Vector3::new(
-            f2.mul_add(v2.x, f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0))),
-            f2.mul_add(v2.y, f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0))),
-            f2.mul_add(v2.z, f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0))),
-        )
-    };
-
-    if let S::Plane(plane) = solved {
-        let normal = *plane.frame().axis().as_raw();
-        let u_axis = *plane.frame().reference().as_raw();
-        let v_axis = normal.cross(u_axis);
-        let u_axis = cadmpeg_ir::units::FiniteVector3::new(u_axis)?.get();
-        let v_axis = cadmpeg_ir::units::FiniteVector3::new(v_axis)?.get();
-        let base = plane.origin().get();
-        let (uu, uv, vv) = (u_axis.dot(u_axis), u_axis.dot(v_axis), v_axis.dot(v_axis));
-        let determinant = uu * vv - uv * uv;
-        let cross_normal = u_axis.cross(v_axis);
-        let length = cross_normal.norm();
-        if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite()) {
+impl HoistedFoot {
+    /// Precompute invariant surface frame data for repeated nearest-point queries.
+    #[must_use]
+    pub(crate) fn new(surface: &cadmpeg_ir::geometry::SurfaceGeometry) -> Option<Self> {
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
+        use cadmpeg_ir::math::portable::Portable;
+        use cadmpeg_ir::math::Vector3;
+        let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = surface else {
             return None;
-        }
-        let unit_normal = Vector3::new(
-            cross_normal.x / length,
-            cross_normal.y / length,
-            cross_normal.z / length,
-        );
-        let mut last = None;
-        for step in 0..MAX_FOOT_STEPS {
-            let offset = combine2(u, u_axis, v, v_axis);
-            let at = Point3::new(base.x + offset.x, base.y + offset.y, base.z + offset.z);
-            FinitePoint3::new(at)?;
-            let (u_before, v_before) = (u, v);
-            let residual = point.vector_from(at);
-            let (ru, rv) = (u_axis.dot(residual), v_axis.dot(residual));
-            let step_u = (ru * vv - rv * uv) / determinant;
-            let step_v = (rv * uu - ru * uv) / determinant;
-            u += step_u;
-            v += step_v;
-            let dx = u_axis.x * step_u + v_axis.x * step_v;
-            let dy = u_axis.y * step_u + v_axis.y * step_v;
-            let dz = u_axis.z * step_u + v_axis.z * step_v;
-            if step + 1 < MAX_FOOT_STEPS && dx.abs().max(dy.abs()).max(dz.abs()) > tolerance {
-                continue;
+        };
+        match solved {
+            S::Plane(plane) => {
+                let normal = *plane.frame().axis().as_raw();
+                let u_axis = *plane.frame().reference().as_raw();
+                let v_axis = normal.cross(u_axis);
+                let u_axis = cadmpeg_ir::units::FiniteVector3::new(u_axis)?.get();
+                let v_axis = cadmpeg_ir::units::FiniteVector3::new(v_axis)?.get();
+                let base = plane.origin().get();
+                let (uu, uv, vv) = (u_axis.dot(u_axis), u_axis.dot(v_axis), v_axis.dot(v_axis));
+                let determinant = uu * vv - uv * uv;
+                let cross_normal = u_axis.cross(v_axis);
+                let length = cross_normal.norm();
+                if !(determinant > 0.0
+                    && determinant.is_finite()
+                    && length > 0.0
+                    && length.is_finite())
+                {
+                    return None;
+                }
+                let unit_normal = Vector3::new(
+                    cross_normal.x / length,
+                    cross_normal.y / length,
+                    cross_normal.z / length,
+                );
+                Some(Self::Plane {
+                    base,
+                    u_axis,
+                    v_axis,
+                    uu,
+                    uv,
+                    vv,
+                    determinant,
+                    unit_normal,
+                })
             }
-            let moved = dx.hypot(dy).hypot(dz);
-            let foot = (at, unit_normal);
-            if moved <= tolerance {
-                return Some(foot);
+            S::Cylinder(cylinder) => {
+                let axis = *cylinder.frame().axis().as_raw();
+                let reference = *cylinder.frame().reference().as_raw();
+                Some(Self::Cylinder {
+                    base: cylinder.origin().get(),
+                    axis,
+                    reference,
+                    transverse: axis.cross(reference),
+                    radius: cylinder.radius().get(),
+                })
             }
-            let parameter_rounding = ROUNDING_RELATIVE
-                * (u_before.abs() * max_norm(u_axis)).max(v_before.abs() * max_norm(v_axis));
-            last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
+            S::Cone(cone) => {
+                let axis = *cone.frame().axis().as_raw();
+                let reference = *cone.frame().reference().as_raw();
+                let half_angle = cone.half_angle().get();
+                Some(Self::Cone {
+                    base: cone.origin().get(),
+                    axis,
+                    reference,
+                    transverse: axis.cross(reference),
+                    radius: cone.radius().get(),
+                    ratio: cone.ratio().get(),
+                    slope: half_angle.tan(),
+                    init_tan: half_angle.portable_tan(),
+                })
+            }
+            S::Sphere(sphere) => {
+                let axis = *sphere.frame().axis().as_raw();
+                let reference = *sphere.frame().reference().as_raw();
+                Some(Self::Sphere {
+                    base: sphere.center().get(),
+                    axis,
+                    reference,
+                    transverse: axis.cross(reference),
+                    radius: sphere.radius().get(),
+                })
+            }
+            S::Torus(torus) => {
+                let axis = *torus.frame().axis().as_raw();
+                let reference = *torus.frame().reference().as_raw();
+                Some(Self::Torus {
+                    base: torus.center().get(),
+                    axis,
+                    reference,
+                    transverse: axis.cross(reference),
+                    major: torus.major_radius().get(),
+                    minor: torus.minor_radius().get(),
+                    reversed: torus.parameter_frame_reversed(),
+                })
+            }
+            _ => None,
         }
-        return last;
     }
 
-    let hoisted = match solved {
-        S::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            let reference = *cylinder.frame().reference().as_raw();
-            HoistedAnalytic::Cylinder {
-                base: cylinder.origin().get(),
-                axis,
-                reference,
-                transverse: axis.cross(reference),
-                radius: cylinder.radius().get(),
-            }
+    #[inline]
+    pub(crate) fn foot(
+        &self,
+        surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+        point: cadmpeg_ir::math::Point3,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("fma") {
+            // SAFETY: `is_x86_feature_detected!("fma")` verified hardware FMA support.
+            return unsafe { self.foot_fma(surface, point) };
         }
-        S::Cone(cone) => {
-            let axis = *cone.frame().axis().as_raw();
-            let reference = *cone.frame().reference().as_raw();
-            HoistedAnalytic::Cone {
-                base: cone.origin().get(),
-                axis,
-                reference,
-                transverse: axis.cross(reference),
-                radius: cone.radius().get(),
-                ratio: cone.ratio().get(),
-                slope: cone.half_angle().get().tan(),
-            }
-        }
-        S::Sphere(sphere) => {
-            let axis = *sphere.frame().axis().as_raw();
-            let reference = *sphere.frame().reference().as_raw();
-            HoistedAnalytic::Sphere {
-                base: sphere.center().get(),
-                axis,
-                reference,
-                transverse: axis.cross(reference),
-                radius: sphere.radius().get(),
-            }
-        }
-        S::Torus(torus) => {
-            let axis = *torus.frame().axis().as_raw();
-            let reference = *torus.frame().reference().as_raw();
-            HoistedAnalytic::Torus {
-                base: torus.center().get(),
-                axis,
-                reference,
-                transverse: axis.cross(reference),
-                major: torus.major_radius().get(),
-                minor: torus.minor_radius().get(),
-                reversed: torus.parameter_frame_reversed(),
-            }
-        }
-        _ => return None,
-    };
+        self.foot_inner(surface, point)
+    }
 
-    let mut last = None;
-    for step in 0..MAX_FOOT_STEPS {
-        let (base, point_offset, du, dv) = match &hoisted {
-            HoistedAnalytic::Cylinder {
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "fma")]
+    unsafe fn foot_fma(
+        &self,
+        surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+        point: cadmpeg_ir::math::Point3,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        self.foot_inner(surface, point)
+    }
+
+    #[inline(always)]
+    fn foot_inner(
+        &self,
+        surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+        point: cadmpeg_ir::math::Point3,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        use cadmpeg_ir::math::portable::Portable;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        #[inline]
+        fn plain_dot6(origin: Point3, direction: Vector3, point: Point3) -> Option<f64> {
+            let a = [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z];
+            let b = [
+                direction.x,
+                direction.y,
+                direction.z,
+                direction.x,
+                direction.y,
+                direction.z,
+            ];
+            let mut sum = 0.0_f64;
+            let mut scale = 0.0_f64;
+            for i in 0..6 {
+                let p = a[i] * b[i];
+                let abs = p.abs();
+                if abs < f64::MIN_POSITIVE && a[i] != 0.0 && b[i] != 0.0 {
+                    return None;
+                }
+                scale = scale.max(abs);
+                sum += p;
+            }
+            (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
+        }
+        let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
+        let combine2 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3| {
+            Vector3::new(
+                f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0)),
+                f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0)),
+                f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0)),
+            )
+        };
+        let combine3 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3, f2: f64, v2: Vector3| {
+            Vector3::new(
+                f2.mul_add(v2.x, f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0))),
+                f2.mul_add(v2.y, f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0))),
+                f2.mul_add(v2.z, f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0))),
+            )
+        };
+        let (mut u, mut v) = match *self {
+            Self::Plane {
+                base,
+                u_axis,
+                v_axis,
+                uu,
+                uv,
+                vv,
+                determinant,
+                unit_normal,
+            } => {
+                let (mut u, mut v) = if let (Some(u), Some(v)) = (
+                    plain_dot6(base, u_axis, point),
+                    plain_dot6(base, v_axis, point),
+                ) {
+                    (u, v)
+                } else {
+                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    (p.u, p.v)
+                };
+                let mut last = None;
+                for step in 0..MAX_FOOT_STEPS {
+                    let offset = combine2(u, u_axis, v, v_axis);
+                    let at = Point3::new(base.x + offset.x, base.y + offset.y, base.z + offset.z);
+                    FinitePoint3::new(at)?;
+                    let (u_before, v_before) = (u, v);
+                    let residual = point.vector_from(at);
+                    let (ru, rv) = (u_axis.dot(residual), v_axis.dot(residual));
+                    let step_u = (ru * vv - rv * uv) / determinant;
+                    let step_v = (rv * uu - ru * uv) / determinant;
+                    u += step_u;
+                    v += step_v;
+                    let dx = u_axis.x * step_u + v_axis.x * step_v;
+                    let dy = u_axis.y * step_u + v_axis.y * step_v;
+                    let dz = u_axis.z * step_u + v_axis.z * step_v;
+                    if step + 1 < MAX_FOOT_STEPS && dx.abs().max(dy.abs()).max(dz.abs()) > tolerance
+                    {
+                        continue;
+                    }
+                    let moved = dx.hypot(dy).hypot(dz);
+                    let foot = (at, unit_normal);
+                    if moved <= tolerance {
+                        return Some(foot);
+                    }
+                    let parameter_rounding = ROUNDING_RELATIVE
+                        * (u_before.abs() * max_norm(u_axis))
+                            .max(v_before.abs() * max_norm(v_axis));
+                    last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
+                }
+                return last;
+            }
+            Self::Cylinder {
                 base,
                 axis,
                 reference,
                 transverse,
                 radius,
+                ..
             } => {
-                let (sine, cosine) = u.sin_cos();
-                (
-                    *base,
-                    combine3(
-                        radius * cosine,
-                        *reference,
-                        radius * sine,
-                        *transverse,
-                        v,
-                        *axis,
-                    ),
-                    combine2(-radius * sine, *reference, radius * cosine, *transverse),
-                    *axis,
-                )
+                if let (Some(x), Some(y), Some(v)) = (
+                    plain_dot6(base, reference, point),
+                    plain_dot6(base, transverse, point),
+                    plain_dot6(base, axis, point),
+                ) {
+                    let xr = x / radius;
+                    let yr = y / radius;
+                    if xr.is_finite() && yr.is_finite() {
+                        (yr.portable_atan2(xr), v)
+                    } else {
+                        let p =
+                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                        (p.u, p.v)
+                    }
+                } else {
+                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    (p.u, p.v)
+                }
             }
-            HoistedAnalytic::Cone {
+            Self::Cone {
                 base,
                 axis,
                 reference,
                 transverse,
                 radius,
                 ratio,
-                slope,
+                init_tan,
+                ..
             } => {
-                let local = slope.mul_add(v, *radius);
-                let (sine, cosine) = u.sin_cos();
-                (
-                    *base,
-                    combine3(
-                        local * cosine,
-                        *reference,
-                        local * ratio * sine,
-                        *transverse,
-                        v,
-                        *axis,
-                    ),
-                    combine2(
-                        -local * sine,
-                        *reference,
-                        local * ratio * cosine,
-                        *transverse,
-                    ),
-                    combine3(
-                        slope * cosine,
-                        *reference,
-                        slope * ratio * sine,
-                        *transverse,
-                        1.0,
-                        *axis,
-                    ),
-                )
+                if let (Some(x), Some(y), Some(v)) = (
+                    plain_dot6(base, reference, point),
+                    plain_dot6(base, transverse, point),
+                    plain_dot6(base, axis, point),
+                ) {
+                    let local_radius = radius + v * init_tan;
+                    if local_radius == 0.0 {
+                        return None;
+                    }
+                    let angle = (y / (local_radius * ratio)).portable_atan2(x / local_radius);
+                    if angle.is_finite() {
+                        (angle, v)
+                    } else {
+                        return None;
+                    }
+                } else {
+                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    (p.u, p.v)
+                }
             }
-            HoistedAnalytic::Sphere {
+            Self::Sphere {
                 base,
                 axis,
                 reference,
                 transverse,
-                radius,
+                ..
             } => {
-                let (u_sine, u_cosine) = u.sin_cos();
-                let (v_sine, v_cosine) = v.sin_cos();
-                (
-                    *base,
-                    combine3(
-                        radius * v_cosine * u_cosine,
-                        *reference,
-                        radius * v_cosine * u_sine,
-                        *transverse,
-                        radius * v_sine,
-                        *axis,
-                    ),
-                    combine2(
-                        -radius * v_cosine * u_sine,
-                        *reference,
-                        radius * v_cosine * u_cosine,
-                        *transverse,
-                    ),
-                    combine3(
-                        -radius * v_sine * u_cosine,
-                        *reference,
-                        -radius * v_sine * u_sine,
-                        *transverse,
-                        radius * v_cosine,
-                        *axis,
-                    ),
-                )
+                if let (Some(x), Some(y), Some(z)) = (
+                    plain_dot6(base, reference, point),
+                    plain_dot6(base, transverse, point),
+                    plain_dot6(base, axis, point),
+                ) {
+                    let r_xy = x.portable_hypot(y);
+                    let u = y.portable_atan2(x);
+                    let v = z.portable_atan2(r_xy);
+                    if u.is_finite() && v.is_finite() && r_xy.is_finite() {
+                        (u, v)
+                    } else {
+                        let p =
+                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                        (p.u, p.v)
+                    }
+                } else {
+                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    (p.u, p.v)
+                }
             }
-            HoistedAnalytic::Torus {
+            Self::Torus {
                 base,
                 axis,
                 reference,
@@ -932,78 +1022,229 @@ pub(crate) fn analytic_surface_foot(
                 major,
                 minor,
                 reversed,
+                ..
             } => {
-                let (tu, tv, direction) = if *reversed {
-                    (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
+                if !reversed && major >= minor.abs() {
+                    if let (Some(x), Some(y), Some(z)) = (
+                        plain_dot6(base, reference, point),
+                        plain_dot6(base, transverse, point),
+                        plain_dot6(base, axis, point),
+                    ) {
+                        let radial = x.portable_hypot(y);
+                        if radial.is_finite() {
+                            let u = y.portable_atan2(x);
+                            let v = (z / minor).portable_atan2((radial - major) / minor);
+                            if u.is_finite() && v.is_finite() {
+                                (u, v)
+                            } else {
+                                let p =
+                                    cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?
+                                        .get();
+                                (p.u, p.v)
+                            }
+                        } else {
+                            let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?
+                                .get();
+                            (p.u, p.v)
+                        }
+                    } else {
+                        let p =
+                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                        (p.u, p.v)
+                    }
                 } else {
-                    (u, v, 1.0)
-                };
-                let (u_sine, u_cosine) = tu.sin_cos();
-                let (v_sine, v_cosine) = tv.sin_cos();
-                let ring = minor.mul_add(v_cosine, *major);
-                (
-                    *base,
-                    combine3(
-                        ring * u_cosine,
-                        *reference,
-                        ring * u_sine,
-                        *transverse,
-                        minor * v_sine,
-                        *axis,
-                    ),
-                    combine2(-ring * u_sine, *reference, ring * u_cosine, *transverse),
-                    combine3(
-                        -direction * minor * v_sine * u_cosine,
-                        *reference,
-                        -direction * minor * v_sine * u_sine,
-                        *transverse,
-                        direction * minor * v_cosine,
-                        *axis,
-                    ),
-                )
+                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    (p.u, p.v)
+                }
             }
         };
-        let at = Point3::new(
-            base.x + point_offset.x,
-            base.y + point_offset.y,
-            base.z + point_offset.z,
-        );
-        let at = FinitePoint3::new(at)?.get();
-        let du = cadmpeg_ir::units::FiniteVector3::new(du)?.get();
-        let dv = cadmpeg_ir::units::FiniteVector3::new(dv)?.get();
-        let (u_before, v_before) = (u, v);
-        let residual = point.vector_from(at);
-        let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-        let determinant = uu * vv - uv * uv;
-        let normal = du.cross(dv);
-        let length = normal.norm();
-        if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite()) {
-            return None;
+
+        let mut last = None;
+        for step in 0..MAX_FOOT_STEPS {
+            let (base, point_offset, du, dv) = match *self {
+                Self::Plane { .. } => return None,
+                Self::Cylinder {
+                    base,
+                    axis,
+                    reference,
+                    transverse,
+                    radius,
+                    ..
+                } => {
+                    let (sine, cosine) = u.sin_cos();
+                    (
+                        base,
+                        combine3(
+                            radius * cosine,
+                            reference,
+                            radius * sine,
+                            transverse,
+                            v,
+                            axis,
+                        ),
+                        combine2(-radius * sine, reference, radius * cosine, transverse),
+                        axis,
+                    )
+                }
+                Self::Cone {
+                    base,
+                    axis,
+                    reference,
+                    transverse,
+                    radius,
+                    ratio,
+                    slope,
+                    ..
+                } => {
+                    let local = slope.mul_add(v, radius);
+                    let (sine, cosine) = u.sin_cos();
+                    (
+                        base,
+                        combine3(
+                            local * cosine,
+                            reference,
+                            local * ratio * sine,
+                            transverse,
+                            v,
+                            axis,
+                        ),
+                        combine2(-local * sine, reference, local * ratio * cosine, transverse),
+                        combine3(
+                            slope * cosine,
+                            reference,
+                            slope * ratio * sine,
+                            transverse,
+                            1.0,
+                            axis,
+                        ),
+                    )
+                }
+                Self::Sphere {
+                    base,
+                    axis,
+                    reference,
+                    transverse,
+                    radius,
+                } => {
+                    let (u_sine, u_cosine) = u.sin_cos();
+                    let (v_sine, v_cosine) = v.sin_cos();
+                    (
+                        base,
+                        combine3(
+                            radius * v_cosine * u_cosine,
+                            reference,
+                            radius * v_cosine * u_sine,
+                            transverse,
+                            radius * v_sine,
+                            axis,
+                        ),
+                        combine2(
+                            -radius * v_cosine * u_sine,
+                            reference,
+                            radius * v_cosine * u_cosine,
+                            transverse,
+                        ),
+                        combine3(
+                            -radius * v_sine * u_cosine,
+                            reference,
+                            -radius * v_sine * u_sine,
+                            transverse,
+                            radius * v_cosine,
+                            axis,
+                        ),
+                    )
+                }
+                Self::Torus {
+                    base,
+                    axis,
+                    reference,
+                    transverse,
+                    major,
+                    minor,
+                    reversed,
+                    ..
+                } => {
+                    let (tu, tv, direction) = if reversed {
+                        (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
+                    } else {
+                        (u, v, 1.0)
+                    };
+                    let (u_sine, u_cosine) = tu.sin_cos();
+                    let (v_sine, v_cosine) = tv.sin_cos();
+                    let ring = minor.mul_add(v_cosine, major);
+                    (
+                        base,
+                        combine3(
+                            ring * u_cosine,
+                            reference,
+                            ring * u_sine,
+                            transverse,
+                            minor * v_sine,
+                            axis,
+                        ),
+                        combine2(-ring * u_sine, reference, ring * u_cosine, transverse),
+                        combine3(
+                            -direction * minor * v_sine * u_cosine,
+                            reference,
+                            -direction * minor * v_sine * u_sine,
+                            transverse,
+                            direction * minor * v_cosine,
+                            axis,
+                        ),
+                    )
+                }
+            };
+            let at = Point3::new(
+                base.x + point_offset.x,
+                base.y + point_offset.y,
+                base.z + point_offset.z,
+            );
+            let at = FinitePoint3::new(at)?.get();
+            let du = cadmpeg_ir::units::FiniteVector3::new(du)?.get();
+            let dv = cadmpeg_ir::units::FiniteVector3::new(dv)?.get();
+            let (u_before, v_before) = (u, v);
+            let residual = point.vector_from(at);
+            let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
+            let determinant = uu * vv - uv * uv;
+            let normal = du.cross(dv);
+            let length = normal.norm();
+            if !(determinant > 0.0 && determinant.is_finite() && length > 0.0 && length.is_finite())
+            {
+                return None;
+            }
+            let (ru, rv) = (du.dot(residual), dv.dot(residual));
+            let step_u = (ru * vv - rv * uv) / determinant;
+            let step_v = (rv * uu - ru * uv) / determinant;
+            u += step_u;
+            v += step_v;
+            let dx = du.x * step_u + dv.x * step_v;
+            let dy = du.y * step_u + dv.y * step_v;
+            let dz = du.z * step_u + dv.z * step_v;
+            if step + 1 < MAX_FOOT_STEPS && dx.abs().max(dy.abs()).max(dz.abs()) > tolerance {
+                continue;
+            }
+            let moved = dx.hypot(dy).hypot(dz);
+            let foot = (
+                at,
+                Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+            );
+            if moved <= tolerance {
+                return Some(foot);
+            }
+            let parameter_rounding = ROUNDING_RELATIVE
+                * (u_before.abs() * max_norm(du)).max(v_before.abs() * max_norm(dv));
+            last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
         }
-        let (ru, rv) = (du.dot(residual), dv.dot(residual));
-        let step_u = (ru * vv - rv * uv) / determinant;
-        let step_v = (rv * uu - ru * uv) / determinant;
-        u += step_u;
-        v += step_v;
-        let dx = du.x * step_u + dv.x * step_v;
-        let dy = du.y * step_u + dv.y * step_v;
-        let dz = du.z * step_u + dv.z * step_v;
-        if step + 1 < MAX_FOOT_STEPS && dx.abs().max(dy.abs()).max(dz.abs()) > tolerance {
-            continue;
-        }
-        let moved = dx.hypot(dy).hypot(dz);
-        let foot = (
-            at,
-            Vector3::new(normal.x / length, normal.y / length, normal.z / length),
-        );
-        if moved <= tolerance {
-            return Some(foot);
-        }
-        let parameter_rounding =
-            ROUNDING_RELATIVE * (u_before.abs() * max_norm(du)).max(v_before.abs() * max_norm(dv));
-        last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
+        last
     }
-    last
+}
+
+#[must_use]
+pub(crate) fn analytic_surface_foot(
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    HoistedFoot::new(surface)?.foot(surface, point)
 }
 
 fn max_norm(vector: cadmpeg_ir::math::Vector3) -> f64 {
