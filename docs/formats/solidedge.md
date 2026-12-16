@@ -466,14 +466,22 @@ function or pattern feature in the feature order (§4) creates the part body.
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
-planes, and value `16` is an extent through all material. A feature of kind
-`15` names no side and no depth object. Its slots at name-end + 268 and
-+ 296 name two `ReferencePlaneObject` objects (§8.2) parallel to the profile
-plane. The decoder reads them as the limits: the plane farther along the
-profile normal ends the extent, and the other starts it. It charges
-`feature.limit-planes-assumed`. A plane of another class, a tilted plane, or
-two planes at one position leave the feature unresolved with
-`feature.extent-unread`.
+planes or a start plane and an end face, and value `16` is an extent through
+all material. For kind `15`, slot +268 names the start
+`ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
+an end reference plane, which can be tilted to the profile plane. Otherwise,
++296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
+side `1` or `2`. All these
+offsets count from the function-name end, before the multiple-profile shift.
+
+The decoder requires exactly one end operand. For two planes, it compares
+intersection heights along the profile normal over the sketch curves. A
+perpendicular plane, coincident limits, or an order change inside the profile
+leaves the feature unresolved with `feature.extent-unread`. Otherwise the
+lower plane starts the span. For an end face without a plane comparison,
+side `2` keeps the start plane first; side `1` reverses the limits. The face
+limit keeps a native pick with the proxy identifier. Both forms charge
+`feature.limit-planes-assumed` for the limit reading and native face pick.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and

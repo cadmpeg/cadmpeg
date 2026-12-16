@@ -1109,16 +1109,58 @@ pub(crate) fn limit_plane_document(
     members: &[Member2d],
     planes: [([f64; 3], [f64; 3]); 2],
 ) -> Vec<u8> {
+    limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
+}
+
+/// The side and the end operands of [`limit_extent_document`].
+#[derive(Clone, Copy)]
+pub(crate) struct EndLimits {
+    pub(crate) side: f64,
+    pub(crate) plane: bool,
+    pub(crate) face: bool,
+}
+
+impl EndLimits {
+    pub(crate) const PLANE: Self = Self {
+        side: 2.0,
+        plane: true,
+        face: false,
+    };
+}
+
+pub(crate) fn limit_extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+    limits: EndLimits,
+    count: usize,
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
-    let end = body.len() - 72 - 4;
-    body.resize(end + 300 + 4, 0);
-    let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
-    body[end + 100..end + 104].copy_from_slice(&SLOT_OBJECT.to_le_bytes());
-    extra.extend(slot_object(SLOT_OBJECT, Slot::Double(15.0)));
+    let base = body.len() - 72 - 4;
+    let end = base + 20 * (count - 1);
+    body.resize(end + 304, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = EXTENT_SET + u32::try_from(index).unwrap() * 1000;
+        let at = base + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    for (after, id, value) in [
+        (100, SLOT_OBJECT, 15.0),
+        (128, SLOT_OBJECT + 3, limits.side),
+    ] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.extend(slot_object(id, Slot::Double(value)));
+    }
     for (id, after, (point, normal)) in [
         (SLOT_OBJECT + 1, 268, planes[0]),
         (SLOT_OBJECT + 2, 296, planes[1]),
     ] {
+        if after == 296 && !limits.plane {
+            continue;
+        }
         body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
         let mut plane = vec![0_u8; 61 - 8];
         put_reals(&mut plane, 13, &point);
@@ -1128,6 +1170,16 @@ pub(crate) fn limit_plane_document(
             form: 0,
             flags: 0,
             body: plane,
+        });
+    }
+    if limits.face {
+        let id = SLOT_OBJECT + 4;
+        body[end + 240..end + 244].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: 18,
+            flags: 0,
+            body: vec![],
         });
     }
     feature_with_groups(body, extra, &EXTENT_CLASSES)

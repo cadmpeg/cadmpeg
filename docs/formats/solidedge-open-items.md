@@ -49,6 +49,12 @@ its direction is at offset 288. The decoder reads the vertex position and
 keeps a point limit with a native proxy pick (§6.2). Need the persistent
 reference from that proxy to the upstream vertex under parameter edits
 and feature suppression, and the role of the plane reference.
+Extent kind `15` uses a start reference plane at +268 and an end reference
+plane at +296, or zero at +296 and an end-face topology proxy at +240.
+The side slot holds `1` or `2`. The end reference plane
+can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+Need the persistent reference from the end-face proxy to its upstream face
+under parameter edits and feature suppression.
 Hole extent kind `14` uses the §6.2 next-face reading with
 `feature.hole-extent-assumed`. Other unlisted kinds require their limiting
 operands. To locate them, save a base part with one finite hole and copies

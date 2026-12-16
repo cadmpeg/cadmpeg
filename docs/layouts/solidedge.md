@@ -1135,6 +1135,25 @@ Parsed by:
 | 280 | 8 | `depth` | `f64` | little | spec | \| 280 \| `f64` finite depth in metres \| |
 | 288 | 24 | `direction` | `f64[3]` | little | spec | \| 288 \| three `f64` direction components \| |
 
+## `between_planes_slots`
+
+Spec §6.2 · layout: byte offsets · size: 300 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 240 | 4 | `end_face` | `u32` | little | spec | +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. |
+| 268 | 4 | `start_plane` | `u32` | little | spec | all material. For kind `15`, slot +268 names the start |
+| 296 | 4 | `end_plane` | `u32` | little | spec | `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names |
+
+Unstated regions:
+
+- `0..240` (240 B): Function parameters before the limiting operands.
+- `244..268` (24 B): Parameter slot framing.
+- `272..296` (24 B): Parameter slot framing.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

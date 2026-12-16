@@ -2652,3 +2652,47 @@ offset = 288
 type = "f64[3]"
 source = "spec"
 anchor = "| 288 | three `f64` direction components |"
+
+[[record]]
+name = "between_planes_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.2"
+anchor = "All these\noffsets count from the function-name end, before the multiple-profile shift."
+size = 300
+
+[[record.gap]]
+offset = 0
+size = 240
+note = "Function parameters before the limiting operands."
+
+[[record.field]]
+name = "end_face"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "+296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`."
+
+[[record.gap]]
+offset = 244
+size = 24
+note = "Parameter slot framing."
+
+[[record.field]]
+name = "start_plane"
+offset = 268
+type = "u32"
+source = "spec"
+anchor = "all material. For kind `15`, slot +268 names the start"
+
+[[record.gap]]
+offset = 272
+size = 24
+note = "Parameter slot framing."
+
+[[record.field]]
+name = "end_plane"
+offset = 296
+type = "u32"
+source = "spec"
+anchor = "`ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names"

@@ -858,3 +858,15 @@ pub(crate) mod key_point_extent {
     /// Offset of `vertex` (`u32`, little-endian). Spec §6.2.
     pub(crate) const VERTEX: usize = 200;
 }
+
+/// Byte offsets for the `between_planes_slots` record.
+///
+/// Spec §6.2. Record length 300 B.
+pub(crate) mod between_planes_slots {
+    /// Offset of `end_face` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const END_FACE: usize = 240;
+    /// Offset of `start_plane` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const START_PLANE: usize = 268;
+    /// Offset of `end_plane` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const END_PLANE: usize = 296;
+}

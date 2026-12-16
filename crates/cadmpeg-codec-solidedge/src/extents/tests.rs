@@ -11,8 +11,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Vector3;
 
-use crate::test_support::{extent_document, Member2d, ProfileFrame, Slot, Slots};
+use crate::test_support::{extent_document, EndLimits, Member2d, ProfileFrame, Slot, Slots};
 use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
@@ -281,7 +282,7 @@ fn an_extent_between_two_planes_starts_at_the_lower_one_in_either_order() {
 }
 
 #[test]
-fn limiting_planes_that_tilt_or_coincide_leave_the_extent_unread() {
+fn perpendicular_or_coincident_limiting_planes_leave_the_extent_unread() {
     for second in [
         ([0.0, 0.0, 0.004], [0.0, 1.0, 0.0]),
         ([0.2, 0.1, 0.004], [0.0, 0.0, 1.0]),
@@ -636,4 +637,80 @@ fn key_point_nonfinite_vertex_stays_unresolved() {
     let result = extrusion(CUTOUT, 72.0, 2.0, Slot::KeyPoint([0.0, f64::NAN, 0.02]));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
     assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn tilted_limits_faces_and_shifted_profiles() {
+    let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let tilted = ([0.0, 0.0, 0.02], [0.6, 0.0, 0.8]);
+    for count in [1, 2] {
+        for planes in [[root, tilted], [tilted, root]] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                planes,
+                EndLimits::PLANE,
+                count,
+            ));
+            let Some(Span::Between { start, end }) = &extrude_of(&result).span else {
+                panic!("expected limits")
+            };
+            let normal_x = |limit: &Limit<_>| {
+                let Limit::ToPlane(plane) = limit else {
+                    panic!("expected a plane")
+                };
+                Vector3::from(plane.resolved.as_ref().unwrap().normal).x
+            };
+            assert_eq!([normal_x(start), normal_x(end)], [0.0, 0.6]);
+        }
+        for side in [1.0, 2.0] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                [root, tilted],
+                EndLimits {
+                    side,
+                    plane: false,
+                    face: true,
+                },
+                count,
+            ));
+            let Some(Span::Between { start, end }) = &extrude_of(&result).span else {
+                panic!("expected limits")
+            };
+            let (plane, face) = if side == 2.0 {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            assert!(matches!(plane.as_ref(), Limit::ToPlane(_)));
+            let Limit::ToGeometry { target, .. } = face.as_ref() else {
+                panic!("expected face limit")
+            };
+            let Picks::Named(picks) = &target.picks else {
+                panic!("expected native face pick")
+            };
+            assert!(picks.as_slice().iter().all(|pick| pick.native.is_some()));
+            assert!(codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+        }
+        for (plane, face) in [(true, true), (false, false)] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                [root, tilted],
+                EndLimits {
+                    side: 2.0,
+                    plane,
+                    face,
+                },
+                count,
+            ));
+            assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+        }
+    }
+    let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
+    assert!(codes(&between([root, crossing])).contains(&"feature.extent-unread".to_owned()));
 }
