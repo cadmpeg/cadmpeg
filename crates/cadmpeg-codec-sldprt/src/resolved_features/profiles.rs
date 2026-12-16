@@ -125,6 +125,7 @@ impl NodePositions {
 pub(crate) struct ExactProfiles {
     bodies: HashMap<String, Vec<crate::carchive::SketchProfile>>,
     planes: HashMap<String, Vec<crate::carchive::reader::SketchPlanePointer>>,
+    texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -159,6 +160,20 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the sketch texts the walk of the lane `lane` read.
+    pub(crate) fn insert_texts(
+        &mut self,
+        lane: &str,
+        texts: Vec<crate::carchive::reader::WalkedText>,
+    ) {
+        self.texts.insert(lane.to_owned(), texts);
+    }
+
+    /// The sketch texts the walk of the lane `lane` read.
+    pub(crate) fn texts(&self, lane: &str) -> &[crate::carchive::reader::WalkedText] {
+        self.texts.get(lane).map_or(&[], Vec::as_slice)
     }
 
     /// The `sgSketch` plane pointers the walk of the lane `lane` read.
@@ -1292,6 +1307,8 @@ pub(crate) struct HeldMarkerGeometry {
     /// The entities of the kept marker sketches read from a curve record of
     /// state `0`.
     outside_profile: HashSet<SketchEntityId>,
+    /// The texts of the kept marker sketches.
+    texts: Vec<crate::design_read::sketches::SketchText>,
 }
 
 impl HeldMarkerGeometry {
@@ -1323,6 +1340,8 @@ pub(crate) struct Finalized {
     /// The entities read from a curve record of state `0`: curves outside
     /// their sketch's profile.
     pub(crate) outside_profile: HashSet<SketchEntityId>,
+    /// The texts of the kept marker sketches.
+    pub(crate) texts: Vec<crate::design_read::sketches::SketchText>,
 }
 
 /// Adds the held arc handles, gives every marker entity that no recovery
@@ -1348,6 +1367,7 @@ pub(crate) fn finalize_unread_marker_entities(
         unbound_readings,
         mut index_basis_assumptions,
         mut outside_profile,
+        texts,
     } = held;
     sketch_entities.extend(handles);
     for entity in sketch_entities.iter_mut() {
@@ -1448,6 +1468,7 @@ pub(crate) fn finalize_unread_marker_entities(
     Finalized {
         unbound_readings,
         outside_profile,
+        texts,
     }
 }
 
@@ -3329,6 +3350,30 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 sketches.retain(|sketch| sketch.id != *bound_sketch);
             }
             sketch_entities.extend(projected);
+            for text in cached_context
+                .sketch_texts(lane)
+                .iter()
+                .filter(|text| (start..end).contains(&text.at))
+            {
+                let Ok(id) = SketchEntityId::mint(format!(
+                    "sldprt:model:sketch-entity#markers:{lane_key}:{}:text:{}",
+                    native_feature.ordinal, text.at
+                )) else {
+                    continue;
+                };
+                held_geometry
+                    .texts
+                    .push(crate::design_read::sketches::SketchText {
+                        id,
+                        sketch: sketch_id.clone(),
+                        content: text.content.clone(),
+                        font: text.font.clone(),
+                        size: text.size,
+                        anchor: (!text.on_path)
+                            .then(|| project_coordinates(text.position))
+                            .flatten(),
+                    });
+            }
             held_geometry.outside_profile.extend(outside_profile);
             held_geometry.handles.extend(held);
             held_geometry.listed.extend(

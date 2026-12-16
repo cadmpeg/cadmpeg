@@ -18,7 +18,7 @@ use configurations::Configuration;
 use nodes::Node;
 use parameters::{Parameter, ParameterValue};
 use relations::SketchConstraint;
-use sketches::{Sketch, SketchEntity};
+use sketches::{Sketch, SketchEntity, SketchText};
 use spatial_sketches::{SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity};
 
 /// The parameter values that each configuration's own lane states.
@@ -46,6 +46,7 @@ pub(crate) struct DesignRead {
     pub(crate) values: ConfigurationValues,
     pub(crate) sketches: Vec<Sketch>,
     pub(crate) sketch_entities: Vec<SketchEntity>,
+    pub(crate) sketch_texts: Vec<SketchText>,
     pub(crate) sketch_constraints: Vec<SketchConstraint>,
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,

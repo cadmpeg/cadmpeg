@@ -193,6 +193,14 @@ impl CachedLaneContext<'_, '_> {
     ) -> &[crate::carchive::reader::SketchPlanePointer] {
         self.exact.map_or(&[], |exact| exact.planes(&lane.id))
     }
+
+    /// The sketch texts the archive walk of `lane` read.
+    pub(crate) fn sketch_texts(
+        &self,
+        lane: &FeatureInputLane,
+    ) -> &[crate::carchive::reader::WalkedText] {
+        self.exact.map_or(&[], |exact| exact.texts(&lane.id))
+    }
 }
 
 /// Feature input lanes paired with optional cached scans and plane frames.

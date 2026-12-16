@@ -79,6 +79,7 @@ mod points;
 pub(super) mod records;
 mod relations;
 pub(super) mod spatial;
+mod text;
 
 use curves::{ends, frame, planar_curve};
 use points::Points;
@@ -137,6 +138,12 @@ pub(super) struct Sketches {
     pub(super) outside: Vec<Feature>,
     /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
+    /// The texts, each of which drops the glyph outlines it stores.
+    pub(super) texts: Vec<SketchEntityId>,
+    /// The texts that state no layout and no anchor.
+    pub(super) unplaced_texts: Vec<SketchEntityId>,
+    /// The texts that state no font or no cap height.
+    pub(super) unstyled_texts: Vec<SketchEntityId>,
     /// The dimensions that bind no parameter of the design.
     pub(super) unbound: Vec<SketchConstraintId>,
     /// The relations on a curve's start, end, or center that state the curve
@@ -1069,6 +1076,7 @@ fn restate(
     let records::Planar {
         entities,
         constraints: relations,
+        texts,
         ..
     } = context.records.planar(&record.id).unwrap_or(&unread);
     let mut sketch_entities = Vec::with_capacity(entities.len());
@@ -1282,6 +1290,9 @@ fn restate(
         },
     );
     out.entities.extend(sketch_entities);
+    for stored in texts {
+        text::restate(stored, out);
+    }
     out.outside_profile.extend(outside_profile);
     out.dimension_circles.extend(
         dimension_circles

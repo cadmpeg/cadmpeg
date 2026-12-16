@@ -345,6 +345,7 @@ fn type_scalars_from_archive(
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
+    exact.insert_texts(&lane.id, std::mem::take(&mut walk.texts));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),

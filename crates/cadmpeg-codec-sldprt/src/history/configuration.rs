@@ -666,11 +666,12 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &parameters,
             scoped_lanes,
         )?;
-        crate::resolved_features::profiles::finalize_unread_marker_entities(
+        let finalized = crate::resolved_features::profiles::finalize_unread_marker_entities(
             &mut read.sketch_entities,
             held_handles,
             &mut losses,
         );
+        read.sketch_texts.extend(finalized.texts);
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
             ctx,
             &mut read.sketch_constraints,

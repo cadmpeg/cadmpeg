@@ -9,6 +9,8 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use crate::carchive::reader::TextSize;
+
 /// A planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sketch {
@@ -30,6 +32,23 @@ impl Sketch {
     ) -> Option<(FinitePoint3, FiniteVector3, FiniteVector3)> {
         self.placement.resolved()
     }
+}
+
+/// A text of a planar sketch (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchText {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) content: String,
+    /// The font its character format names.
+    pub(crate) font: Option<String>,
+    /// The size its character format states, as stored: a cap height in
+    /// metres or a point size.
+    pub(crate) size: Option<TextSize>,
+    /// Its position in the sketch's coordinates. `None` for a text on a
+    /// path, whose path curve the decoder does not resolve, and for a
+    /// position that does not project.
+    pub(crate) anchor: Option<Point2>,
 }
 
 /// Where the coordinates of a sketch lie in model space.

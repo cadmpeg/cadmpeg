@@ -838,6 +838,16 @@ pub(crate) enum SldprtLossCode {
     DesignSketchEntityNative,
     /// A block instance has no complete sketch entity projection.
     DesignSketchBlockInstanceNative,
+    /// Sketch texts drop the glyph outlines they store; a writer
+    /// regenerates them from the font.
+    DesignSketchTextOutlineDropped,
+    /// Sketch texts state no layout and no anchor: they run along a path
+    /// whose curve the decoder does not resolve, or their position does not
+    /// project.
+    DesignSketchTextUnplaced,
+    /// Sketch texts state no font or no cap height: their character format
+    /// is the document's, one written earlier, or a point size.
+    DesignSketchTextStyleUnread,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -1239,6 +1249,9 @@ impl SldprtLossCode {
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
+            Self::DesignSketchTextOutlineDropped => "design.sketch-text-outline-dropped",
+            Self::DesignSketchTextUnplaced => "design.sketch-text-unplaced",
+            Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -1541,6 +1554,9 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
@@ -1719,6 +1735,9 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
@@ -2377,6 +2396,9 @@ mod tests {
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-block-instance-native",
+                "design.sketch-text-outline-dropped",
+                "design.sketch-text-unplaced",
+                "design.sketch-text-style-unread",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-derived",

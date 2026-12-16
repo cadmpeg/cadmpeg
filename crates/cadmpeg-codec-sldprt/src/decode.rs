@@ -3133,11 +3133,13 @@ fn build_ir(
         let crate::resolved_features::profiles::Finalized {
             unbound_readings,
             outside_profile,
+            texts,
         } = crate::resolved_features::profiles::finalize_unread_marker_entities(
             &mut read.sketch_entities,
             held_handles,
             &mut pmi_losses,
         );
+        read.sketch_texts.extend(texts);
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
             ctx,
             &mut read.sketch_constraints,

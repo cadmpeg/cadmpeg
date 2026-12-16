@@ -253,7 +253,7 @@ mod tests;
 use super::feature::dimension::tail_displays;
 use std::sync::Arc;
 
-use super::super::reader::{bad, Ptr, Reader, Res, Stop, V};
+use super::super::reader::{bad, Ptr, Reader, Res, Stop, TextSize, WalkedText, V};
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::{before_named_string, is_handle_block_version};
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
@@ -7607,15 +7607,33 @@ pub(crate) fn dimentityhelp(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(t))
 }
 
-/// `moDimText_c` (`dimtext`).
+/// `moDimText_c` (`dimtext`): records the text, its position and its
+/// character format's font and size in [`Reader::texts`].
 pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
+    let at = reader.open.last().map_or(reader.p, |(_, at)| *at);
     let kind = reader.cstring()?;
-    let pos = f64s(reader, 3)?;
+    let (x, y, z) = (reader.f64()?, reader.f64()?, reader.f64()?);
+    let pos = V::List(vec![V::from(x), V::from(y), V::from(z)]);
     reader.u32()?;
     let fmt = reader.ptr(None)?;
     if fmt.is_null() {
         outlines(reader)?;
     }
+    let (font, size) = match &fmt {
+        Ptr::Obj { value, .. } => (
+            value.get("font").as_str().map(str::to_owned),
+            text_size(value),
+        ),
+        Ptr::Null | Ptr::Ref { .. } => (None, None),
+    };
+    let mut text = WalkedText {
+        at,
+        content: kind.clone(),
+        position: [x, y],
+        font,
+        size,
+        on_path: false,
+    };
     reader.u32()?;
     reader.u32()?;
     let mask = reader.u32()?;
@@ -7629,11 +7647,10 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         for _ in 0..mask {
             reader.u32()?;
         }
-        // Per character: the normal (two f64) and a font identifier.
-        for _ in 0..mask {
+        // Per character: a unit vector at right angles to its baseline
+        // (three f64).
+        for _ in 0..mask * 3 {
             reader.f64()?;
-            reader.f64()?;
-            reader.skip(8);
         }
         reader.u32()?;
         reader.expect_zeros(4, "text flags 0")?;
@@ -7648,52 +7665,27 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
         reader.cstring()?;
         reader.expect_bytes(&[1, 0, 0, 0, 1, 0, 0, 0], "text 1 1")?;
+        reader.texts.push(text);
         return Ok(V::map([("text", V::Str(kind)), ("pos", pos)]));
     }
     reader.st.sk.set_byref(true);
     let path = reader.ptr(None);
     reader.st.sk.set_byref(false);
     let path = path?;
-    // A line reference can write a u32 0 before the frame; the compressed
-    // body's header selects the offset.
+    // The compressed body's header ends the path's geometry block, whose
+    // length varies with the path's curves and references.
     let after_path = reader.p;
-    let mut gap = None;
-    for candidate in [0, 4] {
-        let body = after_path + candidate + 6 * 8;
-        let mut zeros = 0;
-        while zeros < 16 && reader.byte(body + zeros)? == 0 {
-            zeros += 1;
-        }
-        let first = if zeros != 0 {
-            i64::from(reader.pu32(body + zeros)?)
-        } else {
-            0
-        };
-        if zeros == 10
-            && reader.byte(body + zeros + 4)? == 0
-            && i64::from(reader.pu32(body + zeros + 5)?) == first - 5
-        {
-            gap = Some(candidate);
-            break;
-        }
-    }
-    if let Some(gap) = gap {
-        reader.p = after_path + gap;
-        for _ in 0..6 {
-            reader.f64()?;
-        }
-        reader.skip(9);
-    } else {
-        let Some(at) = (after_path..after_path + TEXT_PATH_BODY_REACH)
-            .find(|&at| body_header_at(reader, at).unwrap_or(false))
-        else {
-            return Err(bad("text path: no body"));
-        };
-        reader.p = at;
-    }
+    let Some(at) = (after_path..after_path + TEXT_PATH_BODY_REACH)
+        .find(|&at| body_header_at(reader, at).unwrap_or(false))
+    else {
+        return Err(bad("text path: no body"));
+    };
+    reader.p = at;
     blob(reader)?;
     reader.cstring()?;
     reader.expect_bytes(&[1, 0, 0, 0, 1, 0, 0, 0], "text 1 1")?;
+    text.on_path = true;
+    reader.texts.push(text);
     Ok(V::map([
         ("text", V::Str(kind)),
         ("pos", pos),
@@ -7701,9 +7693,8 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The most bytes from a text path's reference to its compressed body when
-/// the path is not a line.
-const TEXT_PATH_BODY_REACH: usize = 128;
+/// The most bytes from a text path's references to its compressed body.
+const TEXT_PATH_BODY_REACH: usize = 512;
 
 /// Whether a compressed body's header starts at `at`: byte `0`, a u32 size,
 /// byte `0` and the size less five.
@@ -7718,17 +7709,38 @@ fn body_header_at(r: &Reader<'_>, at: usize) -> Res<bool> {
 /// The largest flag word before a character format's outlines.
 const CHAR_FORMAT_FLAG_MAX: u32 = 2;
 
-/// `utCharFormat_c` (`charformat`).
+/// `utCharFormat_c` (`charformat`): the font, the cap height, or f64 `-1`
+/// and the point size in the next slot, six further slots and the outlines.
 pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     let f = r.cstring()?;
     let height = r.f64()?;
+    let points = r.pu32(r.p)?;
     for _ in 0..7 {
         r.f64()?;
     }
     let mut o = outlines(r)?;
     o.set("font", V::Str(f));
     o.set("height", V::from(height));
+    if height == POINT_SIZED {
+        o.set("point_size", V::from(points));
+    }
     Ok(o)
+}
+
+/// The height slot of a character format sized in points.
+const POINT_SIZED: f64 = -1.0;
+
+/// The size a character format value of [`charformat`] states: its point
+/// size when it is sized in points, else its cap height when positive.
+fn text_size(format: &V) -> Option<TextSize> {
+    if let Some(points) = format.get("point_size").as_int() {
+        return u32::try_from(points).ok().map(TextSize::Points);
+    }
+    format
+        .get("height")
+        .as_f64()
+        .filter(|height| *height > 0.0)
+        .map(TextSize::CapHeight)
 }
 
 /// `outlines`: a character format's flag and four f64, then the glyph

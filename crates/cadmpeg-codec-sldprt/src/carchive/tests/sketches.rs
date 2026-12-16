@@ -1,7 +1,7 @@
 //! Sketch records: plane-backed curves, dimension handles, texts, sketch
 //! tails, profile bodies and spline words.
 
-use super::super::reader::Reader;
+use super::super::reader::{Reader, TextSize, WalkedText};
 use super::put_cstring;
 use crate::test_support::carchive::{
     inline_declaration, put_empty_cstring, put_f64s, put_u32, reader_over,
@@ -221,20 +221,17 @@ fn a_sketch_tail_after_a_block_list_starts_with_its_references() {
 }
 
 #[test]
-fn a_text_writes_a_normal_and_a_font_identifier_per_character() {
+fn a_text_writes_a_baseline_normal_per_character() {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    // Two characters: three f64 and a u32 each, then a normal and a font
-    // identifier each, then the flags and u32 0.
+    // Two characters: three f64 and a u32 each, then a unit vector at right
+    // angles to each baseline (three f64), then the flags and u32 0.
     let mut bytes = text_head_of(&TEXT_AB, 2);
     put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, 2);
-    put_f64s(&mut bytes, &[-1.0, 0.0]);
-    bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-    put_f64s(&mut bytes, &[0.0, -1.0]);
-    bytes.extend_from_slice(&[9, 10, 11, 12, 13, 14, 15, 16]);
+    put_f64s(&mut bytes, &[-1.0, 0.0, 0.0, 0.0, -1.0, 0.0]);
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, 0);
     bytes.extend(text_after_characters());
@@ -243,10 +240,85 @@ fn a_text_writes_a_normal_and_a_font_identifier_per_character() {
     let mut reader = reader_over(&ctx, &bytes);
     super::super::rules::sketch::dimtext(&mut reader).expect("text with a vertical normal");
     assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.texts,
+        [WalkedText {
+            at: 0,
+            content: "AB".to_owned(),
+            position: [1.0, 2.0],
+            font: None,
+            size: None,
+            on_path: false,
+        }]
+    );
+}
+
+/// A text with its own character format: the font, the size slots, four
+/// further slots and empty outlines, then no characters.
+fn formatted_text(slots: &[u8; 16]) -> Vec<u8> {
+    let mut bytes = TEXT_AB.to_vec();
+    put_f64s(&mut bytes, &[0.01, -0.02, 0.0]);
+    put_u32(&mut bytes, 1);
+    bytes.extend(inline_declaration("utCharFormat_c"));
+    put_cstring(&mut bytes, "Font A");
+    bytes.extend_from_slice(slots);
+    put_f64s(&mut bytes, &[0.0, 0.001, 1.0, 0.0, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.02, 0.005, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    for _ in 0..3 {
+        put_u32(&mut bytes, 0);
+    }
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT_AB);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    bytes
 }
 
 #[test]
-fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
+fn a_text_records_its_font_cap_height_and_position() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&0.004_f64.to_le_bytes());
+    let bytes = formatted_text(&slots);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("formatted text");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.texts,
+        [WalkedText {
+            at: 0,
+            content: "AB".to_owned(),
+            position: [0.01, -0.02],
+            font: Some("Font A".to_owned()),
+            size: Some(TextSize::CapHeight(0.004)),
+            on_path: false,
+        }]
+    );
+}
+
+#[test]
+fn a_text_sized_in_points_records_its_point_size() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    slots[8..12].copy_from_slice(&12_u32.to_le_bytes());
+    let bytes = formatted_text(&slots);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("text sized in points");
+    assert_eq!(reader.p, bytes.len());
+    let [text] = reader.texts.as_slice() else {
+        panic!("one text")
+    };
+    assert_eq!(text.size, Some(TextSize::Points(12)));
+}
+
+#[test]
+fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
     use std::io::Write;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(b"x").expect("encode");
@@ -263,14 +335,17 @@ fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
         u32::try_from(compressed.len()).expect("cl fits u32"),
     );
     body.extend_from_slice(&compressed);
-    for gap in [0, 4] {
+    // A line reference's u32 0, and bytes the path's references hold past
+    // what their reader reads.
+    for gap in [0, 4, 300] {
         let arena = DecodeArena::new();
         let (ctx, _root) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
         let mut bytes = text_head(0);
         bytes.extend(text_after_characters());
         bytes.extend_from_slice(&[5, 0]);
-        bytes.extend(std::iter::repeat_n(0, gap));
+        let fill = if gap > 4 { 7 } else { 0 };
+        bytes.extend(std::iter::repeat_n(fill, gap));
         put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         bytes.extend_from_slice(&[0; 9]);
         bytes.extend_from_slice(&body);
@@ -279,6 +354,10 @@ fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
         let mut reader = reader_over(&ctx, &bytes);
         super::super::rules::sketch::dimtext(&mut reader).expect("text on a path");
         assert_eq!(reader.p, bytes.len(), "gap {gap}");
+        assert!(
+            matches!(reader.texts.as_slice(), [text] if text.on_path),
+            "gap {gap}"
+        );
     }
 }
 
