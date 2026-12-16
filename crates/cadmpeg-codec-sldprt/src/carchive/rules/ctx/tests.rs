@@ -230,3 +230,147 @@ fn a_two_string_ext_feature_requires_the_minus_one_sentinel() {
     bytes[sentinel..sentinel + 4].copy_from_slice(&5_u32.to_le_bytes());
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
 }
+
+/// The head of a `moContextChainComponent_c` body: u16 `2`, null chain and component pointers, u16
+/// `0`, kind `4`, u32 `1`, flag `0`, identifier `0x6a` twice and the u32 after it.
+fn context_head() -> Vec<u8> {
+    let mut bytes = vec![2, 0, 0, 0, 0, 0, 0, 0, 4, 0];
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0x6a);
+    put_u32(&mut bytes, 0x6a);
+    put_u32(&mut bytes, 0x2712);
+    bytes
+}
+
+/// A form A body: the head, 24 bytes (u32 `1` at +4), sixteen `ff` bytes and `tail` zero bytes.
+fn form_a_context(tail: usize) -> Vec<u8> {
+    let mut bytes = context_head();
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 1);
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&[0xff; 16]);
+    bytes.resize(bytes.len() + tail, 0);
+    bytes
+}
+
+/// A form A body below 11000 that holds its entity in place: the head, four zero bytes, u32 `1`,
+/// four zero bytes, u32 `flag`, nine zero bytes and a `moCStringHandle_c` object.
+fn old_form_context(flag: u32) -> Vec<u8> {
+    let mut bytes = context_head();
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, flag);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend(inline_declaration("moCStringHandle_c"));
+    put_cstring(&mut bytes, "e");
+    bytes
+}
+
+/// Reads the context component body at the start of `bytes` in a file of `swVersion` `version`;
+/// returns its value and where the read ended.
+fn read_context(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let value = super::contextcomp(&mut reader)?;
+    Ok((value, reader.p))
+}
+
+#[test]
+fn form_a_ends_eight_zero_bytes_after_its_ff_run_at_11000_and_sixteen_at_12000() {
+    for (version, tail) in [(11000, 8), (12000, 16)] {
+        let mut bytes = form_a_context(tail);
+        let end = bytes.len();
+        // The owner's zero byte and a class declaration.
+        bytes.extend_from_slice(&[0, 0xff, 0xff]);
+        assert_eq!(
+            read_context(&bytes, version).map(|(_, end)| end),
+            Ok(end),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn form_a_keeps_twenty_bytes_after_its_ff_run_in_other_versions() {
+    for version in [10000, 13000] {
+        let bytes = form_a_context(20);
+        assert_eq!(
+            read_context(&bytes, version).map(|(_, end)| end),
+            Ok(bytes.len()),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_form_a_tail_that_is_not_zero_or_is_the_shorter_tail_of_11000_at_12000_is_refused() {
+    let mut bytes = form_a_context(8);
+    let last = bytes.len() - 1;
+    bytes[last] = 1;
+    bytes.extend_from_slice(&[0; 4]);
+    assert!(matches!(read_context(&bytes, 11000), Err(Stop::Bad(_))));
+    let mut bytes = form_a_context(8);
+    bytes.extend_from_slice(&[0, 0xff, 0xff, 1, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    assert!(matches!(read_context(&bytes, 12000), Err(Stop::Bad(_))));
+}
+
+#[test]
+fn an_old_form_lead_can_write_u32_one_where_zero_bytes_stand() {
+    for flag in [0, 1] {
+        let bytes = old_form_context(flag);
+        let (value, end) = read_context(&bytes, 10000).expect("a context component");
+        assert_eq!(end, bytes.len(), "{flag}");
+        assert!(
+            matches!(value.get("entity"), V::Ptr(entity) if entity.obj_class() == Some("moCStringHandle_c")),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn an_old_form_lead_with_another_word_is_not_read_as_holding_its_entity() {
+    let bytes = old_form_context(2);
+    assert!(matches!(read_context(&bytes, 10000), Err(Stop::Bad(_))));
+}
+
+#[test]
+fn an_ext_feature_can_write_a_fourth_string_before_its_minus_one() {
+    let mut bytes = ext_feature_bytes(false, 9);
+    let fourth = 4 + 3 + 4 + cstring("a").len() + cstring("").len() + cstring("b").len();
+    let tail = bytes.split_off(fourth);
+    bytes.extend(cstring(""));
+    bytes.extend(tail);
+    assert_eq!(read_ext_feature(&bytes), Ok((9, bytes.len())));
+}
+
+/// A `moCompFace_c` whose context component (class tag `0x8002` once declared) holds its entity in
+/// place, then `lead` and the tag of a further context component; and where the context component
+/// ends.
+fn face_with_entity_in_place(lead: [u8; 4]) -> (Vec<u8>, usize) {
+    let mut bytes = declare("moCompFace_c");
+    bytes.extend(declare("moContextChainComponent_c"));
+    bytes.extend(old_form_context(0));
+    let end = bytes.len();
+    bytes.extend_from_slice(&lead);
+    bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
+    (bytes, end)
+}
+
+#[test]
+fn a_face_whose_context_component_holds_it_ends_before_the_next_context_component() {
+    for lead in [[0, 0, 1, 0], [0, 0, 0, 0]] {
+        let (bytes, end) = face_with_entity_in_place(lead);
+        assert_eq!(read_object(&bytes, "moCompFace_c"), Ok(end), "{lead:?}");
+    }
+}
+
+#[test]
+fn a_face_whose_context_component_holds_it_keeps_its_byte_and_pointer_before_other_bytes() {
+    let (bytes, end) = face_with_entity_in_place([0, 0, 2, 0]);
+    assert_eq!(read_object(&bytes, "moCompFace_c"), Ok(end + 3));
+}

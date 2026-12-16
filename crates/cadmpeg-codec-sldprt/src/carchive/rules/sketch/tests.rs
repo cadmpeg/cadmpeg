@@ -1072,6 +1072,8 @@ mod block_map;
 
 mod named_edge_tail;
 
+mod external_names;
+
 mod linear_pattern_tail;
 
 mod compact_mirror_plane;
