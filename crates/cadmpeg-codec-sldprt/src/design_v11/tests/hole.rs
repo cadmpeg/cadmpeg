@@ -1815,3 +1815,157 @@ fn a_hole_object_past_its_lane_leaves_the_data_unread() {
     assert!(hole.standard.is_none());
     assert!(hole.extent.is_none());
 }
+
+/// A hole whose planar position sketch, on a plane at height 5 with its x
+/// axis along model y, holds points at sketch (10, 0), (0, 0) and (0, 20),
+/// in a part whose solid stores a cylinder normal to that plane through each
+/// of `drilled` (model x, y), and one along the plane through the origin.
+fn witnessed_positions(drilled: &[[f64; 2]]) -> (HolePositions, bool) {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+        SketchProfiles,
+    };
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    let mut ir = part_with_history(
+        br#"<Keywords><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
+        &[
+            ("moProfileFeature_c", "Position", 7),
+            ("moHoleWzd_c", "Hole1", 9),
+        ],
+    );
+    let cylinder = |key: usize, origin: [f64; 3], axis: [f64; 3]| Surface {
+        id: SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(origin[0], origin[1], origin[2]),
+                Vector3::new(axis[0], axis[1], axis[2]),
+                Vector3::new(axis[2].abs(), axis[0].abs(), 0.0),
+                2.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    };
+    ir.geometry.surfaces = drilled
+        .iter()
+        .enumerate()
+        .map(|(key, [x, y])| cylinder(key, [*x, *y, -3.0], [0.0, 0.0, -1.0]))
+        .collect();
+    ir.geometry
+        .surfaces
+        .push(cylinder(drilled.len(), [0.0, 0.0, 5.0], [1.0, 0.0, 0.0]));
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let records = &native.feature_histories[0].features;
+    let record = |name: &str| records.iter().find(|record| record.name == name).unwrap();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    read.nodes
+        .iter_mut()
+        .find(|node| node.native_ref == record("Position").id)
+        .unwrap()
+        .role = Role::Sketch(Some(id.clone()));
+    read.sketches.push(Sketch {
+        id: id.clone(),
+        name: Some("Position".into()),
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    });
+    for (key, [u, v]) in [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0]]
+        .into_iter()
+        .enumerate()
+    {
+        read.sketch_entities.push(SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
+            id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                position: Point2::new(u, v),
+            })
+            .unwrap(),
+        ));
+    }
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects
+        .hole_positions
+        .insert(record("Hole1").id.clone(), record("Position"));
+    let (timeline, _, typed) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let feature = timeline_feature(&timeline, "Hole1");
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    let code = crate::loss::SldprtLossCode::DesignHolePositionsWitnessed;
+    let witnessed = super::noted(&typed.operations, code)
+        .is_some_and(|note| note.message.contains(feature.id.as_str()));
+    (hole.positions.clone(), witnessed)
+}
+
+#[test]
+fn hole_positions_are_the_sketch_points_that_a_stored_cylinder_drills() {
+    // Sketch (10, 0) lies at model (0, 10); sketch (0, 20) at model (-20, 0).
+    let (positions, witnessed) = witnessed_positions(&[[0.0, 10.0], [-20.0, 0.0]]);
+    let HolePositions::Points { points, centers } = positions else {
+        panic!("points")
+    };
+    assert_eq!(centers, None);
+    let Picks::Named(picks) = &points.picks else {
+        panic!("named picks")
+    };
+    let picked = picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::SketchEntity(entity) => entity.as_str().to_owned(),
+            other => panic!("{other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        picked,
+        [
+            "synthetic:test:sketch-entity#0",
+            "synthetic:test:sketch-entity#2"
+        ]
+    );
+    assert!(witnessed);
+}
+
+#[test]
+fn a_sketch_with_no_or_every_point_drilled_keeps_every_point() {
+    for drilled in [&[][..], &[[0.0, 10.0], [0.0, 0.0], [-20.0, 0.0]][..]] {
+        let (positions, witnessed) = witnessed_positions(drilled);
+        let HolePositions::Points { points, centers } = positions else {
+            panic!("points")
+        };
+        assert_eq!(
+            centers,
+            Some(std::collections::BTreeSet::from([CenterSource::Points]))
+        );
+        assert!(matches!(&points.picks, Picks::Named(picks)
+            if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(_))));
+        assert!(!witnessed);
+    }
+}

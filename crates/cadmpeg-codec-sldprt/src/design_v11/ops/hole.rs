@@ -232,6 +232,79 @@ impl<'a> Reader<'a> {
         self.sketch(&position.id)
     }
 
+    /// The point entities of the planar position sketch of `position` that
+    /// the stored solid drills, where it drills some but not all of them. A
+    /// point is drilled where the axis of a stored cylinder normal to the
+    /// sketch plane passes through it.
+    fn drilled_points(
+        &self,
+        position: &records::Feature,
+    ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
+        use crate::design_v11::sketch::pick;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Vector3;
+
+        let sketch = self.sketch_of(&position.id)?;
+        let (origin, normal, u_axis) = self.context.stored.get(&sketch)?.frame?;
+        let origin = origin.get();
+        let z_axis = *UnitVector3::normalized(normal.get())?.as_raw();
+        let x_axis = *UnitVector3::normalized(u_axis.get())?.as_raw();
+        let y_axis = z_axis.cross(x_axis);
+        let axes = self
+            .context
+            .surfaces
+            .iter()
+            .filter_map(|surface| match &surface.geometry {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+                    let at = cylinder.origin().get();
+                    Some((
+                        Vector3::new(at.x, at.y, at.z),
+                        *cylinder.frame().axis().as_raw(),
+                    ))
+                }
+                _ => None,
+            })
+            .filter(|(_, axis)| axis.dot(z_axis).abs() >= 1.0 - EPS_DRILLED_AXIS_DIRECTION)
+            .collect::<Vec<_>>();
+        let drilled = |point: cadmpeg_ir::math::Point2| {
+            let model = Vector3::new(origin.x, origin.y, origin.z)
+                + x_axis.scale(point.u)
+                + y_axis.scale(point.v);
+            axes.iter().any(|(at, axis)| {
+                let offset = model - *at;
+                let across = offset - axis.scale(offset.dot(*axis));
+                across.norm() <= EPS_DRILLED_POINT * at.norm().max(1.0)
+            })
+        };
+        let mut points = 0usize;
+        let mut picks = Vec::new();
+        for entity in self.context.entities {
+            if entity.sketch != sketch || entity.construction == Some(true) {
+                continue;
+            }
+            let (EntityDefinition::Free(PlanarCurve::Point(point))
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Point(point)),
+                ..
+            }) = &entity.definition
+            else {
+                continue;
+            };
+            points += 1;
+            if drilled(point.get()) {
+                picks.push(pick(PickTarget::SketchEntity(entity.id.clone())));
+            }
+        }
+        if picks.is_empty() || picks.len() == points {
+            return None;
+        }
+        Some(cadmpeg_ir::design::selection::Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(picks).ok()?),
+            native: None,
+        })
+    }
+
     /// The explicitly owned points of a spatial position sketch.
     fn spatial_hole_points(
         &self,
@@ -413,10 +486,17 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         ),
         None => {
             let sketched = position.and_then(|position| reader.planar_hole_sketch(position));
-            let centers = sketched
-                .is_some()
+            let drilled = position
+                .filter(|_| sketched.is_some())
+                .and_then(|position| reader.drilled_points(position));
+            if drilled.is_some() {
+                reader.inferred("definition.operation.value.positions");
+                reader.out.hole_positions.push(reader.feature.id.clone());
+            }
+            let centers = (sketched.is_some() && drilled.is_none())
                 .then(|| BTreeSet::from([CenterSource::Points]));
-            let points = sketched
+            let points = drilled
+                .or(sketched)
                 .or_else(|| position.and_then(|position| reader.spatial_hole_points(position)))
                 .unwrap_or_else(|| reader.unread_picks("the positions of a hole"));
             (HolePositions::Points { points, centers }, None)
@@ -633,6 +713,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         source_settings: NativeOptions::new(),
     }))
 }
+
+/// Largest departure from 1 of the cosine between a drilled cylinder's axis
+/// and the normal of the position sketch.
+const EPS_DRILLED_AXIS_DIRECTION: f64 = 1e-6;
+
+/// Largest distance, relative to the cylinder origin's distance from the
+/// model origin (at least 1), of a drilled point from the cylinder's axis.
+const EPS_DRILLED_POINT: f64 = 1e-6;
 
 /// The depth that the record's `Depth` dimension states.
 fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::Length>> {

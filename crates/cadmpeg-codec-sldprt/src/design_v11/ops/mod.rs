@@ -49,6 +49,9 @@ pub(super) struct Out {
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     hole_starts: Vec<FeatureId>,
+    /// The holes whose positions are the position-sketch points that the
+    /// stored solid drills.
+    hole_positions: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds the copy identities of
     /// their seed faces name.
     copied_seeds: Vec<FeatureId>,
@@ -68,6 +71,12 @@ impl Out {
         for feature in &self.hole_starts {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
                 "{feature}: the sole placement-sketch surface selection supplies the hole start face"
+            )));
+        }
+        for feature in &self.hole_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: the positions are the position-sketch points that a stored cylinder \
+                 axis passes through; a position whose hole a later feature removes is not read"
             )));
         }
         for feature in &self.copied_seeds {
