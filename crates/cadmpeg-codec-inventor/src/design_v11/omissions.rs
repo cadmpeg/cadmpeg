@@ -40,10 +40,9 @@ pub(crate) fn charge(
             for body in &content.delta.records.bodies {
                 produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
             }
-            if held_bodies
-                .iter()
-                .any(|body| matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature)
-            {
+            if held_bodies.iter().any(|body| {
+                matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
+            }) {
                 let Ok(state) = ir.resolved_evaluation_state(
                     &evaluation.id,
                     &cadmpeg_core::decode::ResourceLimits::default(),

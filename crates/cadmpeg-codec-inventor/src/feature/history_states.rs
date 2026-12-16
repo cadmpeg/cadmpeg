@@ -662,7 +662,10 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         })
         .collect::<HashMap<_, _>>();
     let results = cadmpeg_core::decode::unique_index(
-        inputs.results.iter().map(|result| (&result.output_of, result)),
+        inputs
+            .results
+            .iter()
+            .map(|result| (&result.output_of, result)),
     );
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
@@ -687,14 +690,12 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             ),
             _ => (
                 Check::None,
-                results
-                    .get(&node.id)
-                    .copied()
-                    .flatten()
-                    .and_then(|result| match result.bodies.as_slice() {
+                results.get(&node.id).copied().flatten().and_then(|result| {
+                    match result.bodies.as_slice() {
                         [wrapper] => Some(wrapper.as_str().to_owned()),
                         _ => None,
-                    }),
+                    }
+                }),
             ),
         };
         let link = wrapper
