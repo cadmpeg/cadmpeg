@@ -224,6 +224,16 @@ Each surface body is a `20 mm` line extruded `10 mm` as a surface. For UI-create
 | `reverse_normal_three_components.f3d` | UI `Reverse Normal` | One surface body in each of `C1`, `C2`, and `C3` at `y = 0, 30, 60 mm` | Linked `Reverse Normal1` in each component, one timeline item |
 | `reverse_normal_two_plus_one.f3d` | UI `Reverse Normal` | Two surface bodies in `C1` and one in `C2` | Linked `Reverse Normal1` in each component, one timeline item |
 
+### Box primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `DistanceY`, which lies along world `X`, and `Width` is `DistanceX`. Every fixture yields `1 body`.
+
+| File | Box | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
+| `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
+| `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
+
 ## Pattern fixtures
 
 ### Rectangular patterns
