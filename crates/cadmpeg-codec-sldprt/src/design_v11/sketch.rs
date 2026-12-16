@@ -1531,17 +1531,9 @@ fn reading(
         return Some(Reading::RepeatsBuilt(circle.id().clone()));
     }
     let placement = record.resolved_placement();
-    if let Some((origin, normal, u_axis)) = placement {
-        let v_axis = [
-            normal.y * u_axis.z - normal.z * u_axis.y,
-            normal.z * u_axis.x - normal.x * u_axis.z,
-            normal.x * u_axis.y - normal.y * u_axis.x,
-        ];
-        let at = [
-            origin.x + center[0] * u_axis.x + center[1] * v_axis[0],
-            origin.y + center[0] * u_axis.y + center[1] * v_axis[1],
-            origin.z + center[0] * u_axis.z + center[1] * v_axis[2],
-        ];
+    if let Some(frame) = placement {
+        let (_, normal, _) = frame;
+        let at = model_point(frame, center);
         if surfaces
             .iter()
             .any(|surface| on_cylinder(surface, [normal.x, normal.y, normal.z], at, radius))
@@ -1733,6 +1725,21 @@ fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &S
     }
 }
 
+/// The model point at `at` in the sketch frame `frame`, whose second axis
+/// is the normal across the first.
+pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64; 3] {
+    let v_axis = [
+        normal.y * u_axis.z - normal.z * u_axis.y,
+        normal.z * u_axis.x - normal.x * u_axis.z,
+        normal.x * u_axis.y - normal.y * u_axis.x,
+    ];
+    [
+        origin.x + at[0] * u_axis.x + at[1] * v_axis[0],
+        origin.y + at[0] * u_axis.y + at[1] * v_axis[1],
+        origin.z + at[0] * u_axis.z + at[1] * v_axis[2],
+    ]
+}
+
 /// Whether `surface` is a cylinder of `radius` whose axis lies along
 /// `normal` through `at`.
 fn on_cylinder(
@@ -1741,17 +1748,41 @@ fn on_cylinder(
     at: [f64; 3],
     radius: f64,
 ) -> bool {
+    cylinder_through(surface, normal, at)
+        .is_some_and(|size| (size - radius).abs() <= LINEAR_RESOLUTION_MM)
+}
+
+/// Whether `surface` is a plane parallel to the plane of the sketch frame
+/// `frame`, where the surface is solved.
+pub(super) fn plane_along(
+    surface: &cadmpeg_ir::geometry::Surface,
+    (_, normal, _): Frame,
+) -> Option<bool> {
+    let cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane) = surface.geometry.solved()?
+    else {
+        return Some(false);
+    };
+    let axis = plane.frame().axis().as_raw();
+    let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
+    Some((alignment.abs() - 1.0).abs() <= EPS_AXIS_ALONG_NORMAL)
+}
+
+/// The radius of `surface` where it is a cylinder whose axis lies along
+/// `normal` through `at`.
+pub(super) fn cylinder_through(
+    surface: &cadmpeg_ir::geometry::Surface,
+    normal: [f64; 3],
+    at: [f64; 3],
+) -> Option<f64> {
     let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(cylinder)) =
         surface.geometry.solved()
     else {
-        return false;
+        return None;
     };
     let axis = cylinder.frame().axis().as_raw();
     let alignment = axis.x * normal[0] + axis.y * normal[1] + axis.z * normal[2];
-    if !((alignment.abs() - 1.0).abs() <= EPS_AXIS_ALONG_NORMAL
-        && (cylinder.radius().get() - radius).abs() <= LINEAR_RESOLUTION_MM)
-    {
-        return false;
+    if (alignment.abs() - 1.0).abs() > EPS_AXIS_ALONG_NORMAL {
+        return None;
     }
     let origin = cylinder.origin().get();
     let offset = [at[0] - origin.x, at[1] - origin.y, at[2] - origin.z];
@@ -1761,7 +1792,8 @@ fn on_cylinder(
         offset[1] - along * axis.y,
         offset[2] - along * axis.z,
     ];
-    off_axis[0].hypot(off_axis[1]).hypot(off_axis[2]) <= LINEAR_RESOLUTION_MM
+    (off_axis[0].hypot(off_axis[1]).hypot(off_axis[2]) <= LINEAR_RESOLUTION_MM)
+        .then(|| cylinder.radius().get())
 }
 
 /// Whether the decoder built `entity` from a relation record: its geometry

@@ -1951,6 +1951,7 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod hole_witness;
 mod native_values;
 mod operations;
 pub(super) mod outside_history;

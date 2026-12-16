@@ -157,6 +157,13 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
+        faces: &scope.geometry.faces,
+        last_body: timeline
+            .features
+            .iter()
+            .rev()
+            .find(|feature| swept::makes_body(feature))
+            .map(|feature| feature.id.clone()),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),

@@ -47,6 +47,11 @@ pub(super) struct Context<'a> {
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
+    /// The faces of the stored solid.
+    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
+    /// The last feature of the timeline that makes or changes a body: the
+    /// stored solid is its result.
+    pub(super) last_body: Option<FeatureId>,
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,

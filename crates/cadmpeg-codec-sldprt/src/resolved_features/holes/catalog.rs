@@ -34,6 +34,14 @@ impl TypeEnd {
             _ => None,
         }
     }
+
+    /// The type end that the end condition `end` agrees with.
+    fn of_end(end: EndCondition) -> Self {
+        match end {
+            EndCondition::Blind => Self::Stops,
+            EndCondition::ThroughAll | EndCondition::UpToNext => Self::Through,
+        }
+    }
 }
 
 /// The hole family that the second control word states.
@@ -180,6 +188,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     text(&mut tail)?;
     text(&mut tail)?;
     let hole_type = View::u32_le_at(tail, 0)?;
+    let type_end = TypeEnd::of(hole_type);
     let family = View::u32_le_at(tail, 4)?;
     if View::u32_le_at(tail, 8)? != 0 {
         return None;
@@ -195,8 +204,10 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
         class: None,
     });
     Some(HoleData {
-        end: Field::of(end_condition(data_header).filter(|_| !in_second_form)),
-        type_end: Field::of(TypeEnd::of(hole_type)),
+        end: Field::of(end_condition(data_header).filter(|end| {
+            !in_second_form && type_end.is_none_or(|type_end| type_end == TypeEnd::of_end(*end))
+        })),
+        type_end: Field::of(type_end),
         family: Field::of(match family {
             0 => Some(Family::Drilled),
             1 => Some(Family::Counterbore),
