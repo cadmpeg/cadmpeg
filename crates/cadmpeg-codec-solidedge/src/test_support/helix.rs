@@ -12,6 +12,7 @@ const SLOT_OBJECT: u32 = 600;
 /// The slots of a helical protrusion; lengths are in metres.
 #[derive(Clone)]
 pub(crate) struct HelixSpec {
+    /// The slot that names an object that is not in the cluster.
     pub(crate) unread_slot: Option<usize>,
     pub(crate) axis_point: [f64; 3],
     pub(crate) axis_direction: [f64; 3],

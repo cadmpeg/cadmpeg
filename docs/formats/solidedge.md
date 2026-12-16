@@ -570,8 +570,12 @@ without a taper. Identifier `0` at 380 names no object and states no taper
 side. A save with a `TaperSide` argument also names new objects in the
 slots from 408 to 520.
 
-An option, taper-side or thin-wall slot that names an object which does not
-read marks the feature as incomplete. Identifier `0` states no option.
+Identifier `0` in a field from 352 to 716 names no object and states nothing.
+A taper angle, end pitch, pitch increment or radius object that does not read
+leaves the feature unresolved. A taper-side, thin-wall or offset 520 object
+that does not read marks the feature as incomplete. A taper-side object adds
+`feature.helix-taper-side-unread` and each other object adds
+`feature.extent-unread`.
 
 The extent kind is `13` for a finite helix and `15` for a helix limited
 by two planes. A reverse-side parallel plane gives a body; a normal-side
@@ -1527,6 +1531,11 @@ record. The indices are:
 The referenced object of a variable also stores the variable name as
 UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
 surface from the inside of a bend, as a fraction of the thickness.
+
+The decoder states a positive relief width as the relief width of the rule and
+a positive relief length as its relief depth. A relief width or a relief length
+of zero has no field in the relief of the IR. The decoder keeps it as a native
+option of the rule and adds `sheet-metal.relief-unstated`.
 
 The bend method selects the variable that sets the flat length of a bend:
 method `0` the neutral factor, method `1` the bend deduction and method `2`

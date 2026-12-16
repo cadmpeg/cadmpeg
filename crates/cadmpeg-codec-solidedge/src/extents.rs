@@ -204,6 +204,23 @@ pub(crate) fn double_slot(
     real_at(&found, double_value::VALUE, what)
 }
 
+/// The value of a `Double Value Object` slot that may be empty. `None` where the
+/// slot names no object; `Err` where it names an object that does not read.
+pub(crate) fn optional_double_slot(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+    what: &str,
+) -> Result<Option<f64>, String> {
+    if slot(object, end, after).is_ok_and(|id| id != 0) {
+        double_slot(cluster, types, object, end, after, what).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 /// The value of a `CLSID_JDim` or a `Double Value Object`.
 pub(crate) fn measure_slot(
     cluster: &Cluster<'_>,

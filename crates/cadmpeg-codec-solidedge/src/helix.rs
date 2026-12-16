@@ -30,8 +30,8 @@ use cadmpeg_ir::design::names::CodecName;
 
 use crate::construction;
 use crate::extents::{
-    axis_at, double_slot, is, measure_slot, named, output, profile_of, profile_selection, real_at,
-    slot, Profile, KIND_FINITE, MM_PER_M, PART_CLASS,
+    axis_at, double_slot, is, measure_slot, named, optional_double_slot, output, profile_of,
+    profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M, PART_CLASS,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::helix_options;
@@ -45,15 +45,16 @@ fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
 /// The function of a helical protrusion.
 const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
 
-/// The additional stored options (§6.5).
-const OPTION_SLOTS: [(usize, &str); 6] = [
+/// The stored options that set the pitch law and the taper (§6.5).
+const LAW_SLOTS: [(usize, &str); 5] = [
     (helix_options::TAPER_ANGLE, "taper_angle"),
     (helix_options::END_PITCH, "end_pitch"),
     (helix_options::PITCH_INCREMENT, "delta_pitch"),
     (helix_options::START_RADIUS, "start_radius"),
     (helix_options::END_RADIUS, "end_radius"),
-    (helix_options::OPTION_SELECTOR, "slot_520"),
 ];
+
+const OPTION_SELECTOR: (usize, &str) = (helix_options::OPTION_SELECTOR, "slot_520");
 
 const THIN_WALL_SLOTS: [(usize, &str); 5] = [
     (helix_options::THIN_WALL_ENABLED, "thin_wall_enabled"),
@@ -202,24 +203,12 @@ fn helix(
     if !(height > 0.0 && pitch > 0.0 && turns > 0.0) {
         return Err("the height, pitch or revolutions is not positive".to_owned());
     }
-    let end_pitch = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::END_PITCH,
-        "end pitch",
-    )
-    .unwrap_or(0.0);
-    let delta_pitch = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::PITCH_INCREMENT,
-        "delta pitch",
-    )
-    .unwrap_or(0.0);
+    let mut law = [None; LAW_SLOTS.len()];
+    for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
+        *stored = optional_double_slot(cluster, types, object, end, after, what)?;
+    }
+    let [angle, end_pitch, delta_pitch, start_radius, end_radius] =
+        law.map(|value| value.unwrap_or(0.0));
     if delta_pitch * turns / 2.0 >= 1.0 {
         return Err(
             "the DeltaPitch ratio times the revolution count divided by two must be less than one"
@@ -239,16 +228,22 @@ fn helix(
         "revolutions",
         NativeOption::Real(Dimension::Literal(revolutions)),
     );
-    for (after, name) in OPTION_SLOTS {
-        // A slot that holds no number states nothing.
-        if let Ok(value) = double_slot(cluster, types, object, end, after, "unsettled slot") {
-            if let Some(value) = FiniteReal::new(value) {
-                insert(
-                    &mut native_options,
-                    name,
-                    NativeOption::Real(Dimension::Literal(value)),
-                );
-            }
+    let (after, name) = OPTION_SELECTOR;
+    // An object that does not read adds its loss in `project`.
+    let selector = optional_double_slot(cluster, types, object, end, after, name)
+        .ok()
+        .flatten();
+    for ((_, name), value) in LAW_SLOTS
+        .into_iter()
+        .zip(law)
+        .chain([(OPTION_SELECTOR, selector)])
+    {
+        if let Some(value) = value.and_then(FiniteReal::new) {
+            insert(
+                &mut native_options,
+                name,
+                NativeOption::Real(Dimension::Literal(value)),
+            );
         }
     }
     for (after, name) in THIN_WALL_SLOTS {
@@ -264,33 +259,6 @@ fn helix(
             }
         }
     }
-    let angle = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::TAPER_ANGLE,
-        "taper angle",
-    )
-    .unwrap_or(0.0);
-    let start_radius = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::START_RADIUS,
-        "start radius",
-    )
-    .unwrap_or(0.0);
-    let end_radius = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::END_RADIUS,
-        "end radius",
-    )
-    .unwrap_or(0.0);
     let mut taper = taper(angle, start_radius, end_radius)?;
     let taper_side = match taper_side(cluster, types, object, end) {
         Ok(None) => TaperSide::Absent,
@@ -482,7 +450,7 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let mut members_unread = false;
-        for (after, name) in OPTION_SLOTS.into_iter().chain(THIN_WALL_SLOTS) {
+        for (after, name) in THIN_WALL_SLOTS.into_iter().chain([OPTION_SELECTOR]) {
             if !slot(&object, end, after).is_ok_and(|id| id != 0) {
                 continue;
             }
