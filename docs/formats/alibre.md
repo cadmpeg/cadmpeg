@@ -119,7 +119,15 @@ The y axis of a placement is the cross product of the z axis and the x axis. A `
 
 `SWEEPSKETCHOPERATION` has the attributes `(dimensions, 0, profile, (path), $, $, $, .F., 2, condition, .F.)` in P10a and P10b. The two specimens differ only in the radius of the profile circle, and the sweep record is the same in both. The profile and the path are the only attributes that the records show to name a sketch. Attribute 9 references a `SWEEPENTIREPATHCONDITION` record with no attribute. The meaning of the integers 0 and 2 and the logicals, and of the condition record, is not known (ALB-02).
 
-An extrusion, revolution, loft, or sweep preceded only by datum and sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
+The decoder states solid output by exclusion for these exact unread attribute shapes. No thin specimen has been read. A thin form must store wall thickness. A different arity, value, null, or reference leaves the body form unset and reports `alibre/history.body-form-unresolved`. Boolean handling is separate.
+
+| Entity | Arity | Required unread attributes |
+|---|---|---|
+| `SWEEPSKETCHOPERATION` | 11 | 0 = empty list; 1 = 0; 4, 5, 6 = null; 7 = false; 8 = 2; 9 = an empty simple `SWEEPENTIREPATHCONDITION`; 10 = false |
+| `EXTRUDESKETCHOPERATION` | 10 | 1 = 0 or 1; 4, 5, 6, 8 = null; 7 = 2; 9 = false |
+| `REVOLVESKETCHOPERATION` | 10 | 1 = 0; 4, 5 = null; 6 = 2; 9 = false |
+
+The reader already reads attribute 0 of extrusion and revolution for dimension annotations, 2 and 3 for extrusion, 2, 3, 7 and 8 for revolution, and 2 and 3 for sweep. Sweep attribute 0 must be an empty list. An extrusion, revolution, loft, or sweep preceded only by datum and sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
 
 `OFFSETPLANEPRODUCER` holds an `OPERATIONTARGETPROXY` of the base plane (0) and the offset `DOUBLEPARAMETER` (1). The plane of an associated plane lies at the offset along the normal of the base plane. `OPERATIONTARGETPROXY` attribute 1 references the target: a `DESIGNPRIMARYPLANE`, a `DESIGNASSOCIATEDPLANE`, a `DESIGNPRIMARYAXIS`, or a `TOPOLOGYSIGNATURE`.
 
@@ -368,7 +376,7 @@ The decoder does not resolve the edges that a constraint names, the logicals of 
 
 ### Output body form
 
-`LOFTOPERATION` produces a solid. The record stores the section list and loft controls, with no thickness parameter. The decoder sets the loft output body form to `Solid`. The decoder leaves extrusion, revolution, and sweep output body forms unset.
+`LOFTOPERATION` produces a solid. The record stores the section list and loft controls, with no thickness parameter. The decoder sets the loft output body form to `Solid`. §4.2 gives the rule for the extrusion, revolution, and sweep output body form.
 
 ### Variable fillet chain origin
 
